@@ -15,6 +15,10 @@ export GIT_CONFIG_NOSYSTEM=1
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v "^$HOME/" | paste -sd:)"
 export PATH
 
+# herdr sets these in every pane, and HERDR_BIN_PATH would send a script past
+# its stub to the live server.
+unset "${!HERDR_@}"
+
 # The rollback recipe stops the real tick timer otherwise: the user's systemd is outside HOME.
 stub_systemctl() {
   mkdir -p "$BATS_TEST_TMPDIR/stubs"

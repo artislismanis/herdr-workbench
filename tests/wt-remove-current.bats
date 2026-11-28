@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 # wt-remove-current with stub herdr and wt over a real git repo and worktree.
 
+# Stands in for a herdr pane: helpers must drop it, or tests here fail.
+export HERDR_BIN_PATH=/bin/false
 load helpers
 
 setup() {

@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 # send-to-agent with a stub herdr: which plugin action runs depends on the focused pane.
 
+# Stands in for a herdr pane: helpers must drop it, or tests here fail.
+export HERDR_BIN_PATH=/bin/false
 load helpers
 
 setup() {
@@ -16,7 +18,6 @@ esac
 STUB
   chmod +x "$HOME/.local/bin/herdr"
   export PATH="$HOME/.local/bin:$PATH" HERDR_ACTIVE_PANE_ID=w2:p3
-  unset HERDR_PANE_ID HERDR_BIN_PATH
 }
 
 @test "in hunk it sends the review comments, as the hunk pane" {
