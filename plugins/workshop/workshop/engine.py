@@ -15,7 +15,7 @@ from .shell import ToolError
 from .sources import Source
 from .store import FOCUS, SNAPSHOT, Run, Store
 from .throttle import Throttle
-from .tools import CommitRefused, Conflict, Tools, slug
+from .tools import LOCAL_SETTINGS, SHARED_SETTINGS, CommitRefused, Conflict, Tools, slug
 
 STEP_TIMEOUT = 45 * 60
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
@@ -23,6 +23,7 @@ AGENT_NAME = 32  # herdr's limit
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
 PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "skip": ()}
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
+SETTINGS = "local-settings.json"  # by worktree: its local settings and untracked shared ones before any agent, and what workshop last wrote
 QUEUE = "queue.json"  # the delivery queue's order by repo, as tickets have no order of their own that every source shares
 SWEEP_EVERY = {"weekly": 7 * 86400, "monthly": 30 * 86400}
 MANUAL = "manual"  # a sweep only you start, from Operate
@@ -35,6 +36,13 @@ TEMPLATES = (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.
 def template_headings(work: Path) -> list[str]:
     found = next((work / path for path in TEMPLATES if (work / path).is_file()), None)
     return re.findall(r"^##\s+(.+?)\s*$", found.read_text(encoding="utf-8"), re.MULTILINE) if found else []
+
+
+def _same_json(found: str | None, wrote: str) -> bool:
+    try:
+        return found is not None and json.loads(found) == json.loads(wrote)
+    except ValueError:
+        return False
 
 
 def pr_text(path: Path, key: str, headings: list[str]) -> tuple[str, str, str]:
@@ -427,7 +435,11 @@ class Engine:
         work = Path(run.worktree)
         try:
             tip = self.tools.tip(work, onto)
-            if (tip == run.below_head and not merged) or self.tools.tracked_changes(work):
+            if tip == run.below_head and not merged:
+                return run
+            if self.tools.tracked_changes(work):
+                if left := self.tools.only_held(work):  # nothing but you can clear these, so say so
+                    self._stuck(run, f"{self._only_rules(run, left)} The branch can't move onto {onto} until then.")
                 return run
             if not self.tools.contains(work, tip):  # a conflict's agent may have moved it already
                 self.tools.move_onto(work, onto, run.below_head)
@@ -448,6 +460,15 @@ class Engine:
         self.store.event(run, "restacked", onto=onto)
         self.save(run)
         return run
+
+    def _stuck(self, run: Run, reason: str) -> None:
+        """A run that's delivered stays so, as parking it would send it round its last steps again."""
+        if run.status == "running":
+            self._park(run, reason)
+        elif not any(e["type"] == "stuck" and e["reason"] == reason for e in self.store.events(run)):
+            self.store.event(run, "stuck", reason=reason)
+            self.tools.notify(f"Workshop: {run.key} can't move", reason)
+        self.save(run)
 
     def _resolve(self, run: Run, onto: str) -> None:
         """A fresh agent resolves the conflict, as a step slotted in before whatever's next."""
@@ -490,6 +511,7 @@ class Engine:
                 if landed_head and self.tools.head(Path(run.worktree)) != landed_head:
                     raise ToolError("it has commits that aren't on the PR")
                 self.tools.remove_worktree(Path(run.repo_path), Path(run.worktree))
+            self._forget_settings(run.worktree)
             pane = run.pane
             run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
             self.store.event(run, "tidied")
@@ -760,8 +782,12 @@ class Engine:
                 run.phase = ""  # the step starts again, and its prompt points at the answers
             else:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
+                self._guard_settings(run)
                 self.tools.prompt(agent, f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step.")
                 run.started_at = self.clock()
+        except Park as stop:
+            run.phase = ""  # the answer never reached it, so the step starts again
+            self._park(run, str(stop))
         except STOPS as stop:
             self._park(run, f"{step['id']} failed: {stop}")
         self.save(run)
@@ -800,7 +826,7 @@ class Engine:
         if not self.delivered(run):
             raise KeyError(f"{run.key} has no open PR to push to")
         work = Path(run.worktree)
-        self.tools.commit_all(work, f"{run.key}: Address review comments")
+        self._commit(run, work, f"{run.key}: Address review comments")
         self.tools.push(work, run.branch)
         self.store.event(run, "pushed")
 
@@ -835,7 +861,10 @@ class Engine:
         if not run.replying or run.status != "done":
             raise KeyError(f"{run.key} has no replies waiting")
         work = Path(run.worktree)
-        self.tools.commit_all(work, f"Address review comments on {run.key.removeprefix('reply-')}")
+        left = self._commit(run, work, f"Address review comments on {run.key.removeprefix('reply-')}")
+        if left and any(reply.get("fixed") for reply in self.replies(run)[run.sent:]):
+            # A reply that says fixed must be true when it lands.
+            raise ToolError(f"Not committed, as they set rules or look secret: {', '.join(left)}. Commit them by hand in {run.worktree}, then send the replies again.")
         if self.tools.unpushed(work, run.branch):
             self.tools.push(work, run.branch)
             self.store.event(run, "pushed")
@@ -896,11 +925,84 @@ class Engine:
 
     def handover(self, run: Run) -> str:
         """What the last report to write one tells the person taking over."""
+        said: list[str] = []
         for step in reversed(run.pipeline["steps"]):
             report = self._report(run, step)
-            if step["kind"] == "agent" and report.exists() and (lines := section(report.read_text(encoding="utf-8", errors="replace"), "handover")):
-                return "\n".join(lines)
-        return ""
+            if step["kind"] == "agent" and report.exists() and (said := section(report.read_text(encoding="utf-8", errors="replace"), "handover")):
+                break
+        return "\n".join([*said, *self._left_out(run)])
+
+    def held_files(self, run: Run) -> list[str]:
+        """What workshop's latest commit left out."""
+        return next((e["files"] for e in reversed(self.store.events(run)) if e["type"] == "held_back"), [])
+
+    def _left_out(self, run: Run) -> list[str]:
+        """From what workshop saw, as an agent's report can leave it out."""
+        lines = []
+        if files := self.held_files(run):
+            lines.append(f"- Not committed, as they set rules or look secret: {', '.join(files)}. Commit them by hand if you want them.")
+        if restored := next((e for e in reversed(self.store.events(run)) if e["type"] == "settings_restored"), None):
+            lines.append(f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}")
+        return lines
+
+    def _only_rules(self, run: Run, files: list[str]) -> str:
+        return f"Only rule files changed: {', '.join(files)}. Commit them by hand in {run.worktree}."
+
+    def _commit(self, run: Run, work: Path, message: str) -> list[str]:
+        """Workshop's commit, which says what it left out."""
+        self._restore_settings(run)
+        left = self.tools.commit_all(work, message)
+        if left or any(e["type"] == "held_back" and e["files"] for e in self.store.events(run)):
+            self.store.event(run, "held_back", files=left)
+        return left
+
+    def _restore_settings(self, run: Run) -> None:
+        """Settings reload while an agent runs, and git never shows this file, so workshop puts back what it wrote."""
+        kept = self.store.read(SETTINGS).get(run.worktree)
+        if not kept or kept["wrote"] is None:
+            return
+        work = Path(run.worktree)
+        found = self.tools.local_settings(work)
+        if _same_json(found, kept["wrote"]):
+            return
+        copy = ""
+        if found is not None:
+            path = self.store.files(run) / "settings.local.changed.json"
+            path.write_text(found, encoding="utf-8")
+            copy = str(path)
+        self.tools.restore_settings(work, kept["wrote"])
+        self.store.event(run, "settings_restored", copy=copy)
+
+    def _guard_settings(self, run: Run) -> None:
+        """Before an agent is started or prompted: settings it would load run outside the deny list, hooks above all."""
+        work = Path(run.worktree)
+        if self.tools.shared_settings_changed(work):
+            raise Park(f"{SHARED_SETTINGS} has an uncommitted change, and an agent would load it. Commit or revert it in {run.worktree}.")
+        own = self.tools.own_settings(work)
+        if own is not None and own != self._settings_record(run)["shared"]:
+            raise Park(f"{SHARED_SETTINGS} isn't tracked by git and has changed since the first agent, which would load it. Delete it or put it back in {run.worktree}.")
+        self._restore_settings(run)
+
+    def _settings_record(self, run: Run) -> dict[str, Any]:
+        """What the checkout held before any agent, recorded the first time it's asked for."""
+        all_kept = self.store.read(SETTINGS)
+        if run.worktree not in all_kept:
+            work = Path(run.worktree)
+            all_kept[run.worktree] = {"before": self.tools.local_settings(work), "shared": self.tools.own_settings(work), "wrote": None}
+            self.store.write(SETTINGS, all_kept)
+        return all_kept[run.worktree]
+
+    def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any]) -> None:
+        kept = self._settings_record(run)
+
+        def wrote(text: str) -> None:
+            self.store.write(SETTINGS, self.store.read(SETTINGS) | {run.worktree: kept | {"wrote": text}})
+
+        self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), kept["before"], wrote)
+
+    def _forget_settings(self, worktree: str) -> None:
+        if worktree in (kept := self.store.read(SETTINGS)):
+            self.store.write(SETTINGS, {path: found for path, found in kept.items() if path != worktree})
 
     def choices(self, run: Run) -> tuple[list[tuple[str, str, str]], str, str]:
         """What you can say at this stop: options as label, command and words, then what a typed answer means, and its command."""
@@ -984,6 +1086,8 @@ class Engine:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
                 path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
             run.worktree = str(path)
+            if self.tools.local_settings(path) is None:  # a new checkout, even where an earlier one had this path
+                self._forget_settings(run.worktree)
             if run.below and not run.below_head:
                 run.below_head = self.tools.fork_point(path, run.base)
             if run.reviewed and not run.merged_by:  # back for new commits: its branch may be an old local one. After the merge it's a new branch from the base
@@ -1015,7 +1119,10 @@ class Engine:
         """Pushes the fix and watches the PR's checks. A draft is yours alone, so its fix goes straight out. Once your team can see the PR, it waits for your go."""
         work = Path(run.worktree)
         if run.phase == "":
-            self.tools.commit_all(work, f"Fix CI on {run.key.removeprefix('ci-')}")
+            left = self._commit(run, work, f"Fix CI on {run.key.removeprefix('ci-')}")
+            # A fix that's all rule files would only meet the same red checks. Elsewhere, a file left from an earlier commit is no reason to stop.
+            if left and not self.tools.unpushed(work, run.branch) and self._last_verdict(run, "fix-ci") == "FIXED":
+                raise Park(self._only_rules(run, left))
             if self.tools.unpushed(work, run.branch) and not self.tools.pr_state(run.pr)["isDraft"]:
                 self._wait(run, "The CI fix is ready, and the PR is open to your team. Check it, then push it or say what to change.")
                 try:
@@ -1101,9 +1208,10 @@ class Engine:
         except (ValueError, TypeError, KeyError):
             answers = {}
         replies.rename(replies.with_name("copilot-replies-posted.json"))  # a retry never posts twice
-        left = []
+        left, unshipped = [], self.held_files(run)
         for thread in self.tools.copilot(work, run.pr, 0)[1]:
-            if reply := answers.get(thread["id"]):
+            # A fix to a file workshop left out hasn't shipped, so nothing may say it has.
+            if (reply := answers.get(thread["id"])) and thread["path"] not in unshipped:
                 self.tools.answer_thread(work, run.pr, thread["comment"], thread["id"], self.mark + reply)
             else:
                 left.append(f"`{thread['path']}:{thread['line']}`")
@@ -1111,6 +1219,9 @@ class Engine:
             raise Park(f"Copilot threads still open with no reply: {', '.join(left)}.")
         self.store.event(run, "step", step=step["id"], state="done", verdict="ANSWERED")
         run.step, run.phase = run.step + 1, ""
+
+    def _last_verdict(self, run: Run, step: str) -> str:
+        return next((e.get("verdict", "") for e in reversed(self.store.events(run)) if e["type"] == "step" and e.get("step") == step and e.get("state") == "done"), "")
 
     def _push_ci(self, run: Run) -> None:
         work = Path(run.worktree)
@@ -1242,6 +1353,7 @@ class Engine:
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
+        self._guard_settings(run)
         last = self._keep_earlier(self._report(run, step))
         if run.on_a_pr:
             self._keep_earlier(self.store.files(run) / "notes.json")
@@ -1256,12 +1368,12 @@ class Engine:
             suffix = f"-{step['id']}-{attempt}"
             run.step_agent = run.agent[: AGENT_NAME - len(suffix)] + suffix
             run.step_pane = "" if run.solo else self.tools.split(run.pane, work)
-            self.tools.start_agent(run.step_agent, run.step_pane or run.pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree) if run.worktree else None)
+            self._start_agent(run, run.step_agent, run.step_pane or run.pane, step)
             agent = run.step_agent
         else:
             agent = run.agent
             if self.tools.agent_status(agent) == "gone":
-                self.tools.start_agent(agent, run.pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree) if run.worktree else None)
+                self._start_agent(run, agent, run.pane, step)
         if step.get("again") and not run.on_a_pr:
             run.checking = self.tools.snapshot(work)
         revising = step.get("proposes") and run.revised
@@ -1327,6 +1439,8 @@ class Engine:
             return
         if self._brief_missing(run, step):
             run.started_at = self.clock()
+            self._guard_settings(run)
+            run.loops[f"{step['id']}!"] = 1  # only once it's about to be sent, so a stop above leaves it to send
             self.tools.prompt(run.step_agent or run.agent, f"A person decides from a brief, not your report, and yours has none. Add it to the top of `{self._report(run, step)}`, and keep the rest as it is.{contract_text('decision.md').replace('{run}', str(self.store.files(run)))}")
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
@@ -1350,13 +1464,9 @@ class Engine:
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> bool:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do."""
-        asked = f"{step['id']}!"
         report = self._report(run, step)
         needed = any(s.get("report") == step["id"] and not s.get("proposals") for s in run.pipeline["steps"])
-        if not needed or run.loops.get(asked) or not report.exists() or decisions(report.read_text(encoding="utf-8"))[1]:
-            return False
-        run.loops[asked] = 1
-        return True
+        return needed and not run.loops.get(f"{step['id']}!") and report.exists() and not decisions(report.read_text(encoding="utf-8"))[1]
 
     def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str) -> None:
         if "park" in rule:
@@ -1400,7 +1510,7 @@ class Engine:
                 self._follow(run, step, {"goto": "pr-text", "max": 1, "prompt": "fix-pr-text.md"}, "FAILED", f"See {report}.")
                 return
         try:
-            self.tools.commit_all(work, title)
+            left = self._commit(run, work, title)
         except CommitRefused as refused:
             if "implement" not in [s["id"] for s in run.pipeline["steps"]]:
                 raise
@@ -1415,7 +1525,7 @@ class Engine:
             if run.status != "running" or run.current["id"] == "restack":
                 return
         if self.tools.ahead(work, run.base) == 0:
-            raise Park("The agents changed nothing, so there is no PR to open.")
+            raise Park(self._only_rules(run, left) if left else "The agents changed nothing, so there is no PR to open.")
         self._push(run, work)
         run.pr = self.tools.find_pr(work, run.branch)
         if run.pr and body:  # a round after rework rewrites the text too
@@ -1490,6 +1600,9 @@ class Engine:
             if not run.on_a_pr:
                 self._brief_lead(run)
             self._notify(run, "ready", f"{run.pr} It's open in hunk: g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it.")
+        except Park as stop:  # hunk is open, and only the agent for your comments is missing
+            self.store.event(run, "brief_failed", reason=str(stop))
+            self._notify(run, "ready", f"{run.pr} It's open in hunk, but no agent was briefed to answer you. {stop}")
         except STOPS as failed:  # the PR is delivered either way, and g tries again
             self.store.event(run, "review_failed", reason=str(failed))
             self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again.")
@@ -1497,8 +1610,9 @@ class Engine:
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
         first = next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), {})
+        self._guard_settings(run)
         if self.tools.agent_status(run.agent) == "gone":
-            self.tools.start_agent(run.agent, run.pane, self.store.files(run), first.get("model", ""), first.get("advisor", ""), Path(run.worktree) if run.worktree else None)
+            self._start_agent(run, run.agent, run.pane, first)
             self.tools.point_review(Path(run.worktree), run.pane)
         told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
         sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"

@@ -6,16 +6,16 @@
    - Holds: the output matches what the check says it must.
    - Not yet: GitHub or another service has not done its part since the merge, such as a scheduled run that has not started.
    - Fails: the output is wrong, and the check says what to change, or the cause is plain.
-4. Where a check fails and the fix is a change to files in the repo, make it on a new branch from `origin/{base}` in this checkout. Commit it, push the branch and open a draft PR with `gh pr create --draft`. Its description links {pr} and says which check it fixes, with the output that shows it.
+4. Where a check fails and the fix is a change to files in the repo, make it in this checkout, which is on a new branch from `origin/{base}`, and leave it uncommitted. The person ships it, so draft the PR's title and description in your report. The description links {pr} and says which check it fixes, with the output that shows it.
 
 <!-- workshop -->
 
-You may run read-only `gh` and `git` commands, push your fix branch and open its draft PR. Do not merge, deploy, post a comment or change any setting on GitHub.
+You may run read-only `gh` and `git` commands. Do not commit, push, open a PR, merge, deploy, post a comment or change any setting on GitHub.
 
 Write your report to `{out}`:
 
 - For each check: the check, the command you ran, the output that decides it, and which of the three it is.
-- The link to any draft PR you opened.
+- For any fix you made: the files changed, and the draft PR title and description.
 - A `## Needs you` section with what only a person can do, or nothing under it.
 - A `## Handover` section: two to four short bullets.
 

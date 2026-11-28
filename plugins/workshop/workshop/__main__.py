@@ -716,6 +716,8 @@ def finish(engine: Engine, root: Path, cfg: dict[str, Any]) -> int:
                 now = engine.store.load(delivered.repo, delivered.key)
                 engine.push_fixes(now) if action == "push" else engine.ready(now)
                 outcome[0], done[0] = "Pushed." if action == "push" else "Marked ready.", True
+                if left := engine.held_files(now):
+                    outcome[0] += f" Not committed, commit by hand: {', '.join(left)}"
             except STOPS as failed:
                 outcome[0] = str(failed)
 
