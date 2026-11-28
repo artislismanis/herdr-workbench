@@ -1,7 +1,20 @@
 """Numbers across every run, from the one event log. Cost is copied there at step end, so this outlives worktrees and transcripts."""
 
+import re
 from collections import Counter, defaultdict
 from typing import Any
+
+ASKED = r"[a-z][a-z0-9-]* asks:"  # a waiting run that asked something, not one at a gate
+# Why a run stopped, read from engine.py's own words so older events group too. Each matches only where the reason starts,
+# as the rest can quote an agent, a person, a screen or a tool. The first that matches wins.
+STOPPED = (
+    ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
+    ("time limit", r"\S+ ran past its time limit"),
+    ("agent gone", r"Agent \S+ has gone, so"),
+    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying"),
+    ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
+    ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
+)
 
 
 def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
@@ -12,6 +25,49 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
         minutes = sum(e["minutes"] for e in spent)
         lines.append(f"  {name}: {len(spent)} rounds, {sum(e['tokens_in'] for e in spent):,} tokens in, {sum(e['tokens_out'] for e in spent):,} out, {minutes:.1f} min, {cost}")
     return lines
+
+
+def _kind(reason: str) -> str:
+    return next((kind for kind, words in STOPPED if re.match(words, reason)), "other")
+
+
+def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
+    """Each step's cost as three factors, so a change in spend says whether it's more rework, more context or a dearer price."""
+    by_step = defaultdict(list)
+    for e in rounds:
+        by_step[e["step"]].append(e)
+    lines = ["Cost split by step, finished tickets:"]
+    for name, spent in sorted(by_step.items()):
+        priced = [e for e in spent if e["usd"] is not None]
+        tokens = sum(e["tokens_in"] + e["tokens_out"] for e in spent)
+        priced_tokens = sum(e["tokens_in"] + e["tokens_out"] for e in priced)
+        price = "unpriced"
+        if priced:
+            price = f"${sum(e['usd'] for e in priced) / max(priced_tokens, 1) * 1_000_000:.2f} per million tokens" + ("" if len(priced) == len(spent) else ", plus unpriced")
+        lines.append(f"  {name}: {len(spent) / tickets:.2f} rounds per ticket × {tokens / len(spent):,.0f} tokens per round × {price}")
+    return lines
+
+
+def _cache_writes(rounds: list[dict[str, Any]]) -> list[str]:
+    by_step: dict[str, Counter[str]] = defaultdict(Counter)
+    for e in rounds:
+        if "cache_write_5m" in e:  # rounds from before it was recorded would read as none written
+            by_step[e["step"]].update({k: e[k] for k in ("tokens_in", "cache_write_5m", "cache_write_1h")})
+    lines = []
+    for name, n in sorted(by_step.items()):
+        if total := n["tokens_in"]:
+            short, long = n["cache_write_5m"], n["cache_write_1h"]
+            lines.append(f"  {name}: {(short + long) / total:.0%} of input (5m {short / total:.0%}, 1h {long / total:.0%})")
+    return ["Cache writes by step:", *lines] if lines else []
+
+
+def _setup(rounds: list[dict[str, Any]]) -> list[str]:
+    by_step = defaultdict(list)
+    for e in rounds:
+        if "setup_tokens" in e:
+            by_step[e["step"]].append(e["setup_tokens"])
+    lines = [f"  {name}: {sum(n) / len(n):,.0f} tokens, average of {len(n)}" for name, n in sorted(by_step.items())]
+    return ["Setup tokens by step:", *lines] if lines else []
 
 
 def stats(events: list[dict[str, Any]]) -> str:
@@ -28,13 +84,30 @@ def stats(events: list[dict[str, Any]]) -> str:
     done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & set(by_run)
     # A step that ran twice in a ticket means something sent it back. Stopping to ask a question doesn't.
     first_pass = sum(max(Counter(e["step"] for e in by_run[run] if not e.get("asked")).values()) == 1 for run in done)
-    priced = [sum(e["usd"] or 0 for e in by_ticket[f"{repo}/{key}"]) for repo, key in done]
+    # A rejected gate logs sent_back too, so the verdict says whether it was you, whichever step it names.
+    machine = [e for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED"]
+    by_machine = {(e["repo"], e["key"]) for e in machine}
+    ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
     lines = [f"Tickets finished: {len(done)}"]
     if done:
-        lines += [f"First pass: {first_pass} of {len(done)}", f"Average cost per ticket (API-equivalent USD): ${sum(priced) / len(done):.2f}"]
+        total, prepare = (sum(e["usd"] or 0 for e in some) / len(done) for some in (ticket_rounds, [e for e in ticket_rounds if e["key"].startswith("prep-")]))
+        lines += [
+            f"First pass: {first_pass} of {len(done)}",
+            f"First pass by the machine: {len(done - by_machine)} of {len(done)}",
+            f"Average cost per ticket (API-equivalent USD): ${total:.2f} (delivery ${total - prepare:.2f}, prepare ${prepare:.2f})",
+            f"Rounds per ticket: {sum(len(by_run[run]) for run in done) / len(done):.2f}",
+        ]
+    senders = Counter(e["by"] for e in machine)
+    senders["you"] += sum(e["type"] in ("rejected", "rework") for e in events)  # rework is your self-review's feedback
+    if +senders:
+        tickets = len({(e["repo"], e["key"].removeprefix("prep-")) for e in spent if e["repo"] != "chat"})  # chat checks are no ticket
+        lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in (+senders).most_common())]
     lines += _table("By step:", by_step) + _table("By model:", by_model) + _table("By repo:", by_repo) + _table("By ticket:", by_ticket)
     if alone := Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in sorted(alone.items()))]
-    if parks := Counter(e["reason"][:70] for e in events if e["type"] == "parked"):
-        lines += ["Why runs stopped:", *(f"  {n} x {reason}" for reason, n in parks.most_common(5))]
+    if done:
+        lines += _split(ticket_rounds, len(done))
+    lines += _cache_writes(spent) + _setup(spent)
+    if stops := Counter(_kind(e["reason"]) for e in events if e["type"] == "parked" or e["type"] == "waiting" and re.match(ASKED, e["reason"])):
+        lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.most_common())]
     return "\n".join(lines)

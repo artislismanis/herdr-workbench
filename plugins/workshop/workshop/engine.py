@@ -1369,6 +1369,8 @@ class Engine:
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
         spent = self.tools.spent(Path(run.worktree), run.started_at, self.clock())
+        if not step.get("fresh"):  # a shared agent's first turn isn't this step's setup
+            spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), **spent)
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)

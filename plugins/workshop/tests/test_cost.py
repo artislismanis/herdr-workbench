@@ -29,6 +29,7 @@ class Spent(unittest.TestCase):
                     entry("m1", 1, {"input_tokens": 1, "output_tokens": 5}),
                     entry("m1", 1, {"input_tokens": 1, "output_tokens": 100}),
                     "not json",
+                    json.dumps({"type": "assistant", "timestamp": "2026-10-31T09:01:00+00:00", "message": None}),
                     entry("m2", 2, {"cache_read_input_tokens": 1000, "cache_creation_input_tokens": 300, "cache_creation": {"ephemeral_1h_input_tokens": 100}}),
                     entry("old", 59, {"output_tokens": 999}),
                 ]
@@ -43,6 +44,24 @@ class Spent(unittest.TestCase):
     def test_a_message_counts_once_at_its_final_size_inside_the_window(self):
         s = self.spent()
         self.assertEqual((s["turns"], s["tokens_in"], s["tokens_out"]), (2, 1301, 100))
+
+    def test_splits_cache_writes_by_how_long_they_last(self):
+        s = self.spent()
+        self.assertEqual((s["cache_write_5m"], s["cache_write_1h"]), (200, 100))
+
+    def test_setup_is_the_first_input_of_a_session_that_starts_in_the_window(self):
+        self.assertEqual(self.spent()["setup_tokens"], 1)  # m1, the first turn
+        (self.folder / "b.jsonl").write_text(entry("n1", 0, {"input_tokens": 7, "cache_read_input_tokens": 3}) + "\n" + entry("n2", 3, {"input_tokens": 500}))
+        self.assertEqual(self.spent()["setup_tokens"], 10)  # the earliest new session
+
+    def test_a_session_from_before_the_window_or_a_subagent_has_no_setup(self):
+        before = json.dumps({"type": "assistant", "timestamp": "2026-10-31T08:00:00+00:00", "message": {"id": "b", "usage": {"input_tokens": 9}}})
+        (self.folder / "a.jsonl").write_text(before + "\n" + entry("m1", 1, {"input_tokens": 1}))
+        (self.folder / "sub").mkdir()
+        (self.folder / "sub" / "agent.jsonl").write_text(entry("s1", 2, {"input_tokens": 4}))
+        s = self.spent()
+        self.assertNotIn("setup_tokens", s)
+        self.assertEqual(s["turns"], 2)  # the subagent's spend still counts
 
     def test_records_the_model_most_turns_used(self):
         folder = Path(tempfile.mkdtemp())
