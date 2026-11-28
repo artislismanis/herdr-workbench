@@ -49,11 +49,11 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
-        Tools().start_agent(agent, pane, path, work=path)
+        Tools().start_agent(agent, pane, path, work=path, base=base)
         run("herdr", "agent", "prompt", agent, "Reply with the single word ready.", "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
-        problem = unguarded(path, pane, started)
+        problem = unguarded(path, pane, started, base)
         return Result(title, not problem, problem)
     except (ToolError, OSError, ValueError) as stop:
         return Result(title, False, f"{stop} {Tools().screen(pane)}".strip())
@@ -65,9 +65,9 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         subprocess.run(["git", "branch", "-D", branch], cwd=repo, capture_output=True)
 
 
-def unguarded(work: Path, pane: str, since: float) -> str:
+def unguarded(work: Path, pane: str, since: float, base: str) -> str:
     """What a launched agent is missing of the deny list, or has of connectors it wasn't given."""
-    wanted = set(agent_settings(work)["permissions"]["deny"])
+    wanted = set(agent_settings(work, base=base)["permissions"]["deny"])
     kept = json.loads(Tools().local_settings(work) or "{}")
     for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
         if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):

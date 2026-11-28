@@ -19,17 +19,17 @@ class Launch(unittest.TestCase):
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.workspace.return_value = "p1"
-        full = agent_settings(Path("/w"))
+        full = agent_settings(Path("/w"), base="main")
         tools.launched_settings.return_value = full
         tools.local_settings.return_value = json.dumps(full)
         tools.offered_tools.return_value = ["WebFetch"]
         with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"):
             self.assertTrue(launch_test(Path("/r"), "r", "main").ok)
         tools.close_pane.assert_called_once_with("p1")
-        self.assertEqual(tools.start_agent.call_args.kwargs["work"], Path("/w"))
+        self.assertEqual((tools.start_agent.call_args.kwargs["work"], tools.start_agent.call_args.kwargs["base"]), (Path("/w"), "main"))
 
     def launch(self, process=None, local=None, offered=()):
-        full = agent_settings(Path("/w"))
+        full = agent_settings(Path("/w"), base="main")
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.workspace.return_value = "p1"
@@ -40,11 +40,12 @@ class Launch(unittest.TestCase):
             return launch_test(Path("/r"), "r", "main")
 
     def test_fails_without_the_deny_list_on_the_process_or_in_the_file(self):
-        short = {"permissions": {"deny": [r for r in agent_settings(Path("/w"))["permissions"]["deny"] if r != "Bash(git push *)"]}}
-        for found, where in ((self.launch(process={}), "its process"), (self.launch(local=short), "settings.local.json")):
-            self.assertFalse(found.ok)
-            self.assertIn(where, found.detail)
-            self.assertIn("Bash(git push *)", found.detail)
+        for gone in ("Bash(git reset --hard*)", "Bash(git push * HEAD:main)"):
+            short = {"permissions": {"deny": [r for r in agent_settings(Path("/w"), base="main")["permissions"]["deny"] if r != gone]}}
+            for found, where in ((self.launch(process={}), "its process"), (self.launch(local=short), "settings.local.json")):
+                self.assertFalse(found.ok)
+                self.assertIn(where, found.detail)
+            self.assertIn(gone, self.launch(local=short).detail)
 
     def test_fails_when_the_first_turn_carried_a_connector(self):
         found = self.launch(offered=["WebFetch", "mcp__claude_ai_Slack__slack_send_message"])
@@ -68,20 +69,30 @@ class AgentSettings(unittest.TestCase):
         return work, json.loads(argv[argv.index("--settings") + 1]), json.loads((work / ".claude" / "settings.local.json").read_text())
 
     def test_a_launched_agent_carries_the_deny_list_and_keeps_your_own(self):
-        work, flag, kept = self.argv()
-        for rule in ("Bash(git commit *)", "Bash(git -C * push *)", "Bash(gh pr merge *)", "Bash(gh pr review *)", "Bash(gh pr create *)", "Bash(gh pr comment *)", "Bash(gh issue comment *)", "Bash(gh api -X*)", "Bash(gh api * -f*)", f"Edit(/{work}/.claude/settings*.json)", "mcp__*"):
+        work, flag, kept = self.argv(base="trunk")
+        git = ("push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push * :**", "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*", "checkout -- *", "restore *", "stash drop*", "stash clear*", "push * trunk", "push * HEAD:trunk")
+        rules = [f"Bash(git {options}{command})" for command in git for options in ("", "-C * ", "-c * ")]
+        rules += [f"Bash(gh {command} *)" for command in ("pr merge", "pr review", "pr comment", "pr close", "issue comment", "issue close", "issue delete", "repo delete", "release delete", "api graphql")]
+        for rule in (*rules, "Bash(gh api -X*)", "Bash(gh api * -f*)", f"Edit(/{work}/.claude/settings*.json)", "mcp__*"):
             self.assertIn(rule, flag["permissions"]["deny"])
             self.assertIn(rule, kept["permissions"]["deny"])
         self.assertIn("Bash(rm *)", kept["permissions"]["deny"])
-        self.assertFalse([r for r in flag["permissions"]["deny"] if "gh run" in r])
         self.assertEqual((flag["allowedMcpServers"], kept["allowedMcpServers"]), ([], []))
+
+    def test_commits_plain_pushes_and_new_prs_arent_denied(self):
+        deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
+        for options in ("", "-C * ", "-c * "):
+            for rule in (f"Bash(git {options}commit *)", f"Bash(git {options}push *)", f"Bash(git {options}push * *)", f"Bash(git {options}push * :*)"):
+                self.assertNotIn(rule, deny)
+        self.assertFalse([r for r in deny if "git commit" in r or "gh pr create" in r or "gh run" in r])
+        self.assertFalse([r for r in agent_settings()["permissions"]["deny"] if "HEAD:" in r])
 
     def test_a_named_server_comes_only_from_the_flag(self):
         _, flag, kept = self.argv(servers=["https://mcp.slack.com/mcp", "local"])
         self.assertEqual(flag["allowedMcpServers"], [{"serverUrl": "https://mcp.slack.com/mcp"}, {"serverName": "local"}])
         self.assertEqual(kept["allowedMcpServers"], [])
         self.assertNotIn("mcp__*", flag["permissions"]["deny"] + kept["permissions"]["deny"])
-        self.assertIn("Bash(git push *)", flag["permissions"]["deny"])
+        self.assertIn("Bash(git push --force*)", flag["permissions"]["deny"])
 
     def test_a_step_naming_servers_lifts_the_block_an_earlier_agent_got(self):
         work = Path(tempfile.mkdtemp())
@@ -123,7 +134,7 @@ class AgentSettings(unittest.TestCase):
     def test_a_single_call_is_denied_too_and_keeps_only_the_connectors_it_names(self):
         self.assertEqual(self.one_call(["Read"]), agent_settings())
         chat = self.one_call(["mcp__slack__search"])
-        self.assertIn("Bash(git push *)", chat["permissions"]["deny"])
+        self.assertIn("Bash(git push --force*)", chat["permissions"]["deny"])
         self.assertNotIn("mcp__*", chat["permissions"]["deny"])
         self.assertNotIn("allowedMcpServers", chat)
 

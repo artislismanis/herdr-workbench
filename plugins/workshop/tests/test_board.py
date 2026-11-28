@@ -2287,7 +2287,7 @@ class OpenLead(unittest.TestCase):
             self.assertIn("lead engineer", (lead / "CLAUDE.md").read_text())
             kept = json.loads((lead / ".claude" / "settings.local.json").read_text())
         self.assertEqual((kept["model"], kept["permissions"]["defaultMode"], kept["allowedMcpServers"]), ("opus", "auto", []))
-        self.assertIn("Bash(git push *)", kept["permissions"]["deny"])
+        self.assertIn("Bash(git push --force*)", kept["permissions"]["deny"])
         self.assertIn("mcp__*", kept["permissions"]["deny"])
         self.assertIn(f"Edit(/{lead}/.claude/settings*.json)", kept["permissions"]["deny"])
         self.assertEqual(kept["permissions"]["additionalDirectories"], [str(lead.parent), f"{home}/.config/workshop", f"{home}/.herdr/worktrees"])
@@ -2295,7 +2295,7 @@ class OpenLead(unittest.TestCase):
         self.assertEqual(called.call_args.args[:4], ("herdr", "pane", "run", "w2:p5"))
         argv = shlex.split(called.call_args.args[4])
         self.assertEqual((argv[:2], argv[3:]), (["claude", "--settings"], ["--continue"]))
-        self.assertIn("Bash(git push *)", json.loads(argv[2])["permissions"]["deny"])
+        self.assertIn("Bash(git push --force*)", json.loads(argv[2])["permissions"]["deny"])
 
     def test_a_first_talk_starts_fresh(self):
         tabs = {"result": {"tabs": []}}

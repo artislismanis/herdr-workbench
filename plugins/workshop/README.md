@@ -189,13 +189,22 @@ Workshop adds the file to every step, under its contract and above the step's ow
 
 ## What an agent is kept from
 
-**What an agent can't do.** Workshop commits and pushes, so every agent starts with a deny list for `git commit`, `git push`, `gh pr merge`, `review`, `create` and `comment`, `gh issue comment`, writes through `gh api` and edits to Claude's settings files. `gh run rerun` stays allowed. `gh api -X GET` and `gh api graphql` are refused too, so a read puts its parameters in the path. The list goes in as a flag and into the checkout's `.claude/settings.local.json`, which a resumed agent reads. Workshop puts that file back if it changes, and stops before starting or prompting an agent while `.claude/settings.json` has an uncommitted change. Where git ignores that file, it stops if the file has changed since the first agent. A worktree you already had keeps the list in its local settings until the worktree goes.
+**What an agent can't do.** Every agent starts with a deny list for what git history can't undo, and what speaks for you:
+
+| Kept from | Commands |
+| --- | --- |
+| Rewriting or deleting on the remote | `git push` with `--force`, `-f`, `--force-with-lease`, `--mirror`, `--delete` or a `:branch` refspec |
+| Pushing to the base branch | `git push <remote> <base>` and `HEAD:<base>`, with the run's base |
+| Losing work or history | `git reset --hard`, `clean -f`, `branch -D`, `tag -d`, `update-ref -d`, `reflog expire`, `gc --prune`, `checkout --`, `restore`, `stash drop` and `stash clear` |
+| Speaking or deciding for you | `gh pr merge`, `review`, `comment` and `close`, `gh issue comment`, `close` and `delete` |
+| Deleting on GitHub | `gh repo delete`, `gh release delete`, and writes through `gh api` |
+| Lifting this list | edits to Claude's settings files |
+
+The git rules hold after `git -C` and `git -c` too. Every `git restore` is refused, as a rule can't spare `--staged`: `git reset <path>` unstages. `gh api -X GET` and `gh api graphql` are refused too, so a read puts its parameters in the path. `git commit`, a plain `git push`, `gh pr create` and `gh run rerun` aren't denied. Apart from `after-merge`, which opens its own fix PR, the step prompts still leave commits and pushes to workshop. Files that set rules, such as `CLAUDE.md` or `.github/`, are committed like any file for now. The list goes in as a flag and into the checkout's `.claude/settings.local.json`, which a resumed agent reads. Workshop puts that file back if it changes. A worktree you already had keeps the list in its local settings until the worktree goes. A talk beside a stopped run, workshop's single calls and the Lead tab have no base branch rule.
 
 These rules match a command's text, so they stop mistakes and ordinary injected instructions, not a determined agent: `sh -c`, a full path to `git` or another wording gets past them, and so can a hook an agent writes into its settings, which Claude reloads while it runs. `workshop doctor` checks the list on a real launched agent.
 
 **Connectors and MCP servers.** Agents start with none, so Claude may warn that they're blocked by policy. A `fresh` step that needs some names them, by URL for a claude.ai connector (`claude mcp list` shows it) or by name: `mcp = ["https://mcp.atlassian.com/v2/mcp"]`. It gets all of that server's tools, writes included. Such a step has a weaker guard, as it can widen its own list. A resumed agent loses them.
-
-**What workshop won't commit.** `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `REVIEW.md`, `CODEOWNERS`, `.mcp.json`, anything under `.claude/`, `.github/`, `.workshop/`, `.githooks/` or `.husky/`, `.config/wt.toml`, `.pre-commit-config.yaml`, `lefthook.yml`, and names that look like secrets, such as `.env` or `*.pem`. It leaves them in the worktree and says so in the handover. A run that changed nothing else stops, for you to commit them by hand. It also stops, committing nothing, where a merge is under way and such a file conflicts or differs from what git would merge by itself, or a cherry-pick or revert touches one.
 
 ## Terms
 
@@ -284,7 +293,7 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 
 `M` on the board merges your PR, from its row or its run, once you confirm. It takes the first method the repo allows: squash, then a merge commit, then a rebase. It merges only an approved PR, unless the repo's table sets `merge = "admin"`. Then it merges with GitHub's admin override, and the card says so before you confirm. Either way it refuses while a check fails or still runs, or while a review thread is open, since the override skips the rules of GitHub. GitHub merges a stacked PR only through its async API, which `M` uses for one. `M` on a PR in a stack merges every PR below it too, one commit each. GitHub then moves the rest onto the base. Branch protection lets an admin through without asking. Where a ruleset blocks the merge, `M` asks GitHub to bypass it, which GitHub allows only on the bottom PR of a stack. However a PR merges, the event log records who merged it and whether it was approved. A merge with no approval shows in the recent events, and `workshop stats` counts them for each repo.
 
-Some checks can only run once a PR has merged, such as reading the runs a change to the Dependabot config starts. A PR lists them under an `After merge` heading, or in checklist items that start with "After merge". On the first merge, into preprod or prod, the run gains an `after-merge` step. A fresh Sonnet runs each check from a new checkout of the base. Where a check fails and the fix is a file change, it leaves the fix uncommitted in that checkout, with a draft PR title and description in its report, for you to ship. `PASS` sends the run on to wait for prod as before. `LATER` runs the step again in 6 hours, up to three times, and frees its slot meanwhile. `FAILED` stops the run for you, with the report.
+Some checks can only run once a PR has merged, such as reading the runs a change to the Dependabot config starts. A PR lists them under an `After merge` heading, or in checklist items that start with "After merge". On the first merge, into preprod or prod, the run gains an `after-merge` step. A fresh Sonnet runs each check from a new checkout of the base. Where a check fails and the fix is a file change, it opens the fix as a draft PR. `PASS` sends the run on to wait for prod as before. `LATER` runs the step again in 6 hours, up to three times, and frees its slot meanwhile. `FAILED` stops the run for you, with the report.
 
 If the PR or the ticket's design has a `Release steps` heading, the run stops at a `release` gate once it's in prod, with the steps in `release.md`. `workshop approve` says they're done and lands it.
 

@@ -126,18 +126,6 @@ class Briefs(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertEqual(run.current["id"], "approve")
 
-    def test_a_brief_stopped_by_changed_settings_is_still_asked_for(self):
-        run = self.engine.start("r", "7", self.root, "main", load("gated"), self.source)
-        (self.engine.store.files(run) / "tasks.md").write_text("Tasks.\n\nVERDICT: READY\n")
-        self.tools.statuses[run.agent], self.tools.shared_changed = "idle", True
-        sent = len(self.tools.prompts)
-        run = self.engine.advance(run)
-        self.assertEqual((run.status, len(self.tools.prompts)), ("parked", sent))
-        self.tools.shared_changed = False
-        run = self.engine.resume(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "tasks"))
-        self.assertIn("yours has none", self.tools.prompts[-1][1])
-
     def test_a_report_with_a_brief_goes_straight_on(self):
         self.assertEqual(self.finish("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n").current["id"], "approve")
 
@@ -1426,17 +1414,6 @@ class FixingCi(unittest.TestCase):
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
 
-    def test_a_fix_that_is_all_rule_files_stops_for_you(self):
-        self.tools.left_out, self.tools.behind = [".github/workflows/ci.yml"], 0
-        run = self.agent_says(self.start(), "FIXED")
-        self.assertEqual((run.status, self.tools.pushes), ("parked", 0))
-        self.assertIn("Only rule files changed: .github/workflows/ci.yml", run.reason)
-
-    def test_a_rerun_with_a_rule_file_lying_there_still_watches_the_checks(self):
-        self.tools.left_out, self.tools.behind = [".env"], 0
-        run = self.agent_says(self.start(), "RERUN")
-        self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
-
     def later(self, run, seconds=CI_SETTLE + 1):
         self.now += seconds
         return self.engine.advance(run)
@@ -1671,9 +1648,7 @@ class FakeTools:
         self.behind, self.ci_started = 0, []
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
         self.copilot_on = True
-        self.local, self.befores, self.servers = None, [], {}
-        self.shared_changed, self.left_out = False, []
-        self.own, self.start_fails = None, False
+        self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
 
     def mark(self, pane, label):
         self.marked[pane] = label
@@ -1818,18 +1793,9 @@ class FakeTools:
     def restore_settings(self, work, text):
         self.local = text
 
-    def shared_settings_changed(self, work):
-        return self.shared_changed
-
-    def own_settings(self, work):
-        return self.own
-
-    def only_held(self, work):
-        return list(self.left_out) if len(self.left_out) == len(self.tracked) else []
-
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None):
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base=""):
         self.befores.append(before)
-        self.servers[name] = servers
+        self.servers[name], self.bases[name] = servers, base
         self.local = '{"by": "workshop"}'
         if wrote:
             wrote(self.local)
@@ -1856,7 +1822,6 @@ class FakeTools:
             raise ToolError("git commit failed: empty ident name")
         self.commits.append(message)
         self.tracked = []  # committed, so nothing is left in the checkout
-        return list(self.left_out)
 
     def ahead(self, work, base):
         return self.ahead_count
@@ -2024,13 +1989,6 @@ class RefusedCommit(Case):
 class TicketCi(Case):
     """A delivered draft waits for green CI before it reaches you."""
 
-    def test_a_rule_file_left_from_the_commit_doesnt_stop_the_delivery(self):
-        self.tools.left_out = ["CLAUDE.md"]
-        run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, "ws-de-1", "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual((run.status, run.current["id"], self.tools.created), ("running", "ci", 1))
-
     RED = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
     GREEN = [{"name": "test", "state": "SUCCESS", "link": "https://ci.test/2"}]
 
@@ -2135,25 +2093,6 @@ class TicketCopilot(Case):
         self.assertEqual(run.status, "done")
         self.assertEqual(self.tools.answered_threads, {"T1": (11, "[ai] Fixed: the loop keeps the last row.")})
         self.assertEqual(self.tools.copilot_asked, 1)
-
-    def test_a_thread_on_a_file_left_out_of_the_commit_gets_no_reply(self):
-        run = self.reviewed(self.at_copilot(), self.THREAD)
-        (self.kept() / "copilot-replies.json").write_text(json.dumps([{"thread": self.THREAD["id"], "reply": "Fixed."}]))
-        self.tools.left_out = [self.THREAD["path"]]
-        run = self.finish_agent(run, "ws-de-1", "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
-        if run.current["id"] == "ci":
-            self.tools.ci = [{"name": "test", "state": "SUCCESS", "link": ""}]
-            self.now += CI_SETTLE + 1
-            run = self.engine.advance(run)
-        self.assertEqual((run.status, self.tools.answered_threads), ("parked", {}))
-        self.assertIn(f"`{self.THREAD['path']}:", run.reason)
-
-    def test_a_deleted_settings_file_is_in_the_handover(self):
-        run = self.at_copilot()
-        self.tools.local = None
-        self.engine._restore_settings(run)
-        self.assertIn("The changed one: deleted", self.engine.handover(run))
 
     def test_a_thread_left_without_a_reply_stops_the_run(self):
         run = self.reviewed(self.at_copilot(), self.THREAD)
@@ -2986,7 +2925,7 @@ class Generated(unittest.TestCase):
         self.assertEqual(names.split(), ["pkg/a.py"])
 
 
-class RuleFiles(unittest.TestCase):
+class RealCommit(unittest.TestCase):
     """Workshop's commit and push, on real git with a bare remote."""
 
     def setUp(self):
@@ -3011,139 +2950,28 @@ class RuleFiles(unittest.TestCase):
         (self.work / path).parent.mkdir(parents=True, exist_ok=True)
         (self.work / path).write_text(text, encoding="utf-8")
 
-    def test_it_commits_and_pushes_the_rest_even_when_an_agent_staged_a_rule_file(self):
-        left = ["CLAUDE.md", ".github/workflows/ci.yml", "sub/.claude/settings.json", ".env", "keys/server.pem", "odd[1]/CODEOWNERS"]
-        for path in [*left, "app.py", ".env.example", "id_rsa.pub", "docs/claude.md"]:
+    def test_rule_files_are_committed_and_pushed_like_any_file(self):
+        for path in ("CLAUDE.md", ".github/x.yml", "app.py"):
             self.write(path, "two")
-        self.git("add", "CLAUDE.md", ".env")
-        self.assertEqual(sorted(Tools().commit_all(self.work, "Change")), sorted(left))
+        Tools().commit_all(self.work, "Change")
         Tools().push(self.work, "main")
-        self.assertEqual(sorted(self.git("show", "--name-only", "--format=", "origin/main").split()), [".env.example", "app.py", "docs/claude.md", "id_rsa.pub"])
-        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
-        self.assertEqual((self.work / "CLAUDE.md").read_text(), "two")
+        self.assertEqual(sorted(self.git("show", "--name-only", "--format=", "origin/main").split()), [".github/x.yml", "CLAUDE.md", "app.py"])
 
-    def test_deleting_or_moving_a_rule_file_is_left_out(self):
-        self.git("mv", "CLAUDE.md", "notes.md")
-        self.assertEqual(Tools().commit_all(self.work, "Move"), ["CLAUDE.md"])
-        self.assertEqual(self.git("show", "--name-status", "--format=", "HEAD").split(), ["A", "notes.md"])
-
-    def test_only_rule_files_makes_no_commit(self):
-        self.write("CLAUDE.md", "two")
-        head = self.git("rev-parse", "HEAD")
-        self.assertEqual(Tools().commit_all(self.work, "Change"), ["CLAUDE.md"])
-        self.assertEqual(self.git("rev-parse", "HEAD"), head)
-        self.assertEqual(Tools().only_held(self.work), ["CLAUDE.md"])
-        self.write("app.py", "two")
-        self.assertEqual(Tools().only_held(self.work), [])
-
-    def test_shared_settings_count_as_changed_until_committed(self):
-        self.assertFalse(Tools().shared_settings_changed(self.work))
-        self.write(".claude/settings.json", "{}")
-        self.assertTrue(Tools().shared_settings_changed(self.work))
-        self.git("add", "-A")
-        self.git("commit", "-qm", "settings")
-        self.assertFalse(Tools().shared_settings_changed(self.work))
-
-    def test_an_ignored_shared_settings_file_is_seen(self):
-        for ignore in (".gitignore", ".git/info/exclude"):
-            self.write(ignore, ".claude/\n")
-            self.write(".claude/settings.json", "{}")
-            self.assertEqual((Tools().shared_settings_changed(self.work), Tools().own_settings(self.work)), (False, "{}"), ignore)
-            (self.work / ".claude" / "settings.json").unlink()
-            self.assertIsNone(Tools().own_settings(self.work))
-            self.write(ignore, "")
-
-    def test_a_committed_shared_settings_file_isnt_your_own(self):
-        self.write(".claude/settings.json", "{}")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "settings")
-        self.assertIsNone(Tools().own_settings(self.work))
-
-    def merging(self):
-        """A branch with the base merged in, stopped at a conflict the agent has cleared."""
-        self.write("notes/CLAUDE.md", "1\n2\n3\n4\n5\n6\n7\n")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "notes")
+    def test_a_merge_keeps_the_rule_files_the_base_brings(self):
         self.git("checkout", "-qb", "work")
         self.write("app.py", "ours")
-        self.write("notes/CLAUDE.md", "ours\n2\n3\n4\n5\n6\n7\n")
         self.git("commit", "-qam", "ours")
         self.git("checkout", "-q", "main")
-        for path, text in (("app.py", "theirs"), ("CLAUDE.md", "new rules"), (".github/ci.yml", "ci"), ("notes/CLAUDE.md", "1\n2\n3\n4\n5\n6\ntheirs\n")):
-            self.write(path, text)
-        self.git("add", "-A")
-        self.git("commit", "-qm", "theirs")
+        self.write("app.py", "theirs")
+        self.write("CLAUDE.md", "new rules")
+        self.git("commit", "-qam", "theirs")
         self.git("checkout", "-q", "work")
         self.assertEqual(subprocess.run(["git", "merge", "main"], cwd=self.work, capture_output=True).returncode, 1)
         self.write("app.py", "both")
         self.git("add", "app.py")
-
-    def test_a_merge_keeps_the_rule_files_the_base_brings(self):
-        self.merging()
-        self.assertEqual(Tools().commit_all(self.work, "Merge"), [])
+        Tools().commit_all(self.work, "Merge")
         self.assertEqual(len(self.git("rev-list", "--parents", "-1", "HEAD").split()), 3)
-        self.assertEqual(self.git("diff", "main", "HEAD", "--", "CLAUDE.md", ".github/ci.yml"), "")
-        self.assertEqual((self.work / "notes" / "CLAUDE.md").read_text(), "ours\n2\n3\n4\n5\n6\ntheirs\n")
-
-    def test_a_merge_with_a_rule_file_git_wouldnt_have_made_stops(self):
-        edits = {"an edit": lambda: self.write("CLAUDE.md", "mine"), "the base's change dropped": lambda: self.git("checkout", "HEAD", "--", "CLAUDE.md"), "a new one": lambda: self.write(".env", "x")}
-        for name, edit in edits.items():
-            with self.subTest(name):
-                self.setUp()
-                self.merging()
-                edit()
-                before = self.git("rev-parse", "HEAD", "MERGE_HEAD")
-                with self.assertRaisesRegex(ToolError, "MERGE_HEAD is set"):
-                    Tools().commit_all(self.work, "Merge")
-                self.assertEqual(self.git("rev-parse", "HEAD", "MERGE_HEAD"), before)
-
-    def test_a_merge_conflict_that_leaves_no_markers_in_a_rule_file_stops(self):
-        for kind in ("binary", "deleted on the base"):
-            with self.subTest(kind):
-                self.setUp()
-                self.write(".github/x", "\0start")
-                self.git("add", "-A")
-                self.git("commit", "-qm", "x")
-                self.git("checkout", "-qb", "work")
-                self.write(".github/x", "\0ours")
-                self.git("commit", "-qam", "ours")
-                self.git("checkout", "-q", "main")
-                if kind == "binary":
-                    self.write(".github/x", "\0theirs")
-                else:
-                    self.git("rm", "-q", ".github/x")
-                self.git("commit", "-qam", "theirs")
-                self.git("checkout", "-q", "work")
-                self.assertEqual(subprocess.run(["git", "merge", "main"], cwd=self.work, capture_output=True).returncode, 1)
-                self.git("add", "-A")  # cleared without touching it
-                before = self.git("rev-parse", "HEAD", "MERGE_HEAD")
-                with self.assertRaisesRegex(ToolError, r"\.github/x\. Check"):
-                    Tools().commit_all(self.work, "Merge")
-                self.assertEqual(self.git("rev-parse", "HEAD", "MERGE_HEAD"), before)
-
-    def test_a_cherry_pick_that_keeps_your_side_of_a_rule_file_stops(self):
-        self.git("checkout", "-qb", "other")
-        self.write(".github/x", "\0theirs")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "theirs")
-        self.git("checkout", "-q", "main")
-        self.write(".github/x", "\0ours")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "ours")
-        self.assertEqual(subprocess.run(["git", "cherry-pick", "other"], cwd=self.work, capture_output=True).returncode, 1)
-        with self.assertRaisesRegex(ToolError, "CHERRY_PICK_HEAD is set"):
-            Tools().commit_all(self.work, "Pick")
-
-    def test_a_cherry_pick_touching_a_rule_file_stops(self):
-        self.git("checkout", "-qb", "other")
-        self.write("app.py", "theirs")
-        self.write("CLAUDE.md", "theirs")
-        self.git("commit", "-qam", "theirs")
-        self.git("checkout", "-q", "main")
-        self.git("cherry-pick", "--no-commit", "other")
-        self.write(".git/CHERRY_PICK_HEAD", self.git("rev-parse", "other"))
-        with self.assertRaisesRegex(ToolError, "CHERRY_PICK_HEAD is set"):
-            Tools().commit_all(self.work, "Pick")
+        self.assertEqual(self.git("diff", "main", "HEAD", "--", "CLAUDE.md"), "")
 
     def test_restoring_never_writes_through_a_link(self):
         (self.work / ".claude").mkdir()
@@ -3152,93 +2980,46 @@ class RuleFiles(unittest.TestCase):
         self.assertEqual((self.work / "app.py").read_text(), "one")
 
 
-class HeldBack(Case):
+class LocalSettings(Case):
     def to_implement(self):
-        run = self.finish_agent(self.start_run(), "ws-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual(run.current["id"], "implement")
-        return run
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
+        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
 
-    def start_run(self):
-        return self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
-
-    def deliver(self, run):
-        run = self.finish_agent(run, "ws-de-1", "implement", "## Handover\n\n- Built it.\n")
-        return self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-
-    def test_an_edited_rule_file_and_local_settings_are_left_out_and_the_handover_says_so(self):
+    def test_an_edit_is_put_back_and_the_handover_says_so(self):
         run = self.to_implement()
-        self.tools.local, self.tools.left_out = '{"hooks": {}}', ["CLAUDE.md"]  # the agent edits both
-        run = self.deliver(run)
-        self.assertEqual((run.status, self.tools.created, self.tools.pushes), ("done", 1, 1))
-        handover = self.engine.handover(run)
-        self.assertIn("Not committed, as they set rules or look secret: CLAUDE.md", handover)
-        self.assertIn("settings.local.changed.json", handover)
+        self.tools.local = '{"hooks": {}}'
+        run = self.finish_agent(run, "ws-de-1", "implement", "## Handover\n\n- Built it.\n")
         self.assertEqual(self.tools.local, '{"by": "workshop"}')
+        handover = self.engine.handover(run)
+        self.assertIn("- Built it.", handover)
+        self.assertIn("settings.local.changed.json", handover)
         self.assertEqual((self.engine.store.files(run) / "settings.local.changed.json").read_text(), '{"hooks": {}}')
 
-    def test_local_settings_are_put_back_before_the_next_agent_and_written_from_before_the_first(self):
+    def test_a_deleted_file_is_in_the_handover(self):
+        run = self.to_implement()
+        self.tools.local = None
+        self.engine._restore_settings(run)
+        self.assertIn("The changed one: deleted", self.engine.handover(run))
+
+    def test_the_next_agent_is_written_from_before_the_first_and_told_the_base(self):
         self.tools.local = '{"mine": 1}'
         run = self.to_implement()
         self.tools.local = '{"hooks": {}}'
         self.finish_agent(run, "ws-de-1", "implement")
         self.assertEqual(self.tools.befores, ['{"mine": 1}', '{"mine": 1}'])
+        self.assertEqual(self.tools.bases["ws-de-1"], "main")
         self.assertEqual([e["type"] for e in self.engine.store.events(run)].count("settings_restored"), 1)
-
-    def test_only_rule_files_parks_for_you_to_commit_them(self):
-        run = self.to_implement()
-        self.tools.left_out, self.tools.ahead_count = ["CLAUDE.md"], 0
-        run = self.deliver(run)
-        self.assertEqual((run.status, self.tools.created), ("parked", 0))
-        self.assertIn("Only rule files changed: CLAUDE.md. Commit them by hand in", run.reason)
-
-    def test_a_changed_shared_settings_file_stops_the_next_agent(self):
-        run = self.to_implement()
-        self.tools.shared_changed = True
-        started = len(self.tools.prompts)
-        run = self.finish_agent(run, "ws-de-1", "implement")
-        self.assertEqual((run.status, len(self.tools.prompts)), ("parked", started))
-        self.assertIn(".claude/settings.json has an uncommitted change", run.reason)
 
     def test_a_failed_start_keeps_what_was_there_before_any_agent(self):
         self.tools.local, self.tools.start_fails = '{"mine": 1}', True
-        run = self.start_run()
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
         self.assertEqual(run.status, "parked")
+        kept = self.engine.store.read("local-settings.json")[run.worktree]
+        self.assertEqual(kept, {"before": '{"mine": 1}', "wrote": '{"by": "workshop"}'})
         self.tools.start_fails = False
         run = self.engine.resume(run)
         self.assertEqual((run.status, self.tools.befores), ("running", ['{"mine": 1}', '{"mine": 1}']))
         self.assertNotIn("settings_restored", [e["type"] for e in self.engine.store.events(run)])
-
-    def test_an_untracked_shared_file_of_yours_passes_until_it_changes(self):
-        self.tools.own = '{"mine": 1}'
-        run = self.to_implement()
-        self.assertEqual(run.status, "running")
-        self.tools.own = '{"hooks": {}}'
-        run = self.finish_agent(run, "ws-de-1", "implement")
-        self.assertEqual(run.status, "parked")
-        self.assertIn("isn't tracked by git and has changed", run.reason)
-
-    def test_an_untracked_shared_file_an_agent_made_stops_the_next_one(self):
-        run = self.to_implement()
-        self.tools.own = '{"hooks": {}}'
-        self.assertEqual(self.finish_agent(run, "ws-de-1", "implement").status, "parked")
-
-    def test_an_answer_isnt_sent_to_an_agent_that_would_load_changed_settings(self):
-        run = self.to_implement()
-        (self.engine.store.files(run) / "ask.md").write_text("Which?", encoding="utf-8")
-        run = self.finish_agent(run, "ws-de-1", "implement")
-        self.assertEqual(run.status, "waiting")
-        self.tools.shared_changed, sent = True, len(self.tools.prompts)
-        run = self.engine.answer(run, "That one")
-        self.assertEqual((run.status, run.phase, len(self.tools.prompts)), ("parked", "", sent))
-        self.assertIn("uncommitted change", run.reason)
-
-    def test_a_reply_never_says_fixed_while_a_rule_file_is_left_out(self):
-        run = Run(repo="repo", key="reply-1", repo_path=str(self.root), base="main", pipeline=to_draft(), status="done", replying=True, worktree=str(self.tools.work), branch="b", pr="https://example.test/pr/1")
-        (self.engine.store.files(run) / "replies.json").write_text(json.dumps([{"comment": 1, "reply": "Done", "fixed": True}]))
-        self.tools.left_out = ["CLAUDE.md"]
-        with self.assertRaisesRegex(ToolError, "Not committed, as they set rules or look secret: CLAUDE.md"):
-            self.engine.send_replies(run)
-        self.assertFalse(run.replied)
 
     def test_a_fresh_steps_servers_reach_its_agent(self):
         pipeline = to_draft()
@@ -3291,22 +3072,6 @@ class Stacked(Case):
             setattr(run, name, value)
         self.engine.save(run)
         return run
-
-    def test_a_rule_file_left_dirty_parks_a_working_run_and_only_tells_you_about_a_delivered_one(self):
-        run = self.stacked()
-        self.tools.tips, self.tools.tracked, self.tools.left_out = {"workshop/de-0": "new"}, [" M CLAUDE.md"], ["CLAUDE.md"]
-        self.engine.restack(self.engine.restack(run))
-        self.assertEqual((run.status, len(self.tools.notes)), ("done", 1))
-        run.status = "running"
-        self.engine.restack(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("Only rule files changed: CLAUDE.md", run.reason)
-
-    def test_other_uncommitted_work_still_waits_quietly(self):
-        run = self.stacked()
-        self.tools.tips, self.tools.tracked = {"workshop/de-0": "new"}, [" M app.py"]
-        self.engine.restack(run)
-        self.assertEqual((run.status, self.tools.notes), ("done", []))
 
     def test_it_starts_on_the_branch_below_with_that_blocker_let_through(self):
         run = self.start()
