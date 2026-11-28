@@ -98,6 +98,12 @@ class Validate(unittest.TestCase):
     def test_a_model_on_only_one_shared_step_is_rejected(self):
         self.rejects({"name": "x", "steps": [agent(id="a", model="opus"), agent(id="b")]}, "same model")
 
+    def test_only_a_fresh_step_names_mcp_servers(self):
+        validate({"name": "x", "steps": [agent(id="a", fresh=True, mcp=["https://mcp.slack.com/mcp"])]})
+        self.rejects({"name": "x", "steps": [agent(id="a", mcp=["slack"])]}, "needs fresh")
+        for wrong in ("slack", [""], [1]):
+            self.rejects({"name": "x", "steps": [agent(id="a", fresh=True, mcp=wrong)]}, "list of server names")
+
     def test_a_fresh_step_can_differ(self):
         validate({"name": "x", "steps": [agent(id="a", model="opus"), agent(id="b", model="haiku", fresh=True)]})
 

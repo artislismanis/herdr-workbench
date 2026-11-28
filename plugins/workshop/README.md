@@ -115,7 +115,7 @@ A `command` step runs what the repo sets for that step id under `[repos.<name>.c
 
 An agent step's `again` names the prompt for later rounds. In `ticket` and `gated`, a later `ai-review` looks only at what changed since the last one: are the flagged issues fixed, and do the changes add new bugs. That stops reviewers and agents changing code back and forth.
 
-Agent steps can set `model`, `advisor` and `minutes` (default 45). `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. Steps that aren't `fresh` share one agent, so they must agree on the model and the advisor.
+Agent steps can set `model`, `advisor`, `mcp` and `minutes` (default 45). `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. Steps that aren't `fresh` share one agent, so they must agree on the model and the advisor.
 
 ## Writing a qa command
 
@@ -187,6 +187,25 @@ Workshop adds the file to every step, under its contract and above the step's ow
 
 **Replacing a step's whole method.** Put a file with its prompt's name, such as `ai-review.md`, in a `prompts/` folder above. It replaces workshop's method for that step, so it can be just `/our-review`, and the skill does the rest. A first line that's a skill command is typed as one, so the skill runs. A skill can hand work to a subagent. Workshop always adds its part underneath: where the agent reads and writes, the verdict, how to ask you, and that it doesn't commit, push or post. Your file can't change those. To start from workshop's own, copy it from `workshop/prompts/`: only the part above `<!-- workshop -->` counts. Skill choices that aren't a whole method belong in `workflow.md`.
 
+## What an agent is kept from
+
+**What an agent can't do.** Every agent starts with a deny list for what git history can't undo, and what speaks for you:
+
+| Kept from | Commands |
+| --- | --- |
+| Rewriting or deleting on the remote | `git push` with `--force`, `-f`, `--force-with-lease`, `--mirror`, `--delete` or a `:branch` refspec |
+| Pushing to the base branch | `git push <remote> <base>` and `HEAD:<base>`, with the run's base |
+| Losing work or history | `git reset --hard`, `clean -f`, `branch -D`, `tag -d`, `update-ref -d`, `reflog expire`, `gc --prune`, `checkout --`, `restore`, `stash drop` and `stash clear` |
+| Speaking or deciding for you | `gh pr merge`, `review`, `comment` and `close`, `gh issue comment`, `close` and `delete` |
+| Deleting on GitHub | `gh repo delete`, `gh release delete`, and writes through `gh api` |
+| Lifting this list | edits to Claude's settings files |
+
+The git rules hold after `git -C` and `git -c` too. Every `git restore` is refused, as a rule can't spare `--staged`: `git reset <path>` unstages. `gh api -X GET` and `gh api graphql` are refused too, so a read puts its parameters in the path. `git commit`, a plain `git push`, `gh pr create` and `gh run rerun` aren't denied. Apart from `after-merge`, which opens its own fix PR, the step prompts still leave commits and pushes to workshop. Files that set rules, such as `CLAUDE.md` or `.github/`, are committed like any file for now. The list goes in as a flag and into the checkout's `.claude/settings.local.json`, which a resumed agent reads. Workshop puts that file back if it changes. A worktree you already had keeps the list in its local settings until the worktree goes. A talk beside a stopped run, workshop's single calls and the Lead tab have no base branch rule.
+
+These rules match a command's text, so they stop mistakes and ordinary injected instructions, not a determined agent: `sh -c`, a full path to `git` or another wording gets past them, and so can a hook an agent writes into its settings, which Claude reloads while it runs. `workshop doctor` checks the list on a real launched agent.
+
+**Connectors and MCP servers.** Agents start with none, so Claude may warn that they're blocked by policy. A `fresh` step that needs some names them, by URL for a claude.ai connector (`claude mcp list` shows it) or by name: `mcp = ["https://mcp.atlassian.com/v2/mcp"]`. It gets all of that server's tools, writes included. Such a step has a weaker guard, as it can widen its own list. A resumed agent loses them.
+
 ## Terms
 
 | Term | Means |
@@ -252,7 +271,7 @@ A run that stops by itself gets a look too: a test that hung, an agent that went
 
 `L` on the board opens a Lead tab beside the board, with a Claude session to talk to. Ask it what is going on, what to do next or to fix a stuck run. It reads the state and runs `workshop` commands for you, and asks before it merges, posts or touches preprod or prod. `workshop lead` and the herdr action do the same. A second press goes back to the tab. Closing it loses nothing: the next one picks up the last talk. The first time, Claude asks you to trust the folder.
 
-Its rules are in `lead-chat.md` in the plugin. Workshop writes them to `~/.local/state/workshop/lead/CLAUDE.md` each time the tab opens. It runs on Opus, in your own permission mode.
+Its rules are in `lead-chat.md` in the plugin. Workshop writes them to `~/.local/state/workshop/lead/CLAUDE.md` each time the tab opens. It runs on Opus, in your own permission mode, with the same deny list and no connectors. It reads workshop's state and config folders and `~/.herdr/worktrees`.
 
 ## Concluding a stopped run
 

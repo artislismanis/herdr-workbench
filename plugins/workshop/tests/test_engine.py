@@ -1648,6 +1648,7 @@ class FakeTools:
         self.behind, self.ci_started = 0, []
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
         self.copilot_on = True
+        self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
 
     def mark(self, pane, label):
         self.marked[pane] = label
@@ -1786,7 +1787,20 @@ class FakeTools:
     def screen(self, pane):
         return self.screens.get(pane, "")
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None):
+    def local_settings(self, work):
+        return self.local
+
+    def restore_settings(self, work, text):
+        self.local = text
+
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base=""):
+        self.befores.append(before)
+        self.servers[name], self.bases[name] = servers, base
+        self.local = '{"by": "workshop"}'
+        if wrote:
+            wrote(self.local)
+        if self.start_fails:
+            raise ToolError("herdr agent failed: agent_pane_not_found")
         self.started.append(name)
         self.files = files
         self.models[name] = model
@@ -2909,6 +2923,111 @@ class Generated(unittest.TestCase):
         Tools().stage(work)
         names = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=work, capture_output=True, text=True).stdout
         self.assertEqual(names.split(), ["pkg/a.py"])
+
+
+class RealCommit(unittest.TestCase):
+    """Workshop's commit and push, on real git with a bare remote."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work, remote = Path(tmp.name) / "work", Path(tmp.name) / "remote.git"
+        self.git("init", "-q", "--bare", str(remote), cwd=tmp.name)
+        self.git("init", "-q", "-b", "main", str(self.work), cwd=tmp.name)
+        for name, value in (("user.name", "t"), ("user.email", "t@example.test"), ("core.hooksPath", "/dev/null")):
+            self.git("config", name, value)
+        self.write("CLAUDE.md", "rules")
+        self.write("app.py", "one")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "start")
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "-q", "origin", "main")
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.work, capture_output=True, text=True, check=True).stdout
+
+    def write(self, path, text):
+        (self.work / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.work / path).write_text(text, encoding="utf-8")
+
+    def test_rule_files_are_committed_and_pushed_like_any_file(self):
+        for path in ("CLAUDE.md", ".github/x.yml", "app.py"):
+            self.write(path, "two")
+        Tools().commit_all(self.work, "Change")
+        Tools().push(self.work, "main")
+        self.assertEqual(sorted(self.git("show", "--name-only", "--format=", "origin/main").split()), [".github/x.yml", "CLAUDE.md", "app.py"])
+
+    def test_a_merge_keeps_the_rule_files_the_base_brings(self):
+        self.git("checkout", "-qb", "work")
+        self.write("app.py", "ours")
+        self.git("commit", "-qam", "ours")
+        self.git("checkout", "-q", "main")
+        self.write("app.py", "theirs")
+        self.write("CLAUDE.md", "new rules")
+        self.git("commit", "-qam", "theirs")
+        self.git("checkout", "-q", "work")
+        self.assertEqual(subprocess.run(["git", "merge", "main"], cwd=self.work, capture_output=True).returncode, 1)
+        self.write("app.py", "both")
+        self.git("add", "app.py")
+        Tools().commit_all(self.work, "Merge")
+        self.assertEqual(len(self.git("rev-list", "--parents", "-1", "HEAD").split()), 3)
+        self.assertEqual(self.git("diff", "main", "HEAD", "--", "CLAUDE.md"), "")
+
+    def test_restoring_never_writes_through_a_link(self):
+        (self.work / ".claude").mkdir()
+        (self.work / ".claude" / "settings.local.json").symlink_to(self.work / "app.py")
+        Tools().restore_settings(self.work, "{}")
+        self.assertEqual((self.work / "app.py").read_text(), "one")
+
+
+class LocalSettings(Case):
+    def to_implement(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
+        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+
+    def test_an_edit_is_put_back_and_the_handover_says_so(self):
+        run = self.to_implement()
+        self.tools.local = '{"hooks": {}}'
+        run = self.finish_agent(run, "ws-de-1", "implement", "## Handover\n\n- Built it.\n")
+        self.assertEqual(self.tools.local, '{"by": "workshop"}')
+        handover = self.engine.handover(run)
+        self.assertIn("- Built it.", handover)
+        self.assertIn("settings.local.changed.json", handover)
+        self.assertEqual((self.engine.store.files(run) / "settings.local.changed.json").read_text(), '{"hooks": {}}')
+
+    def test_a_deleted_file_is_in_the_handover(self):
+        run = self.to_implement()
+        self.tools.local = None
+        self.engine._restore_settings(run)
+        self.assertIn("The changed one: deleted", self.engine.handover(run))
+
+    def test_the_next_agent_is_written_from_before_the_first_and_told_the_base(self):
+        self.tools.local = '{"mine": 1}'
+        run = self.to_implement()
+        self.tools.local = '{"hooks": {}}'
+        self.finish_agent(run, "ws-de-1", "implement")
+        self.assertEqual(self.tools.befores, ['{"mine": 1}', '{"mine": 1}'])
+        self.assertEqual(self.tools.bases["ws-de-1"], "main")
+        self.assertEqual([e["type"] for e in self.engine.store.events(run)].count("settings_restored"), 1)
+
+    def test_a_failed_start_keeps_what_was_there_before_any_agent(self):
+        self.tools.local, self.tools.start_fails = '{"mine": 1}', True
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
+        self.assertEqual(run.status, "parked")
+        kept = self.engine.store.read("local-settings.json")[run.worktree]
+        self.assertEqual(kept, {"before": '{"mine": 1}', "wrote": '{"by": "workshop"}'})
+        self.tools.start_fails = False
+        run = self.engine.resume(run)
+        self.assertEqual((run.status, self.tools.befores), ("running", ['{"mine": 1}', '{"mine": 1}']))
+        self.assertNotIn("settings_restored", [e["type"] for e in self.engine.store.events(run)])
+
+    def test_a_fresh_steps_servers_reach_its_agent(self):
+        pipeline = to_draft()
+        next(s for s in pipeline["steps"] if s["id"] == "ai-review")["mcp"] = ["local"]
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.finish_agent(run, "ws-de-1", "implement")
+        self.assertEqual((self.tools.servers["ws-de-1"], self.tools.servers["ws-de-1-ai-review-1"]), ([], ["local"]))
 
 
 class Explain(Case):

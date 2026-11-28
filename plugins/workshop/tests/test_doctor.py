@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.doctor import launch_test, pipelines, prompts, run_folder, source_check, workflow, worktree_files  # noqa: E402
-from workshop.tools import Tools, keep_on_resume  # noqa: E402
+from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
 
 
 class Launch(unittest.TestCase):
@@ -18,9 +19,134 @@ class Launch(unittest.TestCase):
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.workspace.return_value = "p1"
+        full = agent_settings(Path("/w"), base="main")
+        tools.launched_settings.return_value = full
+        tools.local_settings.return_value = json.dumps(full)
+        tools.offered_tools.return_value = ["WebFetch"]
         with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"):
             self.assertTrue(launch_test(Path("/r"), "r", "main").ok)
         tools.close_pane.assert_called_once_with("p1")
+        self.assertEqual((tools.start_agent.call_args.kwargs["work"], tools.start_agent.call_args.kwargs["base"]), (Path("/w"), "main"))
+
+    def launch(self, process=None, local=None, offered=()):
+        full = agent_settings(Path("/w"), base="main")
+        tools = mock.create_autospec(Tools, instance=True)
+        tools.worktree.return_value = Path("/w")
+        tools.workspace.return_value = "p1"
+        tools.launched_settings.return_value = full if process is None else process
+        tools.local_settings.return_value = json.dumps(full if local is None else local)
+        tools.offered_tools.return_value = None if offered is None else list(offered)
+        with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"):
+            return launch_test(Path("/r"), "r", "main")
+
+    def test_fails_without_the_deny_list_on_the_process_or_in_the_file(self):
+        for gone in ("Bash(git reset --hard*)", "Bash(git push * HEAD:main)"):
+            short = {"permissions": {"deny": [r for r in agent_settings(Path("/w"), base="main")["permissions"]["deny"] if r != gone]}}
+            for found, where in ((self.launch(process={}), "its process"), (self.launch(local=short), "settings.local.json")):
+                self.assertFalse(found.ok)
+                self.assertIn(where, found.detail)
+            self.assertIn(gone, self.launch(local=short).detail)
+
+    def test_fails_when_the_first_turn_carried_a_connector(self):
+        found = self.launch(offered=["WebFetch", "mcp__claude_ai_Slack__slack_send_message"])
+        self.assertFalse(found.ok)
+        self.assertIn("mcp__claude_ai_Slack__slack_send_message", found.detail)
+
+    def test_fails_when_there_is_no_session_to_check(self):
+        self.assertFalse(self.launch(offered=None).ok)
+
+
+class AgentSettings(unittest.TestCase):
+    def argv(self, **kwargs):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(work)], check=True)
+        (work / ".claude").mkdir()
+        before = json.dumps({"permissions": {"deny": ["Bash(rm *)"]}, "allowedMcpServers": [{"serverName": "mine"}]})
+        with mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.permission_mode", return_value="auto"):
+            called.return_value = str(work / ".git")
+            Tools().start_agent("a", "p1", Path("/runs/x"), work=work, before=before, **kwargs)
+        argv = next(c.args for c in called.call_args_list if c.args[0] == "herdr")
+        return work, json.loads(argv[argv.index("--settings") + 1]), json.loads((work / ".claude" / "settings.local.json").read_text())
+
+    def test_a_launched_agent_carries_the_deny_list_and_keeps_your_own(self):
+        work, flag, kept = self.argv(base="trunk")
+        git = ("push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push * :**", "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*", "checkout -- *", "restore *", "stash drop*", "stash clear*", "push * trunk", "push * HEAD:trunk")
+        rules = [f"Bash(git {options}{command})" for command in git for options in ("", "-C * ", "-c * ")]
+        rules += [f"Bash(gh {command} *)" for command in ("pr merge", "pr review", "pr comment", "pr close", "issue comment", "issue close", "issue delete", "repo delete", "release delete", "api graphql")]
+        for rule in (*rules, "Bash(gh api -X*)", "Bash(gh api * -f*)", f"Edit(/{work}/.claude/settings*.json)", "mcp__*"):
+            self.assertIn(rule, flag["permissions"]["deny"])
+            self.assertIn(rule, kept["permissions"]["deny"])
+        self.assertIn("Bash(rm *)", kept["permissions"]["deny"])
+        self.assertEqual((flag["allowedMcpServers"], kept["allowedMcpServers"]), ([], []))
+
+    def test_commits_plain_pushes_and_new_prs_arent_denied(self):
+        deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
+        for options in ("", "-C * ", "-c * "):
+            for rule in (f"Bash(git {options}commit *)", f"Bash(git {options}push *)", f"Bash(git {options}push * *)", f"Bash(git {options}push * :*)"):
+                self.assertNotIn(rule, deny)
+        self.assertFalse([r for r in deny if "git commit" in r or "gh pr create" in r or "gh run" in r])
+        self.assertFalse([r for r in agent_settings()["permissions"]["deny"] if "HEAD:" in r])
+
+    def test_a_named_server_comes_only_from_the_flag(self):
+        _, flag, kept = self.argv(servers=["https://mcp.slack.com/mcp", "local"])
+        self.assertEqual(flag["allowedMcpServers"], [{"serverUrl": "https://mcp.slack.com/mcp"}, {"serverName": "local"}])
+        self.assertEqual(kept["allowedMcpServers"], [])
+        self.assertNotIn("mcp__*", flag["permissions"]["deny"] + kept["permissions"]["deny"])
+        self.assertIn("Bash(git push --force*)", flag["permissions"]["deny"])
+
+    def test_a_step_naming_servers_lifts_the_block_an_earlier_agent_got(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(work)], check=True)
+        first = keep_on_resume(work, "", "")
+        kept = json.loads(keep_on_resume(work, "", "", first, ["local"]))
+        self.assertNotIn("mcp__*", kept["permissions"]["deny"])
+        yours = json.loads(keep_on_resume(work, "", "", json.dumps({"permissions": {"deny": ["mcp__*"]}}), ["local"]))
+        self.assertIn("mcp__*", yours["permissions"]["deny"])
+
+    def test_what_was_written_is_handed_over_even_when_the_start_fails(self):
+        work, got = Path(tempfile.mkdtemp()), []
+        subprocess.run(["git", "init", "-q", str(work)], check=True)
+
+        def run(*args, **kwargs):
+            if args[0] == "herdr":
+                raise ToolError("no pane")
+            return str(work / ".git")
+
+        with mock.patch("workshop.tools.run", side_effect=run), self.assertRaises(ToolError):
+            Tools().start_agent("a", "p1", Path("/runs/x"), work=work, wrote=got.append)
+        self.assertEqual(got, [(work / ".claude" / "settings.local.json").read_text()])
+
+    def test_a_talk_beside_a_stopped_run_is_denied_the_same(self):
+        with mock.patch("workshop.tools.run") as called:
+            Tools().talk("p1", Path("/runs/x"), "hello")
+        argv = shlex.split(called.call_args.args[-1])
+        self.assertEqual(argv[:2], ["claude", "hello"])
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), agent_settings())
+
+    def one_call(self, tools):
+        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        with mock.patch("workshop.tools.subprocess.run", return_value=done) as called:
+            Tools().claude("hi", "haiku", tools)
+        argv = called.call_args.args[0]
+        self.assertLess(argv.index("--settings"), argv.index("--allowedTools"))
+        return json.loads(argv[argv.index("--settings") + 1])
+
+    def test_a_single_call_is_denied_too_and_keeps_only_the_connectors_it_names(self):
+        self.assertEqual(self.one_call(["Read"]), agent_settings())
+        chat = self.one_call(["mcp__slack__search"])
+        self.assertIn("Bash(git push --force*)", chat["permissions"]["deny"])
+        self.assertNotIn("mcp__*", chat["permissions"]["deny"])
+        self.assertNotIn("allowedMcpServers", chat)
+
+    def test_the_tools_a_session_was_told_about_are_read_from_its_transcript(self):
+        config, work = Path(tempfile.mkdtemp()), Path("/w/t")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.assertIsNone(Tools().offered_tools(work, 0))
+            folder = config / "projects" / "-w-t"
+            folder.mkdir(parents=True)
+            lines = [{"attachment": {"type": "deferred_tools_delta", "addedNames": ["mcp__a__b"]}}, {"message": {"content": [{"type": "tool_use", "name": "Read"}]}}, {"message": {"content": "hi"}}]
+            (folder / "s.jsonl").write_text("\n".join(map(json.dumps, lines)))
+            self.assertEqual(Tools().offered_tools(work, 0), ["Read", "mcp__a__b"])
 
 
 class PermissionMode(unittest.TestCase):
@@ -40,7 +166,7 @@ class PermissionMode(unittest.TestCase):
         with mock.patch("workshop.tools.run") as called:
             Tools().start_agent("a", "p1", Path("/runs/x"), "sonnet", "opus")
         argv = called.call_args.args
-        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), {"advisorModel": "opus"})
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1])["advisorModel"], "opus")
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
 
     def test_without_a_mode_of_yours_it_starts_in_the_default_one(self):
@@ -173,8 +299,8 @@ class KeptOnResume(unittest.TestCase):
         (work / ".claude").mkdir()
         (work / ".claude" / "settings.local.json").write_text(json.dumps({"model": "opusplan", "env": {"A": "1"}}))
         with mock.patch("workshop.tools.permission_mode", return_value="auto"):
-            keep_on_resume(work, "opus", "fable")
+            keep_on_resume(work, "opus", "fable", (work / ".claude" / "settings.local.json").read_text())
         kept = json.loads((work / ".claude" / "settings.local.json").read_text())
-        self.assertEqual(kept, {"model": "opus", "env": {"A": "1"}, "advisorModel": "fable", "permissions": {"defaultMode": "auto"}})
+        self.assertEqual(kept | {"permissions": kept["permissions"]["defaultMode"]}, {"model": "opus", "env": {"A": "1"}, "advisorModel": "fable", "permissions": "auto", "allowedMcpServers": []})
         status = subprocess.run(["git", "status", "--porcelain"], cwd=work, capture_output=True, text=True).stdout
         self.assertEqual(status, "")

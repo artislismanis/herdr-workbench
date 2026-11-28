@@ -11,7 +11,7 @@ KINDS = ("agent", "gate", "command", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
 SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in the order they read
 STAGES = ("planned", "designed")
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "proposals", "ask", "go", "change"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "proposals", "ask", "go", "change", "mcp"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -133,6 +133,11 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: output is a plain file name, like spec.md")
             if step.get("publish", "pr") not in PUBLISH:
                 raise PipelineError(f"{where}: publish must be one of {PUBLISH}")
+            if "mcp" in step:
+                if not isinstance(step["mcp"], list) or not all(isinstance(s, str) and s for s in step["mcp"]):
+                    raise PipelineError(f"{where}: mcp is a list of server names or URLs")
+                if not step.get("fresh"):
+                    raise PipelineError(f"{where}: mcp needs fresh = true, as a shared agent keeps the servers it started with")
             if step.get("interactive") and not step.get("verdict"):
                 raise PipelineError(f"{where}: an interactive step needs a verdict, the only sign you've agreed")
         elif step["kind"] == "gate":

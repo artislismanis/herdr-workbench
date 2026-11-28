@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from typing import Any
 from .pipeline import PipelineError, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
-from .tools import Tools, slug
+from .tools import LOCAL_SETTINGS, Tools, agent_settings, slug
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
@@ -47,12 +48,14 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         # Through wt, so it's the kind of worktree a run gets, in the same place.
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
-        Tools().start_agent(agent, pane, path)
+        started = time.time()
+        Tools().start_agent(agent, pane, path, work=path, base=base)
         run("herdr", "agent", "prompt", agent, "Reply with the single word ready.", "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
-        return Result(title, True)
-    except ToolError as stop:
+        problem = unguarded(path, pane, started, base)
+        return Result(title, not problem, problem)
+    except (ToolError, OSError, ValueError) as stop:
         return Result(title, False, f"{stop} {Tools().screen(pane)}".strip())
     finally:
         if pane:
@@ -60,6 +63,21 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         if path:
             subprocess.run(["git", "worktree", "remove", "--force", str(path)], cwd=repo, capture_output=True)
         subprocess.run(["git", "branch", "-D", branch], cwd=repo, capture_output=True)
+
+
+def unguarded(work: Path, pane: str, since: float, base: str) -> str:
+    """What a launched agent is missing of the deny list, or has of connectors it wasn't given."""
+    wanted = set(agent_settings(work, base=base)["permissions"]["deny"])
+    kept = json.loads(Tools().local_settings(work) or "{}")
+    for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
+        if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):
+            return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
+    offered = Tools().offered_tools(work, since)
+    if offered is None:
+        return "no transcript of its first turn, so its tools can't be checked"
+    if connected := [name for name in offered if name.startswith("mcp__")]:
+        return f"its first turn carried connector tools: {', '.join(connected[:5])}"
+    return ""
 
 
 def prompts(name: str, path: Path, pipelines: list[dict[str, Any]] | None = None) -> Result:

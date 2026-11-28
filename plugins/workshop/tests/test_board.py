@@ -2,6 +2,7 @@ import collections
 import curses
 import json
 import re
+import shlex
 import sys
 import tempfile
 import unittest
@@ -2284,10 +2285,17 @@ class OpenLead(unittest.TestCase):
             with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]) as asked, mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=home), mock.patch("workshop.tools.permission_mode", return_value="auto"):
                 Tools().open_lead(lead)
             self.assertIn("lead engineer", (lead / "CLAUDE.md").read_text())
-            self.assertEqual(json.loads((lead / ".claude" / "settings.local.json").read_text()), {"model": "opus", "permissions": {"defaultMode": "auto"}})
+            kept = json.loads((lead / ".claude" / "settings.local.json").read_text())
+        self.assertEqual((kept["model"], kept["permissions"]["defaultMode"], kept["allowedMcpServers"]), ("opus", "auto", []))
+        self.assertIn("Bash(git push --force*)", kept["permissions"]["deny"])
+        self.assertIn("mcp__*", kept["permissions"]["deny"])
+        self.assertIn(f"Edit(/{lead}/.claude/settings*.json)", kept["permissions"]["deny"])
+        self.assertEqual(kept["permissions"]["additionalDirectories"], [str(lead.parent), f"{home}/.config/workshop", f"{home}/.herdr/worktrees"])
         asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Lead", "--focus")
         self.assertEqual(called.call_args.args[:4], ("herdr", "pane", "run", "w2:p5"))
-        self.assertEqual(called.call_args.args[4], f"claude --add-dir {home} --continue")
+        argv = shlex.split(called.call_args.args[4])
+        self.assertEqual((argv[:2], argv[3:]), (["claude", "--settings"], ["--continue"]))
+        self.assertIn("Bash(git push --force*)", json.loads(argv[2])["permissions"]["deny"])
 
     def test_a_first_talk_starts_fresh(self):
         tabs = {"result": {"tabs": []}}

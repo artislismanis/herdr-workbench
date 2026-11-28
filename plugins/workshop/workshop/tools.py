@@ -11,6 +11,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,27 @@ COPILOT = """query($owner: String!, $repo: String!, $number: Int!) { repository(
   reviews(last: 50) { nodes { author { login } submittedAt } }
   reviewThreads(first: 100) { nodes { id isResolved path line comments(first: 1) { nodes { databaseId author { login } body } } } } } } }"""
 GENERATED = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv", "node_modules")
+# Agents are kept from what git history can't undo, and what speaks for you. Claude Code matches the command's text, so this stops the usual wordings, not every one.
+GIT_OPTIONS = ("", "-C * ", "-c * ")
+GIT_DENIED = (
+    # A push that rewrites or deletes. The last is a ":branch" refspec: written ":*", Claude Code reads it as its old prefix syntax.
+    "push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push * :**",
+    "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*",
+    # Every restore, as a rule can't spare --staged. git reset <path> still unstages.
+    "checkout -- *", "restore *", "stash drop*", "stash clear*",
+)
+GH_WRITES = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # all but the first two make gh api POST
+DENY = (
+    *(f"Bash(git {options}{command})" for options in GIT_OPTIONS for command in GIT_DENIED),
+    *(f"Bash(gh pr {verb} *)" for verb in ("merge", "review", "comment", "close")),
+    *(f"Bash(gh issue {verb} *)" for verb in ("comment", "close", "delete")),
+    "Bash(gh repo delete *)",
+    "Bash(gh release delete *)",
+    *(f"Bash(gh api {before}{flag}*)" for flag in GH_WRITES for before in ("", "* ")),
+    "Bash(gh api graphql *)",
+)
+LOCAL_SETTINGS = ".claude/settings.local.json"
+LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
 
@@ -66,20 +88,40 @@ def permission_mode() -> str:
     return claude_settings().get("permissions", {}).get("defaultMode") or "default"
 
 
-def keep_on_resume(work: Path, model: str, advisor: str) -> None:
-    """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved."""
-    path = work / ".claude" / "settings.local.json"
-    found = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "") -> dict[str, Any]:
+    """What every agent starts with: the deny list, and no MCP server its step didn't name."""
+    edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
+    # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
+    pushes = [f"Bash(git {options}push * {ref})" for options in GIT_OPTIONS for ref in (base, f"HEAD:{base}")] if base else []
+    deny = [*DENY, *pushes, *edits, *([] if servers else ["mcp__*"])]
+    return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+
+
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "") -> str:
+    """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
+
+    Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
+    """
+    path = work / LOCAL_SETTINGS
+    found = json.loads(before) if before else {}
     found |= {k: v for k, v in (("model", model), ("advisorModel", advisor)) if v}
-    found.setdefault("permissions", {})["defaultMode"] = permission_mode()
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps(found, indent=2) + "\n", encoding="utf-8")
+    rules = found.setdefault("permissions", {})
+    rules["defaultMode"] = permission_mode()
+    # A named server comes only from the flag, so a resumed agent loses it rather than a later one gaining it.
+    kept = rules.get("deny", [])
+    if servers and set(DENY) <= set(kept):  # an earlier agent's file, so its block on every server is workshop's
+        kept = [rule for rule in kept if rule != "mcp__*"]
+    rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
+    found["allowedMcpServers"] = []
+    written = json.dumps(found, indent=2) + "\n"
+    Tools().restore_settings(work, written)
     if subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
         # Fixes are committed with git add -A, so the file must never ride along.
         exclude = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=work).strip()) / "info" / "exclude"
         exclude.parent.mkdir(exist_ok=True)
         with exclude.open("a", encoding="utf-8") as out:
             out.write("/.claude/settings.local.json\n")
+    return written
 
 
 def temp_folder() -> str:
@@ -177,11 +219,14 @@ class Tools:
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(LEAD_BRIEF.read_text(encoding="utf-8"), encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        (home / ".claude" / "settings.local.json").write_text(json.dumps({"model": "opus", "permissions": {"defaultMode": permission_mode()}}, indent=2) + "\n", encoding="utf-8")
+        settings = agent_settings(home)
+        folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
+        local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
+        (home / LOCAL_SETTINGS).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", LEAD_TAB, "--focus")
         talked = any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
-        run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"claude --add-dir {shlex.quote(str(Path.home()))}" + (" --continue" if talked else ""))
+        run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"claude --settings {shlex.quote(json.dumps(settings))}" + (" --continue" if talked else ""))
 
     def _to_top(self, workspace: str) -> None:
         # Only the socket API can reorder workspaces. The board works anywhere, so failing here doesn't matter.
@@ -397,17 +442,53 @@ class Tools:
         return json.loads(done.stdout)["result"]["agent"]["agent_status"]
         return json.loads(done.stdout)["result"]["agent"]["agent_status"]
 
-    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None) -> None:
+    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "") -> None:
+        """wrote gets what went into the checkout's local settings, before the start, which can fail."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
-        settings = ["--settings", json.dumps({"advisorModel": advisor})] if advisor else []
+        settings = agent_settings(work, servers, base) | ({"advisorModel": advisor} if advisor else {})
         if work is not None:
-            keep_on_resume(work, model, advisor)
-        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *settings)
+            written = keep_on_resume(work, model, advisor, before, servers, base)
+            if wrote:
+                wrote(written)
+        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), "--settings", json.dumps(settings))
+
+    def local_settings(self, work: Path) -> str | None:
+        path = work / LOCAL_SETTINGS
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+
+    def restore_settings(self, work: Path, text: str) -> None:
+        path = work / LOCAL_SETTINGS
+        path.parent.mkdir(exist_ok=True)
+        path.unlink(missing_ok=True)  # never through a link an agent left there
+        path.write_text(text, encoding="utf-8")
+
+    def launched_settings(self, pane: str) -> dict[str, Any]:
+        """The --settings the agent in this pane is running with, from its process."""
+        found = run_json("herdr", "pane", "process-info", "--pane", pane)["result"]["process_info"]["foreground_processes"]
+        for process in found:
+            argv = Path(f"/proc/{process['pid']}/cmdline").read_text(encoding="utf-8", errors="replace").split("\0")
+            if "--settings" in argv[:-1]:
+                return json.loads(argv[argv.index("--settings") + 1])
+        return {}
+
+    def offered_tools(self, work: Path, since: float) -> list[str] | None:
+        """The deferred and MCP tool names an agent's session in this checkout was told about, or None without a session to read."""
+        sessions = [p for p in cost.transcripts(work).glob("*.jsonl") if p.stat().st_mtime >= since]
+        names: set[str] = set()
+        for path in sessions:
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                with contextlib.suppress(ValueError, AttributeError):
+                    entry = json.loads(line)
+                    names |= set((entry.get("attachment") or {}).get("addedNames") or [])
+                    content = (entry.get("message") or {}).get("content")
+                    names |= {block["name"] for block in content if isinstance(block, dict) and block.get("type") == "tool_use"} if isinstance(content, list) else set()
+        return sorted(names) if sessions else None
 
     def talk(self, pane: str, files: Path, text: str) -> None:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))}")
+        # Flags only: this can run in your main checkout, whose settings are yours.
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {shlex.quote(json.dumps(agent_settings()))}")
 
     def prompt(self, name: str, text: str) -> None:
         # Waits only until the agent has started, so "idle" afterwards means it finished.
@@ -441,8 +522,10 @@ class Tools:
 
     def claude(self, prompt: str, model: str, tools: list[str]) -> dict[str, Any]:
         """One call with only these tools, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
+        # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
+        settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
         try:
-            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--allowedTools", *tools], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=CHAT_TIMEOUT)
+            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), "--allowedTools", *tools], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=CHAT_TIMEOUT)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         try:
