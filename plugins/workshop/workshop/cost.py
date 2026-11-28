@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ RATES = {
     "claude-haiku-4-5": (1, 1.25, 2, 0.1, 5),
 }
 HAIKU_LONG = 100_000  # Haiku 5.5 costs five times as much for a prompt over this
+INPUT = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
 
 def transcripts(work: Path) -> Path:
@@ -48,39 +49,65 @@ def background(work: Path, since: float) -> set[str]:
     return started - ended
 
 
+def writes(usage: dict[str, Any]) -> tuple[int, int]:
+    """Tokens written to the 5-minute and the 1-hour cache."""
+    long = usage.get("cache_creation", {}).get("ephemeral_1h_input_tokens", 0)
+    return usage.get("cache_creation_input_tokens", 0) - long, long
+
+
 def usd(model: str, usage: dict[str, Any]) -> float | None:
     if model not in RATES:
         return None
-    written = usage.get("cache_creation_input_tokens", 0)
-    long_writes = usage.get("cache_creation", {}).get("ephemeral_1h_input_tokens", 0)
-    counts = (usage.get("input_tokens", 0), written - long_writes, long_writes, usage.get("cache_read_input_tokens", 0), usage.get("output_tokens", 0))
+    counts = (usage.get("input_tokens", 0), *writes(usage), usage.get("cache_read_input_tokens", 0), usage.get("output_tokens", 0))
     total = sum(n * rate for n, rate in zip(counts, RATES[model], strict=True)) / 1_000_000
     return total * 5 if model == "claude-haiku-5-5" and sum(counts[:4]) > HAIKU_LONG else total
+
+
+def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:
+    """Each assistant line of a transcript, with its time."""
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            entry = json.loads(line)
+            if entry.get("type") == "assistant" and isinstance(entry["message"], dict):
+                yield datetime.fromisoformat(entry["timestamp"]).timestamp(), entry["message"]
+        except (ValueError, KeyError, TypeError):
+            continue
 
 
 def messages(folder: Path, since: float, until: float) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for path in folder.glob("**/*.jsonl"):
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                entry = json.loads(line)
-                if entry.get("type") == "assistant" and since <= datetime.fromisoformat(entry["timestamp"]).timestamp() <= until:
-                    # One message spans several lines; the last holds its final count.
-                    found[entry["message"]["id"]] = entry["message"]
-            except (ValueError, KeyError, TypeError):
-                continue
+        for at, message in turns(path):
+            if since <= at <= until and "id" in message:
+                found[message["id"]] = message  # One message spans several lines; the last holds its final count.
     return found
 
 
+def input_tokens(message: dict[str, Any]) -> int:
+    return sum(message.get("usage", {}).get(f, 0) for f in INPUT)
+
+
+def setup(folder: Path, since: float, until: float) -> int | None:
+    """The first turn's input of a session that started in this window: what an agent reads before it does anything. Subagents' transcripts sit in folders below, so they don't count."""
+    firsts = (next(((at, input_tokens(m)) for at, m in turns(path) if input_tokens(m)), None) for path in folder.glob("*.jsonl"))
+    new = [first for first in firsts if first and since <= first[0] <= until]
+    return min(new)[1] if new else None
+
+
 def spent(work: Path, since: float, until: float) -> dict[str, Any]:
-    sent = list(messages(transcripts(work), since, until).values())
+    folder = transcripts(work)
+    sent = list(messages(folder, since, until).values())
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
-    fields = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    written = [writes(m.get("usage", {})) for m in sent]
+    first = setup(folder, since, until)
     return {
         "turns": len(sent),
         "model": most[0][0] if (most := Counter(m.get("model", "") for m in sent).most_common(1)) else "",
-        "tokens_in": sum(m.get("usage", {}).get(f, 0) for m in sent for f in fields),
+        "tokens_in": sum(map(input_tokens, sent)),
         "tokens_out": sum(m.get("usage", {}).get("output_tokens", 0) for m in sent),
+        "cache_write_5m": sum(short for short, _ in written),
+        "cache_write_1h": sum(long for _, long in written),
+        **({} if first is None else {"setup_tokens": first}),
         "minutes": round((until - since) / 60, 1),
         "usd": None if None in prices else round(sum(p or 0 for p in prices), 4),
     }

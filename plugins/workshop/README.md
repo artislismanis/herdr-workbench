@@ -36,7 +36,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
 | `workshop list` | Ready tickets |
 | `workshop schedule [<every>\|off]` | Shows, sets or stops the tick timer |
-| `workshop stats` | Tokens, cost, first-pass rate and stops across all runs |
+| `workshop stats` | Tokens, cost, first-pass rates, send-backs and stops across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
 | `workshop doctor [--no-launch]` | Finds what would stop a run |
@@ -329,6 +329,22 @@ A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR
 ## Cost
 
 Each agent step records its turns, tokens, minutes and API-equivalent dollars, read from Claude Code's transcripts. `workshop explain` shows them, the ticket gets the summary with the draft PR, and `workshop stats` adds them up across runs. On a subscription the dollars aren't a bill, they're for comparing steps. Prices live in `workshop/cost.py`, and a model not listed there shows as unpriced.
+
+`workshop stats` also shows:
+
+| Line | What it counts |
+|---|---|
+| First pass | Finished tickets where no step ran twice. A round that stopped to ask you something doesn't count |
+| First pass by the machine | Finished tickets no step sent back on its own verdict, such as `ai-review`, `qa`, `ci` or `copilot`. Your feedback doesn't count against it |
+| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
+| Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
+| Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
+| Cost split by step | Rounds per ticket × tokens per round (in and out) × price per million tokens, so a change in spend shows as more rework, more context or a dearer price. The price also moves with how much is read from the cache |
+| Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
+| Setup tokens by step | The first turn's input of a `fresh` step's new agent, before it has done anything |
+| Why runs stopped | By kind: round cap, time limit, agent gone, question, Copilot, CI or other |
+
+Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent and rounds from before they were recorded. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine.
 
 ## Running it on a schedule
 

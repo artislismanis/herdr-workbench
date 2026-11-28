@@ -2661,6 +2661,19 @@ class Steps(Case):
         self.start_with(self.pipeline(model="opus", fresh=True))
         self.assertEqual(self.tools.models["ws-de-1-tasks-1"], "opus")
 
+    def spent_event(self, **step):
+        spent = self.tools.spent
+        self.tools.spent = lambda *window: {**spent(*window), "setup_tokens": 900}
+        run = self.start_with(self.pipeline(**step))
+        self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
+        return next(e for e in self.engine.store.events(run) if e["type"] == "spent")
+
+    def test_a_fresh_step_records_its_setup_tokens(self):
+        self.assertEqual(self.spent_event(fresh=True)["setup_tokens"], 900)
+
+    def test_a_shared_agents_first_turn_isnt_a_steps_setup(self):
+        self.assertNotIn("setup_tokens", self.spent_event())
+
     def test_a_steps_own_limit_replaces_the_default(self):
         run = self.start_with(self.pipeline(minutes=5))
         self.now += 5 * 60 + 1

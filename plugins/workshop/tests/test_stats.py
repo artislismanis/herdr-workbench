@@ -11,6 +11,37 @@ def spent(key, step, usd=0.5, repo="a"):
     return {"type": "spent", "repo": repo, "key": key, "step": step, "turns": 2, "tokens_in": 100, "tokens_out": 10, "minutes": 1.0, "usd": usd}
 
 
+def done(key):
+    return {"type": "finished", "repo": "a", "key": key}
+
+
+def back(key, by, verdict):
+    return {"type": "sent_back", "repo": "a", "key": key, "step": "build", "by": by, "verdict": verdict}
+
+
+def rejected(key):
+    return {"type": "rejected", "repo": "a", "key": key, "note": "No"}
+
+
+# 1 is clean and prepared first, 2 to 5 the machine sent back, 6 you rejected twice, and you reworked 7.
+LOG = [
+    spent("prep-1", "design", usd=1.0),
+    spent("1", "build"),
+    done("1"),
+    *(e for key, by, verdict in (("2", "ai-review", "CHANGES_NEEDED"), ("3", "qa", "FAILED"), ("4", "ci", "FAILED"), ("5", "copilot", "COMMENTS")) for e in (spent(key, "build"), back(key, by, verdict), spent(key, "build"), done(key))),
+    spent("6", "build"),
+    rejected("6"),
+    back("6", "approve", "REJECTED"),
+    rejected("6"),
+    back("6", "ci", "REJECTED"),
+    spent("6", "build"),
+    done("6"),
+    spent("7", "build"),
+    done("7"),
+    {"type": "rework", "repo": "a", "key": "7"},
+]
+
+
 class Stats(unittest.TestCase):
     def test_nothing_yet(self):
         self.assertEqual(stats([]), "Nothing recorded yet.")
@@ -49,11 +80,83 @@ class Stats(unittest.TestCase):
     def test_an_unknown_model_is_flagged_and_why_runs_stopped_is_listed(self):
         text = stats([spent("1", "plan", usd=None), {"type": "parked", "repo": "a", "key": "1", "reason": "Agent gone"}])
         self.assertIn("plus unpriced", text)
-        self.assertIn("1 x Agent gone", text)
+        self.assertIn("1 x other", text)
 
     def test_merges_without_approval_are_counted_per_repo(self):
         merges = [{"type": "merged", "repo": "a", "key": "1", "by": "me", "approved": False}, {"type": "merged", "repo": "a", "key": "2", "by": "me", "approved": True}]
         self.assertIn("  a: 1", stats([spent("1", "plan"), *merges]))
+
+    def test_first_pass_by_the_machine_leaves_your_feedback_out(self):
+        text = stats(LOG)
+        self.assertIn("Tickets finished: 7", text)
+        self.assertIn("First pass: 2 of 7", text)  # only 1 and 7 ran no step twice
+        self.assertIn("First pass by the machine: 3 of 7", text)  # 1, the gate rejection and the rework
+
+    def test_send_backs_are_counted_by_sender_and_a_rejection_only_once(self):
+        lines = stats(LOG).splitlines()
+        for who in ("ai-review", "qa", "ci", "copilot"):
+            self.assertIn(f"  {who}: 1 (0.14 per ticket)", lines)
+        self.assertIn("  you: 3 (0.43 per ticket)", lines)  # two rejected gates, one by ci, and a rework
+        self.assertIn("Rounds per ticket: 1.71", lines)
+
+    def test_prepare_is_shown_apart_from_delivery(self):
+        self.assertIn("Average cost per ticket (API-equivalent USD): $1.00 (delivery $0.86, prepare $0.14)", stats(LOG))
+
+    def test_cost_splits_into_rounds_tokens_and_price(self):
+        text = stats(LOG)
+        self.assertIn("  build: 1.71 rounds per ticket × 110 tokens per round × $4545.45 per million tokens\n", text)
+        self.assertIn("  design: 0.14 rounds per ticket × 110 tokens per round × $9090.91 per million tokens", text)
+
+    def test_unpriced_and_empty_rounds_in_the_split(self):
+        events = [spent("1", "plan"), spent("1", "plan", usd=None), spent("1", "build", usd=None), {**spent("1", "idle", usd=0), "tokens_in": 0, "tokens_out": 0}]
+        text = stats([*events, done("1")])
+        self.assertIn("$4545.45 per million tokens, plus unpriced", text)
+        self.assertIn("  build: 1.00 rounds per ticket × 110 tokens per round × unpriced", text)
+        self.assertIn("  idle: 1.00 rounds per ticket × 0 tokens per round × $0.00 per million tokens", text)
+
+    def test_cache_writes_and_setup_cover_only_rounds_that_record_them(self):
+        new = {**spent("1", "ai-review"), "cache_write_5m": 10, "cache_write_1h": 30, "setup_tokens": 20_000}
+        text = stats([spent("1", "ai-review"), new, {**new, "setup_tokens": 22_000}, spent("1", "build")])
+        self.assertIn("Cache writes by step:\n  ai-review: 40% of input (5m 10%, 1h 30%)\nSetup tokens by step:\n  ai-review: 21,000 tokens, average of 2", text)
+        old = stats([spent("1", "build")])
+        self.assertNotIn("Cache writes", old)
+        self.assertNotIn("Setup tokens", old)
+        self.assertNotIn("Sent back", old)
+
+    def test_stops_are_grouped_by_kind(self):
+        reasons = [
+            "Agent ws-a has gone, so build didn't finish.",
+            "build ran past its time limit. Look at agent ws-a.",
+            "ai-review still says CHANGES_NEEDED after 2 rounds. See /r.md.",
+            "reply still says LATER after 3 tries. See /r.md.",
+            "CI still fails. See /ci.md.",
+            "CI hasn't finished after 60 minutes.",
+            "No checks ran on the fix.",
+            "CI needs something only a person can do. See /fix-ci.md.",
+            "ci failed: gh pr failed",
+            "Copilot hasn't reviewed the draft after 20 minutes. Retry asks it again.",
+            "copilot failed: gh api failed",
+            "Agent ws-a is waiting for an answer in its pane: Allow Copilot?",
+            "The ticket needs clarifying before it can be built. See /tasks.md.",
+            "open-pr failed: HTTP 502",
+            "GitHub didn't request a Copilot review, so Copilot isn't on for this repo.",
+        ]
+        events = [spent("1", "build"), *({"type": "parked", "repo": "a", "key": "1", "reason": r} for r in reasons)]
+        events += [{"type": "waiting", "repo": "a", "key": "1", "reason": r} for r in ("tasks asks: Which colour?", "Are these the right tasks to build?", "It's in prod, and it has release steps to do by hand.")]
+        listed = stats(events).split("Why runs stopped:\n")[1].splitlines()
+        self.assertCountEqual(listed, ["  4 x CI", "  3 x question", "  3 x round cap", "  3 x Copilot", "  1 x agent gone", "  1 x time limit", "  1 x other"])
+
+    def test_words_quoted_in_a_reason_dont_decide_its_kind(self):
+        asked = ("What should show when CI still fails?", "Retry a step that ran past its time limit?", "If the agent has gone, so what?")
+        events = [spent("1", "build"), *({"type": "waiting", "repo": "a", "key": "1", "reason": f"tasks asks: {q}"} for q in asked)]
+        parked = (
+            'Agent ws-a is waiting for an answer in its pane: Bash(grep "ran past its time limit" engine.py) Allow?',
+            "Rejected at approve: Handle the Copilot case too",
+            "Rejected at tasks-ok: this needs clarifying",
+            "open-pr failed: CI still fails. No checks ran",
+        )
+        events += [{"type": "parked", "repo": "a", "key": "1", "reason": r} for r in parked]
+        self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  4 x question", "  3 x other"])
 
 
 if __name__ == "__main__":
