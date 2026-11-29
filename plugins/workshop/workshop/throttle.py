@@ -15,10 +15,14 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .usage import recent
+
 WEEK = 7 * 24 * 60 * 60
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 STALE_AFTER = 30 * 60
-DEFAULTS = {"pause_new_at": 80, "pause_steps_at": 90, "work_hours": [8, 18], "work_days": ["mon", "tue", "wed", "thu", "fri"], "reserve": 10, "five_hour_pace_margin": 5, "five_hour_pace_stop": 15, "weekly_pace_margin": 5, "weekly_pace_stop": 15}
+BURN_OVER = 30 * 60  # how far back the 5h window's burn rate looks
+BURN_LEAST = 10 * 60  # a shorter stretch gives no rate, as one point of rounding over a minute would hold everything
+DEFAULTS = {"pause_new_at": 80, "pause_steps_at": 90, "work_hours": [8, 18], "work_days": ["mon", "tue", "wed", "thu", "fri"], "reserve": 10, "weekly_pace_margin": 5, "weekly_pace_stop": 15}
 WINDOWS = {"session": "five_hour", "week (all models)": "seven_day"}
 LENGTHS = {"5h": 5 * 60 * 60, "7d": WEEK}
 SHORT = {"five_hour": "5h", "seven_day": "7d"}
@@ -111,8 +115,9 @@ def ahead(window: str, used: float, left: float) -> float:
 
 
 class Throttle:
-    def __init__(self, path: Path, settings: dict[str, Any], clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, path: Path, settings: dict[str, Any], clock: Callable[[], float] = time.time, root: Path | None = None) -> None:
         self.path, self.limits, self.clock = path, DEFAULTS | settings, clock
+        self.root = root  # where the usage samples are. Without it there's no burn rate
         self.hours = hours_of(settings)
 
     def _read(self) -> dict[str, Any]:
@@ -145,14 +150,26 @@ class Throttle:
         """The hours you want some of the 5h window left for your own use."""
         return in_hours(datetime.fromtimestamp(self.clock()), self.hours)
 
-    def _ahead(self, window: str, margin: int) -> str:
-        used, left = self.pace()[window]
-        if used < 100 and ahead(window, used, left) <= margin:
+    def _ahead(self, margin: int) -> str:
+        used, left = self.pace()["7d"]
+        if used < 100 and ahead("7d", used, left) <= margin:
             return ""
-        return f"The {NAMES[window]} is {used:.0f}% used with {until(left)} to go, faster than it can last."
+        return f"The {NAMES['7d']} is {used:.0f}% used with {until(left)} to go, faster than it can last."
 
-    def _hold_five(self, at: str, margin: str) -> str:
-        """In your hours part of the window is kept for you. At any hour there's a ceiling, and a window reaching into your hours keeps a reserve. Otherwise it only has to last to its reset."""
+    def _burn(self, used: float, left: float) -> float:
+        """Points of the 5h window used each second, over the samples lately. A sample above the reading now means the window reset or the account changed, so only those after it count."""
+        if self.root is None:
+            return 0
+        now = self.clock()
+        rows = recent(self.root, max(now - BURN_OVER, now + left - LENGTHS["5h"]))
+        higher = max((i for i, row in enumerate(rows) if row["five"] > used), default=-1)
+        rows = rows[higher + 1 :]
+        if not rows or now - rows[0]["at"] < BURN_LEAST:
+            return 0
+        return (used - rows[0]["five"]) / (now - rows[0]["at"])
+
+    def _hold_five(self, at: str) -> str:
+        """In your hours part of the window is kept for you. At any hour there's a ceiling, and a window reaching into your hours keeps a reserve. Otherwise it's held only if, rising as it has lately, it would get that far before its reset."""
         used, left = self.pace()["5h"]
         opens = self.clock() + left - LENGTHS["5h"]
         said = f"The 5h limit is {used:.0f}% used"
@@ -162,19 +179,24 @@ class Throttle:
             return f"{said}, and the rest is kept for you at any hour."
         if used >= 100 - self.limits["reserve"] and working(opens, opens + LENGTHS["5h"], self.hours):
             return f"{said}, and its window reaches your hours, so the rest is kept for you."
-        return "" if self.working() else self._ahead("5h", self.limits[margin])
+        if self.working():
+            return ""
+        rate = self._burn(used, left)
+        if rate <= 0 or used + rate * left < self.limits[at]:
+            return ""
+        return f"{said} and rising {rate * 3600:.0f}% an hour, so it would reach {self.limits[at]}% before its reset in {until(left)}."
 
-    def _hold(self, at: str, five_margin: str, week_margin: str) -> str:
+    def _hold(self, at: str, week_margin: str) -> str:
         """Which rules the 5h window follows depends on the hour. The week always has to last to its reset, so running short means a break."""
-        return self._hold_five(at, five_margin) or self._ahead("7d", self.limits[week_margin])
+        return self._hold_five(at) or self._ahead(self.limits[week_margin])
 
     def hold_steps(self) -> str:
         """Why no new agent step may start, or nothing. Running steps always finish."""
-        return self._hold("pause_steps_at", "five_hour_pace_stop", "weekly_pace_stop")
+        return self._hold("pause_steps_at", "weekly_pace_stop")
 
     def hold_new(self, active: int) -> str:
         """Why no new ticket may start, or nothing."""
-        if held := self._hold("pause_new_at", "five_hour_pace_margin", "weekly_pace_margin"):
+        if held := self._hold("pause_new_at", "weekly_pace_margin"):
             return held
         if active and self.clock() - self._read().get("at", 0) > STALE_AFTER:
             return "Usage data is missing or old, so one ticket runs at a time."

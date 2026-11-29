@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.usage import DAY, KEEP_DAYS, SAMPLES, by_load, outlook, sample, samples, top, totals, week_cost  # noqa: E402
+from workshop.usage import DAY, KEEP_DAYS, SAMPLES, TAIL, by_load, outlook, recent, sample, samples, top, totals, week_cost  # noqa: E402
 
 
 class Sampling(unittest.TestCase):
@@ -37,6 +37,31 @@ class Sampling(unittest.TestCase):
     def test_a_cut_line_doesnt_lose_the_rest(self):
         (self.root / SAMPLES).write_text('{"at": 1.0}\n{"at"')
         self.assertEqual(len(samples(self.root)), 1)
+
+
+class Recent(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+
+    def write(self, count):
+        (self.root / SAMPLES).write_text("".join(json.dumps({"at": float(at), "five": 1}) + "\n" for at in range(count)))
+
+    def test_only_those_since_then_are_given(self):
+        self.write(1000)
+        self.assertEqual([s["at"] for s in recent(self.root, 997)], [997.0, 998.0, 999.0])
+
+    def test_only_the_tail_is_read_past_a_cut_first_line(self):
+        self.write(1000)
+        with mock.patch("workshop.usage.json.loads", wraps=json.loads) as read:
+            recent(self.root, 997)
+        self.assertLess(read.call_count, TAIL // 20)
+
+    def test_it_reads_further_back_when_the_tail_isnt_enough(self):
+        self.write(1000)
+        self.assertEqual(len(recent(self.root, 100)), 900)
+
+    def test_no_file_gives_none(self):
+        self.assertEqual(recent(self.root, 0), [])
 
 
 class Totals(unittest.TestCase):
