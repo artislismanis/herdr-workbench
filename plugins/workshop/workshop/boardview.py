@@ -196,9 +196,14 @@ def stage_state(run: Run, indexes: list[int]) -> tuple[str, str, str]:
     return "●", "yellow" if reworked else "green", "done after rework" if reworked else "done"
 
 
+def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
+    """When each run last moved, which its age counts from. What you did is left out, as a talk leaves it stopped."""
+    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] != "intervened"}
+
+
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
     lines = []
-    for e in reversed([e for e in events if e["type"] != "spent"][-count:]):
+    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened")][-count:]):
         style = "red" if e["type"] in BAD_EVENTS else "green" if e["type"] in GOOD_EVENTS or e.get("state") == "done" else "dim"
         what = " ".join(part for part in (e["type"] if e["type"] != "step" else "", e.get("step", ""), e.get("state", "")) if part)
         what += f" by {e['by']}, not approved" if e["type"] == "merged" and not e.get("approved") else ""
@@ -372,7 +377,7 @@ def deliveries(runs: list[Run], events: list[dict[str, Any]], title: Callable[[R
 
 
 def run_groups(runs: list[Run], events: list[dict[str, Any]], title: Callable[[Run], str], width: int, now: float = 0.0, ci: Callable[[str], str] = lambda url: "", work: Work = WORK, keep_hours: float = DONE_HOURS) -> list[Line]:
-    last = {(e["repo"], e["key"]): e["at"] for e in events}
+    last = moved_at(events)
     landed = sorted((r for r in runs if r.landed and (r.repo, r.key) in last and now - spent_at({"at": last[(r.repo, r.key)]}) <= keep_hours * 3600), key=lambda r: last[(r.repo, r.key)], reverse=True)  # newest first
     active = sorted((r for r in runs if not r.landed), key=lambda r: (rank(doing(r)), last.get((r.repo, r.key), "")) if heading(r) == "Needs you" else (len(NEXT_UP) + 1 + ORDER.index(r.status), ""))
     groups = {name: [r for r in active if heading(r) == name] for name in dict.fromkeys(heading(r) for r in active)} | ({"Done lately": landed} if landed else {})
@@ -501,7 +506,7 @@ class Waiting(NamedTuple):
 
 def waiting(runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]]) -> list[Waiting]:
     """Everything waiting on you. The board's Needs you, its tab dots and the reminders all read this one list, so they never disagree."""
-    last = {(e["repo"], e["key"]): e["at"] for e in events}
+    last = moved_at(events)
     found, shown = [], set()
     for pr in pr_rows(runs, items, reviewable):
         run = run_for(runs, ("#pr", pr["url"]))
@@ -655,7 +660,7 @@ def item_row(item: Item, sizes: tuple[int, int], width: int, now: float, work: W
 
 def now_view(runs: list[Run], prs: list[dict[str, Any]], linked: Callable[[dict[str, Any]], Run | None], title: Callable[[Run], str], queued: list[tuple[str, str]], events: list[dict[str, Any]], now: float, width: int, ci: Callable[[str], str] = lambda url: "", work: Work = WORK) -> list[Line]:
     """Everything in one list, in the order to do it, so the board doesn't need reading tab by tab."""
-    last = {(e["repo"], e["key"]): e["at"] for e in events}
+    last = moved_at(events)
     on_prs = {p["url"] for p in prs}
     groups: dict[str, list[Item]] = {"Needs you": [], "With agents": [], "With people": []}
     for pr in prs:

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.backlog import SNAPSHOT  # noqa: E402
 from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, REVIEW, WHEEL, Ask, Board  # noqa: E402
-from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
+from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import FOCUS, Run, Store  # noqa: E402
@@ -301,6 +301,15 @@ class Ages(unittest.TestCase):
         lines = [line for line in deliveries([run("1", "parked"), run("2")], events, lambda r: "", WIDE, start + 5 * 3600) if line.run]
         ages = {line.run.key: next(span.style for span in line.spans if span.text.strip() == "5h") for line in lines}
         self.assertEqual(ages, {"1": "yellow", "2": "dim"})
+
+    def test_a_talk_leaves_the_wait_as_long_as_it_was(self):
+        start = datetime(2026, 11, 9, 8).timestamp()
+        events = [{"type": "parked", "repo": "r", "key": "1", "at": self.stamp(start)}, {"type": "intervened", "repo": "r", "key": "1", "at": self.stamp(start + 4 * 3600), "what": "talk", "step": "plan"}]
+        stopped = run("1", "parked")
+        for lines in (deliveries([stopped], events, lambda r: "", WIDE, start + 5 * 3600), now_view([stopped], [], lambda pr: None, lambda r: "", [], events, start + 5 * 3600, WIDE)):
+            self.assertIn("5h", next(line for line in lines if line.run).text)
+        self.assertEqual(waiting([stopped], [], lambda r: False, events)[0].since, self.stamp(start))
+        self.assertEqual([line.text.split()[-1] for line in recent(events, 5)], ["parked"])
 
     def test_a_run_waiting_on_reviewers_names_you_as_its_author(self):
         line = next(line for line in deliveries([run(status="done", pr="u", opened=True)], [], lambda r: "", WIDE) if line.run)

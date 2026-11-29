@@ -36,7 +36,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
 | `workshop list` | Ready tickets |
 | `workshop schedule [<every>\|off]` | Shows, sets or stops the tick timer |
-| `workshop stats` | Tokens, cost, first-pass rates, send-backs and stops across all runs: see Cost |
+| `workshop stats` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
 | `workshop doctor [--no-launch]` | Finds what would stop a run |
@@ -362,8 +362,11 @@ Each agent step records its turns, tokens, minutes and API-equivalent dollars, r
 | Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
 | Setup tokens by step | The first turn's input of a `fresh` step's new agent, before it has done anything |
 | Why runs stopped | By kind: round cap, time limit, agent gone, question, Copilot, CI or other |
+| Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
+| Where you stepped in | The five most frequent, by action and the step the run was at |
+| Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
 
-Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent and rounds from before they were recorded. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine.
+Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent and rounds from before they were recorded. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine. Interventions and waits have only been recorded since 2026-11-29, so a ticket already under way then counts only what you did afterwards.
 
 ## Running it on a schedule
 

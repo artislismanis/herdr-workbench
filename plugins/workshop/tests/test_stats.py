@@ -1,5 +1,6 @@
 import sys
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -40,6 +41,62 @@ LOG = [
     done("7"),
     {"type": "rework", "repo": "a", "key": "7"},
 ]
+
+
+def at(kind, key, day, hour, minute=0, **fields):
+    """An event at a local time in November 2026, where the 9th is a Monday, stamped as the log stamps it."""
+    stamp = datetime(2026, 11, day, hour, minute).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"at": stamp, "type": kind, "repo": "a", "key": key, **fields}
+
+
+def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
+    return at("intervened", key, day, hour, minute, what=what, step=step)
+
+
+class Interventions(unittest.TestCase):
+    def test_per_ticket_and_where_with_the_top_five(self):
+        kinds = [("approve", "tasks-ok")] * 6 + [("answer", "implement")] * 5 + [("retry", "qa")] * 4 + [("self-review", "")] * 3 + [("talk", "ci")] * 2 + [("drop", "qa")]
+        events = [spent("1", "build"), *(acted("1", 9, 10, what=what, step=step) for what, step in kinds), spent("prep-1", "design"), spent("2", "build")]
+        text = stats(events)
+        self.assertIn("Interventions per ticket: 10.50 (21 in all)", text)
+        self.assertIn("Where you stepped in:\n  6 x approve at tasks-ok\n  5 x answer at implement\n  4 x retry at qa\n  3 x self-review\n  2 x talk at ci\nBy step:", text)
+
+    def test_tickets_over_before_recording_began_dont_dilute_it(self):
+        old = [spent(f"old-{n}", "build") for n in range(60)]
+        new = [e for n in range(10) for e in (spent(str(n), "build"), *(acted(str(n), 9, 10) for _ in range(3)))]
+        self.assertIn("Interventions per ticket: 3.00 (30 in all)", stats([*old, *new]))
+
+    def test_a_ticket_under_way_counts_if_you_only_acted_on_it(self):
+        events = [spent("1", "build"), spent("2", "build"), acted("1", 9, 10), acted("2", 9, 11), spent("3", "build")]
+        self.assertIn("Interventions per ticket: 0.67 (2 in all)", stats(events))
+
+    def test_the_median_wait_is_in_working_time(self):
+        events = [
+            spent("1", "build"),
+            at("parked", "1", 9, 10, reason="x"),
+            acted("1", 9, 10, 20),
+            acted("1", 9, 15),  # the same stop, so it counts once
+            at("waiting", "2", 6, 17, 30, reason="x"),
+            acted("2", 9, 8, 10),  # 40 working minutes over a weekend
+            at("finished", "3", 7, 10),
+            acted("3", 7, 12),  # a Saturday
+            at("parked", "4", 9, 9, reason="x"),
+            at("lead_retried", "4", 9, 9, 5),
+            acted("4", 9, 16),
+            at("finished", "5", 9, 9),
+            at("landed", "5", 9, 10),
+            acted("5", 9, 16),
+        ]
+        self.assertIn("Median wait on you: 20 min of working time, over 3 stops, 1 of them wholly out of hours", stats(events))
+
+    def test_your_hours_set_the_clock(self):
+        events = [spent("1", "build"), at("parked", "1", 7, 10, reason="x"), acted("1", 7, 12)]
+        self.assertIn("120 min of working time, over 1 stops, 0 of them", stats(events, ((8, 18), ["sat"])))
+
+    def test_a_log_from_before_shows_none_of_it(self):
+        text = stats([spent("1", "build"), at("parked", "1", 9, 10, reason="x"), done("1")])
+        for line in ("Interventions", "stepped in", "wait on you"):
+            self.assertNotIn(line, text)
 
 
 class Stats(unittest.TestCase):
