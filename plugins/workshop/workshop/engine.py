@@ -23,6 +23,7 @@ BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
+CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
 PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "skip": ()}
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
@@ -1515,24 +1516,42 @@ class Engine:
             if self.clock() - run.started_at > self._time_limit(run, step):
                 self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
-                raise Park(f"{step['id']} ran past its time limit. See {report}.")
+                # Listed now, as a retry takes the files as they then are for qa's starting point.
+                try:
+                    also = f" and {CHANGED}" if self._changed_by_qa(run, step, report) else ""
+                except STOPS:  # it may still be cleaning up under the check
+                    also = f", and workshop couldn't check whether it {CHANGED}"
+                raise Park(f"{step['id']} ran past its time limit{also}. See {report}.")
             return
         run.phase, run.command_pid = "", 0
         if run.reviewing and self.tools.tracked_changes(Path(run.worktree)):
             raise Park(f"{step['id']} changed tracked files, and a review only posts from a clean checkout. Restore them in {run.worktree}, then pass or retry.")
         verdict = "PASS" if finished.read_text(encoding="utf-8").strip() == "0" else "FAILED"
-        if qa and run.qa_tree and not run.reviewing and (touched := self.tools.touched(Path(run.worktree), run.qa_tree)):
-            verdict = "FAILED"
-            files = "\n".join(f"- {path}" for path in touched)
-            with report.open("a", encoding="utf-8") as log:
-                log.write(f"\nqa changed files, which would land in the PR:\n{files}\n\nSee the changes with `git diff {run.qa_tree}` in the worktree.\n")
+        where = f"See {report}."
+        if self._changed_by_qa(run, step, report):
+            verdict, where = "FAILED", f"It {CHANGED}. {where}"
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
             run.step += 1
         elif rule := step.get("then", {}).get("FAILED"):
-            self._follow(run, step, rule, verdict, f"See {report}.")
+            self._follow(run, step, rule, verdict, where)
         else:
-            raise Park(f"{step['id']} failed. See {report}.")
+            raise Park(f"{step['id']} failed. {where}")
+
+    def _changed_by_qa(self, run: Run, step: dict[str, Any], report: Path) -> bool:
+        """Whether the files differ from before qa. The report then names them and says how to put them back, whichever prompt reads it."""
+        if step["id"] != "qa" or not run.qa_tree or run.reviewing:
+            return False
+        work, before = Path(run.worktree), run.qa_tree
+        after = self.tools.snapshot(work)
+        touched = self.tools.touched(work, before, after)
+        if not touched:
+            return False
+        files = "\n".join(f"- {path}" for path in touched)
+        with report.open("a", encoding="utf-8") as log:
+            # Two trees, as git diff against one leaves out new files, or shows them as deleted.
+            log.write(f"\nqa {CHANGED}:\n{files}\n\nSee the changes with `git diff {before} {after}` in the worktree. Either make a change part of the work on purpose, or put the file back: `git show {before}:<path> > <path>` restores one, and delete one that's new. Leaving them as they are isn't a fix, as the next qa would pass with them in. If only the qa command itself can stop it changing them, stop and ask.\n")
+        return True
 
     def _time_limit(self, run: Run, step: dict[str, Any]) -> float:
         """In seconds. The repo's qa_minutes beats the qa step's own, and is read as it is now, so raising it reaches a run already going."""

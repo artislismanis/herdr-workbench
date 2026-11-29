@@ -594,9 +594,9 @@ class Tools:
             run("git", "add", "-A", "--", ".", *excludes, cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip()
 
-    def touched(self, work: Path, since: str) -> list[str]:
-        """The files that differ from an earlier snapshot. Trees, as a file that was already modified looks the same to git status."""
-        return _names(work, "diff-tree", "-r", "--name-only", since, self.snapshot(work))
+    def touched(self, work: Path, before: str, after: str) -> list[str]:
+        """The files that differ between two snapshots. Trees, as a file that was already modified looks the same to git status."""
+        return _names(work, "diff-tree", "-r", "--name-only", before, after)
 
     def stage(self, work: Path) -> None:
         excludes = [f":(exclude,glob)**/{g}/**" for g in GENERATED]

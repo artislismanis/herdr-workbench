@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import lead  # noqa: E402
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
 from workshop.engine import CI_NONE, CI_SETTLE, PREFIX, PROD_CHECK, STEP_TIMEOUT, RESTACK_STEP, RESTACKS, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
@@ -1316,11 +1317,11 @@ class Snapshots(unittest.TestCase):
         (self.work / ".gitignore").write_text("*.log\n")
         (self.work / "a.txt").write_text("two\n")
         before = tools.snapshot(self.work)
-        self.assertEqual(tools.touched(self.work, before), [])
+        self.assertEqual(tools.touched(self.work, before, tools.snapshot(self.work)), [])
         (self.work / "a.txt").write_text("three\n")
         (self.work / "new file.txt").write_text("new\n")
         (self.work / "run.log").write_text("x\n")
-        self.assertEqual(tools.touched(self.work, before), ["a.txt", "new file.txt"])
+        self.assertEqual(tools.touched(self.work, before, tools.snapshot(self.work)), ["a.txt", "new file.txt"])
 
 
 class Replies(unittest.TestCase):
@@ -1679,6 +1680,7 @@ class Commands(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
         self.assertEqual(self.tools.stopped, [4242])
+        self.assertTrue(lead.stopped(run))  # nothing changed, so the lead agent may try it again
 
     def stopped(self):
         run = self.at_qa({"qa": "x"})
@@ -1756,11 +1758,37 @@ class Commands(unittest.TestCase):
         run = self.at_qa({"qa": "x"})
         tree, files = run.qa_tree, self.engine.store.files(run)
         run = self.end(run, 0)
-        self.assertEqual((run.current["id"], self.tools.touched_since), ("work", tree))
+        before, after = self.tools.touched_between
+        self.assertEqual((run.current["id"], before), ("work", tree))
+        self.assertNotEqual(before, after)
         report = (files / "qa.md").read_text(encoding="utf-8")
         self.assertIn("- uv.lock", report)
-        self.assertIn(f"git diff {tree}", report)
+        self.assertIn(f"git diff {before} {after}", report)
+        self.assertIn(f"git show {before}:<path>", report)
         self.assertEqual([e["verdict"] for e in self.engine.store.events(run) if e.get("step") == "qa" and e.get("state") == "done"], ["FAILED"])
+
+    def test_a_qa_past_its_time_names_the_files_it_changed_and_waits_for_you(self):
+        self.tools.touched_files = ["uv.lock"]
+        run = self.at_qa({"qa": "x"})
+        self.now += 301
+        run = self.engine.advance(run)
+        self.assertIn("- uv.lock", (self.engine.store.files(run) / "qa.md").read_text(encoding="utf-8"))
+        self.assertIn("time limit", run.reason)
+        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+
+    def test_a_qa_past_its_time_whose_files_cant_be_checked_waits_for_you(self):
+        run = self.at_qa({"qa": "x"})
+        self.tools.touched = mock.Mock(side_effect=ToolError("a file went away"))
+        self.now += 301
+        run = self.engine.advance(run)
+        self.assertIn("time limit", run.reason)
+        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+
+    def test_changed_files_with_no_round_to_fix_them_wait_for_you(self):
+        del self.steps["steps"][1]["then"]
+        self.tools.touched_files = ["uv.lock"]
+        run = self.end(self.at_qa({"qa": "x"}), 0)
+        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
 
     def test_a_review_leaves_new_files_alone(self):
         self.tools.touched_files = ["coverage.xml"]
@@ -1901,7 +1929,7 @@ class FakeTools:
         self.reviews, self.review_notes, self.open_already = [], None, False
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
         self.commands, self.stopped, self.limits = [], [], []
-        self.touched_files, self.touched_since = [], ""
+        self.touched_files, self.touched_between = [], ()
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
         self.pr = ""
@@ -1950,8 +1978,8 @@ class FakeTools:
     def stop_command(self, pid):
         self.stopped.append(pid)
 
-    def touched(self, work, since):
-        self.touched_since = since
+    def touched(self, work, before, after):
+        self.touched_between = (before, after)
         return self.touched_files
     def identity_ok(self, repo):
         return self.identity
