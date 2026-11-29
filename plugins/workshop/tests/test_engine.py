@@ -2832,7 +2832,7 @@ class Interventions(Case):
         self.assertEqual(acted(self.engine), [("self-review", "")])
         (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
         run = self.engine.rework(run)
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(acted(self.engine), [("self-review", "")])
         self.engine.self_review(run)
