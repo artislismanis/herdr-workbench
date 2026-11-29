@@ -47,6 +47,7 @@ class Lead(Case):
         self.assertIn("Use `dev`.", (self.kept() / "answers.md").read_text(encoding="utf-8"))
         self.assertIn("From: " + DECIDED, self.source.reports[-1])
         self.assertIn(DECIDED, self.calls[0])
+        self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
 
     def test_an_answer_it_cant_trace_to_a_decision_is_only_a_suggestion(self):
         self.reply = {"answer": "Use `prod`.", "rule": "- Always prod.", "suggest": ""}
@@ -99,6 +100,7 @@ class LeadOnStops(Lead):
         self.assertIn("The lead agent: The agent went away mid-step. Start the tasks again.", self.source.reports[-1])
         self.assertIn("has gone", self.calls[0])
         self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"].startswith("lead_")], ["lead_retried"])
+        self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
 
     def test_it_retries_a_step_once_a_run(self):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
