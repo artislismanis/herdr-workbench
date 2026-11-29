@@ -911,7 +911,7 @@ class Keys(unittest.TestCase):
         self.store = Store(Path(tmp.name))
         for key in ("1", "2"):
             self.store.save(run(key, pane=f"w{key}:p1"))
-            self.store.event(run(key), "claimed")
+            self.store.event(run(key), "claimed", override=False, restart=False)
         self.tools = mock.Mock()
         engine = mock.Mock(store=self.store, tools=self.tools, **{"queue_place.return_value": 0, "reviewable.return_value": False, "review_ready.return_value": False, "delivered.return_value": False, "handover.return_value": "", "budget.return_value": None})
         engine.throttle.hold_new.return_value = ""
@@ -963,7 +963,7 @@ class Keys(unittest.TestCase):
         self.notified("2", 1.0)
         self.board.press(curses.KEY_UP)
         self.board.tab = BACKLOG
-        self.store.event(run("1"), "claimed")
+        self.store.event(run("1"), "claimed", override=False, restart=False)
         self.board.reload()
         self.assertEqual(self.board.tab, BACKLOG)
 

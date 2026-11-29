@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .cost import NOTICE
 from .pipeline import PipelineError, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
@@ -18,6 +19,10 @@ from .tools import LOCAL_SETTINGS, Tools, agent_settings, slug
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
+NOTICE_WAIT = 60  # seconds for a background command's notice, which comes after the agent first goes quiet
+# The background command is there so the transcript holds the fields that say work is still running.
+LAUNCH_PROMPT = "Run `sleep 10` with the Bash tool, with run_in_background set to true. Don't wait for it or check on it: end your turn. When you're told it has finished, reply with the single word ready."
+NOT_PROBED = "stopping a task, background agents and a notice taken up mid-turn aren't checked"
 
 
 @dataclass
@@ -52,11 +57,18 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
         Tools().start_agent(agent, pane, path, work=path, base=base, flag=settings / f"{agent}.json")
-        run("herdr", "agent", "prompt", agent, "Reply with the single word ready.", "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
+        run("herdr", "agent", "prompt", agent, LAUNCH_PROMPT, "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
-        problem = unguarded(path, pane, started, base)
-        return Result(title, not problem, problem)
+        if problem := unguarded(path, pane, started, base):
+            return Result(title, False, problem)
+        missing, unseen = transcript_gaps(path, started)
+        if Tools().agent_status(agent) == "blocked":
+            return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
+        if missing:
+            return Result(title, False, f"its transcript lacks what workshop reads, so a step could look finished early or cost nothing: {', '.join(missing)}")
+        skipped = f"it ran no background command, so these weren't checked: {', '.join(unseen)}. " if unseen else ""
+        return Result(title, True, note=f"{skipped}{NOT_PROBED}")
     except (ToolError, OSError, ValueError) as stop:
         return Result(title, False, f"{stop} {Tools().screen(pane)}".strip())
     finally:
@@ -81,6 +93,16 @@ def unguarded(work: Path, pane: str, since: float, base: str) -> str:
     if connected := [name for name in offered if name.startswith("mcp__")]:
         return f"its first turn carried connector tools: {', '.join(connected[:5])}"
     return ""
+
+
+def transcript_gaps(work: Path, since: float) -> tuple[list[str], list[str]]:
+    """What the launched agent's transcript lacks, once its notice has had time to arrive."""
+    deadline = time.monotonic() + NOTICE_WAIT
+    while True:
+        missing, unseen = Tools().unread_fields(work, since)
+        if NOTICE not in missing or time.monotonic() >= deadline:
+            return missing, unseen
+        time.sleep(1)
 
 
 def prompts(name: str, path: Path, pipelines: list[dict[str, Any]] | None = None) -> Result:

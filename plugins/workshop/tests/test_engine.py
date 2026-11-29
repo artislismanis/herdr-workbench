@@ -1881,7 +1881,7 @@ class FakeTools:
         return getattr(self, "pending", set())
 
     def spent(self, work, since, until):
-        return {"turns": 3, "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
+        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
 
     def close_pane(self, pane):
         self.closed.append(pane)
@@ -2762,7 +2762,7 @@ class Budget(Case):
     def test_spend_from_before_this_claim_doesnt_count(self):
         self.price = 1.0
         old = Run(repo="repo", key="DE-1", repo_path=str(self.root), base="main", pipeline=to_draft())
-        self.engine.store.event(old, "spent", step="tasks", usd=100.0, minutes=1.0)
+        self.engine.store.event(old, "spent", step="tasks", usd=100.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=1.0)
         self.assertEqual(self.stopped().status, "running")
 
 class Questions(Case):
@@ -3750,7 +3750,9 @@ class AgentCommits(Case):
         run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
         self.assertEqual(self.engine.handover(run).splitlines()[-1], "- In the branch's commits, looks like a secret: id_rsa")
         # A run noted before this was listed has no such field.
-        self.engine.store.event(run, "committed", rules=[], held=[])
+        older = {"type": "committed", "repo": run.repo, "key": run.key, "rules": [], "held": []}
+        with (self.engine.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(older) + "\n")  # written as it was, since the store now refuses it
         self.assertEqual(self.engine.handover(run), "- Built it.")
 
     def test_a_branch_with_neither_adds_nothing(self):

@@ -77,7 +77,7 @@ class Lead(Case):
     def test_it_stops_at_the_daily_cap(self):
         self.reply = {"answer": "", "rule": "", "suggest": ""}
         run = self.asking()
-        self.engine.store.event(run, "spent", step="lead", usd=5.0)
+        self.engine.store.event(run, "spent", step="lead", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
@@ -147,7 +147,7 @@ class LeadOnStops(Lead):
 
     def test_stops_share_the_daily_cap(self):
         run = self.parked()
-        self.engine.store.event(run, "spent", step="lead", usd=5.0)
+        self.engine.store.event(run, "spent", step="lead", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 

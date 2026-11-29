@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .events import check
+
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
@@ -183,6 +185,7 @@ class Store:
         self.note(run.repo, run.key, kind, **fields)
 
     def note(self, repo: str, key: str, kind: str, **fields: Any) -> None:
+        check(kind, fields)  # before the file is opened, so a refused event writes nothing
         at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         line = {"at": at, "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
