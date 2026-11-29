@@ -613,7 +613,7 @@ class Item:
     run: Run | None = None
     pr: dict[str, Any] | None = None
     waiting: bool = False  # on you, so its age turns amber then red
-    tone: str = ""  # the title's colour: yellow when someone reviewed first
+    tone: str = ""  # the title's colour: yellow when someone reviewed first, or a sweep left something alone
 
 
 def pull_item(pr: dict[str, Any], run: Run | None) -> Item:
