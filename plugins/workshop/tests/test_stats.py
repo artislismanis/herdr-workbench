@@ -91,7 +91,7 @@ class Interventions(unittest.TestCase):
 
     def test_your_hours_set_the_clock(self):
         events = [spent("1", "build"), at("parked", "1", 7, 10, reason="x"), acted("1", 7, 12)]
-        self.assertIn("120 min of working time, over 1 stops, 0 of them", stats(events, ((8, 18), ["sat"])))
+        self.assertIn("120 min of working time, over 1 stops, 0 of them", stats(events, {"sat": (8, 18)}))
 
     def test_a_log_from_before_shows_none_of_it(self):
         text = stats([spent("1", "build"), at("parked", "1", 9, 10, reason="x"), done("1")])

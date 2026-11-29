@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.throttle import STALE_AFTER, WEEK, Throttle, ahead, live_windows  # noqa: E402
+from workshop.throttle import DAYS, STALE_AFTER, WEEK, Throttle, ahead, hours_of, live_windows, working  # noqa: E402
 
 NOW = datetime(2026, 11, 2, 10).timestamp()  # a Monday morning, here
 EVENING = datetime(2026, 11, 2, 18).timestamp()
@@ -110,7 +110,7 @@ class Tickets(Case):
 
 
 class Outside(Case):
-    """Out of hours nothing is kept back: work just has to last to the reset."""
+    """Out of hours, in a window that stays clear of your hours, work only has to last to the reset, under the ceiling."""
 
     def at(self, now):
         self.throttle = Throttle(self.path, {}, lambda: now)
@@ -132,12 +132,12 @@ class Outside(Case):
 
     def test_a_high_5h_close_to_its_reset_runs(self):
         self.at(EVENING)
-        self.usage(five=92, five_resets=EVENING + 600)
+        self.usage(five=89, five_resets=EVENING + 600)
         self.assertEqual((self.throttle.hold_steps(), self.throttle.hold_new(0)), ("", ""))
 
     def test_the_same_reading_in_hours_holds(self):
-        self.usage(five=92, five_resets=NOW + 600)
-        self.assertNotEqual(self.throttle.hold_steps(), "")
+        self.usage(five=89, five_resets=NOW + 600)
+        self.assertNotEqual(self.throttle.hold_new(0), "")
 
     def test_new_tickets_stop_first_when_ahead_of_the_5h_pace(self):
         self.at(EVENING)
@@ -159,6 +159,92 @@ class Outside(Case):
         self.at(EVENING)
         self.usage(five=4, five_resets=EVENING + 18000 - 60)
         self.assertEqual(self.throttle.hold_new(0), "")
+
+
+class Ceiling(Case):
+    def at(self, now, settings=None, **usage):
+        self.usage(five_resets=now + 600, **usage)
+        self.throttle = Throttle(self.path, settings or {}, lambda: now)
+
+    def test_it_holds_steps_and_tickets_out_of_hours(self):
+        self.at(EVENING, five=90)
+        for held in (self.throttle.hold_steps(), self.throttle.hold_new(0)):
+            self.assertIn("kept for you at any hour", held)
+
+    def test_it_holds_on_a_day_with_no_hours(self):
+        self.at(SATURDAY, five=90)
+        self.assertIn("at any hour", self.throttle.hold_steps())
+
+    def test_in_hours_the_message_is_the_working_one(self):
+        self.at(NOW, five=90)
+        self.assertIn("in working hours", self.throttle.hold_steps())
+
+
+class Reserve(Case):
+    HOURS = {"pause_steps_at": 99, "five_hour_pace_margin": 100, "five_hour_pace_stop": 100, "hours": {"mon": [20, 23]}}  # pace off, so only the reserve can hold
+    MONDAY = datetime(2026, 11, 2, 17).timestamp()
+    TUESDAY = datetime(2026, 11, 3, 17).timestamp()
+
+    def held(self, now, resets, five=90, **settings):
+        self.usage(five=five, five_resets=resets)
+        throttle = Throttle(self.path, self.HOURS | settings, lambda: now)
+        return throttle.hold_steps(), throttle.hold_new(0)
+
+    def test_a_window_reaching_your_hours_holds(self):
+        for held in self.held(self.MONDAY, self.MONDAY + 4 * 3600):  # 16:00 to 21:00
+            self.assertIn("its window reaches your hours", held)
+
+    def test_the_same_window_on_a_day_with_no_hours_runs(self):
+        self.assertEqual(self.held(self.TUESDAY, self.TUESDAY + 4 * 3600)[0], "")
+
+    def test_your_hours_already_gone_in_the_window_still_count(self):
+        late = datetime(2026, 11, 2, 23, 30).timestamp()
+        self.assertIn("reaches your hours", self.held(late, late + 1800)[0])
+
+    def test_a_window_ending_as_your_hours_start_runs(self):
+        self.assertEqual(self.held(self.MONDAY, datetime(2026, 11, 2, 20).timestamp())[0], "")
+
+    def test_a_window_over_midnight_into_your_hours_holds(self):
+        sunday = datetime(2026, 11, 8, 22).timestamp()
+        hours = {"mon": [0, 2]}
+        self.assertIn("reaches your hours", self.held(sunday, sunday + 3 * 3600, hours=hours)[0])
+
+    def test_below_the_reserve_runs(self):
+        self.assertEqual(self.held(self.MONDAY, self.MONDAY + 4 * 3600, five=89)[0], "")
+
+    def test_the_reserve_can_be_set(self):
+        self.assertIn("reaches your hours", self.held(self.MONDAY, self.MONDAY + 4 * 3600, five=80, reserve=20)[0])
+
+
+class YourHours(unittest.TestCase):
+    def test_work_hours_on_work_days_by_default(self):
+        self.assertEqual(hours_of({}), {day: (8, 18) for day in DAYS[:5]})
+        self.assertEqual(hours_of({"work_hours": [9, 17], "work_days": ["sun"]}), {"sun": (9, 17)})
+
+    def test_each_day_can_have_its_own(self):
+        self.assertEqual(hours_of({"hours": {"mon": [20, 23], "sat": [0, 24]}}), {"mon": (20, 23), "sat": (0, 24)})
+
+    def test_the_hours_table_replaces_the_shorthand(self):
+        self.assertEqual(hours_of({"work_hours": [9, 17], "work_days": ["mon", "tue"], "hours": {"sat": [8, 23]}}), {"sat": (8, 23)})
+
+    def test_an_unlisted_day_has_none(self):
+        throttle = Throttle(Path("unused"), {"hours": {"sat": [8, 23]}}, lambda: NOW)
+        self.assertFalse(throttle.working())
+        self.assertEqual(working(NOW, NOW + 3600, throttle.hours), 0)
+        self.assertEqual(working(SATURDAY, SATURDAY + 3600, throttle.hours), 3600)
+
+    def test_a_mistake_names_its_key(self):
+        bad = [
+            ({"hours": {"tues": [8, 18]}}, "hours: 'tues'"),
+            ({"work_days": ["tues"]}, "work_days: 'tues'"),
+            ({"work_days": "mon"}, "work_days"),
+            ({"hours": [8, 18]}, "hours"),
+            ({"work_hours": [18, 8]}, "work_hours"),
+            *(({"hours": {"mon": span}}, "mon") for span in ([8], [8, 8], [-1, 8], [8, 25], [8.5, 18], [False, True], "8-18", 8)),
+        ]
+        for settings, key in bad:
+            with self.subTest(settings), self.assertRaisesRegex(ValueError, key):
+                hours_of(settings)
 
 
 class Live(unittest.TestCase):

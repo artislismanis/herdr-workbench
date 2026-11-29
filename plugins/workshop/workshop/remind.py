@@ -5,20 +5,15 @@ from datetime import datetime
 
 from .boardview import WORK, Waiting, Work, working
 from .store import FOCUS, Store
-from .throttle import DAYS
+from .throttle import in_hours
 
 REMINDED = "reminded.json"
 AFTER = 3600  # working seconds before the first reminder
 
 
-def at_work(now: float, work: Work) -> bool:
-    moment, ((first, last), days) = datetime.fromtimestamp(now), work
-    return DAYS[moment.weekday()] in days and first <= moment.hour < last
-
-
 def remind(store: Store, found: list[Waiting], now: float, notify: Callable[[str, str], None], work: Work = WORK) -> None:
     """Once when something has waited an hour, then once each working morning while it still waits. Everything due goes in one notification."""
-    if not at_work(now, work):
+    if not in_hours(datetime.fromtimestamp(now), work):
         return
     seen, today, due, kept = store.read(REMINDED), datetime.fromtimestamp(now).date().isoformat(), [], {}
     for item in found:

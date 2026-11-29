@@ -43,6 +43,12 @@ class Reminders(unittest.TestCase):
         self.at(MONDAY_NINE + 12 * 3600, item(MONDAY_NINE - 86400))
         self.assertEqual(self.sent, [])
 
+    def test_a_listed_evening_reminds_and_an_unlisted_day_doesnt(self):
+        monday_nine_at_night = MONDAY_NINE + 12 * 3600
+        for now, hours in ((monday_nine_at_night + 86400, {"mon": (20, 23)}), (monday_nine_at_night, {"mon": (20, 23)})):
+            remind(self.store, [item(MONDAY_NINE - 7 * 86400)], now, lambda title, body: self.sent.append(now), hours)
+        self.assertEqual(self.sent, [monday_nine_at_night])
+
     def test_a_weekend_isnt_a_wait(self):
         friday_half_five = datetime(2026, 11, 6, 17, 30).timestamp()
         self.at(MONDAY_NINE - 2400, item(friday_half_five))  # 30 minutes on Friday, 20 on Monday

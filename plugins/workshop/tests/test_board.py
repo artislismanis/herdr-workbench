@@ -295,6 +295,21 @@ class Ages(unittest.TestCase):
         self.assertEqual(stale(self.stamp(monday_eight), monday_eight + 3600), "yellow")
         self.assertEqual(stale(self.stamp(monday_eight), monday_eight + 10 * 3600), "red")
 
+    def test_each_day_counts_its_own_hours(self):
+        evenings = {"fri": (20, 23), "sat": (8, 23)}
+        saturday_nine = datetime(2026, 11, 7, 9).timestamp()
+        self.assertEqual(working(self.friday_five, saturday_nine, evenings), 4 * 3600)
+
+    def test_red_after_the_average_of_your_days(self):
+        hours = {"mon": (8, 10), "tue": (8, 14)}  # 4 hours on average
+        monday_eight = datetime(2026, 11, 9, 8).timestamp()
+        tuesday_nine = datetime(2026, 11, 10, 9).timestamp()
+        self.assertEqual(stale(self.stamp(monday_eight), tuesday_nine, hours), "yellow")
+        self.assertEqual(stale(self.stamp(monday_eight), tuesday_nine + 3600, hours), "red")
+
+    def test_never_red_with_no_hours(self):
+        self.assertEqual(stale(self.stamp(self.friday_five), self.friday_five + 20 * 86400, {}), "dim")
+
     def test_only_what_waits_on_you_is_coloured(self):
         start = datetime(2026, 11, 9, 8).timestamp()
         events = [{"type": "parked", "repo": "r", "key": k, "at": self.stamp(start)} for k in ("1", "2")]
