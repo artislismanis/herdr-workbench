@@ -18,6 +18,7 @@
 # max_waiting = 0             # 0 is off. At this many items waiting on you, no new tickets or sweeps start
 # done_hours = 24             # how long finished work stays on Delivery and Review
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
+# max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. README: Cost
 
 
 # ══ 1. Required ══════════════════════════════════════════════════════════════════════════════════
@@ -171,6 +172,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # manual: only when you run it. On Jira, needs [jira] project and moves.dropped
 # environments = { main = "prod", dev = "preprod" }
 #                             # replaces the default: main and master are prod, dev and preprod are preprod
+# max_usd = 30                # default: the top-level max_usd. This repo's budget per run, and 0 turns it off
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it

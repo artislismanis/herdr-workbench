@@ -114,5 +114,21 @@ class Background(unittest.TestCase):
             self.assertEqual(cost.background(Path("/w"), 9e12), set())
 
 
+class ByStep(unittest.TestCase):
+    def spent(self, step, usd):
+        return {"type": "spent", "step": step, "usd": usd}
+
+    def test_this_runs_dollars_by_step_largest_first(self):
+        events = [self.spent("tasks", 50.0), {"type": "claimed"}, self.spent("tasks", 2.0), self.spent("implement", 7.5), {"type": "claimed_review"}, self.spent("implement", 7.5), self.spent("lead", 0.1)]
+        self.assertEqual(list(cost.by_step(events).items()), [("implement", 15.0), ("tasks", 2.0), ("lead", 0.1)])
+        self.assertEqual(cost.total(events), 17.1)
+        self.assertEqual(cost.breakdown(events), "implement $15.00, tasks $2.00, lead $0.10")
+
+    def test_an_unpriced_round_counts_as_0_and_says_so(self):
+        events = [self.spent("implement", None), self.spent("tasks", 2.0)]
+        self.assertEqual(cost.total(events), 2.0)
+        self.assertEqual(cost.breakdown(events), "tasks $2.00, implement $0.00, plus unpriced")
+
+
 if __name__ == "__main__":
     unittest.main()

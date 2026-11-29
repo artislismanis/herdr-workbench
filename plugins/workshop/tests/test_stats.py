@@ -56,6 +56,10 @@ class Stats(unittest.TestCase):
         self.assertIn("  b: 3 rounds", text)
         self.assertIn("Average cost per ticket (API-equivalent USD): $1.25", text)
 
+    def test_a_budget_stop_is_its_own_kind(self):
+        events = [spent("1", "build"), {"type": "waiting", "repo": "a", "key": "1", "reason": "It has spent $23.10 of its $20.00 budget: build $23.10."}]
+        self.assertIn("Why runs stopped:\n  1 x budget", stats(events))
+
     def test_spend_by_model_for_tuning_choices(self):
         text = stats([{**spent("1", "plan"), "model": "claude-haiku-5-5"}, {**spent("1", "build"), "model": "claude-opus-5-5"}, spent("2", "old")])
         self.assertIn("  claude-haiku-5-5: 1 rounds", text)

@@ -118,6 +118,36 @@ def line(label: str, s: dict[str, Any]) -> str:
     return f"{label}: {s['turns']} turns, {s['tokens_in']:,} tokens in, {s['tokens_out']:,} out, {s['minutes']:.1f} min, {cost}"
 
 
+def _since_claim(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A run's key is used again by --restart, sweeps and re-reviews, so the log holds older runs' spend too."""
+    rounds: list[dict[str, Any]] = []
+    for e in events:
+        if e["type"] == "claimed":
+            rounds = []
+        elif e["type"] == "spent":
+            rounds.append(e)
+    return rounds
+
+
+def by_step(events: Iterable[dict[str, Any]]) -> dict[str, float]:
+    """This run's dollars by step, largest first, the lead agent's looks included. An unpriced round counts as 0."""
+    found: Counter[str] = Counter()
+    for e in _since_claim(events):
+        found[e["step"]] += e["usd"] or 0
+    return dict(found.most_common())
+
+
+def total(events: Iterable[dict[str, Any]]) -> float:
+    """What this run has spent, to the 4 places a round is logged to, so a sum that shows as the budget counts as it."""
+    return round(sum(by_step(events).values()), 4)
+
+
+def breakdown(events: list[dict[str, Any]]) -> str:
+    """Where this run's money went, on one line, saying so when some of it has no price."""
+    unpriced = ", plus unpriced" if any(e["usd"] is None for e in _since_claim(events)) else ""
+    return ", ".join(f"{step} ${usd:.2f}" for step, usd in by_step(events).items()) + unpriced
+
+
 def summary(events: Iterable[dict[str, Any]]) -> str:
     rounds = [e for e in events if e["type"] == "spent"]
     if not rounds:

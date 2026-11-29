@@ -72,6 +72,9 @@ class Run:
     decided: dict[str, str] = field(default_factory=dict)  # your answer to each proposal: do, skip or guide
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
+    over_budget: bool = False  # stopped for what it has spent, until you answer
+    budget_from: float = 0.0  # what it had spent when you last let it carry on
+    budget_told: bool = False  # you've had this allowance's 80% notice
 
     @property
     def current(self) -> dict[str, Any] | None:

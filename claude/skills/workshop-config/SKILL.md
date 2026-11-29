@@ -71,6 +71,7 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 | `max_active` | 2 runs at once | Machine or limits want more or fewer |
 | `stack = true` per repo | A blocked ticket waits for its blocker to merge | Designs split into chains of PRs, and runs should overlap rather than queue |
 | `max_waiting` | Off | The pile on you grows faster than you clear it |
+| `max_usd`, top level or per repo | Off: a run spends whatever it takes | A run nobody watches shouldn't spend without limit. It stops for you at this many API-equivalent dollars, with a notice at 80%. A repo's 0 turns a top-level one off |
 | `[throttle]` | Weekdays 8-18, pause new at 80%, steps at 90% of the 5h limit | Different hours or tolerances |
 | `sweeps` per repo | None | Want scheduled looks at deps, docs, backlog, logs. On Jira needs `[jira] project` to create tickets and `moves.dropped` to close them |
 | `[jira] project` | Can't create tickets | Sweeps, or `workshop prepare` from an idea |

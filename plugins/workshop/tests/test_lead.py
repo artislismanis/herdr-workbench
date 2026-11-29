@@ -48,6 +48,12 @@ class Lead(Case):
         self.assertIn("From: " + DECIDED, self.source.reports[-1])
         self.assertIn(DECIDED, self.calls[0])
 
+    def test_a_spent_budget_is_never_offered_to_it(self):
+        run = self.asking()
+        run.over_budget = True
+        lead.look(self.engine, run, {})
+        self.assertEqual((self.calls, run.status), ([], "waiting"))
+
     def test_an_answer_it_cant_trace_to_a_decision_is_only_a_suggestion(self):
         self.reply = {"answer": "Use `prod`.", "rule": "- Always prod.", "suggest": ""}
         run = lead.look(self.engine, self.asking(), {})
