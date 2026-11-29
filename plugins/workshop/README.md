@@ -315,7 +315,7 @@ Sweeps are scheduled looks at a repo that keep the backlog full and tidy. Set th
 
 Any `sweep-<name>` pipeline works, so a repo can add its own. What a sweep reaches is set by the repo's table: see [the workflow](../../docs/workflow.md).
 
-A sweep is a run in its own read-only checkout. It proposes tickets to create, close or comment on, then asks about them one at a time, unless there's nothing to say. Nothing changes until you've answered them all. Each one offers do it or skip it, or your own words as guidance. Then a fresh agent acts on your guidance and it all goes ahead, with no second ask unless the agent has a real question. What it writes from your guidance isn't shown to you first. Skipped ones are remembered, so the next sweep won't ask again. Sweeps never add the delivery label, and can't touch a queued ticket or one with a run. On Jira, `[jira]` needs `project` to create and `moves.dropped` to close.
+A sweep is a run in its own read-only checkout. It proposes tickets to create, close or comment on, then asks about them one at a time, unless there's nothing to say. Nothing changes until you've answered them all. Each one offers do it or skip it, or your own words as guidance. Then a fresh agent acts on your guidance and it all goes ahead, with no second ask unless the agent has a real question. What it writes from your guidance isn't shown to you first. Skipped ones are remembered, so the next sweep won't ask again. Sweeps never add the delivery label, and can't touch a queued ticket or one with a run that's still going. Nor can they touch one that's closed or claimed. The board says what a sweep left alone, and why. On Jira, `[jira]` needs `project` to create and `moves.dropped` to close.
 
 ## Backlog
 

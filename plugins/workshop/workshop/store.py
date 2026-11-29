@@ -77,6 +77,7 @@ class Run:
     decided: dict[str, str] = field(default_factory=dict)  # your answer to each proposal: do, skip or guide
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
+    left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
 
     @property
     def current(self) -> dict[str, Any] | None:

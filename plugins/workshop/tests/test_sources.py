@@ -251,8 +251,12 @@ class SweepTickets(unittest.TestCase):
         self.assertIn("Declined idea", body)
 
     def test_queued_tickets_are_out_of_its_reach(self):
-        self.assertEqual(self.source.open_keys(), ["1"])
+        self.assertEqual((self.source.out_of_reach("1"), self.source.out_of_reach("2")), ("", "it's queued"))
         self.assertNotIn("Queued", self.source.get("k").body)
+
+    def test_a_ticket_not_in_the_backlog_is_out_of_its_reach(self):
+        self.assertEqual(self.source.out_of_reach("77"), "it's no longer open, or it's claimed")
+        self.inner.backlog.assert_called_once()
 
     def test_nothing_reaches_the_tracker_on_its_own(self):
         self.source.claim("k")
