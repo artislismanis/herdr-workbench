@@ -2295,6 +2295,8 @@ class OpenLead(unittest.TestCase):
                 Tools().open_lead(lead)
             self.assertIn("lead engineer", (lead / "CLAUDE.md").read_text())
             kept = json.loads((lead / ".claude" / "settings.local.json").read_text())
+            typed = shlex.split(called.call_args.args[4])
+            flag = json.loads(Path(typed[2]).read_text())
         self.assertEqual((kept["model"], kept["permissions"]["defaultMode"], kept["allowedMcpServers"]), ("opus", "auto", []))
         self.assertIn("Bash(git push --force*)", kept["permissions"]["deny"])
         self.assertIn("mcp__*", kept["permissions"]["deny"])
@@ -2302,9 +2304,8 @@ class OpenLead(unittest.TestCase):
         self.assertEqual(kept["permissions"]["additionalDirectories"], [str(lead.parent), f"{home}/.config/workshop", f"{home}/.herdr/worktrees"])
         asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Lead", "--focus")
         self.assertEqual(called.call_args.args[:4], ("herdr", "pane", "run", "w2:p5"))
-        argv = shlex.split(called.call_args.args[4])
-        self.assertEqual((argv[:2], argv[3:]), (["claude", "--settings"], ["--continue"]))
-        self.assertIn("Bash(git push --force*)", json.loads(argv[2])["permissions"]["deny"])
+        self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--continue"]))
+        self.assertIn("Bash(git push --force*)", flag["permissions"]["deny"])
 
     def test_a_first_talk_starts_fresh(self):
         tabs = {"result": {"tabs": []}}

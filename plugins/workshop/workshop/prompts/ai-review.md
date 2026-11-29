@@ -6,9 +6,9 @@ Be sceptical: pass only if you would merge it as it stands.
 
 Do not edit any file except your report.
 
-The ticket is in `{run}/brief.md`. The change is uncommitted, so review `git status` and `git diff`, including new files. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
+The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. Review both. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
-Workshop commits after you and leaves generated files such as `__pycache__` out, so don't raise those.
+Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.
 
 Write your report to `{run}/ai-review.md`:
 

@@ -664,7 +664,8 @@ def offer_reply(run: Run, source: Any, chat: Chat | None, started: float) -> Non
 
 def finish_reply(engine: Engine, run: Run, path: str, root: Path) -> int:
     """Shows everything that would leave this machine, then one go for all of it."""
-    changed = engine.tools.changes(Path(path))
+    behind = engine.tools.unpushed(Path(path), run.branch)
+    changed = engine.tools.changes(Path(path)) + ([f"{behind} commit(s) not pushed"] if behind else [])
     print(f"{run.repo}/{run.key}  {run.pr}")
     print("\n".join(["Fixes to push:", *changed]) if changed else "No fixes to push.")
     replies = engine.replies(run)
@@ -829,7 +830,7 @@ def main(argv: list[str]) -> int:
             case "keep":
                 waited(root, lambda: print(keep(engine, engine.store.find(argv[1]), argv[2])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:])))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True))))
             case "pass":
                 waited(root, lambda: print(engine.explain(engine.accept(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "drop":
