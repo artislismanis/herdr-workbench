@@ -2,7 +2,11 @@
 
 import re
 from collections import Counter, defaultdict
+from statistics import median
 from typing import Any
+
+from .boardview import WORK, Work, working
+from .usage import spent_at
 
 ASKED = r"[a-z][a-z0-9-]* asks:"  # a waiting run that asked something, not one at a gate
 # Why a run stopped, read from engine.py's own words so older events group too. Each matches only where the reason starts,
@@ -70,7 +74,43 @@ def _setup(rounds: list[dict[str, Any]]) -> list[str]:
     return ["Setup tokens by step:", *lines] if lines else []
 
 
-def stats(events: list[dict[str, Any]]) -> str:
+def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]:
+    """From each stop to the first thing you did about it: the working seconds, and whether all of it was out of hours."""
+    stopped: dict[tuple[str, str], float] = {}
+    found = []
+    for e in events:
+        run = (e["repo"], e["key"])
+        if e["type"] in ("parked", "waiting", "finished"):
+            stopped[run] = spent_at(e)
+        elif e["type"] in ("lead_answered", "lead_retried", "merged", "landed", "dropped"):  # it moved on without you
+            stopped.pop(run, None)
+        elif e["type"] == "intervened" and run in stopped:
+            start, end = stopped.pop(run), spent_at(e)
+            waited = working(start, end, work)
+            found.append((waited, end > start and not waited))
+    return found
+
+
+def _tickets(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e["repo"] != "chat"}  # chat checks are no ticket
+
+
+def _interventions(events: list[dict[str, Any]], work: Work) -> list[str]:
+    acted = [e for e in events if e["type"] == "intervened"]
+    if not acted:
+        return []
+    # Nothing was recorded before the first one, so tickets that were over by then would only dilute the figure.
+    since = events[events.index(acted[0]):]
+    tickets = len(_tickets([e for e in since if e["type"] in ("spent", "intervened")]))
+    lines = [f"Interventions per ticket: {len(acted) / tickets:.2f} ({len(acted)} in all)"]
+    where = Counter(f"{e['what']} at {e['step']}" if e["step"] else e["what"] for e in acted)
+    lines += ["Where you stepped in:", *(f"  {n} x {what}" for what, n in where.most_common(5))]
+    if waits := _waits(events, work):
+        lines.append(f"Median wait on you: {median(waited for waited, _ in waits) / 60:.0f} min of working time, over {len(waits)} stops, {sum(out for _, out in waits)} of them wholly out of hours")
+    return lines
+
+
+def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     spent = [e for e in events if e["type"] == "spent"]
     if not spent:
         return "Nothing recorded yet."
@@ -100,8 +140,9 @@ def stats(events: list[dict[str, Any]]) -> str:
     senders = Counter(e["by"] for e in machine)
     senders["you"] += sum(e["type"] in ("rejected", "rework") for e in events)  # rework is your self-review's feedback
     if +senders:
-        tickets = len({(e["repo"], e["key"].removeprefix("prep-")) for e in spent if e["repo"] != "chat"})  # chat checks are no ticket
+        tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in (+senders).most_common())]
+    lines += _interventions(events, work)
     lines += _table("By step:", by_step) + _table("By model:", by_model) + _table("By repo:", by_repo) + _table("By ticket:", by_ticket)
     if alone := Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in sorted(alone.items()))]

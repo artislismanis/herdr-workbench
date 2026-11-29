@@ -32,20 +32,62 @@ def transcripts(work: Path) -> Path:
     return config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(work))
 
 
-STARTED = re.compile(r"running in background with ID: (\w+)|moved to the background \(ID: (\w+)\)|Async agent launched successfully.{0,300}?agentId: (\w+)")
-ENDED = re.compile(r"<task-id>(\w+)</task-id>|Successfully stopped task: (\w+)")  # its notice, or the agent stopping it, which sends none
+TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
+
+
+def entries(path: Path) -> Iterator[dict[str, Any]]:
+    """Each line of a transcript that holds a JSON object. The last one may be half written."""
+    for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):  # splitlines() also breaks on U+2028 and the like, which JSON leaves unescaped
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            yield entry
+
+
+def fields(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def plain(content: object) -> str:
+    """A message's own text, leaving out tool results."""
+    if isinstance(content, list):
+        return "".join(str(block.get("text", "")) for block in map(fields, content) if block.get("type") == "text")
+    return content if isinstance(content, str) else ""
+
+
+def notice(entry: dict[str, Any]) -> str:
+    """The text of a task notification Claude Code put on this line, if it is one."""
+    kind, attachment = entry.get("type"), fields(entry.get("attachment"))
+    if kind == "user" and fields(entry.get("origin")).get("kind") == "task-notification":
+        return plain(fields(entry.get("message")).get("content"))  # a header may come before the tag
+    text = ""
+    if kind == "queue-operation" and entry.get("operation") == "enqueue":
+        text = plain(entry.get("content"))
+    elif kind == "attachment" and attachment.get("commandMode") == "task-notification":
+        text = plain(attachment.get("prompt"))
+    return text if text.startswith("<task-notification>") else ""
 
 
 def background(work: Path, since: float) -> set[str]:
     """Commands and agents an agent started in the background and hasn't heard back from. It ends its turn to wait, so its pane looks finished."""
     started: set[str] = set()
     ended: set[str] = set()
+    # Only the fields Claude Code writes itself: anything an agent reads or runs can quote a notice.
     for path in transcripts(work).glob("*.jsonl"):
         if path.stat().st_mtime < since:
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        started |= {next(filter(None, found.groups())) for found in STARTED.finditer(text)}
-        ended |= {next(filter(None, found.groups())) for found in ENDED.finditer(text)}
+        for entry in entries(path):
+            result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
+            if task := result.get("backgroundTaskId"):
+                started.add(task)
+            if result.get("status") == "async_launched" and (task := result.get("agentId")):
+                started.add(task)
+            if "task_type" in result and (task := result.get("task_id")):  # stopping a task sends no notice
+                ended.add(task)
+            if found := TASK_ID.search(notice(entry)):  # the first: the event text after it can hold anything
+                ended.add(found[1])
     return started - ended
 
 
@@ -65,9 +107,8 @@ def usd(model: str, usage: dict[str, Any]) -> float | None:
 
 def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:
     """Each assistant line of a transcript, with its time."""
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for entry in entries(path):
         try:
-            entry = json.loads(line)
             if entry.get("type") == "assistant" and isinstance(entry["message"], dict):
                 yield datetime.fromisoformat(entry["timestamp"]).timestamp(), entry["message"]
         except (ValueError, KeyError, TypeError):

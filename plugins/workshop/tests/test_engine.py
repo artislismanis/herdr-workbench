@@ -218,6 +218,12 @@ class Sweeps(unittest.TestCase):
         self.start()
         self.assertIn("proposals.json", self.tools.prompts[-1][1])
 
+    def test_each_answer_to_a_proposal_counts(self):
+        run = self.swept([self.CREATE, self.CLOSE])
+        run = self.engine.approve(run)
+        self.engine.reject(run, "n")
+        self.assertEqual(acted(self.engine), [("approve", "decide"), ("reject", "decide")])
+
     def test_nothing_changes_before_your_go(self):
         run = self.swept([self.CREATE, self.CLOSE])
         self.assertEqual((run.status, run.current["id"]), ("waiting", "decide"))
@@ -1270,6 +1276,11 @@ class Replies(unittest.TestCase):
     def start(self, restart=False, commands=None):
         return self.engine.start("r", "reply-7", self.root, "main", load("reply"), self.source, restart=restart, commands=commands, pr=self.URL, replying=True)
 
+    def test_workshops_own_restart_isnt_yours(self):
+        self.finished()
+        self.start(restart=True)
+        self.assertEqual(acted(self.engine), [])
+
     def finished(self, replies='[{"comment": 12, "reply": "Fixed"}, {"comment": null, "reply": "Thanks"}]', verdict="REPLIED", commands=None):
         run = self.start(commands=commands)
         return self.answer(run, replies, verdict)
@@ -1468,6 +1479,7 @@ class FixingCi(unittest.TestCase):
         self.assertEqual(self.tools.reviews, [("p1", "origin/their-branch")])
         self.assertEqual(self.engine.choices(run)[0], [("Push it", "approve", "")])
         run = self.engine.approve(run)
+        self.assertEqual(acted(self.engine), [("approve", "ci")])
         self.assertEqual((run.status, self.tools.pushes, run.phase), ("running", 1, "pushed"))
 
     def test_saying_what_to_change_sends_it_back_to_the_agent(self):
@@ -1627,6 +1639,10 @@ class RealCommand(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual((root / "qa.exit").read_text(encoding="utf-8").strip(), "3")
         self.assertEqual((root / "qa.md").read_text(encoding="utf-8"), "hello\n")
+
+
+def acted(engine):
+    return [(e["what"], e["step"]) for e in engine.store.history() if e["type"] == "intervened"]
 
 
 class FakeThrottle:
@@ -2754,6 +2770,128 @@ class Steps(Case):
         run = self.start_with(self.pipeline(minutes=5))
         self.now += 5 * 60 - 1
         self.assertEqual(self.engine.advance(run).status, "running")
+
+
+class Interventions(Case):
+    def gate(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
+        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+
+    def asked(self):
+        run = self.start()
+        (self.kept() / "ask.md").write_text("Which API?", encoding="utf-8")
+        self.tools.statuses["ws-de-1"] = "idle"
+        return self.engine.advance(run)
+
+    def parked(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"] = "gone"
+        return self.engine.advance(run)
+
+    def delivered(self):
+        return self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+
+    def test_a_plain_start_is_none(self):
+        self.start()
+        self.assertEqual(acted(self.engine), [])
+
+    def test_override_and_restart_count_one_each(self):
+        self.start()
+        self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, override=True, restart=True)
+        self.assertEqual(acted(self.engine), [("override", ""), ("restart", "")])
+
+    def test_each_gate_answer_names_the_gate_it_was_given_at(self):
+        for what, args in (("approve", ()), ("reject", ("No",)), ("drop", ())):
+            self.setUp()
+            getattr(self.engine, what)(self.gate(), *args)
+            self.assertEqual(acted(self.engine), [(what, "approve")])
+
+    def test_retrying_a_rejected_gate_counts(self):
+        run = self.gate()
+        run.current.pop("then", None)  # with nowhere to send it back, a rejection stops the run at the gate
+        self.engine.retry(self.engine.reject(run, "No"))
+        self.assertEqual(acted(self.engine), [("reject", "approve"), ("retry", "approve")])
+        self.assertEqual(self.engine.store.history()[-1]["type"], "waiting")  # so your next answer's wait is timed
+
+    def test_logged_before_the_run_moves_on_to_its_next_stop(self):
+        self.engine.reject(self.gate(), "No")
+        seen = [e["type"] for e in self.engine.store.history()]
+        self.assertLess(seen.index("intervened"), seen.index("rejected"))
+
+    def test_a_refused_action_is_none(self):
+        run = self.start()
+        for action in (self.engine.approve, self.engine.retry, self.engine.accept, self.engine.drop, lambda run: self.engine.resume(run, person=True), lambda run: self.engine.answer(run, "x"), lambda run: self.engine.reject(run, "x")):
+            with self.assertRaises(KeyError):
+                action(run)
+        with self.assertRaises(Park):
+            self.engine.talk(run)
+        self.assertEqual(acted(self.engine), [])
+
+    def test_answer_pass_resume_and_talk(self):
+        for what, method, args in (("answer", "answer", ("v2",)), ("pass", "accept", ()), ("resume", "resume", ()), ("talk", "talk", ())):
+            self.setUp()
+            run = self.parked()
+            getattr(self.engine, method)(run, *args, **({"person": True} if method == "resume" else {}))
+            self.assertEqual(acted(self.engine), [(what, "tasks")])
+
+    def test_a_retry_with_a_note_or_without_is_one(self):
+        for note in ("Use v2", ""):
+            self.setUp()
+            self.engine.retry(self.parked(), note)
+            self.assertEqual(acted(self.engine), [("retry", "tasks")])
+
+    def test_an_answer_in_the_pane(self):
+        run = self.asked()
+        self.engine.answered_in_pane(run)
+        self.assertEqual(acted(self.engine), [])
+        (self.kept() / "ask.md").unlink()
+        self.engine.answered_in_pane(run)
+        self.assertEqual(acted(self.engine), [("answer", "tasks")])
+
+    def test_your_comment_counts_once_whatever_it_does(self):
+        for stop, text, what in ((self.asked, "Use v2", "answer"), (self.parked, "Try again", "answer"), (self.parked, "/ai retry Use v2", "retry"), (self.parked, "/ai pass", "pass"), (self.parked, "/ai drop", "drop")):
+            self.setUp()
+            run = stop()
+            self.source.said = [Comment(run.blocked_at + 1, True, "me", text)]
+            self.engine.unblock(run)
+            self.assertEqual(acted(self.engine), [(what, "tasks")], text)
+
+    def test_a_resume_from_a_comment_on_a_stopped_command_counts_once(self):
+        run = self.parked()
+        run.pipeline["steps"][0]["kind"] = "command"
+        self.source.said = [Comment(run.blocked_at + 1, True, "me", "Try again")]
+        self.engine.unblock(run)
+        self.assertEqual(acted(self.engine), [("answer", "tasks")])
+
+    def test_a_closed_tickets_drop_is_none(self):
+        run = self.parked()
+        self.source.is_closed = True
+        self.engine.unblock(run)
+        self.assertEqual(acted(self.engine), [])
+
+    def test_self_review_counts_once_each_handover(self):
+        run = self.delivered()
+        self.assertEqual(acted(self.engine), [])  # the hunk workshop opened itself
+        self.engine.self_review(run)
+        self.engine.self_review(self.engine.store.load(run.repo, run.key))
+        self.engine.push_fixes(run)
+        self.engine.ready(run)
+        self.assertEqual(acted(self.engine), [("self-review", "")])
+        (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        run = self.engine.rework(run)
+        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(acted(self.engine), [("self-review", "")])
+        self.engine.self_review(run)
+        self.assertEqual(acted(self.engine), [("self-review", "")] * 2)
+
+    def test_a_push_or_a_rework_is_a_self_review_you_opened_another_way(self):
+        for method in ("push_fixes", "rework"):
+            self.setUp()
+            run = self.delivered()
+            (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+            getattr(self.engine, method)(run)
+            self.assertEqual(acted(self.engine), [("self-review", "")])
 
 
 class Rework(Case):

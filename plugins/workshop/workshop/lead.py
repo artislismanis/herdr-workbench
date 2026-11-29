@@ -166,7 +166,7 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
     write(files, seen | {"also_retried": [step]})
     engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
     try:
-        return engine.retry(run, " ".join(part for part in (f"The lead agent: {seen['suggest']}", note) if part))
+        return engine.retry(run, " ".join(part for part in (f"The lead agent: {seen['suggest']}", note) if part), person=False)
     except STOPS as failed:  # one run's retry never stops the tick for the rest
         engine.store.event(run, "check_failed", reason=f"lead agent retry: {failed}")
         return engine.store.load(run.repo, run.key)
@@ -211,7 +211,7 @@ def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
         return run
     engine.store.event(run, "lead_answered", rule=seen["rule"])
     engine._post(run, f"The lead agent answered from the standing decisions: {seen['answer']}\n\nFrom: {seen['rule']}")
-    return engine.answer(run, seen["answer"], who="The lead agent, from the standing decisions,")
+    return engine.answer(run, seen["answer"], who="The lead agent, from the standing decisions,", person=False)
 
 
 def suggestion(engine: Engine, run: Run) -> str:
