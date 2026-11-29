@@ -23,7 +23,7 @@ class Run:
     repo_path: str
     base: str
     pipeline: dict[str, Any]  # copied in, so editing the file can't change a run in flight
-    commands: dict[str, str] = field(default_factory=dict)  # the repo's, by step id
+    commands: dict[str, str | list[str]] = field(default_factory=dict)  # the repo's, by step id, and preflight
     step: int = 0
     phase: str = ""  # "" before a step starts, "prompted" while an agent or command works on it
     status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
@@ -36,6 +36,8 @@ class Run:
     step_pane: str = ""
     step_agent: str = ""
     command_pid: int = 0
+    preflighting: bool = False  # the command running is preflight, which goes before qa
+    qa_tree: str = ""  # the worktree as it was before qa, which has to leave it that way
     started_at: float = 0.0
     baseline: list[str] = field(default_factory=list)
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was

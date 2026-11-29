@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -17,7 +18,7 @@ from .engine import AFTER_MERGE_STEP, RESTACK_STEP
 from .pipeline import EFFORT, PipelineError, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
-from .tools import LOCAL_SETTINGS, Tools, agent_settings, claude_settings, slug
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Tools, agent_settings, claude_settings, script, slug
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
@@ -140,6 +141,28 @@ def worktree_files(name: str, path: Path) -> Result:
     return Result(title, True, note=f"warning: .env is gitignored and .worktreeinclude {missing}, so worktrees and runs won't get it. List .env in .worktreeinclude (keep it out of commits with .git/info/exclude if the team doesn't want it)")
 
 
+def preflight(name: str, path: Path, command: str | list[str], limit: float = PREFLIGHT_SECONDS) -> Result:
+    """The repo's login check, as a run would start it but in the main checkout."""
+    title = f"{name} preflight"
+    # Into a file, as a pipe would be held open by whatever the command leaves running.
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen(["sh", "-c", script(command)], cwd=path, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code: int | None = process.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            code = None
+        finally:
+            if process.poll() is None:  # the whole group, also on Ctrl-C, which doesn't reach its session
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        log.seek(0)
+        lines = log.read().decode(errors="replace").strip().splitlines()
+    if code == 0:
+        return Result(title, True)
+    what = f"didn't finish in {limit:g} seconds" if code is None else f"exit {code}"
+    return Result(title, False, f"{what}: {lines[-1].strip()}" if lines else what)
+
+
 def settings_check(title: str, found: Any) -> Result:
     """Settings that quietly change how an agent runs."""
     found = found if isinstance(found, dict) else {}
@@ -221,6 +244,8 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     used += loaded
     results += [found, prompts(name, path, loaded), workflow(name, path), worktree_files(name, path), repo_settings(name, path)]
     results.append(source_check(name, repo, jira))
+    if command := repo.get("commands", {}).get("preflight"):
+        results.append(preflight(name, path, command))
     if launch:
         results.append(launch_test(path, name, base))
     return results

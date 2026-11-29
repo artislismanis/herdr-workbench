@@ -106,6 +106,27 @@ def bad_budget(cfg: dict[str, Any]) -> bool:
     return any(isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0 for value in found)
 
 
+def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
+    """The repo's own time limit for qa, or 0 to keep the step's."""
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("qa_minutes", 0)
+
+
+def bad_commands(cfg: dict[str, Any]) -> str:
+    """What's wrong with a repo's commands or qa_minutes, if anything. Checked at startup, as it would otherwise only fail once a run reaches it."""
+    for name, repo in cfg.get("repos", {}).items():
+        minutes = repo.get("qa_minutes", 1)
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
+            return f"repos.{name}.qa_minutes must be a whole number, 1 or more"
+        commands = repo.get("commands", {})
+        if not isinstance(commands, dict):
+            return f"repos.{name}.commands must be a table"
+        for step, command in commands.items():
+            steps = command if isinstance(command, list) and step != "ci" else [command]
+            if not steps or not all(isinstance(one, str) and one.strip() for one in steps):
+                return f"repos.{name}.commands.{step} must be a command" + ("" if step == "ci" else " or a list of commands") + ", none of them empty"
+    return ""
+
+
 def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
@@ -788,6 +809,9 @@ def main(argv: list[str]) -> int:
     if bad_budget(cfg):
         print(f"workshop: max_usd in {config_path()} must be a number, 0 or more", file=sys.stderr)
         return 1
+    if bad := bad_commands(cfg):
+        print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
+        return 1
     try:
         hours_of(cfg.get("throttle", {}))
     except ValueError as bad:
@@ -795,7 +819,7 @@ def main(argv: list[str]) -> int:
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {})), prefix=prefix, budget_for=budget_for(cfg))
+    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {})), prefix=prefix, budget_for=budget_for(cfg), qa_minutes_for=qa_minutes_for(cfg))
     try:
         match command:
             case "tick":
