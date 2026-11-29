@@ -728,9 +728,11 @@ class Engine:
         """Asked one at a time, so there's nothing to remember and no list to mark up."""
         proposals = self._proposals(run)
         found = proposals[run.sent]
+        return f"{run.sent + 1} of {len(proposals)}: {self._what(run, found)}?"
+
+    def _what(self, run: Run, found: dict[str, Any]) -> str:
         name = self._ticket_name(run, found.get("key", ""))
-        what = {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "skip": "Skip this"}[found["action"]]
-        return f"{run.sent + 1} of {len(proposals)}: {what}?"
+        return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "skip": "Skip this"}[found["action"]]
 
     def _ticket_name(self, run: Run, key: str) -> str:
         """A number alone means nothing to decide on, and the brief lists each ticket's title."""
@@ -745,19 +747,27 @@ class Engine:
         return "\n".join([*([f"Overview: {overview}"] if overview else []), *(f"{label}: {text}" for label, text in lines if text)])
 
     def _do(self, run: Run, found: dict[str, Any]) -> None:
-        """A ticket that's since gained a run or been queued is left alone."""
+        """A ticket with a run that's still going, or that's out of the sweep's reach, is left alone, and the sweep says so."""
         source = self.source_for(run)
         key = found.get("key", "")
         if found["action"] == "create":
             self.store.event(run, "created", ticket=source.create(found["title"], found["body"]))
         elif found["action"] == "skip":
             pass
-        elif key not in source.open_keys() or self.store.exists(run.repo, key):
-            self.store.event(run, "left_alone", ticket=key)
+        elif why := self._blocked(run.repo, key) or source.out_of_reach(key):  # the run first, as a running ticket is claimed, so it's left the backlog
+            run.left_alone.append(f"{self._what(run, found)}: {why}.")
+            self.store.event(run, "left_alone", ticket=key, why=why)
         elif found["action"] == "close":
             source.close_ticket(key, self.mark + found["why"])
         else:
             source.comment(key, self.mark + found["text"])
+
+    def _blocked(self, repo: str, key: str) -> str:
+        """A finished run, dropped or not, is no longer working on its ticket."""
+        if not self.store.exists(repo, key):
+            return ""
+        found = self.store.load(repo, key)
+        return "" if found.status == "done" else f"it has a run, {found.status}"
 
     def _settle(self, run: Run, step: dict[str, Any]) -> None:
         """Your answers are collected first. Guidance is a decision, not a draft, so the agent acts on it and nothing is asked again unless it has a real question."""
@@ -1151,6 +1161,7 @@ class Engine:
             lines.append(f"Held: {run.held} The next tick after it clears carries on.")
         elif run.phase == "prompted":
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
+        lines += [f"Left alone: {line}" for line in run.left_alone]
         if run.pr:
             lines.append(f"PR: {run.pr}")
         events = self.store.events(run)
@@ -1699,6 +1710,8 @@ class Engine:
             run.status, run.landed = "done", "swept"
             self.store.event(run, "swept")
             self.save(run)
+            if run.left_alone:
+                self.tools.notify(f"Workshop: {run.key} left {len(run.left_alone)} alone", " ".join(run.left_alone))
             self._tidy(run)
             return
         if not run.on_a_pr:

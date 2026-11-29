@@ -366,15 +366,62 @@ class Sweeps(unittest.TestCase):
     def test_a_ticket_out_of_reach_isnt_touched(self):
         queued = {**self.CLOSE, "key": "3"}
         run = self.engine.approve(self.swept([queued, {**self.COMMENT, "key": "77"}]))
-        self.engine.approve(run)
+        run = self.engine.approve(run)
         self.ticket.close.assert_not_called()
         self.ticket.report.assert_not_called()
+        self.assertEqual(run.left_alone, ["Close 3: it's queued.", "Comment on 77: it's no longer open, or it's claimed."])
 
     def test_a_ticket_with_a_run_isnt_touched(self):
         run = self.swept([self.CLOSE])
         self.engine.store.save(replace(run, key="1"))
-        self.engine.approve(run)
+        run = self.engine.approve(run)
         self.ticket.close.assert_not_called()
+        self.assertEqual(run.left_alone, ["Close 1, Old: it has a run, waiting."])
+
+    def ticket_run(self, status, landed=""):
+        self.engine.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": []}, status=status, landed=landed))
+
+    def left_notices(self):
+        return [title for title in self.tools.notes if "alone" in title]
+
+    def test_a_running_ticket_is_left_alone_and_says_so(self):
+        run = self.swept([self.CLOSE])
+        self.ticket.backlog.return_value = []  # it's claimed while it runs
+        self.ticket_run("running")
+        run = self.engine.approve(run)
+        self.ticket.close.assert_not_called()
+        line = "Close 1, Old: it has a run, running."
+        self.assertEqual((run.landed, run.left_alone), ("swept", [line]))
+        self.assertEqual([e["why"] for e in self.engine.store.events(run) if e["type"] == "left_alone"], ["it has a run, running"])
+        self.assertEqual(self.left_notices(), ["Workshop: sweep-docs-1 left 1 alone"])
+        self.assertIn(f"Left alone: {line}", self.engine.explain(run))
+
+    def test_a_dropped_run_doesnt_block_a_close(self):
+        run = self.swept([self.CLOSE])
+        self.ticket_run("done", "dropped")
+        run = self.engine.approve(run)
+        self.ticket.close.assert_called_once()
+        self.assertEqual(run.left_alone, [])
+
+    def test_a_finished_run_doesnt_block_a_comment(self):
+        run = self.swept([{**self.COMMENT, "key": "1"}])
+        self.ticket_run("done", "merged")
+        self.engine.approve(run)
+        self.ticket.report.assert_called_once()
+
+    def test_nothing_left_alone_sends_no_notice(self):
+        self.engine.approve(self.swept([self.CLOSE]))
+        self.assertEqual(self.left_notices(), [])
+
+    def test_whats_left_alone_survives_a_failure_and_is_told_once(self):
+        run = self.swept([self.CLOSE, self.COMMENT])
+        self.ticket_run("running")
+        self.ticket.report.side_effect = ToolError("gh down")
+        run = self.engine.approve(self.engine.approve(run))
+        self.assertEqual((run.status, len(run.left_alone), self.left_notices()), ("parked", 1, []))
+        self.ticket.report.side_effect = None
+        run = self.engine.retry(run)
+        self.assertEqual((run.landed, len(run.left_alone), len(self.left_notices())), ("swept", 1, 1))
 
     def test_a_failure_doesnt_repeat_what_went_through(self):
         run = self.engine.approve(self.swept([self.CREATE, self.CLOSE]))

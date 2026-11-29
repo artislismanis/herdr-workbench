@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.backlog import SNAPSHOT  # noqa: E402
 from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, REVIEW, WHEEL, Ask, Board  # noqa: E402
-from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
+from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import FOCUS, Run, Store  # noqa: E402
@@ -704,6 +704,19 @@ class PRs(unittest.TestCase):
         self.assertIn("not started", next(line for line in lines if "Queue" in line))
         self.assertIn("●", next(line for line in lines if "requirements.md" in line))
         self.assertIn("○", next(line for line in lines if "queue" in line and "Queue" not in line))
+
+    def test_a_sweep_says_what_it_left_alone_on_its_row_and_detail(self):
+        left = "Close 116, Say goodbye: it has a run, waiting."
+        found = run("sweep-docs-1", "done", sweeping="docs", landed="swept", left_alone=[left])
+        row = run_item(found, "docs sweep", "")
+        self.assertEqual((row.title, row.tone), ("docs sweep, left 1 alone", "yellow"))
+        self.assertIn(f"Left alone: {left}", joined(drill(found, [], "docs sweep", "", "", WIDE)))
+
+    def test_a_sweep_that_left_nothing_alone_looks_as_before(self):
+        found = run("sweep-docs-1", "done", sweeping="docs", landed="swept")
+        row = run_item(found, "docs sweep", "")
+        self.assertEqual((row.title, row.tone), ("docs sweep", ""))
+        self.assertNotIn("Left alone", joined(drill(found, [], "docs sweep", "", "", WIDE)))
 
     def test_a_review_starts_from_its_pr_and_a_sweep_from_its_brief(self):
         steps = [{"id": "look", "kind": "agent"}]
