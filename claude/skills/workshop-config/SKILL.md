@@ -50,10 +50,10 @@ If any repo is `jira`, `[jira]` needs:
 | `email` | The user's Atlassian login |
 | `token` | An API token from id.atlassian.com. Write `token = ""` and have the user fill it in themselves, e.g. `! $EDITOR ~/.config/workshop/config.toml`. `JIRA_TOKEN` in the shell overrides it, but the tick timer's systemd unit doesn't see shell variables, so a scheduled tick needs it in the file. The file is `chmod 600` for that reason |
 
-**Work or personal plan.** Whose Claude limits workshop shares decides which hours it keeps clear. Put it in the proposal as one line, recommended "work", never as a question of its own. Skip it when the file already sets hours in `[throttle]`, or the request only adds a repo.
+**Work or personal plan.** Whose Claude limits workshop shares decides which hours it keeps clear. Put it in the proposal as one line that names the hours of both, such as "plan: work (recommended), keeping weekdays 8-18, or personal, keeping mon-fri 20-23 and sat-sun 8-23". Never ask about the plan or its hours separately: the proposal's room to change any covers them. Skip the line when the file already sets hours in `[throttle]`, or the request only adds a repo.
 
 - Work: write nothing. The defaults keep weekdays 8-18.
-- Personal: propose hours in the evenings and at weekends, let the user change them, and write only this table, each day listed, with the enhancements:
+- Personal: write only this table, with any hours the user changed and each day listed, among the enhancements:
 
 ```toml
 [throttle.hours]
