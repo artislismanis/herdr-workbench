@@ -3540,7 +3540,9 @@ class AgentCommits(Case):
         run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
         self.assertEqual(self.engine.handover(run).splitlines()[-1], "- In the branch's commits, looks like a secret: id_rsa")
         # A run noted before this was listed has no such field.
-        self.engine.store.event(run, "committed", rules=[], held=[], secrets=[])
+        older = {"type": "committed", "repo": run.repo, "key": run.key, "rules": [], "held": []}
+        with (self.engine.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(older) + "\n")  # written as it was, since the store now refuses it
         self.assertEqual(self.engine.handover(run), "- Built it.")
 
     def test_a_branch_with_neither_adds_nothing(self):
