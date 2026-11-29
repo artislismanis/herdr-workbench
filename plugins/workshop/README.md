@@ -135,7 +135,7 @@ The restack agent, which resolves a conflict with the branch below, is a Sonnet 
 
 Steps that aren't `fresh` share one agent, so they must agree on the model, the effort and the advisor. An unset effort counts as `medium`.
 
-The prompt cache follows from the step. A `fresh` step that isn't `interactive` gets the 5-minute cache. A talk, and the shared agent, get the 1-hour one, so a pause while you think doesn't rewrite it.
+The prompt cache follows from the step. A `fresh` step that isn't `interactive` gets the 5-minute cache. A talk, the shared agent, and the reviewer of someone else's PR, which stays beside hunk to answer you, get the 1-hour one, so a pause while you think doesn't rewrite it.
 
 The first step that isn't `fresh` sets the model self-review talks to, such as `tasks` in `ticket`. A pipeline whose steps are all fresh gets the `tasks` step's settings for it. When an agent comes back on the wrong model, look at `.claude/settings.local.json` in the run's worktree: workshop writes each agent's model, effort, advisor and cache there, and that's what a resume reads.
 

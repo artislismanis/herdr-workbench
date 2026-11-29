@@ -931,6 +931,10 @@ class Reviews(unittest.TestCase):
         self.engine.posted(run)
         self.assertEqual(run.label, "posted")
 
+    def test_the_reviewer_beside_hunk_gets_the_hour_cache(self):
+        run = self.to_review(self.start())
+        self.assertEqual(self.tools.ttls[run.step_agent], "1h")
+
     def test_leaving_a_posted_review_takes_everything(self):
         run = self.to_review(self.start())
         self.engine.posted(run)

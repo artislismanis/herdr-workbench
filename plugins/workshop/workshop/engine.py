@@ -75,9 +75,9 @@ def _same_json(found: str | None, wrote: str) -> bool:
         return False
 
 
-def _effort_and_ttl(step: dict[str, Any]) -> tuple[str, str]:
-    """A step's effort and prompt cache. The hour is for agents that wait on a person: talks, and the shared one that answers self-review."""
-    return step.get("effort", EFFORT), "5m" if step.get("fresh") and not step.get("interactive") else "1h"
+def _effort_and_ttl(step: dict[str, Any], reviewing: bool) -> tuple[str, str]:
+    """A step's effort and prompt cache. The hour is for agents that wait on a person: talks, a PR's reviewer beside hunk, and the shared one that answers self-review."""
+    return step.get("effort", EFFORT), "5m" if step.get("fresh") and not step.get("interactive") and not reviewing else "1h"
 
 
 def pr_text(path: Path, key: str, headings: list[str]) -> tuple[str, str, str]:
@@ -1091,7 +1091,7 @@ class Engine:
 
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any]) -> None:
         before, wrote = self._keeping(run)
-        effort, ttl = _effort_and_ttl(step)
+        effort, ttl = _effort_and_ttl(step, run.reviewing)
         self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, flag=self.store.root / "agent-settings" / f"{name}.json")
 
     def _keeping(self, run: Run) -> tuple[str | None, Callable[[str], None]]:
@@ -1734,7 +1734,7 @@ class Engine:
         step = self._lead_step(run)
         self._restore_settings(run)
         before, wrote = self._keeping(run)
-        effort, ttl = _effort_and_ttl(step)
+        effort, ttl = _effort_and_ttl(step, run.reviewing)
         wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl))
 
     def _brief_lead(self, run: Run) -> None:
