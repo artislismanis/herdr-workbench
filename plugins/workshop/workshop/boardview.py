@@ -626,7 +626,9 @@ def run_item(run: Run, title: str, stamp: str, checks: str = "") -> Item:
     colour = "dim" if run.landed else "yellow" if run.with_you or run.your_turn else COLOURS[run.status]
     kind = "Review" if run.on_a_pr else "Operate" if run.operating else "Backlog" if run.preparing else "Delivery"  # the tab it lives on
     dot = Span("●", CI_DOTS.get(checks, "dim")) if run.pr else Span(" ")
-    return Item((rank(doing(run)), stamp), OWNER[True], (doing(run), colour), name(run), title, "you" if run.with_you or doing(run) == "waiting" and run.pr else "" if run.status == "done" else step_id(run), stamp, dot, kind, run=run, waiting=heading(run) == "Needs you" and not run.landed)
+    if run.left_alone:
+        title += f", left {len(run.left_alone)} alone"
+    return Item((rank(doing(run)), stamp), OWNER[True], (doing(run), colour), name(run), title, "you" if run.with_you or doing(run) == "waiting" and run.pr else "" if run.status == "done" else step_id(run), stamp, dot, kind, run=run, waiting=heading(run) == "Needs you" and not run.landed, tone="yellow" if run.left_alone else "")
 
 
 def working(start: float, end: float, work: Work = WORK) -> float:
@@ -940,6 +942,7 @@ def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, 
         lines += wrapped(run.reason, width, "dim")
     lines += wrapped(f"Held: {run.held}" if run.held else "", width, "yellow")
     lines += [line for seen in run.noticed for line in wrapped(f"Since you started: {seen}", width, "yellow")]
+    lines += [line for left in run.left_alone for line in wrapped(f"Left alone: {left}", width, "yellow")]
     lines += briefing(handover, width)
     lines += wrapped(f"Then: {next_action}" if next_action else "", width, "dim")
     return [*lines, plain(), rule("Workflow", width), *timeline(run, events, reports, width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, earlier, alive=alive), *wrapped(f"Files: {files}", width, "dim"), plain(), rule("Log", width), *recent(events, 12)]
