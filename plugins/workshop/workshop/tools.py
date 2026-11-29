@@ -97,14 +97,14 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
-def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "") -> str:
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "") -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
     """
     path = work / LOCAL_SETTINGS
     found = json.loads(before) if before else {}
-    found |= {k: v for k, v in (("model", model), ("advisorModel", advisor)) if v}
+    found |= {k: v for k, v in (("model", model), ("effortLevel", effort), ("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
     rules = found.setdefault("permissions", {})
     rules["defaultMode"] = permission_mode()
     # A named server comes only from the flag, so a resumed agent loses it rather than a later one gaining it.
@@ -442,15 +442,20 @@ class Tools:
         return json.loads(done.stdout)["result"]["agent"]["agent_status"]
         return json.loads(done.stdout)["result"]["agent"]["agent_status"]
 
-    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "") -> None:
+    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "") -> None:
         """wrote gets what went into the checkout's local settings, before the start, which can fail."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
-        settings = agent_settings(work, servers, base) | ({"advisorModel": advisor} if advisor else {})
+        # The cache TTL goes here too, as this beats the local file a later step rewrites.
+        settings = agent_settings(work, servers, base) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
         if work is not None:
-            written = keep_on_resume(work, model, advisor, before, servers, base)
+            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl)
             if wrote:
                 wrote(written)
-        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), "--settings", json.dumps(settings))
+        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", json.dumps(settings))
+
+    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "") -> str:
+        """What an agent in this checkout resumes with, written without starting one."""
+        return keep_on_resume(work, model, advisor, before, servers, base, effort, ttl)
 
     def local_settings(self, work: Path) -> str | None:
         path = work / LOCAL_SETTINGS
@@ -538,6 +543,7 @@ class Tools:
         return {
             "result": found["result"],
             "model": next(iter(found.get("modelUsage", {})), model),
+            "models": list(found.get("modelUsage", {})),
             "turns": found.get("num_turns", 1),
             "tokens_in": sum(usage.get(f, 0) for f in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
             "tokens_out": usage.get("output_tokens", 0),

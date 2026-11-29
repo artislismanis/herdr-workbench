@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.pipeline import MARK, SHIPPED, PipelineError, contract, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
+from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
 
 
 def agent(**extra):
@@ -72,6 +72,33 @@ class Validate(unittest.TestCase):
 
     def test_again_names_a_prompt_file(self):
         self.rejects({"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "implement.md", "again": "../nope"}]}, "a prompt is a file name")
+
+    def test_effort_is_one_the_setting_takes_and_only_for_agents(self):
+        for effort in ("low", "medium", "high", "xhigh"):
+            validate({"name": "x", "steps": [agent(effort=effort)]})
+        for effort in ("max", "High", 3):
+            self.rejects({"name": "x", "steps": [agent(effort=effort)]}, "effort must be one of")
+        self.rejects({"name": "x", "steps": [agent(), {"id": "pr", "kind": "draft_pr", "effort": "low"}]}, "takes no options")
+
+    def test_steps_sharing_an_agent_need_one_effort_and_unset_is_medium(self):
+        validate({"name": "x", "steps": [agent(effort="medium"), agent(id="more")]})
+        self.rejects({"name": "x", "steps": [agent(effort="high"), agent(id="more")]}, "need the same effort")
+        validate({"name": "x", "steps": [agent(effort="high"), agent(id="more", fresh=True)]})
+
+    def test_every_shipped_step_names_its_model_and_effort(self):
+        found = {id: (s.get("model"), s.get("effort"), s.get("advisor", ""), s.get("fresh", False)) for id, s in blocks().items() if s["kind"] == "agent"}
+        self.assertEqual(found, {
+            "tasks": ("opus", "high", "", False),
+            "implement": ("sonnet", "medium", "opus", True),
+            "ai-review": ("opus", "high", "", True),
+            "pr-text": ("sonnet", "medium", "", True),
+            "reply": ("opus", "medium", "", False),
+            "requirements": ("opus", "medium", "", True),
+            "design": ("opus", "medium", "", True),
+            "queue": ("opus", "medium", "", True),
+            "sweep": ("sonnet", "medium", "", True),
+            "fix-ci": ("sonnet", "medium", "opus", False),
+        })
 
     def test_unknown_step_kind(self):
         self.rejects({"name": "x", "steps": [{"id": "a", "kind": "merge"}]}, "kind must be")

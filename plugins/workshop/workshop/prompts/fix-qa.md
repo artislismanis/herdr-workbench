@@ -2,7 +2,7 @@ The repo's checks failed. Fix what caused the failure, nothing else, and don't w
 
 <!-- workshop -->
 
-The checks' output is in `{report}`. Do not commit or push.
+The checks' output is in `{report}`. The ticket or PR is in `{run}/brief.md`, with earlier steps' reports beside it. Do not commit or push.
 
 When you're done, write `{out}` again, updated for what you changed.
 

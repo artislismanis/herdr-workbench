@@ -1,6 +1,6 @@
 ---
 name: workshop-config
-description: Guided setup of workshop's config at ~/.config/workshop/config.toml. Asks the critical questions one at a time, detects what it can, then writes or updates the file and checks it with workshop doctor. Use when setting up workshop, adding or changing a repo in it, connecting Jira or chat, or when the user is unsure what a workshop setting does or whether they need it.
+description: Guided setup of workshop's config at ~/.config/workshop/config.toml. Asks the critical questions one at a time, detects what it can, then writes or updates the file and checks it with workshop doctor. Use when setting up workshop, adding or changing a repo in it, connecting Jira or chat, after a change of Claude plan or of the models it includes, or when the user is unsure what a workshop setting does or whether they need it.
 ---
 
 # Workshop config
@@ -85,12 +85,31 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 
 **Chat specifics.** Tool names depend on the user's MCP server. List the real ones (`claude mcp list`, or the tools visible in this session) and don't copy the example's: a claude.ai Slack connector's are `mcp__claude_ai_Slack__*`. `read_tools` gets read tools only (search, read channel, read thread), because message text steers that call. `react_tool` if `claim = "chat-reaction"` or `after_post = "chat-reply"`, and `reply_tool` only for `chat-reply`. With `chat-reply`, also propose `[chat.reactions]` with `approved` and `comments`: only reactions named there go out after a review, and nothing warns when none are. Take the names from the emoji the team already puts on recent asks, read with a read tool. Channels may need IDs; `slack_search_channels` can find them. Suggest a lower `check_minutes` (default 30) where chat is the review intake.
 
+## Models
+
+Workshop's steps use only Opus and Sonnet, which every plan has. A stronger model on the person's plan, such as Fable, can advise the planning talks and reviews. Ask which models the plan includes as a line of the "use these" proposal, not as a question of its own: "Opus and Sonnet only" unless they said otherwise. If the request is only about a plan change, that line is the whole proposal. Say to run this skill again after a plan change.
+
+With a stronger model, here `fable`, each `requirements`, `design`, `queue` and `ai-review` step gets `advisor = "fable"`. That's in every pipeline the repos use that has one of them: `prepare`, `review` and `ticket`, plus `reply` and `gated` where used, or the ones a repo's `pipeline` keys name. The files go in `$WORKSHOP_PIPELINES` (default `~/.config/workshop/pipelines`).
+
+**A pipeline file replaces the shipped one whole**, so a file holding only an advisor line fails to load. Where the person has no file of that name, copy the whole of the shipped one from the plugin folder's `pipelines/`, then add the lines. Where they have one, edit it and keep everything else. Add the line to the step's `[step.<name>]` table if there is one, as a second table of the same name is invalid TOML. Otherwise add the table:
+
+```toml
+steps = ["requirements", "design", "queue"]
+
+[step.requirements]
+advisor = "fable"
+```
+
+A file of the same name in a repo's `.workshop/pipelines/`, or in `<repo>/pipelines/` under `$WORKSHOP_REPOS`, wins over these. Look for them, and say which repo and pipeline won't get the advisor. Don't edit a repo's own file unasked.
+
+Without a stronger model, write nothing. On a rerun, remove the `advisor` lines naming a model the plan no longer includes, and keep other advisors. Say which files now match the shipped ones, so the person can delete them.
+
 ## Write it
 
 - New file: follow `config.example.toml`'s layout: top-level keys first (TOML puts a key under the table above it), then `[repos.*]` and `[jira]`, then the team-facing tables, then enhancements. A one-line comment on any non-obvious value saying why it was chosen. Keep the example's first line, which says never to commit it.
 - Existing file: edit the text in place. Keep the user's comments, order and anything this run didn't touch. Don't regenerate it through a TOML library.
 - Then: `chmod 600`, parse check with `python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' <file>`, and `workshop doctor --no-launch`. Fix what it reports, or explain what the user must do (a Jira token, `gh auth login`, a git identity). While the Jira token is still empty, doctor's source check fails with `no Jira token`. That's expected: tell the user to fill it in and run doctor again, which then signs in and names who the token belongs to.
-- Offer the full `workshop doctor` last: it launches a real agent and spends a little.
+- Offer the full `workshop doctor` last: it launches a real agent, checks that each model the pipelines name answers, and spends a little.
 
 ## Finish
 
@@ -98,4 +117,5 @@ A short table: each setting, set to what, or left at default, or skipped and why
 
 - `cd <path> && claude` once per new repo, to accept folder trust.
 - Fill in the Jira token, if it's still empty.
+- Run this skill again after a plan change, so the advisor lines follow it.
 - `workshop schedule 5m` when they want tickets to start unattended. Not before.

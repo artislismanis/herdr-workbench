@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.doctor import launch_test, pipelines, prompts, run_folder, source_check, workflow, worktree_files  # noqa: E402
+from workshop.doctor import Result, doctor, launch_test, models, pipelines, prompts, repo_settings, run_folder, settings_check, source_check, workflow, worktree_files  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
 
 
@@ -26,7 +26,8 @@ class Launch(unittest.TestCase):
         with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"):
             self.assertTrue(launch_test(Path("/r"), "r", "main").ok)
         tools.close_pane.assert_called_once_with("p1")
-        self.assertEqual((tools.start_agent.call_args.kwargs["work"], tools.start_agent.call_args.kwargs["base"]), (Path("/w"), "main"))
+        kwargs = tools.start_agent.call_args.kwargs
+        self.assertEqual((kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), (Path("/w"), "main", "medium", "1h"))
 
     def launch(self, process=None, local=None, offered=()):
         full = agent_settings(Path("/w"), base="main")
@@ -78,6 +79,16 @@ class AgentSettings(unittest.TestCase):
             self.assertIn(rule, kept["permissions"]["deny"])
         self.assertIn("Bash(rm *)", kept["permissions"]["deny"])
         self.assertEqual((flag["allowedMcpServers"], kept["allowedMcpServers"]), ([], []))
+
+    def test_effort_and_cache_reach_the_process_and_the_kept_file(self):
+        with mock.patch("workshop.tools.run") as called:
+            Tools().start_agent("a", "p1", Path("/runs/x"), "sonnet", effort="high", ttl="5m")
+        argv = called.call_args.args
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1])["promptCacheTtl"], "5m")
+        _, flag, kept = self.argv(effort="high", ttl="5m")
+        self.assertEqual((kept["effortLevel"], kept["promptCacheTtl"], flag["promptCacheTtl"]), ("high", "5m", "5m"))
+        self.assertNotIn("effortLevel", flag)  # --effort says it, and a flag setting would pin it for every model
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
         deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
@@ -290,6 +301,84 @@ class Source(unittest.TestCase):
             found = source_check("etl", {"path": "/r", "source": "jira"}, {**self.JIRA, "token": "t", "moves": moves})
         self.assertFalse(found.ok)
         self.assertIn("Won't do", found.detail)
+
+
+class ClaudeSettings(unittest.TestCase):
+    def test_opusplan_and_plan_mode_warn(self):
+        for found, said in (({"model": "opusplan"}, "model is opusplan"), ({"model": "opusplan[1m]"}, "model is opusplan"), ({"permissions": {"defaultMode": "plan"}}, "defaultMode is plan")):
+            result = settings_check("yours", found)
+            self.assertTrue(result.ok)
+            self.assertIn(f"warning: {'permissions.' if 'permissions' in found else ''}{said}", result.note)
+
+    def test_other_settings_and_nonsense_say_nothing(self):
+        for found in ({"model": "opus", "permissions": {"defaultMode": "auto"}}, {"permissions": []}, [], None):
+            self.assertEqual(settings_check("yours", found).note, "")
+
+    def test_a_repos_own_are_checked_and_a_bad_file_says_nothing(self):
+        repo = Path(tempfile.mkdtemp())
+        self.assertEqual(repo_settings("r", repo).note, "")
+        (repo / ".claude").mkdir()
+        for text, warns in (('{"model": "opusplan"}', True), ("{", False), ("[1]", False)):
+            (repo / ".claude" / "settings.json").write_text(text)
+            self.assertEqual(repo_settings("r", repo).note.startswith("warning:"), warns)
+
+    def test_doctor_checks_yours(self):
+        config = Path(tempfile.mkdtemp())
+        (config / "settings.json").write_text('{"model": "opusplan"}')
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)):
+            found = {r.name: r for r in doctor({"repos": {}}, launch=False)}
+        self.assertIn("opusplan", found["your Claude settings"].note)
+
+
+def steps(*agents):
+    return {"name": "mine", "steps": [{"id": id, "kind": "agent", **keys} for id, keys in agents]}
+
+
+class Models(unittest.TestCase):
+    def check(self, *loaded, answers=None, launch=True):
+        def claude(prompt, model, tools):
+            found = (answers or {}).get(model, [f"claude-{model}-9"])
+            if isinstance(found, Exception):
+                raise found
+            return {"models": found}
+
+        with mock.patch("workshop.doctor.Tools") as tools:
+            tools.return_value.claude.side_effect = claude
+            results = {r.name: r for r in models(list(loaded), launch)}
+        return results, [c.args[1] for c in tools.return_value.claude.call_args_list]
+
+    def test_each_name_is_probed_once_including_the_steps_workshop_slots_in(self):
+        found, probed = self.check(steps(("a", {"model": "opus"}), ("b", {"model": "sonnet", "advisor": "opus"})), steps(("a", {"model": "opus"})))
+        self.assertEqual(sorted(probed), ["opus", "sonnet"])
+        self.assertTrue(all(r.ok for r in found.values()))
+        self.assertIn("workshop.restack", found["model sonnet"].note)
+
+    def test_a_failed_probe_names_its_steps(self):
+        found, _ = self.check(steps(("a", {"model": "made-up"}), ("b", {"advisor": "made-up"})), answers={"made-up": ToolError("claude failed: no such model")})
+        self.assertFalse(found["model made-up"].ok)
+        self.assertIn("mine.a, mine.b: claude failed: no such model", found["model made-up"].detail)
+
+    def test_another_model_answering_instead_fails(self):
+        loaded = steps(("a", {"model": "fable"}), ("b", {"model": "claude-opus-9"}))
+        found, _ = self.check(loaded, answers={"fable": ["claude-opus-9"], "claude-opus-9": ["claude-opus-9-5"]})
+        self.assertIn("claude-opus-9 answered instead", found["model fable"].detail)
+        self.assertFalse(found["model claude-opus-9"].ok)
+
+    def test_long_context_full_ids_and_names_claude_chooses_pass(self):
+        loaded = steps(("a", {"model": "opus[1m]"}), ("b", {"model": "claude-haiku-9"}), ("c", {"model": "opusplan"}))
+        found, _ = self.check(loaded, answers={"opus[1m]": ["claude-opus-9[1m]"], "claude-haiku-9": ["claude-haiku-9-20260101"], "opusplan": ["claude-sonnet-9"]})
+        self.assertTrue(all(r.ok for r in found.values()), found)
+
+    def test_nothing_is_probed_without_a_launch(self):
+        found, probed = self.check(steps(("a", {"model": "opus"})), launch=False)
+        self.assertEqual((probed, found["models"].note), ([], "not probed under --no-launch"))
+
+    def test_an_advisor_below_its_steps_model_warns(self):
+        loaded = steps(("a", {"model": "opus", "advisor": "sonnet"}), ("b", {"model": "sonnet", "advisor": "opus"}), ("c", {"model": "claude-opus-9", "advisor": "haiku"}))
+        found, _ = self.check(loaded, launch=False)
+        self.assertEqual([name for name in found if name.startswith("advisor")], ["advisor mine.a"])
+        self.assertTrue(found["advisor mine.a"].ok)
+        self.assertIn("warning: advisor sonnet", found["advisor mine.a"].note)
 
 
 class KeptOnResume(unittest.TestCase):

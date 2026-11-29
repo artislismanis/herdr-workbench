@@ -3,6 +3,7 @@
 import fnmatch
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -10,13 +11,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .pipeline import PipelineError, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
+from .engine import AFTER_MERGE_STEP, RESTACK_STEP
+from .pipeline import EFFORT, PipelineError, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
-from .tools import LOCAL_SETTINGS, Tools, agent_settings, slug
+from .tools import LOCAL_SETTINGS, Tools, agent_settings, claude_settings, slug
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
+RANK = ("haiku", "sonnet", "opus", "fable")  # model aliases, weakest first
+CHOSEN_BY_CLAUDE = ("best", "default", "opusplan")  # names that don't say which model answers
 
 
 @dataclass
@@ -49,7 +53,7 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
-        Tools().start_agent(agent, pane, path, work=path, base=base)
+        Tools().start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h")  # the flags a run's own agent gets
         run("herdr", "agent", "prompt", agent, "Reply with the single word ready.", "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
@@ -111,6 +115,60 @@ def worktree_files(name: str, path: Path) -> Result:
     return Result(title, True, note=f"warning: .env is gitignored and .worktreeinclude {missing}, so worktrees and runs won't get it. List .env in .worktreeinclude (keep it out of commits with .git/info/exclude if the team doesn't want it)")
 
 
+def settings_check(title: str, found: Any) -> Result:
+    """Settings that quietly change how an agent runs."""
+    found = found if isinstance(found, dict) else {}
+    rules = found.get("permissions")
+    said = []
+    if found.get("model") in ("opusplan", "opusplan[1m]"):
+        said.append(f"model is {found['model']}, which is Sonnet outside plan mode, so a step that names no model quietly runs on Sonnet")
+    if isinstance(rules, dict) and rules.get("defaultMode") == "plan":
+        said.append("permissions.defaultMode is plan, which stops an agent at \"Claude has written up a plan\"")
+    return Result(title, True, note=f"warning: {'; '.join(said)}" if said else "")
+
+
+def repo_settings(name: str, path: Path) -> Result:
+    try:
+        found = json.loads((path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        found = {}
+    return settings_check(f"{name} Claude settings", found)
+
+
+def models(loaded: list[dict[str, Any]], launch: bool) -> list[Result]:
+    """That each model and advisor a step names is yours to use, and that no advisor is weaker than its step's model."""
+    named: dict[str, dict[str, None]] = {}
+    weaker: dict[str, str] = {}
+    for pipeline in [*loaded, {"name": "workshop", "steps": [RESTACK_STEP, AFTER_MERGE_STEP]}]:
+        for step in pipeline["steps"]:
+            if step["kind"] != "agent":
+                continue
+            where = f"{pipeline['name']}.{step['id']}"
+            for key in ("model", "advisor"):
+                if step.get(key):
+                    named.setdefault(step[key], {})[where] = None
+            model, advisor = (str(step.get(key, "")).removesuffix("[1m]") for key in ("model", "advisor"))
+            if model in RANK and advisor in RANK and RANK.index(advisor) < RANK.index(model):
+                weaker[where] = f"warning: advisor {advisor} ranks below the step's model {model}, so Claude Code drops it without a word"
+    results = [Result(f"advisor {where}", True, note=note) for where, note in weaker.items()]
+    if not launch:
+        return [*results, Result("models", True, note="not probed under --no-launch")]
+    return [*results, *(probe(model, list(steps)) for model, steps in named.items())]
+
+
+def probe(model: str, steps: list[str]) -> Result:
+    """One short call, as Claude Code can't list what your plan has."""
+    title, wanted = f"model {model}", model.removesuffix("[1m]")
+    used = f"named by {', '.join(steps)}"
+    try:
+        answered = [found.removesuffix("[1m]") for found in Tools().claude("Reply with the single word ready.", model, ["Read"])["models"]]
+    except (ToolError, KeyError) as stop:
+        return Result(title, False, f"{used}: {stop}")
+    # An org can restrict a model, and Claude Code then starts another one without failing.
+    ok = wanted in CHOSEN_BY_CLAUDE or any(wanted in found if wanted in RANK else re.fullmatch(re.escape(wanted) + r"(-\d{8})?", found) for found in answered)
+    return Result(title, ok, "" if ok else f"{used}: {', '.join(answered) or 'no model'} answered instead", used if ok else "")
+
+
 def pipelines(name: str, path: Path, named: list[str]) -> tuple[Result, list[dict[str, Any]]]:
     """Every pipeline the repo runs, and where each one comes from, so a file in the wrong folder shows."""
     loaded, broken = [], []
@@ -123,7 +181,8 @@ def pipelines(name: str, path: Path, named: list[str]) -> tuple[Result, list[dic
     return Result(f"{name} pipelines", not broken, "; ".join(broken), ", ".join(mine) or "workshop's own"), loaded
 
 
-def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool) -> list[Result]:
+def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]]) -> list[Result]:
+    """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
     results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
     if not results[0].ok:
@@ -134,7 +193,8 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool) -
     results.append(Result(f"{name} base branch", found.returncode == 0, f"no origin/{base}"))
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("ci_pipeline", "fix-ci"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     found, loaded = pipelines(name, path, named)
-    results += [found, prompts(name, path, loaded), workflow(name, path), worktree_files(name, path)]
+    used += loaded
+    results += [found, prompts(name, path, loaded), workflow(name, path), worktree_files(name, path), repo_settings(name, path)]
     results.append(source_check(name, repo, jira))
     if launch:
         results.append(launch_test(path, name, base))
@@ -164,13 +224,14 @@ def run_folder(runs: Path) -> Result:
 
 
 def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None) -> list[Result]:
-    results = _tools()
+    results = [*_tools(), settings_check("your Claude settings", claude_settings())]
     if runs:
         results.append(run_folder(runs))
     if all(r.ok for r in results):
         results.append(_try("gh login", "gh", "auth", "status"))
         results.append(_try("herdr server", "herdr", "workspace", "list"))
+    used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
-        results += _repo(name, repo, cfg.get("jira", {}), launch)
-    return results
+        results += _repo(name, repo, cfg.get("jira", {}), launch, used)
+    return [*results, *models(used, launch)]
 

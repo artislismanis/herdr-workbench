@@ -11,7 +11,7 @@ The board is where you work. Open it with `prefix+shift+b`. You don't need to ke
 | Capture | An idea becomes a ticket, by hand or with `p` on the Backlog tab. Sweeps can propose tickets too | Type the idea |
 | Prepare | Two separate talks with fresh agents: requirements, which makes the ticket `planned`, then design, which makes it `designed`. `p` on its Backlog card starts whichever is next, and on a designed or queued ticket that's the queue | Answer in the agent's pane. When it plays back a summary, your yes puts it on the ticket, with nothing to approve on the board |
 | Queue | The design talk ends by asking if it's ready and where it goes among what's queued. Agents take tickets in that order as slots free up | Say so in the talk, or say no and read it first. `p` with its number queues it later, moves it, or takes it back out to `designed`. Adding the delivery label by hand works too |
-| Build | An agent plans the tasks and implements them | Nothing, unless it stops |
+| Build | An agent plans the tasks, and a fresh one builds them | Nothing, unless it stops |
 | Test | The repo's checks run, then a fresh agent reviews the work | Nothing, unless it stops |
 | Self-review | A draft PR opens in hunk, with the reviewer's notes on the diff. The run's own agent, the one that planned the tasks, waits beside it to talk your comments through | `g` to go there. Comment, send with `prefix+shift+s`, and talk it over. When you agree a plan, the agent writes it, and workshop builds, checks and reviews it again before the draft comes back. Finish with `prefix+shift+u` |
 | Team review | The PR is marked ready for reviewers | Ask for review, and answer comments with `a` on the Review tab |
