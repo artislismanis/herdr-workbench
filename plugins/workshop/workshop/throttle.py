@@ -18,11 +18,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 WEEK = 7 * 24 * 60 * 60
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 STALE_AFTER = 30 * 60
-DEFAULTS = {"pause_new_at": 80, "pause_steps_at": 90, "work_hours": [8, 18], "work_days": ["mon", "tue", "wed", "thu", "fri"], "five_hour_pace_margin": 5, "five_hour_pace_stop": 15, "weekly_pace_margin": 5, "weekly_pace_stop": 15}
+DEFAULTS = {"pause_new_at": 80, "pause_steps_at": 90, "work_hours": [8, 18], "work_days": ["mon", "tue", "wed", "thu", "fri"], "reserve": 10, "five_hour_pace_margin": 5, "five_hour_pace_stop": 15, "weekly_pace_margin": 5, "weekly_pace_stop": 15}
 WINDOWS = {"session": "five_hour", "week (all models)": "seven_day"}
 LENGTHS = {"5h": 5 * 60 * 60, "7d": WEEK}
 SHORT = {"five_hour": "5h", "seven_day": "7d"}
 NAMES = {"5h": "5h limit", "7d": "weekly limit"}
+Hours = dict[str, tuple[int, int]]  # your hours, local, by day. A day not listed has none
 USAGE_LINE = re.compile(r"^Current (session|week \(all models\)): (\d+)% used\b(?:.*?resets (?:(\w{3}) (\d+), )?(\d+)(?::(\d+))?(am|pm) \(([^)]+)\))?", re.MULTILINE)  # a window nothing has used yet has no reset
 
 
@@ -61,6 +62,44 @@ def live_windows(text: str, now: float) -> dict[str, dict[str, float]]:
     return windows
 
 
+def hours_of(settings: dict[str, Any]) -> Hours:
+    """Your hours from [throttle]: its hours table, or work_hours on each of work_days. A mistake raises, as it would otherwise mean no hours, and agents would spend what's yours."""
+    limits = DEFAULTS | settings
+    if "hours" in limits:
+        if not isinstance(limits["hours"], dict):
+            raise ValueError("[throttle] hours must be a table of days")
+        listed = [(day, span, f"[throttle.hours] {day}") for day, span in limits["hours"].items()]
+    else:
+        if not isinstance(limits["work_days"], list):
+            raise ValueError("[throttle] work_days must be a list of days")
+        listed = [(day, limits["work_hours"], "[throttle] work_hours") for day in limits["work_days"]]
+    found = {}
+    for day, span, key in listed:
+        if day not in DAYS:
+            raise ValueError(f"[throttle] {'hours' if 'hours' in limits else 'work_days'}: {day!r} isn't a day. Use {', '.join(DAYS)}")
+        if not (isinstance(span, list) and len(span) == 2 and all(type(hour) is int for hour in span) and 0 <= span[0] < span[1] <= 24):
+            raise ValueError(f"{key} must be [start, end] in whole hours, with 0 <= start < end <= 24")
+        found[day] = (span[0], span[1])
+    return found
+
+
+def in_hours(moment: datetime, hours: Hours) -> bool:
+    start, end = hours.get(DAYS[moment.weekday()], (0, 0))
+    return start <= moment.hour < end
+
+
+def working(start: float, end: float, hours: Hours = hours_of(DEFAULTS)) -> float:
+    """Seconds of your time between two moments, so what stopped on Friday evening isn't red on Monday morning."""
+    total, at = 0.0, max(start, end - 30 * 86400)
+    while at < end:
+        moment = datetime.fromtimestamp(at)
+        step = min(end, (moment.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).timestamp())
+        if in_hours(moment, hours):
+            total += step - at
+        at = step
+    return total
+
+
 def until(seconds: float) -> str:
     hours, minutes = int(seconds // 3600), int(seconds % 3600 // 60)
     return f"{hours // 24}d {hours % 24}h" if hours >= 24 else f"{hours}h {minutes}m" if hours else f"{minutes}m"
@@ -74,6 +113,7 @@ def ahead(window: str, used: float, left: float) -> float:
 class Throttle:
     def __init__(self, path: Path, settings: dict[str, Any], clock: Callable[[], float] = time.time) -> None:
         self.path, self.limits, self.clock = path, DEFAULTS | settings, clock
+        self.hours = hours_of(settings)
 
     def _read(self) -> dict[str, Any]:
         try:
@@ -103,8 +143,7 @@ class Throttle:
 
     def working(self) -> bool:
         """The hours you want some of the 5h window left for your own use."""
-        now, (start, end) = datetime.fromtimestamp(self.clock()), self.limits["work_hours"]
-        return DAYS[now.weekday()] in self.limits["work_days"] and start <= now.hour < end
+        return in_hours(datetime.fromtimestamp(self.clock()), self.hours)
 
     def _ahead(self, window: str, margin: int) -> str:
         used, left = self.pace()[window]
@@ -112,14 +151,22 @@ class Throttle:
             return ""
         return f"The {NAMES[window]} is {used:.0f}% used with {until(left)} to go, faster than it can last."
 
+    def _hold_five(self, at: str, margin: str) -> str:
+        """In your hours part of the window is kept for you. At any hour there's a ceiling, and a window reaching into your hours keeps a reserve. Otherwise it only has to last to its reset."""
+        used, left = self.pace()["5h"]
+        opens = self.clock() + left - LENGTHS["5h"]
+        said = f"The 5h limit is {used:.0f}% used"
+        if self.working() and used >= self.limits[at]:
+            return f"{said}, and in working hours the rest is kept for you."
+        if used >= self.limits["pause_steps_at"]:
+            return f"{said}, and the rest is kept for you at any hour."
+        if used >= 100 - self.limits["reserve"] and working(opens, opens + LENGTHS["5h"], self.hours):
+            return f"{said}, and its window reaches your hours, so the rest is kept for you."
+        return "" if self.working() else self._ahead("5h", self.limits[margin])
+
     def _hold(self, at: str, five_margin: str, week_margin: str) -> str:
-        """Which rule the 5h window follows depends on the hour. The week always has to last to its reset, so running short means a break."""
-        if self.working():
-            five = self.pace()["5h"][0]
-            held = f"The 5h limit is {five:.0f}% used, and in working hours the rest is kept for you." if five >= self.limits[at] else ""
-        else:
-            held = self._ahead("5h", self.limits[five_margin])
-        return held or self._ahead("7d", self.limits[week_margin])
+        """Which rules the 5h window follows depends on the hour. The week always has to last to its reset, so running short means a break."""
+        return self._hold_five(at, five_margin) or self._ahead("7d", self.limits[week_margin])
 
     def hold_steps(self) -> str:
         """Why no new agent step may start, or nothing. Running steps always finish."""
