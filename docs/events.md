@@ -416,7 +416,7 @@ What a round of an agent step, a lead agent's look or a chat call used. Since 20
 | `cache_write_5m` | sometimes | 2026-11-28 | input tokens written to the 5-minute cache |
 | `cache_write_1h` | sometimes | 2026-11-28 | input tokens written to the 1-hour cache |
 | `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a `fresh` step's new agent |
-| `models` | sometimes | 2026-11-29 | every model a chat call used |
+| `models` | sometimes | 2026-11-29 | every model a chat call or a lead agent's look used |
 
 ## `split`
 

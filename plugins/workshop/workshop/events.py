@@ -120,7 +120,7 @@ EVENTS = {
             "cache_write_5m": Field("input tokens written to the 5-minute cache", "2026-11-28"),
             "cache_write_1h": Field("input tokens written to the 1-hour cache", "2026-11-28"),
             "setup_tokens": Field("the first turn's input of a `fresh` step's new agent", "2026-11-28"),
-            "models": Field("every model a chat call used", "2026-11-29"),
+            "models": Field("every model a chat call or a lead agent's look used", "2026-11-29"),
         },
     ),
     "split": Event("2026-11-22", "A design that needs more than one PR filed a ticket for each of the rest.", {"parts": Field("their keys, in build order")}),
