@@ -2,7 +2,7 @@ The {sender} step asked for changes. Fix what it found, nothing else. Check your
 
 <!-- workshop -->
 
-Its report is `{report}`. Do not commit or push.
+Its report is `{report}`. {commits}
 
 When you're done, write `{out}` again, updated for what you changed.
 

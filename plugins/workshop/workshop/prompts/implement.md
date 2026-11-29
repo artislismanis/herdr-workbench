@@ -2,7 +2,7 @@ Build the change in the task list, following this repo's conventions. Add tests 
 
 <!-- workshop -->
 
-The task list is in `{run}/tasks.md`. Do not commit or push: the runner does that.
+The task list is in `{run}/tasks.md`. {commits}
 
 Write the PR description to `{run}/implement.md`: what changed and why, and what a person still needs to check. If something must be done by hand when this ships, such as a data refresh, list it under a `## Release steps` heading. A check that can only run once the PR has merged, such as reading the runs a config change starts, goes under a `## After merge` heading, as a command with the output it must give. An agent runs those checks after the merge. Leave each heading out when there's nothing.
 

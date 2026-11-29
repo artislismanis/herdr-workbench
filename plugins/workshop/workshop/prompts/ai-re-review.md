@@ -12,7 +12,7 @@ Look only at what changed since that review: `git diff {since} {now}`, which inc
 
 The ticket is in `{run}/brief.md`. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
-Workshop commits after you and leaves generated files such as `__pycache__` out, so don't raise those.
+Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.
 
 Write your report to `{run}/ai-review.md`:
 

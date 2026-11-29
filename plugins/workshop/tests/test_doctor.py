@@ -14,6 +14,15 @@ from workshop.doctor import launch_test, pipelines, prompts, run_folder, source_
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
 
 
+def flag_file():
+    return Path(tempfile.mkdtemp()) / "agent-settings" / "a.json"
+
+
+def given(argv):
+    """The settings in the file an agent was started with."""
+    return json.loads(Path(argv[argv.index("--settings") + 1]).read_text())
+
+
 class Launch(unittest.TestCase):
     def test_starts_an_agent_the_way_a_run_does(self):
         tools = mock.create_autospec(Tools, instance=True)
@@ -64,13 +73,13 @@ class AgentSettings(unittest.TestCase):
         before = json.dumps({"permissions": {"deny": ["Bash(rm *)"]}, "allowedMcpServers": [{"serverName": "mine"}]})
         with mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.permission_mode", return_value="auto"):
             called.return_value = str(work / ".git")
-            Tools().start_agent("a", "p1", Path("/runs/x"), work=work, before=before, **kwargs)
+            Tools().start_agent("a", "p1", Path("/runs/x"), work=work, before=before, flag=flag_file(), **kwargs)
         argv = next(c.args for c in called.call_args_list if c.args[0] == "herdr")
-        return work, json.loads(argv[argv.index("--settings") + 1]), json.loads((work / ".claude" / "settings.local.json").read_text())
+        return work, given(argv), json.loads((work / ".claude" / "settings.local.json").read_text())
 
     def test_a_launched_agent_carries_the_deny_list_and_keeps_your_own(self):
         work, flag, kept = self.argv(base="trunk")
-        git = ("push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push * :**", "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*", "checkout -- *", "restore *", "stash drop*", "stash clear*", "push * trunk", "push * HEAD:trunk")
+        git = ("push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push -d*", "push * -d*", "push * :**", "commit --no-verify*", "commit * --no-verify*", "commit -n*", "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*", "checkout -- *", "restore *", "stash drop*", "stash clear*", "push * trunk", "push * HEAD:trunk")
         rules = [f"Bash(git {options}{command})" for command in git for options in ("", "-C * ", "-c * ")]
         rules += [f"Bash(gh {command} *)" for command in ("pr merge", "pr review", "pr comment", "pr close", "issue comment", "issue close", "issue delete", "repo delete", "release delete", "api graphql")]
         for rule in (*rules, "Bash(gh api -X*)", "Bash(gh api * -f*)", f"Edit(/{work}/.claude/settings*.json)", "mcp__*"):
@@ -79,12 +88,44 @@ class AgentSettings(unittest.TestCase):
         self.assertIn("Bash(rm *)", kept["permissions"]["deny"])
         self.assertEqual((flag["allowedMcpServers"], kept["allowedMcpServers"]), ([], []))
 
+    def test_the_typed_line_stays_short_and_no_agent_may_edit_the_file(self):
+        flag, work = flag_file(), Path("/home/someone/.herdr/worktrees/some-repository/some-long-branch-name")
+        with mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.keep_on_resume"):
+            Tools().start_agent("a", "p1", work, "claude-sonnet-5-5", "claude-opus-5-5", work, ["https://mcp.atlassian.com/v2/mcp"] * 5, base="main", flag=flag)
+        argv = called.call_args.args
+        # A shell that isn't ready yet takes 4,096 bytes of a line.
+        self.assertLess(len(shlex.join(argv).encode()), 1000)
+        self.assertIn(f"Edit(/{flag.parent}/**)", given(argv)["permissions"]["deny"])
+
+    def test_the_settings_of_a_running_agent_are_read_from_its_file_or_its_flag(self):
+        flag = flag_file()
+        flag.parent.mkdir()
+        flag.write_text('{"a": 1}')
+        for value in (str(flag), '{"a": 1}'):
+            found = {"result": {"process_info": {"foreground_processes": [{"pid": 1}]}}}
+            with mock.patch("workshop.tools.run_json", return_value=found), mock.patch.object(Path, "read_text", autospec=True, side_effect=lambda path, **_: f"claude\0--settings\0{value}\0" if str(path) == "/proc/1/cmdline" else '{"a": 1}') as read:
+                self.assertEqual(Tools().launched_settings("p1"), {"a": 1})
+            self.assertEqual(flag in [c.args[0] for c in read.call_args_list], value == str(flag))
+
+    def test_a_full_path_and_a_shells_c_are_denied_too_anchored_at_the_start(self):
+        deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
+        for wrapper in ("/*/git *", "sh -c *git *", "bash -c *git *", "bash -lc *git *", "zsh -c *git *"):
+            for command in ("push* --force*", "push* -f*", "push* -d*", "push* --delete*", "push* :**", "commit* --no-verify*", "commit -n*", "reset --hard*", "branch* -D*", "restore *"):
+                self.assertIn(f"Bash({wrapper}{command})", deny)
+        for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
+            self.assertIn(rule, deny)
+        # A rule that starts with a * would refuse a grep for the same words.
+        self.assertFalse([r for r in deny if r.startswith("Bash(*")])
+
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
         deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
         for options in ("", "-C * ", "-c * "):
             for rule in (f"Bash(git {options}commit *)", f"Bash(git {options}push *)", f"Bash(git {options}push * *)", f"Bash(git {options}push * :*)"):
                 self.assertNotIn(rule, deny)
-        self.assertFalse([r for r in deny if "git commit" in r or "gh pr create" in r or "gh run" in r])
+        # Only skipping the commit checks is, and a -n further along is a message's.
+        for rule in ("Bash(git commit*)", "Bash(git commit * -n*)", "Bash(sh -c *git *commit* -n*)", "Bash(sh -c *git *push*)", "Bash(/*/git *push*)"):
+            self.assertNotIn(rule, deny)
+        self.assertFalse([r for r in deny if "gh pr create" in r or "gh run" in r])
         self.assertFalse([r for r in agent_settings()["permissions"]["deny"] if "HEAD:" in r])
 
     def test_a_named_server_comes_only_from_the_flag(self):
@@ -113,15 +154,15 @@ class AgentSettings(unittest.TestCase):
             return str(work / ".git")
 
         with mock.patch("workshop.tools.run", side_effect=run), self.assertRaises(ToolError):
-            Tools().start_agent("a", "p1", Path("/runs/x"), work=work, wrote=got.append)
+            Tools().start_agent("a", "p1", Path("/runs/x"), work=work, wrote=got.append, flag=flag_file())
         self.assertEqual(got, [(work / ".claude" / "settings.local.json").read_text()])
 
     def test_a_talk_beside_a_stopped_run_is_denied_the_same(self):
-        with mock.patch("workshop.tools.run") as called:
-            Tools().talk("p1", Path("/runs/x"), "hello")
-        argv = shlex.split(called.call_args.args[-1])
-        self.assertEqual(argv[:2], ["claude", "hello"])
-        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), agent_settings())
+        with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
+            Tools().talk("p1", Path(files), "hello")
+            argv = shlex.split(called.call_args.args[-1])
+            self.assertEqual(argv[:2], ["claude", "hello"])
+            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings())
 
     def one_call(self, tools):
         done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
@@ -155,7 +196,7 @@ class PermissionMode(unittest.TestCase):
         if settings is not None:
             (tmp / "settings.json").write_text(settings)
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(tmp)}), mock.patch("workshop.tools.run") as called:
-            Tools().start_agent("a", "p1", Path("/runs/x"))
+            Tools().start_agent("a", "p1", Path("/runs/x"), flag=flag_file())
         argv = called.call_args.args
         return argv[argv.index("--permission-mode") + 1]
 
@@ -164,9 +205,9 @@ class PermissionMode(unittest.TestCase):
 
     def test_an_advisor_goes_in_as_a_setting(self):
         with mock.patch("workshop.tools.run") as called:
-            Tools().start_agent("a", "p1", Path("/runs/x"), "sonnet", "opus")
+            Tools().start_agent("a", "p1", Path("/runs/x"), "sonnet", "opus", flag=flag_file())
         argv = called.call_args.args
-        self.assertEqual(json.loads(argv[argv.index("--settings") + 1])["advisorModel"], "opus")
+        self.assertEqual(given(argv)["advisorModel"], "opus")
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
 
     def test_without_a_mode_of_yours_it_starts_in_the_default_one(self):
