@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
 from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, Engine, Park, ci_state, commit_rules  # noqa: E402
-from workshop.pipeline import load  # noqa: E402
+from workshop.pipeline import expand, load, validate  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, Item, PrepareSource, PullRequestSource, SweepSource, Ticket  # noqa: E402
 from workshop.store import FOCUS, Run, Store  # noqa: E402
@@ -978,6 +978,10 @@ class Reviews(unittest.TestCase):
         self.engine.posted(run)
         self.assertEqual(run.label, "posted")
 
+    def test_the_reviewer_beside_hunk_gets_the_hour_cache(self):
+        run = self.to_review(self.start())
+        self.assertEqual(self.tools.ttls[run.step_agent], "1h")
+
     def test_leaving_a_posted_review_takes_everything(self):
         run = self.to_review(self.start())
         self.engine.posted(run)
@@ -1378,7 +1382,7 @@ class Replies(unittest.TestCase):
         self.assertIn("The repo's checks failed", self.prompted("implement")[-1])
         self.assertEqual(len(self.engine.replies(run)), 2)
         (self.engine.store.files(run) / "implement.md").write_text("Fixed the test\n")
-        self.tools.statuses[run.agent] = "idle"
+        self.tools.statuses[run.step_agent] = "idle"
         run = self.qa_ends(self.engine.advance(run), 0)
         self.assertEqual((run.status, len(self.engine.replies(run))), ("done", 2))
 
@@ -1392,7 +1396,7 @@ class Replies(unittest.TestCase):
         self.assertEqual(run.current["id"], "implement")
         self.assertIn("Rework plan", self.prompted("implement")[-1])
         (self.engine.store.files(run) / "implement.md").write_text("Built the plan\n")
-        self.tools.statuses[run.agent] = "idle"
+        self.tools.statuses[run.step_agent] = "idle"
         run = self.qa_ends(self.engine.advance(run), 0)
         self.assertEqual(run.current["id"], "ai-review")
         self.assertEqual(len(self.engine.replies(run)), 2)
@@ -1471,7 +1475,7 @@ class Replies(unittest.TestCase):
     def test_rework_is_reviewed_from_what_the_pr_has(self):
         run = self.engine.approve(self.finished(verdict="REWORK"))
         (self.engine.store.files(run) / "implement.md").write_text("Built the plan\n")
-        self.tools.statuses[run.agent] = "idle"
+        self.tools.statuses[run.step_agent] = "idle"
         self.engine.advance(run)
         self.assertIn("`git diff origin/their-branch`", self.prompted("ai-review")[-1])
 
@@ -1759,6 +1763,7 @@ class FakeTools:
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.efforts, self.ttls, self.kept = {}, {}, []
 
     def mark(self, pane, label):
         self.marked[pane] = label
@@ -1909,7 +1914,13 @@ class FakeTools:
     def restore_settings(self, work, text):
         self.local = text
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", *, flag):
+    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl=""):
+        self.kept.append((before, model, advisor, effort, ttl))
+        self.local = json.dumps({"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
+        return self.local
+
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", *, flag):
+        self.efforts[name], self.ttls[name] = effort, ttl
         self.befores.append(before)
         self.servers[name], self.bases[name] = servers, base
         self.local = '{"by": "workshop"}'
@@ -2038,7 +2049,7 @@ class Case(unittest.TestCase):
     def to_verify(self):
         run = self.start()
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
-        return self.finish_agent(run, "ws-de-1", "implement")
+        return self.finish_agent(run, run.step_agent, "implement")
 
 
 TEMPLATE = "## Description\n<!-- what and why -->\n\n## Related Issue\n<!-- the ticket -->\n"
@@ -2137,7 +2148,7 @@ class TicketCi(Case):
     def at_ci(self, commands=None):
         run = self.start(commands)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
         return run
@@ -2190,7 +2201,7 @@ class TicketCi(Case):
             run = self.later(run)
             self.assertEqual(run.current["id"], "implement")
             self.assertIn("CI is failing on", self.tools.prompts[-1][1])
-            run = self.finish_agent(run, "ws-de-1", "implement")
+            run = self.finish_agent(run, run.step_agent, "implement")
             run = self.finish_agent(run, f"ws-de-1-ai-review-{attempt}", "ai-review", "VERDICT: PASS\n")
         run = self.later(run)
         self.assertEqual(run.status, "parked")
@@ -2206,7 +2217,7 @@ class TicketCopilot(Case):
     def at_copilot(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("copilot"), self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.current["id"], run.phase, self.tools.copilot_asked), ("copilot", "asked", 1))
         return run
@@ -2227,7 +2238,7 @@ class TicketCopilot(Case):
         self.assertIn("Copilot reviewed the draft PR", self.tools.prompts[-1][1])
         self.assertIn("This drops the last row.", (self.kept() / "copilot.md").read_text(encoding="utf-8"))
         (self.kept() / "copilot-replies.json").write_text(json.dumps([{"thread": "T1", "reply": "Fixed: the loop keeps the last row."}]))
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
         self.assertEqual(self.tools.answered_threads, {"T1": (11, "[ai] Fixed: the loop keeps the last row.")})
@@ -2236,7 +2247,7 @@ class TicketCopilot(Case):
     def test_a_thread_left_without_a_reply_stops_the_run(self):
         run = self.reviewed(self.at_copilot(), self.THREAD)
         (self.kept() / "copilot-replies.json").write_text("[]")
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "parked")
         self.assertIn("`a.py:3`", run.reason)
@@ -2246,7 +2257,7 @@ class TicketCopilot(Case):
         self.tools.copilot_on = False
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("copilot"), self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "parked")
         self.assertIn("Copilot isn't on for this repo", run.reason)
@@ -2282,7 +2293,7 @@ class Concluding(Case):
         run = self.to_verify()
         for attempt in (1, 2):
             run = self.finish_agent(run, f"ws-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
-            run = self.finish_agent(run, "ws-de-1", "implement")
+            run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-3", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.status, run.current["id"]), ("parked", "ai-review"))
         return run
@@ -2780,7 +2791,7 @@ class Budget(Case):
         self.price = 11.0
         run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
         prompted = len(self.tools.prompts)
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual((run.status, run.current["id"], run.over_budget), ("waiting", "implement", True))
         self.assertEqual(run.reason, "It has spent $22.00 of its $20.00 budget: tasks $11.00, implement $11.00.")
         self.assertEqual((len(self.tools.prompts), self.source.moves[-1]), (prompted, "blocked"))
@@ -2793,7 +2804,7 @@ class Budget(Case):
         self.price = 8.5
         run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
         self.assertNotIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual(self.tools.bodies[-1], "tasks $8.50, implement $8.50")
         self.price = 1.0
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
@@ -2821,7 +2832,7 @@ class Budget(Case):
     def test_pass_follows_the_verdict_and_buys_another_budget(self):
         self.price = 1.0
         run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         self.price = 25.0
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.status, run.current["id"]), ("waiting", "ai-review"))
@@ -2832,11 +2843,11 @@ class Budget(Case):
         self.assertIn("A: Worth it", (self.kept() / "answers.md").read_text(encoding="utf-8"))
         self.assertEqual((self.events(run, "passed"), self.events(run, "budget")[-1]["passed"]), ([], True))
         self.price = 19.0
-        self.assertEqual(self.finish_agent(run, "ws-de-1", "implement").status, "running")
+        self.assertEqual(self.finish_agent(run, run.step_agent, "implement").status, "running")
 
     def test_it_stops_again_once_the_next_budget_is_spent(self):
         run = self.engine.accept(self.stopped())
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual(run.reason, "It has spent $50.00 of its $45.00 budget: tasks $25.00, implement $25.00.")
 
     def test_pass_still_publishes_a_report_for_the_ticket(self):
@@ -2978,11 +2989,12 @@ class Questions(Case):
 
     def test_a_question_in_a_fresh_step_keeps_its_pane(self):
         run = self.to_verify()
+        closed = list(self.tools.closed)  # the builder's pane, let go of for the reviewer
         (self.kept() / "ask.md").write_text("Which?", encoding="utf-8")
         self.tools.statuses["ws-de-1-ai-review-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.step_agent), ("waiting", "ws-de-1-ai-review-1"))
-        self.assertEqual(self.tools.closed, [])
+        self.assertEqual(self.tools.closed, closed)
         self.assertEqual(self.engine.answer(run, "x").step_agent, "ws-de-1-ai-review-1")
 
     def test_only_a_question_can_be_answered(self):
@@ -3225,7 +3237,7 @@ class Interventions(Case):
         self.assertEqual(acted(self.engine), [("self-review", "")])
         (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
         run = self.engine.rework(run)
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(acted(self.engine), [("self-review", "")])
         self.engine.self_review(run)
@@ -3246,7 +3258,7 @@ class Rework(Case):
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual(run.current["id"], "implement")
         self.assertIn("asked for changes", self.tools.prompts[-1][1])
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         self.assertIn("ws-de-1-ai-review-2", self.tools.started)
         self.assertEqual(run.current["id"], "ai-review")
         self.assertIn("CHANGES_NEEDED", (self.kept() / "ai-review-1.md").read_text(encoding="utf-8"))
@@ -3355,7 +3367,7 @@ class Rework(Case):
         run = self.to_verify()
         for attempt in (1, 2):
             run = self.finish_agent(run, f"ws-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
-            run = self.finish_agent(run, "ws-de-1", "implement")
+            run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-3", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual(run.status, "parked")
         self.assertIn("after 2 rounds", run.reason)
@@ -3378,7 +3390,7 @@ class SelfReview(Case):
         pipeline["steps"][0]["model"] = "opus"
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         self.tools.statuses["ws-de-1"] = "gone"
         self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(self.tools.models["ws-de-1"], "opus")
@@ -3390,7 +3402,7 @@ class SelfReview(Case):
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
         self.assertIn("rework-plan.md", self.tools.prompts[-1][1])
         self.assertFalse((self.kept() / "rework.md").exists())
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
         self.assertTrue(self.tools.reloads[-1])
@@ -3441,14 +3453,64 @@ class PointReview(unittest.TestCase):
 
 class FreshBuilder(Case):
     def test_a_fresh_builder_starts_from_the_last_round(self):
-        pipeline = to_draft()
-        next(s for s in pipeline["steps"] if s["id"] == "implement")["fresh"] = True
-        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.start()
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, "ws-de-1-implement-1", "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual(self.tools.prompts[-1][0], "ws-de-1-implement-2")
         self.assertIn("implement-1.md", self.tools.prompts[-1][1])
+
+
+class ModelAndEffort(Case):
+    def setUp(self):
+        super().setUp()
+        none = str(self.root / "none")  # the shipped pipelines, not yours
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": none, "WORKSHOP_REPOS": none, "WORKSHOP_PROMPTS": none})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def started(self, name):
+        tools = self.tools
+        return tools.models[name], tools.efforts[name], tools.advisors[name], tools.ttls[name]
+
+    def run_of(self, *ids, **extra):
+        pipeline = validate(expand({"steps": list(ids), **extra}, "mine"))
+        return self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+
+    def test_each_step_of_a_ticket_starts_with_its_own(self):
+        run = self.to_verify()
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(self.started("ws-de-1"), ("opus", "high", "", "1h"))
+        for round in (1, 2):
+            self.assertEqual(self.started(f"ws-de-1-implement-{round}"), ("sonnet", "medium", "opus", "5m"))
+            self.assertEqual(self.started(f"ws-de-1-ai-review-{round}"), ("opus", "high", "", "5m"))
+
+    def test_pr_text_is_a_fresh_sonnet(self):
+        run = self.run_of("pr-text")
+        self.assertEqual(self.started(run.step_agent), ("sonnet", "medium", "", "5m"))
+
+    def test_a_talk_keeps_the_hour_cache(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("prepare"), self.source)
+        self.assertEqual(self.started(run.step_agent), ("opus", "medium", "", "1h"))
+
+    def test_a_step_of_your_own_gets_medium_effort(self):
+        self.run_of("security", step={"security": {"prompt": "implement.md"}})
+        self.assertEqual(self.started("ws-de-1"), ("", "medium", "", "1h"))
+
+    def test_self_review_gets_the_shared_agents_settings_back_while_it_lives(self):
+        run = self.to_verify()
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual((run.status, self.tools.started.count("ws-de-1")), ("done", 1))
+        self.assertEqual(self.tools.kept[-1], (None, "opus", "", "high", "1h"))
+        self.assertEqual(self.engine.store.read("local-settings.json")[run.worktree]["wrote"], self.tools.local)
+
+    def test_self_review_with_no_shared_step_runs_as_planning_does(self):
+        run = self.run_of("implement", "open-pr")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual(run.status, "done")
+        self.assertEqual(self.started("ws-de-1"), ("opus", "high", "", "1h"))
 
 
 class Generated(unittest.TestCase):
@@ -3842,7 +3904,7 @@ class AgentCommits(Case):
     def test_a_secret_in_an_agents_commit_parks_the_step_once(self):
         run = self.to_implement()
         self.tools.secrets = [".env"]
-        run = self.finish_agent(run, "ws-de-1", "implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
         self.assertIn("committed what looks like a secret: .env", run.reason)
         self.assertEqual(self.tools.secret_checks, [("one", "main")])
@@ -3851,15 +3913,16 @@ class AgentCommits(Case):
 
     def test_a_step_that_stopped_partway_is_checked_from_where_it_began(self):
         run = self.to_implement()
-        self.tools.statuses["ws-de-1"] = "gone"
+        self.tools.statuses[run.step_agent] = "gone"
         run = self.engine.advance(run)
         self.tools.heads = ["later"]
-        run = self.finish_agent(self.engine.retry(run), "ws-de-1", "implement")
+        run = self.engine.retry(run)
+        run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual(self.tools.secret_checks, [("one", "main")])
 
     def test_passing_a_stopped_step_still_checks_what_it_committed(self):
         run = self.to_implement()
-        self.tools.statuses["ws-de-1"] = "gone"
+        self.tools.statuses[run.step_agent] = "gone"
         run = self.engine.advance(run)
         self.tools.secrets = ["id_rsa"]
         run = self.engine.accept(run)
@@ -3934,7 +3997,7 @@ class LocalSettings(Case):
     def test_an_edit_is_put_back_and_the_handover_says_so(self):
         run = self.to_implement()
         self.tools.local = '{"hooks": {}}'
-        run = self.finish_agent(run, "ws-de-1", "implement", "## Handover\n\n- Built it.\n")
+        run = self.finish_agent(run, run.step_agent, "implement", "## Handover\n\n- Built it.\n")
         self.assertEqual(self.tools.local, '{"by": "workshop"}')
         handover = self.engine.handover(run)
         self.assertIn("- Built it.", handover)
@@ -3951,8 +4014,8 @@ class LocalSettings(Case):
         self.tools.local = '{"mine": 1}'
         run = self.to_implement()
         self.tools.local = '{"hooks": {}}'
-        self.finish_agent(run, "ws-de-1", "implement")
-        self.assertEqual(self.tools.befores, ['{"mine": 1}', '{"mine": 1}'])
+        self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual(self.tools.befores, ['{"mine": 1}'] * 3)
         self.assertEqual(self.tools.bases["ws-de-1"], "main")
         self.assertEqual([e["type"] for e in self.engine.store.events(run)].count("settings_restored"), 1)
 
@@ -3972,7 +4035,7 @@ class LocalSettings(Case):
         next(s for s in pipeline["steps"] if s["id"] == "ai-review")["mcp"] = ["local"]
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
-        self.finish_agent(run, "ws-de-1", "implement")
+        self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual((self.tools.servers["ws-de-1"], self.tools.servers["ws-de-1-ai-review-1"]), ([], ["local"]))
 
 
@@ -4075,9 +4138,13 @@ class Stacked(Case):
         self.assertEqual((run.status, run.current["id"]), ("running", "restack"))
         self.assertIn("git rebase --onto origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
         run = self.engine.advance(run)
-        reports = len(self.source.reports)
+        reports, kept = len(self.source.reports), len(self.tools.kept)
         run = self.finish_agent(run, "ws-de-1-restack-1", "restack", "VERDICT: DONE\n")
         self.assertEqual(run.status, "done")
+        self.assertEqual(len(self.tools.kept), kept + 1)  # self-review's agent resumes on its own settings, not the restack's
+        lead = run.pipeline["steps"][0]
+        self.assertEqual(self.tools.kept[-1][1:], (lead.get("model", ""), lead.get("advisor", ""), lead.get("effort", "medium"), "1h"))
+        self.assertEqual(self.engine.store.read("local-settings.json")[run.worktree]["wrote"], self.tools.local)
         self.assertEqual(len(self.source.reports), reports)  # delivered before, so nothing is posted again
 
     def test_a_pr_below_that_merged_mid_build_moves_it_before_its_pr_opens(self):

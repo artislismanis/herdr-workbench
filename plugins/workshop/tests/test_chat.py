@@ -366,7 +366,7 @@ class TheCall(unittest.TestCase):
 
     def test_it_reports_what_it_spent(self):
         found, run = self.call(json.dumps({"result": "[]", "usage": {"input_tokens": 2, "cache_read_input_tokens": 3, "output_tokens": 4}, "modelUsage": {"claude-haiku-5-5": {}}, "total_cost_usd": 0.5, "num_turns": 2, "duration_ms": 60000}))
-        self.assertEqual(found, {"result": "[]", "model": "claude-haiku-5-5", "turns": 2, "tokens_in": 5, "tokens_out": 4, "minutes": 1.0, "usd": 0.5})
+        self.assertEqual(found, {"result": "[]", "model": "claude-haiku-5-5", "models": ["claude-haiku-5-5"], "turns": 2, "tokens_in": 5, "tokens_out": 4, "minutes": 1.0, "usd": 0.5})
         self.assertEqual(run.call_args.kwargs["input"], "hello")
         self.assertEqual(run.call_args.args[0][-2:], ["--allowedTools", "mcp__s__read"])
 

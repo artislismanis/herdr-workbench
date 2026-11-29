@@ -9,9 +9,11 @@ from typing import Any
 
 KINDS = ("agent", "gate", "command", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
+EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume relies on refuses it
+EFFORT = "medium"  # for a step that sets none, so custom steps and ones workshop slots in get it too
 SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in the order they read
 STAGES = ("planned", "designed")
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "proposals", "ask", "go", "change", "mcp"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "proposals", "ask", "go", "change", "mcp"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -133,6 +135,8 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: output is a plain file name, like spec.md")
             if step.get("publish", "pr") not in PUBLISH:
                 raise PipelineError(f"{where}: publish must be one of {PUBLISH}")
+            if step.get("effort", EFFORT) not in EFFORTS:
+                raise PipelineError(f"{where}: effort must be one of {EFFORTS}")
             if "mcp" in step:
                 if not isinstance(step["mcp"], list) or not all(isinstance(s, str) and s for s in step["mcp"]):
                     raise PipelineError(f"{where}: mcp is a list of server names or URLs")
@@ -169,9 +173,9 @@ def validate(raw: Any) -> dict[str, Any]:
             if verdict not in {"gate": ["REJECTED"], "ci": ["FAILED"], "copilot": ["COMMENTS"]}.get(step["kind"], step.get("verdict", [])):
                 raise PipelineError(f"{where}: then names {verdict}, which isn't in verdict")
             _check_rule(f"{where}.then.{verdict}", rule, set(ids))
-    # They share the main agent, which has one model and one advisor.
-    for key in ("model", "advisor"):
-        if len({s.get(key) for s in steps if s["kind"] == "agent" and not s.get("fresh")}) > 1:
+    # They share the main agent, which has one model, one effort and one advisor.
+    for key, unset in (("model", None), ("effort", EFFORT), ("advisor", None)):
+        if len({s.get(key, unset) for s in steps if s["kind"] == "agent" and not s.get("fresh")}) > 1:
             raise PipelineError(f"{raw['name']}: steps that aren't fresh share an agent, so they need the same {key}")
     return raw
 

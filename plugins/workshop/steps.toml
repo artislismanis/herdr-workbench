@@ -5,6 +5,8 @@ stage = "Build"
 kind = "agent"
 prompt = "tasks.md"
 read_only = true
+model = "opus"
+effort = "high"
 verdict = ["READY", "BLOCKED"]
 then.BLOCKED = { park = "The ticket needs clarifying before it can be built." }
 
@@ -21,6 +23,10 @@ then.REJECTED = { goto = "tasks", max = 2, prompt = "revise.md" }
 stage = "Build"
 kind = "agent"
 prompt = "implement.md"
+fresh = true
+model = "sonnet"
+effort = "medium"
+advisor = "opus"
 publish = "pr"
 
 [step.qa]
@@ -36,6 +42,8 @@ prompt = "ai-review.md"
 again = "ai-re-review.md"
 fresh = true
 read_only = true
+model = "opus"
+effort = "high"
 verdict = ["PASS", "CHANGES_NEEDED"]
 then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
 
@@ -48,6 +56,7 @@ prompt = "pr-text.md"
 fresh = true
 read_only = true
 model = "sonnet"
+effort = "medium"
 verdict = ["READY"]
 
 [step.open-pr]
@@ -60,6 +69,8 @@ kind = "draft_pr"
 stage = "Review"
 kind = "agent"
 prompt = "reply-pr.md"
+model = "opus"
+effort = "medium"
 verdict = ["REPLIED", "FIXED", "REWORK"]
 
 # One talk per stage. Your yes to the agent's summary is the go, and nothing reaches the ticket before it.
@@ -70,6 +81,8 @@ prompt = "grill-requirements.md"
 interactive = true
 fresh = true
 read_only = true
+model = "opus"
+effort = "medium"
 verdict = ["READY"]
 section = "Requirements"
 label = "planned"
@@ -81,6 +94,8 @@ prompt = "grill-design.md"
 interactive = true
 fresh = true
 read_only = true
+model = "opus"
+effort = "medium"
 verdict = ["READY"]
 section = "Design"
 label = "designed"
@@ -93,6 +108,8 @@ prompt = "queue.md"
 interactive = true
 fresh = true
 read_only = true
+model = "opus"
+effort = "medium"
 verdict = ["READY"]
 queues = true
 
@@ -102,6 +119,8 @@ stage = "Maintain"
 kind = "agent"
 fresh = true
 read_only = true
+model = "sonnet"
+effort = "medium"
 proposes = true
 verdict = ["DONE"]
 
@@ -123,6 +142,9 @@ then.FAILED = { goto = "sweep", max = 1 }
 stage = "Fix"
 kind = "agent"
 prompt = "fix-ci.md"
+model = "sonnet"
+effort = "medium"
+advisor = "opus"
 verdict = ["FIXED", "RERUN", "NEEDS_YOU"]
 then.RERUN = { goto = "ci", max = 2 }
 then.NEEDS_YOU = { park = "CI needs something only a person can do." }
