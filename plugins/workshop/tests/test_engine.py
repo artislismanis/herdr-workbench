@@ -1828,6 +1828,15 @@ class RealCommand(unittest.TestCase):
         self.assertEqual((root / "qa.exit").read_text(encoding="utf-8").strip(), "3")
         self.assertEqual((root / "qa.md").read_text(encoding="utf-8"), "hello\n")
 
+    def test_what_is_added_to_the_report_survives_what_the_command_prints_next(self):
+        self.start("echo before; while [ ! -f go ]; do sleep 0.02; done; echo after")
+        self.until(lambda: self.read("qa.md"))
+        with (self.root / "qa.md").open("a", encoding="utf-8") as log:
+            log.write("added\n")
+        (self.root / "go").touch()
+        self.until(lambda: self.read("qa.exit"))
+        self.assertEqual(self.read("qa.md"), "before\nadded\nafter\n")
+
     def start(self, command, then="echo x >> woke", **options):
         self.root = Path(tempfile.mkdtemp())
         return Tools().start_command(command, self.root, self.root / "qa.md", self.root / "qa.exit", then, **options)

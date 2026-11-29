@@ -1550,7 +1550,7 @@ class Engine:
         files = "\n".join(f"- {path}" for path in touched)
         with report.open("a", encoding="utf-8") as log:
             # Two trees, as git diff against one leaves out new files, or shows them as deleted.
-            log.write(f"\nqa {CHANGED}:\n{files}\n\nSee the changes with `git diff {before} {after}` in the worktree. Either make a change part of the work on purpose, or put the file back: `git show {before}:<path> > <path>` restores one, and delete one that's new. Leaving them as they are isn't a fix, as the next qa would pass with them in. If only the qa command itself can stop it changing them, stop and ask.\n")
+            log.write(f"\nqa {CHANGED}:\n{files}\n\nSee the changes with `git diff {before} {after}` in the worktree. To fix this, either make a change part of the work on purpose, or put the file back: `git show {before}:<path> > <path>` restores one, and delete one that's new. Leaving them as they are isn't a fix, as the next qa would pass with them in. If only the qa command itself can stop it changing them, stop and ask.\n")
         return True
 
     def _time_limit(self, run: Run, step: dict[str, Any]) -> float:

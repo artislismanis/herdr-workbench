@@ -641,7 +641,9 @@ class Tools:
         env = os.environ | {"PYTHONUNBUFFERED": "1"}
         if stack_dump:  # a stuck pytest test then says where it is, before the limit stops it. Anything else ignores it
             env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} -o faulthandler_timeout={stack_dump}".strip()
-        with output.open("w", encoding="utf-8") as log:
+        output.write_bytes(b"")
+        # Appending, so what a stopped command prints while it cleans up lands after workshop's own lines, not over them.
+        with output.open("ab") as log:
             wrapper = 'sh -c "$1"; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
             pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
         if limit and then:
