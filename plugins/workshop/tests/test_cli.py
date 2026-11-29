@@ -8,12 +8,13 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import finish_choices, locked, main, repo_of, review_settings, waited  # noqa: E402
+from workshop.__main__ import budget_for, finish_choices, locked, main, repo_of, review_settings, waited  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
@@ -530,7 +531,7 @@ class Counting(unittest.TestCase):
     def test_stats_counts_waits_in_your_hours(self):
         with mock.patch.object(cli, "stats", return_value="") as shown:
             self.run_main(mock.Mock(), ["stats"], '[repos]\n[throttle]\nwork_hours = [9, 17]\nwork_days = ["mon"]\n')
-        self.assertEqual(shown.call_args.args[1], ((9, 17), ["mon"]))
+        self.assertEqual(shown.call_args.args[1], {"mon": (9, 17)})
 
 
 class Cli(unittest.TestCase):
@@ -569,6 +570,26 @@ class Cli(unittest.TestCase):
         code, err = self.run_main("status")
         self.assertEqual(code, 1)
         self.assertIn("comment_prefix", err)
+
+    def test_a_max_usd_that_isnt_a_number_of_0_or_more_is_refused(self):
+        for text in ('max_usd = "20"\n[repos]\n', "max_usd = true\n[repos]\n", "max_usd = -1\n[repos]\n", "max_usd = nan\n[repos]\n", '[repos.r]\npath = "/"\nmax_usd = "20"\n'):
+            with self.subTest(text=text):
+                self.config.write_text(text, encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 1)
+                self.assertIn("max_usd", err)
+
+    def test_a_repos_max_usd_beats_the_top_levels_and_0_turns_it_off(self):
+        find = budget_for({"max_usd": 20, "repos": {"a": {}, "b": {"max_usd": 5.5}, "c": {"max_usd": 0}}})
+        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("a", "b", "c", "gone")], [20, 5.5, 0, 0])
+        self.assertEqual(budget_for({"repos": {"a": {}}})(SimpleNamespace(repo="a")), 0)
+
+    def test_a_mistake_in_your_hours_is_an_error(self):
+        self.config.write_text('[repos]\n[throttle.hours]\ntues = [20, 23]\n', encoding="utf-8")
+        for command in ("status", "doctor"):
+            code, err = self.run_main(command)
+            self.assertEqual(code, 1)
+            self.assertIn("[throttle] hours: 'tues' isn't a day", err)
 
 
 if __name__ == "__main__":

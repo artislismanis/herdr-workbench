@@ -28,7 +28,7 @@ from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .stats import stats
 from .store import Run, Store
-from .throttle import DEFAULTS, Throttle, usage_path
+from .throttle import Throttle, hours_of, usage_path
 from .system import Meter, agents_open
 from .tools import Tools, temp_folder
 from .usage import sample
@@ -88,6 +88,22 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
         return PullRequestSource(path, review_settings(cfg, repo)["claim"], chat_of(cfg)) if run.reviewing else make_source(run.repo, repo, cfg.get("jira", {}))
 
     return find
+
+
+def budget_for(cfg: dict[str, Any]) -> Callable[[Run], float]:
+    """A repo's max_usd beats the top level's, and 0 turns it off. A run whose repo has left the config has none."""
+
+    def find(run: Run) -> float:
+        repo = cfg.get("repos", {}).get(run.repo)
+        return 0 if repo is None else repo.get("max_usd", cfg.get("max_usd", 0))
+
+    return find
+
+
+def bad_budget(cfg: dict[str, Any]) -> bool:
+    """Checked at startup, as a wrong type would only fail once a step ends, outside what stops a run cleanly."""
+    found = [table["max_usd"] for table in (cfg, *cfg.get("repos", {}).values()) if "max_usd" in table]
+    return any(isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0 for value in found)
 
 
 def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
@@ -354,9 +370,8 @@ def running(engine: Engine) -> list[Run]:
 
 
 def work_of(cfg: dict[str, Any]) -> Work:
-    """Your working hours, which any wait on you is counted in."""
-    limits = DEFAULTS | cfg.get("throttle", {})
-    return tuple(limits["work_hours"]), limits["work_days"]
+    """Your hours, which any wait on you is counted in."""
+    return hours_of(cfg.get("throttle", {}))
 
 
 def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -770,9 +785,17 @@ def main(argv: list[str]) -> int:
         # Without one, workshop's comments would read as yours and nothing could tell them apart.
         print(f"workshop: comment_prefix in {config_path()} can't be empty", file=sys.stderr)
         return 1
+    if bad_budget(cfg):
+        print(f"workshop: max_usd in {config_path()} must be a number, 0 or more", file=sys.stderr)
+        return 1
+    try:
+        hours_of(cfg.get("throttle", {}))
+    except ValueError as bad:
+        print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
+        return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {})), prefix=prefix)
+    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {})), prefix=prefix, budget_for=budget_for(cfg))
     try:
         match command:
             case "tick":

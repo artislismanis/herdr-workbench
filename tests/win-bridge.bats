@@ -4,6 +4,8 @@
 setup() {
   load helpers
   export HOME="$BATS_TEST_TMPDIR/home" WIN_BRIDGE_PORT=$((47200 + RANDOM % 500))
+  # Anything else on the port, such as hunk's daemon, would answer for our server. Some tests use the two ports above too.
+  until free "$WIN_BRIDGE_PORT" 3; do WIN_BRIDGE_PORT=$((47200 + RANDOM % 500)); done
   mkdir -p "$HOME/.config/win-bridge"
   echo sekrit >"$HOME/.config/win-bridge/token"
   echo "'github.com'" >"$HOME/.config/win-bridge/hosts"
@@ -14,6 +16,20 @@ setup() {
 
 teardown() {
   kill "$SERVER" 2>/dev/null || true
+}
+
+# Whether that many ports, from this one up, can be bound.
+free() {
+  python3 - "$1" "$2" <<'PY'
+import socket, sys
+for port in range(int(sys.argv[1]), int(sys.argv[1]) + int(sys.argv[2])):
+    try:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+    except OSError:
+        sys.exit(1)
+PY
 }
 
 # Prints the status, then the body.

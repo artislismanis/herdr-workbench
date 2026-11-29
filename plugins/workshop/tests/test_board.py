@@ -295,6 +295,21 @@ class Ages(unittest.TestCase):
         self.assertEqual(stale(self.stamp(monday_eight), monday_eight + 3600), "yellow")
         self.assertEqual(stale(self.stamp(monday_eight), monday_eight + 10 * 3600), "red")
 
+    def test_each_day_counts_its_own_hours(self):
+        evenings = {"fri": (20, 23), "sat": (8, 23)}
+        saturday_nine = datetime(2026, 11, 7, 9).timestamp()
+        self.assertEqual(working(self.friday_five, saturday_nine, evenings), 4 * 3600)
+
+    def test_red_after_the_average_of_your_days(self):
+        hours = {"mon": (8, 10), "tue": (8, 14)}  # 4 hours on average
+        monday_eight = datetime(2026, 11, 9, 8).timestamp()
+        tuesday_nine = datetime(2026, 11, 10, 9).timestamp()
+        self.assertEqual(stale(self.stamp(monday_eight), tuesday_nine, hours), "yellow")
+        self.assertEqual(stale(self.stamp(monday_eight), tuesday_nine + 3600, hours), "red")
+
+    def test_never_red_with_no_hours(self):
+        self.assertEqual(stale(self.stamp(self.friday_five), self.friday_five + 20 * 86400, {}), "dim")
+
     def test_only_what_waits_on_you_is_coloured(self):
         start = datetime(2026, 11, 9, 8).timestamp()
         events = [{"type": "parked", "repo": "r", "key": k, "at": self.stamp(start)} for k in ("1", "2")]
@@ -911,9 +926,9 @@ class Keys(unittest.TestCase):
         self.store = Store(Path(tmp.name))
         for key in ("1", "2"):
             self.store.save(run(key, pane=f"w{key}:p1"))
-            self.store.event(run(key), "claimed")
+            self.store.event(run(key), "claimed", override=False, restart=False)
         self.tools = mock.Mock()
-        engine = mock.Mock(store=self.store, tools=self.tools, **{"queue_place.return_value": 0, "reviewable.return_value": False, "review_ready.return_value": False, "delivered.return_value": False, "handover.return_value": ""})
+        engine = mock.Mock(store=self.store, tools=self.tools, **{"queue_place.return_value": 0, "reviewable.return_value": False, "review_ready.return_value": False, "delivered.return_value": False, "handover.return_value": "", "budget.return_value": None})
         engine.throttle.hold_new.return_value = ""
         engine.throttle.pace.return_value = {"5h": (10, 3600)}
         engine.choices = lambda found: Engine.choices(engine, found)
@@ -934,6 +949,21 @@ class Keys(unittest.TestCase):
     def spot(self, wanted):
         return next((left, top) for top, left, _, action in self.board.regions if action == wanted)
 
+    def test_a_budget_stop_shows_the_spend_not_the_finished_report(self):
+        found = run("1", status="waiting", over_budget=True, reason="It has spent $23.10 of its $20.00 budget: plan $23.10.", pane="w1:p1")
+        self.store.save(found)
+        report = self.store.files(found) / f"{found.current['id']}.md"
+        report.write_text("## Needs you\n\n- Something from the report\n", encoding="utf-8")
+        self.board.engine.budget.return_value = (23.1, 20.0)
+        self.board.reload()
+        text = joined(self.board.detail((found.repo, found.key), 100))
+        self.assertIn("It has spent $23.10 of its $20.00 budget", text)
+        self.assertIn("$23.10 of $20.00 budget", text.replace("It has spent $23.10 of its $20.00 budget", ""))
+        self.board.engine.budget_for.return_value = 20
+        [card] = self.board.cards(found)
+        self.assertEqual((card.question, card.context, card.options[0]), (found.reason, (), ("Carry on, with another $20.00", "pass", "")))
+        self.assertEqual(self.board.stop_report(found), ("", ""))
+
     def notified(self, key, at):
         self.store.save(run(key, status="waiting", reason="Ask: which?"))
         self.store.write(FOCUS, {"ref": ["r", key], "at": at})
@@ -948,7 +978,7 @@ class Keys(unittest.TestCase):
         self.notified("2", 1.0)
         self.board.press(curses.KEY_UP)
         self.board.tab = BACKLOG
-        self.store.event(run("1"), "claimed")
+        self.store.event(run("1"), "claimed", override=False, restart=False)
         self.board.reload()
         self.assertEqual(self.board.tab, BACKLOG)
 

@@ -1,0 +1,173 @@
+"""Every event workshop logs and the fields each holds. The store checks what it writes against this, and docs/events.md is generated from it, so neither drifts from the other."""
+
+from collections.abc import Collection
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Field:
+    meaning: str
+    since: str = ""  # only where it came after its event
+
+
+@dataclass(frozen=True)
+class Event:
+    since: str  # when it was first logged
+    meaning: str
+    required: dict[str, Field] = field(default_factory=dict)
+    optional: dict[str, Field] = field(default_factory=dict)
+    retired: dict[str, Field] = field(default_factory=dict)  # on older lines only, so nothing checks for it
+
+
+class Refused(ValueError):
+    """An event that isn't in the table, or lacks a field it must have. A ValueError, so it stops one run and not the whole tick."""
+
+
+COMMON = {
+    "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
+    "type": Field("which event it is"),
+    "repo": Field("the repo's name in your config, or `chat` for a chat call"),
+    "key": Field("the run's key, or a chat call's name"),
+}
+REASON = Field("why, as text")
+NOTE = Field("what you wrote with it, which may be empty")
+STEP = Field("the step's id")
+TICKET = Field("the ticket's key")
+ONTO = Field("the branch it moved onto, or tried to")
+PROPOSAL = Field("the proposal's number in its run, from 1")
+
+EVENTS = {
+    "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
+    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
+    "approved": Event("2026-10-31", "You said yes at a gate."),
+    "budget": Event(
+        "2026-11-29",
+        "A run passed 80% of its budget, or you carried on from a budget stop. The first has `spent` and `limit`, the second the other three.",
+        optional={
+            "spent": Field("what the run had spent, in API-equivalent dollars"),
+            "limit": Field("the spend it stops at, in the same dollars"),
+            "step": STEP,
+            "passed": Field("true when you carried on"),
+            "note": NOTE,
+        },
+    ),
+    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}),
+    "ci_started": Event("2026-11-22", "The repo's `ci` command was run to start checks on a draft PR."),
+    "claimed": Event("2026-10-31", "A run started, and took its ticket or PR.", {"override": Field("whether `--override` skipped the checks on taking it"), "restart": Field("whether it replaced an earlier run")}),
+    "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
+    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets"), "secrets": Field("files in the branch's commits that look like secrets")}),
+    "conflict": Event("2026-11-23", "Moving a stacked branch hit a conflict, so an agent step was added to resolve it.", {"onto": ONTO}),
+    "created": Event("2026-11-01", "A sweep's proposal you agreed to filed a ticket.", {"ticket": TICKET}),
+    "decision_kept": Event("2026-11-22", "You kept an answer as a standing decision for the repo."),
+    "deployed": Event("2026-11-01", "A merged PR was first seen in an environment.", {"environment": Field("`preprod` or `prod`")}),
+    "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
+    "finished": Event("2026-10-31", "A run delivered its PR.", {"pr": Field("the PR's URL")}),
+    "green": Event("2026-11-04", "A run fixing a PR's CI saw its checks pass."),
+    "guided": Event("2026-10-31", "You told a run what to do. It has one of the two fields.", optional={"comments": Field("how many of your ticket comments it acted on"), "proposal": Field("the number of the proposal you gave guidance on", "2026-11-01")}),
+    "held": Event("2026-10-31", "The usage limits began or stopped keeping a run's next step back.", {"reason": Field("why it's held, empty once the hold lifts")}),
+    "hooks_accepted": Event("2026-11-29", "You retried a run parked over changed hooks, which accepts them for that run.", {"hooks": Field("a fingerprint of each one accepted")}),
+    "intervened": Event(
+        "2026-11-29",
+        "You did something to a run, logged before the event for what came of it.",
+        {"what": Field("`answer`, `retry`, `pass`, `drop`, `resume`, `approve`, `reject`, `talk`, `override`, `restart` or `self-review`"), "step": Field("the step the run was at, empty if none")},
+    ),
+    "kept_worktree": Event("2026-11-01", "A finished run's worktree couldn't be removed, or holds work, so it stays.", {"reason": REASON}),
+    "landed": Event("2026-10-31", "A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod.", {"state": Field("`merged` or `closed`")}),
+    "later": Event("2026-11-23", "A step asked to run again after a wait.", {"step": STEP, "until": Field("when it runs again, in seconds since 1970")}),
+    "lead_answered": Event("2026-11-22", "The lead agent answered a run's question from your standing decisions.", {"rule": Field("the line the answer came from")}),
+    "lead_left": Event("2026-11-22", "The lead agent looked at a stopped run and left it for you.", {"suggest": Field("what it suggests, which may be empty")}),
+    "lead_retried": Event("2026-11-24", "The lead agent retried a stopped step.", {"step": STEP, "why": Field("its reason")}),
+    "left_alone": Event("2026-11-01", "A sweep's proposal named a ticket that has a run or isn't open to it, so nothing was done.", {"ticket": TICKET, "why": Field("its reason", "2026-11-29")}),
+    "merged": Event("2026-11-23", "A delivery's PR was first seen merged.", {"by": Field("who merged it, or `someone`"), "approved": Field("whether it had an approval")}),
+    "move_failed": Event("2026-10-31", "The ticket couldn't be moved to match its run.", {"move": Field("where it was to go"), "reason": REASON}, retired={"stage": Field("where it was to go, before `move`")}),
+    "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
+    "parked": Event("2026-10-31", "A run stopped because something went wrong.", {"reason": REASON}),
+    "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
+    "posted": Event("2026-11-01", "A review was posted to its PR."),
+    "prepared": Event("2026-11-01", "A talk to prepare a ticket ended."),
+    "pushed": Event("2026-10-31", "Workshop pushed fixes to a run's PR."),
+    "queued": Event("2026-11-01", "A talk about a ticket settled its place in the queue, or took it out.", {"place": Field("`out`, or the place agreed as text, counted from 1")}),
+    "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
+    "rejected": Event("2026-10-31", "You said no at a gate.", {"note": NOTE}),
+    "replied": Event("2026-11-01", "Your replies went out to a PR's comments.", {"replies": Field("how many have gone out")}),
+    "report_failed": Event("2026-10-31", "A comment couldn't be posted on the ticket or PR.", {"reason": REASON}),
+    "rerequest_failed": Event("2026-11-01", "Asking for another review after your replies failed.", {"reason": REASON}),
+    "rerequested": Event("2026-11-01", "After your replies, those who asked for changes were asked to review again."),
+    "restacked": Event("2026-11-23", "A stacked branch was moved to follow the one below it.", {"onto": ONTO}),
+    "resumed": Event("2026-10-31", "A parked run was set going again."),
+    "retried": Event("2026-10-31", "A stopped step was set to run again.", {"note": NOTE}),
+    "review": Event("2026-10-31", "A run's review was loaded into hunk.", {"notes": Field("notes placed on the diff"), "outside": Field("notes that fit no line of it")}),
+    "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
+    "rework": Event("2026-11-22", "Changes agreed in your self-review sent the run back to build."),
+    "sent_back": Event("2026-11-08", "A step's verdict sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it"), "verdict": Field("what that step said")}),
+    "settings_restored": Event("2026-11-28", "An agent changed the checkout's local Claude settings, and workshop put them back.", {"copy": Field("where the changed file was kept, empty if it had been deleted")}),
+    "signed_off": Event("2026-11-01", "A section you agreed was written on the ticket.", {"step": STEP, "section": Field("the section's heading")}),
+    "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
+    "spent": Event(
+        "2026-10-31",
+        "What a round of an agent step, a lead agent's look or a chat call used.",
+        {
+            "step": Field("the step's id, `lead`, or a chat call's name"),
+            "turns": Field("the agent's turns"),
+            "model": Field("the model most turns used, empty if there were none", "2026-11-01"),
+            "tokens_in": Field("input tokens, cache writes and reads included"),
+            "tokens_out": Field("output tokens"),
+            "minutes": Field("how long it took"),
+            "usd": Field("API-equivalent dollars, null when unpriced"),
+        },
+        {
+            "asked": Field("whether an agent step's round stopped to ask you something"),
+            "cache_write_5m": Field("input tokens written to the 5-minute cache", "2026-11-28"),
+            "cache_write_1h": Field("input tokens written to the 1-hour cache", "2026-11-28"),
+            "setup_tokens": Field("the first turn's input of a `fresh` step's new agent", "2026-11-28"),
+        },
+    ),
+    "split": Event("2026-11-22", "A design that needs more than one PR filed a ticket for each of the rest.", {"parts": Field("their keys, in build order")}),
+    "step": Event(
+        "2026-10-31",
+        "A step started or ended.",
+        {"step": STEP, "state": Field("`running` or `done`")},
+        {"verdict": Field("how it ended, which may be empty"), "usage": Field("the usage limits as they stood, by window"), "pr": Field("the PR's URL, from the step that opens it")},
+    ),
+    "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
+    "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
+    "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}),
+    "worktree": Event("2026-10-31", "A run got its worktree.", {"path": Field("the folder")}),
+}
+
+
+def check(kind: str, given: Collection[str]) -> None:
+    """Whether a field is there, not what it holds: an empty reason or an unknown price is a value too."""
+    if kind not in EVENTS:
+        raise Refused(f"{kind!r} isn't an event: add it to workshop/events.py")
+    if missing := [name for name in EVENTS[kind].required if name not in given]:
+        raise Refused(f"a {kind} event needs {', '.join(missing)}: see workshop/events.py")
+
+
+def _table(rows: list[tuple[str, Field, str]]) -> list[str]:
+    return ["| Field | When it's there | Since | What it holds |", "|---|---|---|---|", *(f"| `{name}` | {there} | {found.since} | {found.meaning} |" for name, found, there in rows)]
+
+
+def render() -> str:
+    lines = [
+        "<!-- Generated from plugins/workshop/workshop/events.py, so don't edit it. Run: cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md -->",
+        "# Events",
+        "",
+        "Workshop appends one JSON object a line to `~/.local/state/workshop/events.jsonl`. This lists each type: what it means, when it's logged and what it holds.",
+        "",
+        "A date under an event is when it was first logged. A date beside a field means it came later, so older lines don't have it. A field marked `always` is on every line written since then, `sometimes` only where it applies, and `older lines` is no longer written.",
+        "",
+        "Every line has:",
+        "",
+        "| Field | What it holds |",
+        "|---|---|",
+        *(f"| `{name}` | {found.meaning} |" for name, found in COMMON.items()),
+    ]
+    for kind, event in sorted(EVENTS.items()):
+        rows = [(name, found, there) for there, group in (("always", event.required), ("sometimes", event.optional), ("older lines", event.retired)) for name, found in group.items()]
+        lines += ["", f"## `{kind}`", "", f"{event.meaning} Since {event.since}.", *(["", *_table(rows)] if rows else [])]
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    print(render(), end="")

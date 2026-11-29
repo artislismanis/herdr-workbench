@@ -203,5 +203,91 @@ class Background(unittest.TestCase):
         self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), since=time.time() + 60), set())
 
 
+class ByStep(unittest.TestCase):
+    def spent(self, step, usd):
+        return {"type": "spent", "step": step, "usd": usd}
+
+    def test_this_runs_dollars_by_step_largest_first(self):
+        events = [self.spent("tasks", 50.0), {"type": "claimed"}, self.spent("tasks", 2.0), self.spent("implement", 7.5), {"type": "claimed_review"}, self.spent("implement", 7.5), self.spent("lead", 0.1)]
+        self.assertEqual(list(cost.by_step(events).items()), [("implement", 15.0), ("tasks", 2.0), ("lead", 0.1)])
+        self.assertEqual(cost.total(events), 17.1)
+        self.assertEqual(cost.breakdown(events), "implement $15.00, tasks $2.00, lead $0.10")
+
+    def test_an_unpriced_round_counts_as_0_and_says_so(self):
+        events = [self.spent("implement", None), self.spent("tasks", 2.0)]
+        self.assertEqual(cost.total(events), 2.0)
+        self.assertEqual(cost.breakdown(events), "tasks $2.00, implement $0.00, plus unpriced")
+
+
+class Unread(unittest.TestCase):
+    """A transcript with everything workshop reads, then each part of it renamed in turn."""
+
+    USAGE = {"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation": {"ephemeral_1h_input_tokens": 0}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def lines(self):
+        call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep 10", "run_in_background": True}}
+        turn = json.loads(entry("m1", 1, self.USAGE))
+        turn["message"]["content"] = [call]
+        ran = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}, "toolUseResult": {"backgroundTaskId": "b1"}}
+        return [turn, ran, {"type": "queue-operation", "operation": "enqueue", "content": notice("b1")}]
+
+    def unread(self, lines, since=0):
+        (self.folder / "s.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+        return cost.unread(self.folder, since)
+
+    def renamed(self, old, new):
+        return self.unread([json.loads(json.dumps(line).replace(old, new)) for line in self.lines()])
+
+    def test_a_whole_transcript_lacks_nothing(self):
+        self.assertEqual(self.unread(self.lines()), ([], []))
+
+    def test_each_renamed_turn_field_is_named(self):
+        for name in ("timestamp", *cost.TURN):
+            last = name.split(".")[-1]
+            self.assertEqual(self.renamed(f'"{last}":', f'"{last}2":')[0], [name], name)
+
+    def test_a_time_it_cant_read_is_named(self):
+        self.assertEqual(self.renamed("2026-10-31T09:01:00Z", "soon")[0], ["timestamp"])
+
+    def test_no_assistant_lines_at_all_names_the_type(self):
+        self.assertEqual(self.renamed('"assistant"', '"agent"'), (["type 'assistant'"], [cost.TASK, cost.NOTICE]))
+
+    def test_a_renamed_task_id_is_named(self):
+        for old, new in (('"backgroundTaskId"', '"taskId"'), ('"toolUseResult"', '"result"'), ('"user"', '"tool"')):
+            self.assertEqual(self.renamed(old, new), ([cost.TASK], []), old)
+
+    def test_a_notice_in_another_shape_is_named(self):
+        for old, new in (("task-id>", "id>"), ('"enqueue"', '"queued"'), ('"queue-operation"', '"queue"')):
+            self.assertEqual(self.renamed(old, new), ([cost.NOTICE], []), old)
+
+    def test_a_notice_for_another_task_doesnt_count(self):
+        lines = self.lines()
+        lines[2]["content"] = notice("b2")
+        self.assertEqual(self.unread(lines), ([cost.NOTICE], []))
+
+    def test_both_renamed_are_both_named(self):
+        lines = self.lines()
+        lines[1]["toolUseResult"] = {}
+        self.assertEqual(self.unread(lines[:2]), ([cost.TASK, cost.NOTICE], []))
+
+    def test_without_a_background_call_that_ran_nothing_is_said_to_be_missing(self):
+        unexercised = ([], [cost.TASK, cost.NOTICE])
+        turn, ran, _ = self.lines()
+        self.assertEqual(self.unread([turn]), unexercised)  # no result yet
+        ran["message"]["content"][0]["is_error"] = True
+        ran["toolUseResult"] = "Error: denied"
+        self.assertEqual(self.unread([turn, ran]), unexercised)
+        turn["message"]["content"][0]["input"] = {"command": "sleep 10"}
+        self.assertEqual(self.unread([turn]), unexercised)
+
+    def test_an_earlier_launchs_session_is_left_out(self):
+        self.assertEqual(self.unread(self.lines(), since=time.time() + 60), (["type 'assistant'"], [cost.TASK, cost.NOTICE]))
+
+
 if __name__ == "__main__":
     unittest.main()

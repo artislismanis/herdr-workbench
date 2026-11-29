@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .events import check
+
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
@@ -77,6 +79,9 @@ class Run:
     decided: dict[str, str] = field(default_factory=dict)  # your answer to each proposal: do, skip or guide
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
+    over_budget: bool = False  # stopped for what it has spent, until you answer
+    budget_from: float = 0.0  # what it had spent when you last let it carry on
+    budget_told: bool = False  # you've had this allowance's 80% notice
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
 
     @property
@@ -180,6 +185,7 @@ class Store:
         self.note(run.repo, run.key, kind, **fields)
 
     def note(self, repo: str, key: str, kind: str, **fields: Any) -> None:
+        check(kind, fields)  # before the file is opened, so a refused event writes nothing
         at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         line = {"at": at, "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:

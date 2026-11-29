@@ -9,9 +9,11 @@ from .boardview import WORK, Work, working
 from .usage import spent_at
 
 ASKED = r"[a-z][a-z0-9-]* asks:"  # a waiting run that asked something, not one at a gate
+BUDGET = r"It has spent \$"  # a waiting run that stopped for its budget
 # Why a run stopped, read from engine.py's own words so older events group too. Each matches only where the reason starts,
 # as the rest can quote an agent, a person, a screen or a tool. The first that matches wins.
 STOPPED = (
+    ("budget", BUDGET),
     ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
     ("time limit", r"\S+ ran past its time limit"),
     ("agent gone", r"Agent \S+ has gone, so"),
@@ -149,6 +151,6 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if done:
         lines += _split(ticket_rounds, len(done))
     lines += _cache_writes(spent) + _setup(spent)
-    if stops := Counter(_kind(e["reason"]) for e in events if e["type"] == "parked" or e["type"] == "waiting" and re.match(ASKED, e["reason"])):
+    if stops := Counter(_kind(e["reason"]) for e in events if e["type"] == "parked" or e["type"] == "waiting" and re.match(f"{ASKED}|{BUDGET}", e["reason"])):
         lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.most_common())]
     return "\n".join(lines)

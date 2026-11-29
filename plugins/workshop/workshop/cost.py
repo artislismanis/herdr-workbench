@@ -91,6 +91,43 @@ def background(work: Path, since: float) -> set[str]:
     return started - ended
 
 
+TASK = "toolUseResult.backgroundTaskId on a user line"
+NOTICE = "a task notification carrying <task-id>"
+# What every turn must hold. The time is checked through turns(), which also needs to read it.
+TURN = ("message.id", "message.model", *(f"message.usage.{name}" for name in (*INPUT, "output_tokens", "cache_creation.ephemeral_1h_input_tokens")))
+
+
+def holds(value: object, dotted: str) -> bool:
+    for name in dotted.split("."):
+        if name not in fields(value):
+            return False
+        value = fields(value)[name]
+    return True
+
+
+def unread(folder: Path, since: float) -> tuple[list[str], list[str]]:
+    """What the sessions written since then lack of what's read above, and what they never had the chance to show. A rename in Claude Code fails silently: a step looks finished early, or costs nothing."""
+    paths = [path for path in folder.glob("*.jsonl") if path.stat().st_mtime >= since]
+    lines = [entry for path in paths for entry in entries(path)]
+    replies = [entry for entry in lines if entry.get("type") == "assistant"]
+    if not replies:
+        return ["type 'assistant'"], [TASK, NOTICE]
+    missing = [name for name in TURN if not any(holds(entry, name) for entry in replies)]
+    if not any(True for path in paths for _ in turns(path)):
+        missing.insert(0, "timestamp")
+    blocks = [(entry, block) for entry in lines for content in [fields(entry.get("message")).get("content")] if isinstance(content, list) for block in map(fields, content)]
+    asked = {b.get("id") for e, b in blocks if e.get("type") == "assistant" and b.get("type") == "tool_use" and b.get("name") == "Bash" and fields(b.get("input")).get("run_in_background")}
+    # A call that was refused or failed has no task for real reasons.
+    ran = [entry for entry, b in blocks if b.get("type") == "tool_result" and b.get("tool_use_id") in asked and not b.get("is_error")]
+    if not ran:
+        return missing, [TASK, NOTICE]
+    tasks = {task for e in ran if e.get("type") == "user" and (task := fields(e.get("toolUseResult")).get("backgroundTaskId"))}
+    ended = {told[1] for entry in lines if (told := TASK_ID.search(notice(entry)))}
+    if not tasks:  # with no id to match a notice to, any one shows they're still read
+        return [*missing, TASK, *([] if ended else [NOTICE])], []
+    return [*missing, *([] if tasks <= ended else [NOTICE])], []
+
+
 def writes(usage: dict[str, Any]) -> tuple[int, int]:
     """Tokens written to the 5-minute and the 1-hour cache."""
     long = usage.get("cache_creation", {}).get("ephemeral_1h_input_tokens", 0)
@@ -157,6 +194,36 @@ def spent(work: Path, since: float, until: float) -> dict[str, Any]:
 def line(label: str, s: dict[str, Any]) -> str:
     cost = "unpriced" if s["usd"] is None else f"${s['usd']:.2f}"
     return f"{label}: {s['turns']} turns, {s['tokens_in']:,} tokens in, {s['tokens_out']:,} out, {s['minutes']:.1f} min, {cost}"
+
+
+def _since_claim(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A run's key is used again by --restart, sweeps and re-reviews, so the log holds older runs' spend too."""
+    rounds: list[dict[str, Any]] = []
+    for e in events:
+        if e["type"] == "claimed":
+            rounds = []
+        elif e["type"] == "spent":
+            rounds.append(e)
+    return rounds
+
+
+def by_step(events: Iterable[dict[str, Any]]) -> dict[str, float]:
+    """This run's dollars by step, largest first, the lead agent's looks included. An unpriced round counts as 0."""
+    found: Counter[str] = Counter()
+    for e in _since_claim(events):
+        found[e["step"]] += e["usd"] or 0
+    return dict(found.most_common())
+
+
+def total(events: Iterable[dict[str, Any]]) -> float:
+    """What this run has spent, to the 4 places a round is logged to, so a sum that shows as the budget counts as it."""
+    return round(sum(by_step(events).values()), 4)
+
+
+def breakdown(events: list[dict[str, Any]]) -> str:
+    """Where this run's money went, on one line, saying so when some of it has no price."""
+    unpriced = ", plus unpriced" if any(e["usd"] is None for e in _since_claim(events)) else ""
+    return ", ".join(f"{step} ${usd:.2f}" for step, usd in by_step(events).items()) + unpriced
 
 
 def summary(events: Iterable[dict[str, Any]]) -> str:

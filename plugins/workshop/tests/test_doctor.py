@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 import shlex
@@ -10,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.cost import NOTICE, TASK  # noqa: E402
 from workshop.doctor import Result, doctor, launch_test, models, pipelines, prompts, repo_settings, run_folder, settings_check, source_check, workflow, worktree_files  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
 
@@ -32,13 +34,14 @@ class Launch(unittest.TestCase):
         tools.launched_settings.return_value = full
         tools.local_settings.return_value = json.dumps(full)
         tools.offered_tools.return_value = ["WebFetch"]
+        tools.unread_fields.return_value = ([], [])
         with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"):
             self.assertTrue(launch_test(Path("/r"), "r", "main").ok)
         tools.close_pane.assert_called_once_with("p1")
         kwargs = tools.start_agent.call_args.kwargs
         self.assertEqual((kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), (Path("/w"), "main", "medium", "1h"))
 
-    def launch(self, process=None, local=None, offered=()):
+    def launch(self, process=None, local=None, offered=(), unread=(([], []),), status=()):
         full = agent_settings(Path("/w"), base="main")
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
@@ -46,8 +49,44 @@ class Launch(unittest.TestCase):
         tools.launched_settings.return_value = full if process is None else process
         tools.local_settings.return_value = json.dumps(full if local is None else local)
         tools.offered_tools.return_value = None if offered is None else list(offered)
-        with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"):
-            return launch_test(Path("/r"), "r", "main")
+        tools.unread_fields.side_effect = [*unread, *[unread[-1]] * 100]
+        if status:
+            tools.agent_status.side_effect = list(status)
+        clock = itertools.count(step=10)
+        with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
+            found = launch_test(Path("/r"), "r", "main")
+        self.looked = tools.unread_fields.call_count
+        return found
+
+    def test_names_what_the_transcript_lacks(self):
+        found = self.launch(unread=[(["message.usage.input_tokens", TASK], [])])
+        self.assertFalse(found.ok)
+        self.assertIn(f"message.usage.input_tokens, {TASK}", found.detail)
+        self.assertEqual(self.looked, 1)
+
+    def test_waits_for_a_notice_that_comes_after_the_agent_goes_quiet(self):
+        found = self.launch(unread=[([NOTICE], []), ([NOTICE], []), ([], [])])
+        self.assertTrue(found.ok)
+        self.assertEqual(self.looked, 3)
+
+    def test_gives_up_on_a_notice_that_never_comes(self):
+        found = self.launch(unread=[([NOTICE], [])])
+        self.assertFalse(found.ok)
+        self.assertIn(NOTICE, found.detail)
+        self.assertLess(self.looked, 10)
+
+    def test_what_the_agent_never_did_is_a_note_not_a_failure(self):
+        found = self.launch(unread=[([], [TASK, NOTICE])])
+        self.assertTrue(found.ok)
+        self.assertIn(TASK, found.note)
+        self.assertIn("background agents", found.note)
+        self.assertIn("background agents", self.launch().note)
+        self.assertNotIn("ran no background command", self.launch().note)
+
+    def test_an_agent_that_stops_to_ask_while_the_notice_is_due_is_blocked(self):
+        found = self.launch(unread=[([NOTICE], [])], status=["idle", "blocked"])
+        self.assertFalse(found.ok)
+        self.assertIn("blocked", found.detail)
 
     def test_fails_without_the_deny_list_on_the_process_or_in_the_file(self):
         for gone in ("Bash(git reset --hard*)", "Bash(git push * HEAD:main)"):

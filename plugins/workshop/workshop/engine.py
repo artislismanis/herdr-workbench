@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .cost import summary
+from .cost import breakdown, summary, total
 from .pipeline import EFFORT, PipelineError, blocks, contract, contract_text, prompt_text, prompts_of, shipped
 from .review import decisions, load_notes, load_replies, place, section
 from .shell import ToolError
@@ -19,6 +19,7 @@ from .throttle import Throttle
 from .tools import LOCAL_SETTINGS, SHARED_SETTINGS, CommitRefused, Conflict, Tools, slug
 
 STEP_TIMEOUT = 45 * 60
+BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
@@ -124,8 +125,9 @@ class Park(Exception):
 
 
 class Engine:
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
+        self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
 
@@ -253,7 +255,7 @@ class Engine:
     def answered_in_pane(self, run: Run) -> Run:
         """A person can answer in the agent's pane as well. The agent then clears its question, which is the only sign."""
         step = run.current
-        if run.status != "waiting" or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
+        if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
             return run
         self._intervened(run, "answer")
         run.status, run.reason, run.blocked_at = "running", "", 0.0
@@ -345,6 +347,7 @@ class Engine:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False) -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't."""
         self._check(run, "retry")
+        self._rearm(run)
         if person:
             self._intervened(run, "retry")
         if accept_hooks and run.hooks_pending:
@@ -379,6 +382,8 @@ class Engine:
         step = run.current
         assert step is not None  # _check made sure of it
         self._intervened(run, "pass")
+        if run.over_budget:
+            return self._carry_on(run, step, note)
         if step["kind"] == "agent":
             try:
                 self._check_secrets(run, step)  # passing a step that stopped partway ends it too
@@ -397,9 +402,21 @@ class Engine:
         self.save(run)
         return self.advance(run)
 
+    def _carry_on(self, run: Run, step: dict[str, Any], note: str) -> Run:
+        """A pass at a budget stop. The step had finished, so its verdict still routes the run: skipping to the next step would lose that."""
+        self._rearm(run)
+        self._post(run, f"Carrying on after {step['id']}. {note}".strip())
+        self.store.event(run, "budget", step=step["id"], passed=True, note=note)
+        self._keep_guidance(run, note)
+        run.status, run.reason, run.blocked_at = "running", "", 0.0
+        self._move(run, "working")
+        self.save(run)
+        return self.advance(run)
+
     def drop(self, run: Run, reason: str = "", person: bool = True) -> Run:
         """End a stopped run. Its worktree and branch stay, for a person to keep or delete."""
         self._check(run, "drop")
+        self._rearm(run)
         if person:
             self._intervened(run, "drop")
         self._post(run, f"Dropped. {reason}".strip())
@@ -487,7 +504,7 @@ class Engine:
 
     def restack(self, run: Run) -> Run:
         """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent works in the checkout."""
-        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.your_turn or not self.store.exists(run.repo, run.below):
+        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.your_turn or run.over_budget or not self.store.exists(run.repo, run.below):
             return run
         below = self.store.load(run.repo, run.below)
         if below.landed in ("closed", "dropped"):
@@ -836,6 +853,7 @@ class Engine:
         step = run.current
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
+        self._rearm(run)
         if person:
             self._intervened(run, "answer")
         asked = run.reason
@@ -961,12 +979,49 @@ class Engine:
 
     def show(self, run: Run) -> None:
         if run.pane:
-            self.tools.mark(run.pane, "" if run.landed else run.label)
+            spent = 0 if run.landed else total(self.store.events(run))
+            self.tools.mark(run.pane, "" if run.landed else f"{run.label} ${spent:.2f}" if spent else run.label)
         # An idle agent looks like it wants input, but workshop never reads what's typed there.
         title = "answer on the board: a on Now" if run.status in ("waiting", "parked") and not run.your_turn else "self-review: talk here" if self.reviewable(run) else ""
         for pane in (run.pane, run.step_pane):
             if pane:
                 self.tools.title(pane, title)
+
+    def budget(self, run: Run) -> tuple[float, float] | None:
+        """What the run has spent and where it stops, if it has a budget."""
+        limit = self.budget_for(run)
+        return (total(self.store.events(run)), run.budget_from + limit) if limit else None
+
+    def _over_budget(self, run: Run, step: dict[str, Any], verdict: str) -> bool:
+        """Looked at as a step finishes, before its verdict is acted on, so every answer still has a step to apply to. Says whether the run stopped."""
+        if not (limit := self.budget_for(run)):
+            return False
+        events = self.store.events(run)
+        spent = total(events)
+        share = (spent - run.budget_from) / limit
+        # In a talk you're there and have just agreed, and after the last step there's nothing left to stop.
+        rule = step.get("then", {}).get(verdict)
+        if rule and ("goto" in rule or "last" not in rule):
+            goes_on = True
+        else:  # as in _follow, a rule with only `last` moves the end of the route
+            end = run.index_of(rule["last"]) + 1 if rule else run.until or len(run.pipeline["steps"])
+            goes_on = run.step + 1 < end
+        stoppable = not step.get("interactive") and goes_on
+        if share >= 1 and stoppable:
+            run.phase, run.over_budget = "finished", True
+            self._wait(run, f"It has spent ${spent:.2f} of its ${run.budget_from + limit:.2f} budget: {breakdown(events)}.")
+            self._block(run)
+            return True
+        if share >= BUDGET_NOTICE and not run.budget_told:
+            run.budget_told = True
+            self.store.event(run, "budget", spent=spent, limit=run.budget_from + limit)
+            self._notify(run, "past 80% of its budget", breakdown(events))
+        return False
+
+    def _rearm(self, run: Run) -> None:
+        """Any go on a budget stop buys another budget's worth, or it would stop again after every step."""
+        if run.over_budget:
+            run.budget_from, run.over_budget, run.budget_told = total(self.store.events(run)), False, False
 
     def delivered(self, run: Run) -> bool:
         return run.status == "done" and bool(run.pr) and not run.landed and not run.on_a_pr
@@ -1123,6 +1178,9 @@ class Engine:
     def choices(self, run: Run) -> tuple[list[tuple[str, str, str]], str, str]:
         """What you can say at this stop: options as label, command and words, then what a typed answer means, and its command."""
         step = run.current or {}
+        if run.status == "waiting" and run.over_budget:
+            more = f", with another ${limit:.2f}" if (limit := self.budget_for(run)) else ""
+            return [(f"Carry on{more}", "pass", ""), ("Run the step again", "retry", "")], "Say what to change first", "retry"
         if run.status == "waiting" and step.get("kind") == "gate":
             if step.get("proposals"):
                 go = {"create": "Create it", "close": "Close it", "comment": "Post the comment", "skip": "Fine"}[self._proposals(run)[run.sent]["action"]]
@@ -1539,10 +1597,12 @@ class Engine:
             verdict = found[-1] if found else ""
             if verdict not in allowed:
                 raise Park(f"{step['id']} gave no valid verdict.")
+        if self._over_budget(run, step, verdict):
+            return
         if step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
             run.phase = "finished"  # a failed write resumes here, not with a fresh agent
             self._sign_off(run, step)
-            run.phase = ""
+        run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
         self._step_done(run, step, report, verdict)
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:

@@ -49,6 +49,12 @@ class Lead(Case):
         self.assertIn(DECIDED, self.calls[0])
         self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
 
+    def test_a_spent_budget_is_never_offered_to_it(self):
+        run = self.asking()
+        run.over_budget = True
+        lead.look(self.engine, run, {})
+        self.assertEqual((self.calls, run.status), ([], "waiting"))
+
     def test_an_answer_it_cant_trace_to_a_decision_is_only_a_suggestion(self):
         self.reply = {"answer": "Use `prod`.", "rule": "- Always prod.", "suggest": ""}
         run = lead.look(self.engine, self.asking(), {})
@@ -71,7 +77,7 @@ class Lead(Case):
     def test_it_stops_at_the_daily_cap(self):
         self.reply = {"answer": "", "rule": "", "suggest": ""}
         run = self.asking()
-        self.engine.store.event(run, "spent", step="lead", usd=5.0)
+        self.engine.store.event(run, "spent", step="lead", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
@@ -141,7 +147,7 @@ class LeadOnStops(Lead):
 
     def test_stops_share_the_daily_cap(self):
         run = self.parked()
-        self.engine.store.event(run, "spent", step="lead", usd=5.0)
+        self.engine.store.event(run, "spent", step="lead", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 

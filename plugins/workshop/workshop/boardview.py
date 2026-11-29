@@ -6,7 +6,7 @@ import time
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from itertools import groupby, zip_longest
 from typing import Any, NamedTuple
 
@@ -15,12 +15,12 @@ from .engine import FAILED_CHECKS
 from .pipeline import shipped
 from .review import section
 from .store import Run
-from .throttle import DAYS, DEFAULTS, ahead
+from .throttle import DEFAULTS, Hours, ahead, hours_of, working
 from .usage import DAY, KEEP_DAYS, by_load, outlook, spent_at, top, totals, week_cost
 
 Usage = dict[str, tuple[float, float]]
-Work = tuple[tuple[int, int], list[str]]  # working hours and days, from the throttle's settings
-WORK: Work = (tuple(DEFAULTS["work_hours"]), DEFAULTS["work_days"])
+Work = Hours  # your hours, from the throttle's settings
+WORK: Work = hours_of(DEFAULTS)
 
 HEADINGS = {"parked": "Needs you", "waiting": "Needs you", "running": "With agents", "done": "With people"}
 ORDER = ("parked", "waiting", "running", "done")
@@ -631,23 +631,10 @@ def run_item(run: Run, title: str, stamp: str, checks: str = "") -> Item:
     return Item((rank(doing(run)), stamp), OWNER[True], (doing(run), colour), name(run), title, "you" if run.with_you or doing(run) == "waiting" and run.pr else "" if run.status == "done" else step_id(run), stamp, dot, kind, run=run, waiting=heading(run) == "Needs you" and not run.landed, tone="yellow" if run.left_alone else "")
 
 
-def working(start: float, end: float, work: Work = WORK) -> float:
-    """Seconds of working time between two moments, so what stopped on Friday evening isn't red on Monday morning."""
-    (first, last), days = work
-    total, at = 0.0, max(start, end - 30 * 86400)
-    while at < end:
-        moment = datetime.fromtimestamp(at)
-        step = min(end, (moment.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).timestamp())
-        if DAYS[moment.weekday()] in days and first <= moment.hour < last:
-            total += step - at
-        at = step
-    return total
-
-
 def stale(stamp: str, now: float, work: Work = WORK) -> str:
     """Amber after an hour waiting on you, red after a working day."""
     waited = working(datetime.fromisoformat(stamp).timestamp(), now, work) if stamp else 0
-    day = (work[0][1] - work[0][0]) * 3600
+    day = sum(end - start for start, end in work.values()) * 3600 / len(work) if work else float("inf")  # the average of your days
     return "red" if waited >= day else "yellow" if waited >= STALE_AMBER else "dim"
 
 
@@ -927,13 +914,13 @@ def briefing(handover: str, width: int) -> list[Line]:
     return [plain(), Line([Span("▌ Handover", "green")]), *(plain("  " + part.text) for item in handover.splitlines() for part in wrapped(item, width - 2))] if handover else []
 
 
-def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, files: str, width: int, reports: tuple[str, ...] = (), stopped: tuple[str, str] = ("", ""), earlier: bool = False, handover: str = "", brief: str = "", alive: list[Line] | None = None, suggest: str = "") -> list[Line]:
+def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, files: str, width: int, reports: tuple[str, ...] = (), stopped: tuple[str, str] = ("", ""), earlier: bool = False, handover: str = "", brief: str = "", alive: list[Line] | None = None, suggest: str = "", budget: str = "") -> list[Line]:
     spent = [e for e in events if e["type"] == "spent"]
     prices = [e["usd"] for e in spent]
     total = f"{sum(e['minutes'] for e in spent):.1f} min  " + ("unpriced" if None in prices else f"${sum(prices):.2f}") if spent else ""
     lines = wrapped(f"{name(run)}  {title}", width, "bold")
     lines += wrapped(f"PR: {run.pr}" if run.pr else "", width)
-    lines += [Line([Span(f" {doing(run)} ", run_style(run)), Span(f"  at {step_id(run)}" if run.current else ""), Span(f"   {total}", "dim")])]
+    lines += [Line([Span(f" {doing(run)} ", run_style(run)), Span(f"  at {step_id(run)}" if run.current else ""), Span(f"   {total}", "dim"), Span(f"   {budget}" if budget else "", "dim")])]
     if run.status in ("parked", "waiting"):
         context = ticket_context(brief, width) if not run.sweeping else []
         head, *rest = needs_you(run, stopped[1], width, suggest)

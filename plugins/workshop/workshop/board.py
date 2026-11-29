@@ -22,7 +22,7 @@ from .prs import FAILING
 from .review import decisions
 from .store import FOCUS, Run
 from .system import Meter
-from .throttle import DEFAULTS
+from .throttle import hours_of
 from .usage import samples
 
 SKIPPED = "skipped.json"
@@ -186,7 +186,7 @@ class Board:
 
     def stop_report(self, run: Run) -> tuple[str, str]:
         """What the stopped step wrote, so the reason for stopping needs no second look."""
-        if (run.status not in ("parked", "waiting") and run.landed != "dropped") or run.current is None:
+        if (run.status not in ("parked", "waiting") and run.landed != "dropped") or run.over_budget or run.current is None:  # a budget stop's reason is the spend, which the finished report would hide
             return "", ""
         step = run.current
         if step.get("proposals"):
@@ -212,7 +212,11 @@ class Board:
         if run is None:
             return []
         events = [e for e in self.events if (e["repo"], e["key"]) == ref]
-        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run) if run.status == "done" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run))
+        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run) if run.status == "done" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run))
+
+    def budget(self, run: Run) -> str:
+        found = self.engine.budget(run)
+        return f"${found[0]:.2f} of ${found[1]:.2f} budget" if found else ""
 
     def alive(self, run: Run, width: int) -> list[Line]:
         """What the running step last did, read from files only, so a redraw costs nothing."""
@@ -237,8 +241,7 @@ class Board:
         return []
 
     def work(self) -> Work:
-        limits = DEFAULTS | self.cfg.get("throttle", {})
-        return tuple(limits["work_hours"]), limits["work_days"]
+        return hours_of(self.cfg.get("throttle", {}))
 
     def ci(self, url: str) -> str:
         """A run's PR checks, drafts included, from the last poll."""

@@ -50,6 +50,22 @@ If any repo is `jira`, `[jira]` needs:
 | `email` | The user's Atlassian login |
 | `token` | An API token from id.atlassian.com. Write `token = ""` and have the user fill it in themselves, e.g. `! $EDITOR ~/.config/workshop/config.toml`. `JIRA_TOKEN` in the shell overrides it, but the tick timer's systemd unit doesn't see shell variables, so a scheduled tick needs it in the file. The file is `chmod 600` for that reason |
 
+**Work or personal plan.** Whose Claude limits workshop shares decides which hours it keeps clear. Put it in the proposal as one line that names the hours of both, such as "plan: work (recommended), keeping weekdays 8-18, or personal, keeping mon-fri 20-23 and sat-sun 8-23". Never ask about the plan or its hours separately: the proposal's room to change any covers them. Skip the line when the file already sets hours in `[throttle]`, or the request only adds a repo.
+
+- Work: write nothing. The defaults keep weekdays 8-18.
+- Personal: write only this table, with any hours the user changed and each day listed, among the enhancements:
+
+```toml
+[throttle.hours]
+mon = [20, 23]
+tue = [20, 23]
+wed = [20, 23]
+thu = [20, 23]
+fri = [20, 23]
+sat = [8, 23]
+sun = [8, 23]
+```
+
 ## Tier 2: how it shows to your team
 
 These change what other people see. Settle `[jira.moves]` and `[review] claim` with the user; the rest go in the proposal with their defaults unless something the user said points elsewhere.
@@ -71,7 +87,8 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 | `max_active` | 2 runs at once | Machine or limits want more or fewer |
 | `stack = true` per repo | A blocked ticket waits for its blocker to merge | Designs split into chains of PRs, and runs should overlap rather than queue |
 | `max_waiting` | Off | The pile on you grows faster than you clear it |
-| `[throttle]` | Weekdays 8-18, pause new at 80%, steps at 90% of the 5h limit | Different hours or tolerances |
+| `max_usd`, top level or per repo | Off: a run spends whatever it takes | A run nobody watches shouldn't spend without limit. It stops for you at this many API-equivalent dollars, with a notice at 80%. A repo's 0 turns a top-level one off |
+| `[throttle]` | Your hours are weekdays 8-18: new tickets pause at 80% of the 5h limit in them, steps at 90% at any hour, and 10% is kept of any window reaching them | Different hours, per day in `[throttle.hours]`, or tolerances |
 | `sweeps` per repo | None | Want scheduled looks at deps, docs, backlog, logs. On Jira needs `[jira] project` to create tickets and `moves.dropped` to close them |
 | `[jira] project` | Can't create tickets | Sweeps, or `workshop prepare` from an idea |
 | `environments` per repo | `main`/`master` prod, `dev`/`preprod` preprod | Other branch names |

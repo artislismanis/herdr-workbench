@@ -18,6 +18,7 @@
 # max_waiting = 0             # 0 is off. At this many items waiting on you, no new tickets or sweeps start
 # done_hours = 24             # how long finished work stays on Delivery and Review
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
+# max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. README: Cost
 
 
 # ══ 1. Required ══════════════════════════════════════════════════════════════════════════════════
@@ -137,17 +138,25 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # copilot = "robot_face"      # unresolved Copilot comments
 
 # ── Pacing against Claude's limits ───────────────────────────────────────────────────────────────
-# In percent of the limit. In work hours part of the 5h window is kept for you; out of hours it only
-# has to last until its reset. The week always has to last. Running steps always finish.
+# In percent of the limit. In your hours part of the 5h window is kept for you, and so is a reserve of
+# any window that reaches into them. Outside both, it only has to last until its reset, under the
+# pause_steps_at ceiling. The week always has to last. Running steps always finish.
 # [throttle]
 # work_hours = [8, 18]        # your local time
 # work_days = ["mon", "tue", "wed", "thu", "fri"]
-# pause_new_at = 80           # in work hours, no new tickets at this 5h usage
-# pause_steps_at = 90         # in work hours, no new agent steps at this 5h usage
+# pause_new_at = 80           # in your hours, no new tickets at this 5h usage
+# pause_steps_at = 90         # at any hour, no new tickets or agent steps at this 5h usage
+# reserve = 10                # of a 5h window that reaches your hours, at any time in it, this much is kept
 # five_hour_pace_margin = 5   # out of hours, no new tickets this many points ahead of an even 5h pace
 # five_hour_pace_stop = 15    # out of hours, no new agent steps this far ahead
 # weekly_pace_margin = 5      # no new tickets this many points ahead of an even 7d pace
 # weekly_pace_stop = 15       # no new agent steps this far ahead
+#
+# Hours that differ by day, such as evenings and weekends on a personal plan. This is an example, not a
+# default. It replaces work_hours and work_days, and a day not listed has none. Keep it below the keys above.
+# [throttle.hours]
+# mon = [20, 23]
+# sat = [8, 23]
 
 # ── Lead agent ───────────────────────────────────────────────────────────────────────────────────
 # Answers a run's question from the Standing decisions in workflow.md before it reaches you,
@@ -171,6 +180,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # manual: only when you run it. On Jira, needs [jira] project and moves.dropped
 # environments = { main = "prod", dev = "preprod" }
 #                             # replaces the default: main and master are prod, dev and preprod are preprod
+# max_usd = 30                # default: the top-level max_usd. This repo's budget per run, and 0 turns it off
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
