@@ -28,7 +28,7 @@ from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .stats import stats
 from .store import Run, Store
-from .throttle import DEFAULTS, Throttle, usage_path
+from .throttle import Throttle, hours_of, usage_path
 from .system import Meter, agents_open
 from .tools import Tools, temp_folder
 from .usage import sample
@@ -354,9 +354,8 @@ def running(engine: Engine) -> list[Run]:
 
 
 def work_of(cfg: dict[str, Any]) -> Work:
-    """Your working hours, which any wait on you is counted in."""
-    limits = DEFAULTS | cfg.get("throttle", {})
-    return tuple(limits["work_hours"]), limits["work_days"]
+    """Your hours, which any wait on you is counted in."""
+    return hours_of(cfg.get("throttle", {}))
 
 
 def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -769,6 +768,11 @@ def main(argv: list[str]) -> int:
     if not prefix:
         # Without one, workshop's comments would read as yours and nothing could tell them apart.
         print(f"workshop: comment_prefix in {config_path()} can't be empty", file=sys.stderr)
+        return 1
+    try:
+        hours_of(cfg.get("throttle", {}))
+    except ValueError as bad:
+        print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)

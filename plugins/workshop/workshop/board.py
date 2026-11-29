@@ -22,7 +22,7 @@ from .prs import FAILING
 from .review import decisions
 from .store import FOCUS, Run
 from .system import Meter
-from .throttle import DEFAULTS
+from .throttle import hours_of
 from .usage import samples
 
 SKIPPED = "skipped.json"
@@ -237,8 +237,7 @@ class Board:
         return []
 
     def work(self) -> Work:
-        limits = DEFAULTS | self.cfg.get("throttle", {})
-        return tuple(limits["work_hours"]), limits["work_days"]
+        return hours_of(self.cfg.get("throttle", {}))
 
     def ci(self, url: str) -> str:
         """A run's PR checks, drafts included, from the last poll."""

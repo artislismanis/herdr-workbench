@@ -530,7 +530,7 @@ class Counting(unittest.TestCase):
     def test_stats_counts_waits_in_your_hours(self):
         with mock.patch.object(cli, "stats", return_value="") as shown:
             self.run_main(mock.Mock(), ["stats"], '[repos]\n[throttle]\nwork_hours = [9, 17]\nwork_days = ["mon"]\n')
-        self.assertEqual(shown.call_args.args[1], ((9, 17), ["mon"]))
+        self.assertEqual(shown.call_args.args[1], {"mon": (9, 17)})
 
 
 class Cli(unittest.TestCase):
@@ -569,6 +569,13 @@ class Cli(unittest.TestCase):
         code, err = self.run_main("status")
         self.assertEqual(code, 1)
         self.assertIn("comment_prefix", err)
+
+    def test_a_mistake_in_your_hours_is_an_error(self):
+        self.config.write_text('[repos]\n[throttle.hours]\ntues = [20, 23]\n', encoding="utf-8")
+        for command in ("status", "doctor"):
+            code, err = self.run_main(command)
+            self.assertEqual(code, 1)
+            self.assertIn("[throttle] hours: 'tues' isn't a day", err)
 
 
 if __name__ == "__main__":
