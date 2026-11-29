@@ -2,7 +2,7 @@ The person reviewed the draft PR {pr} and agreed changes with a senior engineer.
 
 <!-- workshop -->
 
-The plan is in `{run}/rework-plan.md`. The task list it changes is in `{run}/tasks.md`. Do not commit or push: workshop does that.
+The plan is in `{run}/rework-plan.md`. The task list it changes is in `{run}/tasks.md`. {commits}
 
 When you're done, write `{out}` again as the full PR description, updated for what you changed.
 

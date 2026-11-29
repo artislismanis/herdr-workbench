@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -7,13 +8,15 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine import CI_NONE, CI_SETTLE, PREFIX, PROD_CHECK, STEP_TIMEOUT, RESTACK_STEP, RESTACKS, Engine, Park, ci_state  # noqa: E402
+from workshop.__main__ import finish_reply  # noqa: E402
+from workshop.engine import CI_NONE, CI_SETTLE, PREFIX, PROD_CHECK, STEP_TIMEOUT, RESTACK_STEP, RESTACKS, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, Item, PrepareSource, PullRequestSource, SweepSource, Ticket  # noqa: E402
@@ -1396,6 +1399,33 @@ class Replies(unittest.TestCase):
         run = self.start(restart=True)
         self.assertIn("one more", (self.engine.store.files(run) / "brief.md").read_text())
 
+    def test_the_agent_commits_but_never_pushes(self):
+        self.start()
+        said = self.tools.prompts[-1][1]
+        self.assertIn("Commit your work", said)
+        self.assertIn("Don't push", said)
+        self.assertNotIn("git push", said)
+
+    def test_rework_is_reviewed_from_what_the_pr_has(self):
+        run = self.engine.approve(self.finished(verdict="REWORK"))
+        (self.engine.store.files(run) / "implement.md").write_text("Built the plan\n")
+        self.tools.statuses[run.step_agent] = "idle"
+        self.engine.advance(run)
+        self.assertIn("`git diff origin/their-branch`", self.prompted("ai-review")[-1])
+
+    def test_the_handover_names_rule_files_before_your_go(self):
+        self.tools.rules = ["CLAUDE.md"]
+        run = self.finished()
+        self.assertIn("- Sets rules: CLAUDE.md", self.engine.handover(run))
+        self.assertEqual(self.tools.commits, [])
+
+    def test_the_popup_lists_fixes_the_agent_committed(self):
+        run = self.finished()
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch("workshop.__main__.pick", return_value="n"):
+            finish_reply(self.engine, run, run.worktree, self.root)
+        self.assertIn("Fixes to push:\n1 commit(s) not pushed", out.getvalue())
+
     def test_the_agent_may_change_code_but_not_read_as_a_delivery(self):
         run = self.finished()
         self.assertFalse(run.reviewing)
@@ -1432,7 +1462,7 @@ class FixingCi(unittest.TestCase):
     def test_a_drafts_fix_is_pushed_and_watched_until_it_passes(self):
         run = self.start()
         self.assertIn("gh pr checks https://example.test/o/r/pull/7", self.tools.prompts[0][1])
-        self.assertIn("You may rerun failed checks. Do not commit, push", self.tools.prompts[0][1])
+        self.assertIn("You may rerun failed checks. Do not post", self.tools.prompts[0][1])
         run = self.agent_says(run, "FIXED")
         self.assertEqual((self.tools.commits, self.tools.pushes, run.current["id"], run.phase), (["Fix CI on 7"], 1, "ci", "pushed"))
         self.tools.ci = self.RED
@@ -1664,6 +1694,8 @@ class FakeTools:
         self.behind, self.ci_started = 0, []
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
         self.copilot_on = True
+        self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
+        self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
         self.efforts, self.ttls, self.kept = {}, {}, []
 
@@ -1815,7 +1847,7 @@ class FakeTools:
         self.local = json.dumps({"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
         return self.local
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl=""):
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", *, flag):
         self.efforts[name], self.ttls[name] = effort, ttl
         self.befores.append(before)
         self.servers[name], self.bases[name] = servers, base
@@ -1840,11 +1872,34 @@ class FakeTools:
     def changes(self, work):
         return list(self.changed)
 
+    def remote_tip(self, work, branch):
+        return self.tips.get(branch, "")
+
+    def made_here(self, work, commit):
+        return commit in self.made
+
+    def branch_secrets(self, work, base):
+        return list(self.in_branch)
+
+    def secrets_committed(self, work, since, base):
+        self.secret_checks.append((since, base))
+        return list(self.secrets)
+
+    def rule_changes(self, work, base):
+        return list(self.rules)
+
+    def read_file(self, path):
+        return self.files_on_disk.get(path)
+
+    def file_at(self, work, ref, path):
+        return self.files_at.get(ref)
+
     def commit_all(self, work, message):
         if self.commit_fails:
             raise ToolError("git commit failed: empty ident name")
         self.commits.append(message)
         self.tracked = []  # committed, so nothing is left in the checkout
+        return list(self.held)
 
     def ahead(self, work, base):
         return self.ahead_count
@@ -3182,11 +3237,404 @@ class RealCommit(unittest.TestCase):
         self.assertEqual(len(self.git("rev-list", "--parents", "-1", "HEAD").split()), 3)
         self.assertEqual(self.git("diff", "main", "HEAD", "--", "CLAUDE.md"), "")
 
+    def branch(self):
+        self.git("checkout", "-qb", "work")
+
+    def head(self):
+        return self.git("rev-parse", "HEAD").strip()
+
+    def committed(self):
+        return sorted(self.git("diff", "--name-only", "origin/main...HEAD").split())
+
+    def test_an_agents_own_commit_stays_with_the_leftovers_on_top(self):
+        self.branch()
+        self.write("app.py", "two")
+        self.git("commit", "-qam", "the agent's")
+        self.write("left.py", "over")
+        self.assertEqual(Tools().commit_all(self.work, "Change"), [])
+        Tools().push(self.work, "work")
+        self.assertEqual(self.git("log", "--format=%s", "origin/work").split("\n")[:3], ["Change", "the agent's", "start"])
+
+    def test_rule_files_are_listed_whoever_committed_them(self):
+        self.branch()
+        self.git("rm", "-q", "CLAUDE.md")
+        self.write(".github/workflows/ci.yml", "x")
+        self.write("docs/Agents.md", "x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "the agent's")
+        for path in (".workshop/workflow.md", ".husky/pre-commit", "sub/.claude/skills/a.md", "sub/lefthook.yml", "app.py", "docs/claude.md.txt", ".github.md"):
+            self.write(path, "two")
+        Tools().commit_all(self.work, "Change")
+        self.assertEqual(Tools().rule_changes(self.work, "main"), [".github/workflows/ci.yml", ".husky/pre-commit", ".workshop/workflow.md", "CLAUDE.md", "docs/Agents.md", "sub/.claude/skills/a.md", "sub/lefthook.yml"])
+
+    def test_secret_looking_files_stay_out_of_the_commit_and_are_named(self):
+        self.branch()
+        secrets = [".env", "api/.env.local", "certs/Server.PEM", "id_rsa"]
+        fine = ["id_map.py", ".env.example", "id_rsa.pub", "environment.py"]
+        for path in secrets + fine:
+            self.write(path, "x")
+        self.git("add", ".env")  # an agent staged it
+        self.assertEqual(sorted(Tools().commit_all(self.work, "Change")), sorted(secrets))
+        self.assertEqual(self.committed(), sorted(fine))
+        self.assertEqual((self.work / ".env").read_text(), "x")
+
+    def test_a_secret_alone_commits_nothing(self):
+        self.branch()
+        before = self.head()
+        self.write(".env", "x")
+        self.assertEqual(Tools().commit_all(self.work, "Change"), [".env"])
+        self.assertEqual(self.head(), before)
+
+    def test_a_deleted_secret_looking_file_is_committed(self):
+        self.write("key.pem", "x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "had one")
+        (self.work / "key.pem").unlink()
+        self.assertEqual(Tools().commit_all(self.work, "Remove it"), [])
+        self.assertEqual(self.git("ls-files", "key.pem"), "")
+
+    def merge_with_the_bases_pem(self):
+        self.branch()
+        self.write("app.py", "ours")
+        self.git("commit", "-qam", "ours")
+        self.git("checkout", "-q", "main")
+        self.write("app.py", "theirs")
+        self.write("ca.pem", "the base's")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "theirs")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "work")
+        since = self.head()
+        self.assertEqual(subprocess.run(["git", "merge", "main"], cwd=self.work, capture_output=True).returncode, 1)
+        self.write("app.py", "both")
+        self.git("add", "app.py")
+        return since
+
+    def test_a_merge_keeps_the_secret_looking_file_the_base_brings(self):
+        since = self.merge_with_the_bases_pem()
+        self.write(".env", "x")
+        self.assertEqual(Tools().commit_all(self.work, "Merge"), [".env"])
+        self.assertEqual(len(self.git("rev-list", "--parents", "-1", "HEAD").split()), 3)
+        self.assertEqual(self.git("show", "HEAD:ca.pem"), "the base's")
+        self.assertEqual(Tools().secrets_committed(self.work, since, "main"), [])
+
+    def test_a_secret_added_while_merging_is_found(self):
+        since = self.merge_with_the_bases_pem()
+        self.write(".env", "x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "merged, and more")
+        self.assertEqual(Tools().secrets_committed(self.work, since, "main"), [".env"])
+
+    def test_a_secret_in_any_commit_since_the_step_began_is_found_even_once_removed(self):
+        self.branch()
+        self.write("old.pem", "x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "before this step")
+        since = self.head()
+        self.write("id_ed25519", "x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add")
+        self.git("rm", "-q", "id_ed25519", "old.pem")
+        self.git("commit", "-qm", "remove")
+        self.assertEqual(Tools().secrets_committed(self.work, since, "main"), ["id_ed25519"])
+
+    def test_a_secret_in_the_branchs_commits_is_listed_but_not_the_bases(self):
+        self.branch()
+        self.write(".env", "x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add")
+        self.git("rm", "-q", ".env")
+        self.git("commit", "-qm", "remove")
+        self.assertEqual(Tools().branch_secrets(self.work, "main"), [".env"])
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertEqual(Tools().branch_secrets(self.work, "main"), [])
+
+    def test_a_tip_made_here_is_told_from_someone_elses(self):
+        self.branch()
+        self.assertEqual(Tools().remote_tip(self.work, "work"), "")
+        self.write("app.py", "two")
+        self.git("commit", "-qam", "mine")
+        mine = self.head()
+        self.git("push", "-q", "origin", "work")
+        self.git("commit", "-q", "--amend", "-m", "mine, reworded")
+        self.assertEqual(Tools().remote_tip(self.work, "work"), mine)
+        self.assertTrue(Tools().made_here(self.work, mine))
+        other = self.work.parent / "other"
+        self.git("clone", "-q", str(self.work.parent / "remote.git"), str(other), cwd=self.work.parent)
+        for args in (("checkout", "-q", "work"), ("-c", "user.name=o", "-c", "user.email=o@example.test", "commit", "-q", "--allow-empty", "-m", "theirs"), ("push", "-q", "origin", "work")):
+            self.git(*args, cwd=other)
+        theirs = Tools().remote_tip(self.work, "work")
+        self.assertFalse(Tools().made_here(self.work, theirs))
+        engine, run = Engine(Tools(), None, None, None), Run(repo="r", key="1", repo_path="", base="main", pipeline={}, branch="work")
+        with self.assertRaisesRegex(Park, "Someone else pushed"):
+            engine._push(run, self.work)
+
+    def test_an_agents_push_then_a_rebase_is_replaced(self):
+        self.branch()
+        self.write("app.py", "two")
+        self.git("commit", "-qam", "mine")
+        self.git("push", "-q", "origin", "work")
+        self.git("commit", "-q", "--amend", "-m", "mine, reworded")
+        run = Run(repo="r", key="1", repo_path="", base="main", pipeline={}, branch="work")
+        Engine(Tools(), None, None, None)._push(run, self.work)
+        self.assertEqual((Tools().remote_tip(self.work, "work"), run.pushed), (self.head(), self.head()))
+
+    def hooked(self, command):
+        return json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}})
+
+    def guard(self, **fields):
+        repo = self.work.parent / "main-checkout"
+        repo.mkdir(exist_ok=True)
+        run = Run(repo="r", key="1", repo_path=str(repo), base="main", pipeline={}, worktree=str(self.work), branch="work", **fields)
+        Engine(Tools(), None, None, None)._guard_hooks(run)
+
+    def test_hooks_in_an_ignored_settings_file_park(self):
+        self.branch()
+        self.write(".gitignore", ".claude/\n")
+        self.write(".claude/settings.json", self.hooked("x"))
+        self.assertEqual(self.git("status", "--porcelain", ".claude"), "")
+        with self.assertRaisesRegex(Park, ".claude/settings.json adds or changes hooks"):
+            self.guard()
+
+    def test_committed_hooks_park_though_the_file_was_put_back(self):
+        self.branch()
+        self.write(".claude/settings.json", self.hooked("x"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "hooks")
+        (self.work / ".claude" / "settings.json").unlink()
+        with self.assertRaisesRegex(Park, "settings.json in HEAD adds or changes hooks"):
+            self.guard()
+
+    def test_a_file_that_cant_be_read_parks(self):
+        self.write(".claude/settings.json", "{half")
+        with self.assertRaisesRegex(Park, "adds or changes hooks"):
+            self.guard()
+
+    def test_settings_without_hooks_dont_park(self):
+        self.write(".claude/settings.json", '{"hooks": {}, "model": "opus"}')
+        self.guard()
+
+    def test_the_bases_hooks_dont_park_however_theyre_laid_out(self):
+        self.write(".claude/settings.json", self.hooked("x"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "the team's hooks")
+        self.git("push", "-q", "origin", "main")
+        self.branch()
+        self.write(".claude/settings.json", json.dumps(json.loads(self.hooked("x")) | {"model": "opus"}, indent=4))
+        self.guard()
+        self.write(".claude/settings.json", self.hooked("y"))
+        with self.assertRaises(Park):
+            self.guard()
+
+    def test_hooks_the_base_has_gained_since_the_branch_dont_park(self):
+        self.branch()
+        self.git("checkout", "-q", "main")
+        self.write(".claude/settings.json", self.hooked("new"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "new hooks")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "work")
+        self.write(".claude/settings.json", self.hooked("new"))
+        self.guard()
+
+    def test_the_main_checkouts_hooks_dont_park(self):
+        self.write(".claude/settings.json", self.hooked("mine"))
+        (self.work.parent / "main-checkout" / ".claude").mkdir(parents=True)
+        (self.work.parent / "main-checkout" / ".claude" / "settings.json").write_text(self.hooked("mine"))
+        self.guard()
+
+    def test_a_prs_own_hooks_dont_park_a_run_on_it(self):
+        self.branch()
+        self.write(".claude/settings.json", self.hooked("theirs"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "the PR's")
+        self.git("push", "-q", "origin", "work")
+        self.guard(replying=True)
+        with self.assertRaises(Park):
+            self.guard()
+
     def test_restoring_never_writes_through_a_link(self):
         (self.work / ".claude").mkdir()
         (self.work / ".claude" / "settings.local.json").symlink_to(self.work / "app.py")
         Tools().restore_settings(self.work, "{}")
         self.assertEqual((self.work / "app.py").read_text(), "one")
+
+
+HOOKS = '{"hooks": {"Stop": ["x"]}}'
+
+
+class HooksGuard(Case):
+    def parked(self):
+        self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = HOOKS
+        run = self.start()
+        self.assertEqual((run.status, self.tools.started, self.tools.prompts), ("parked", [], []))
+        self.assertIn("retry as it is to accept these hooks", run.reason)
+        return run
+
+    def change(self, text):
+        self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = text
+
+    def test_it_parks_before_any_agent_starts_and_your_retry_accepts_them(self):
+        run = self.engine.retry(self.parked(), accept_hooks=True)
+        self.assertEqual((run.status, self.tools.started, run.hooks_pending), ("running", ["ws-de-1"], []))
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(run.status, "running")
+
+    def test_a_retry_with_a_note_accepts_them_too(self):
+        run = self.engine.retry(self.parked(), "They're fine", accept_hooks=True)
+        self.assertEqual((run.status, self.tools.started), ("running", ["ws-de-1"]))
+
+    def test_different_hooks_park_again(self):
+        run = self.engine.retry(self.parked(), accept_hooks=True)
+        self.change('{"hooks": {"Stop": ["y"]}}')
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+
+    def test_hooks_changed_since_the_park_arent_accepted_with_it(self):
+        run = self.parked()
+        self.change('{"hooks": {"Stop": ["y"]}}')
+        run = self.engine.retry(run, accept_hooks=True)
+        self.assertEqual((run.status, run.hooks_accepted), ("parked", []))
+
+    def test_restoring_the_file_accepts_nothing(self):
+        run = self.parked()
+        self.change("{}")
+        run = self.engine.retry(run, accept_hooks=True)
+        self.assertEqual((run.status, run.hooks_accepted, run.hooks_pending), ("running", [], []))
+
+    def test_resume_doesnt_accept_them(self):
+        self.assertEqual(self.engine.resume(self.parked()).status, "parked")
+
+    def test_the_lead_agents_retry_doesnt_accept_them(self):
+        self.assertEqual(self.engine.retry(self.parked(), "The lead agent: try again").status, "parked")
+
+    def test_a_ticket_comment_doesnt_accept_them(self):
+        for words in ("carry on", "/ai retry", "/ai retry they're fine"):
+            with self.subTest(words=words):
+                self.setUp()
+                run = self.parked()
+                self.source.said = [Comment(run.blocked_at + 1, True, "me", words)]
+                run = self.engine.unblock(run)
+                self.assertEqual((run.status, self.tools.started, run.hooks_accepted), ("parked", [], []))
+
+    def test_a_talk_opens_in_the_main_checkout_while_theyre_in_doubt(self):
+        self.tools.split = mock.Mock(return_value="p2")
+        self.engine.talk(self.parked())
+        self.assertEqual(self.tools.split.call_args.args[1], self.root)
+
+    def test_a_talk_goes_to_the_worktree_once_theyre_accepted(self):
+        run = self.engine.retry(self.parked(), accept_hooks=True)
+        self.engine._park(run, "Stopped for something else")
+        self.tools.split = mock.Mock(return_value="p2")
+        self.engine.talk(run)
+        self.assertEqual(self.tools.split.call_args.args[1], self.tools.work)
+
+    def test_the_lead_agent_waits_and_nothing_says_ready_until_theyre_accepted(self):
+        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(run.status, "done")
+        self.setUp()
+        run = self.to_verify()
+        self.change(HOOKS)
+        self.tools.statuses["ws-de-1"] = "gone"
+        prompted = len(self.tools.prompts)
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual((run.status, run.current, len(self.tools.prompts), self.source.finished), ("parked", None, prompted, []))
+        self.assertFalse([r for r in self.source.reports if "Draft PR ready" in r])
+        with self.assertRaises(KeyError):
+            self.engine.accept(run)
+        run = self.engine.retry(run, accept_hooks=True)
+        self.assertEqual((run.status, self.source.finished, self.tools.prompts[-1][0]), ("done", ["DE-1"], "ws-de-1"))
+
+
+class AgentCommits(Case):
+    def to_implement(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
+        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+
+    def test_a_secret_in_an_agents_commit_parks_the_step_once(self):
+        run = self.to_implement()
+        self.tools.secrets = [".env"]
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        self.assertIn("committed what looks like a secret: .env", run.reason)
+        self.assertEqual(self.tools.secret_checks, [("one", "main")])
+        run = self.engine.accept(run)
+        self.assertEqual((run.status, run.current["id"], len(self.tools.secret_checks)), ("running", "ai-review", 1))
+
+    def test_a_step_that_stopped_partway_is_checked_from_where_it_began(self):
+        run = self.to_implement()
+        self.tools.statuses[run.step_agent] = "gone"
+        run = self.engine.advance(run)
+        self.tools.heads = ["later"]
+        run = self.engine.retry(run)
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual(self.tools.secret_checks, [("one", "main")])
+
+    def test_passing_a_stopped_step_still_checks_what_it_committed(self):
+        run = self.to_implement()
+        self.tools.statuses[run.step_agent] = "gone"
+        run = self.engine.advance(run)
+        self.tools.secrets = ["id_rsa"]
+        run = self.engine.accept(run)
+        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        self.assertEqual(self.engine.accept(run).status, "running")
+
+    def test_a_read_only_step_that_commits_parks(self):
+        run = self.start()
+        self.tools.heads = ["its own commit"]
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(run.status, "parked")
+        self.assertIn("read-only but changed files", run.reason)
+        self.assertEqual(self.tools.secret_checks, [])
+
+    def test_the_handover_lists_rule_files_and_what_was_held_back(self):
+        self.tools.rules, self.tools.held = [".github/x.yml", "CLAUDE.md"], [".env"]
+        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
+        lines = ["- Sets rules: .github/x.yml, CLAUDE.md", "- Not committed, looks like a secret: .env"]
+        self.assertEqual(self.engine.handover(run).splitlines()[-2:], lines)
+        self.assertIn("\n".join(lines), next(r for r in self.source.reports if "Draft PR ready" in r))
+
+    def test_the_handover_lists_secrets_the_branchs_commits_hold(self):
+        self.tools.in_branch = ["id_rsa"]
+        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
+        self.assertEqual(self.engine.handover(run).splitlines()[-1], "- In the branch's commits, looks like a secret: id_rsa")
+        # A run noted before this was listed has no such field.
+        self.engine.store.event(run, "committed", rules=[], held=[])
+        self.assertEqual(self.engine.handover(run), "- Built it.")
+
+    def test_a_branch_with_neither_adds_nothing(self):
+        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
+        self.assertEqual(self.engine.handover(run), "- Built it.")
+
+    def test_an_agents_push_before_the_pr_exists_then_a_rebase_reaches_the_pr(self):
+        run = self.to_verify()
+        self.tools.tips, self.tools.made, self.tools.ancestor = {run.branch: "agents"}, ["agents"], False
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual((run.status, self.tools.leases, self.tools.pushes, self.tools.created), ("done", ["agents"], 0, 1))
+
+    def test_a_delivery_may_push_and_a_read_only_step_neither(self):
+        run = self.start()
+        self.assertNotIn("git push", self.tools.prompts[-1][1])
+        self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertIn(f"`git push -u origin {run.branch}`", self.tools.prompts[-1][1])
+        self.assertIn("Commit your work", self.tools.prompts[-1][1])
+
+    def test_a_review_of_committed_work_starts_from_the_fork_point(self):
+        self.to_verify()
+        self.assertIn("`git diff abc123`", self.tools.prompts[-1][1])
+
+    def test_a_step_of_your_own_gets_the_same_rule(self):
+        run = Run(repo="r", key="1", repo_path="", base="main", pipeline={"name": "x", "steps": []})
+        self.assertIn("{commits} Don't post anything", self.engine._rules(run, {"id": "mine"}))
+        self.assertEqual(commit_rules(run, {"read_only": True}), "Commit and push nothing.")
+        self.assertIn("git push", commit_rules(run, {}))
+        for fields in ({"preparing": True}, {"sweeping": "deps"}, {"merged_by": "x"}, {"deployed": "preprod"}):
+            self.assertEqual(commit_rules(replace(run, **fields), {}), "Commit and push nothing.")
+        for fields in ({"replying": True}, {"fixing": True}):
+            said = commit_rules(replace(run, **fields), {})
+            self.assertIn("Commit your work", said)
+            self.assertIn("Don't push", said)
+        self.assertEqual(commit_rules(replace(run, reviewing=True), {}), "Commit and push nothing.")
 
 
 class LocalSettings(Case):

@@ -36,6 +36,10 @@ class Run:
     command_pid: int = 0
     started_at: float = 0.0
     baseline: list[str] = field(default_factory=list)
+    read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
+    unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
+    hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
+    hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     loops: dict[str, int] = field(default_factory=dict)

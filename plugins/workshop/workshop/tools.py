@@ -35,14 +35,25 @@ GENERATED = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".ven
 GIT_OPTIONS = ("", "-C * ", "-c * ")
 GIT_DENIED = (
     # A push that rewrites or deletes. The last is a ":branch" refspec: written ":*", Claude Code reads it as its old prefix syntax.
-    "push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push * :**",
+    "push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push -d*", "push * -d*", "push * :**",
+    # Skipping the repo's commit checks. -n counts only straight after commit, as further along it would match a message.
+    "commit --no-verify*", "commit * --no-verify*", "commit -n*",
     "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*",
     # Every restore, as a rule can't spare --staged. git reset <path> still unstages.
     "checkout -- *", "restore *", "stash drop*", "stash clear*",
 )
+# The same behind a full path or a shell's -c. Each is anchored at its start, so an agent can still grep for these words.
+GIT_PATH = "/*/git *"
+GIT_SHELLS = tuple(f"{shell} *git *" for shell in ("sh -c", "bash -c", "bash -lc", "zsh -c"))
+# One * takes in what GIT_DENIED needs two rules for, which keeps the list short.
+GIT_WRAPPED = (
+    "push* --force*", "push* -f*", "push* --mirror*", "push* --delete*", "push* -d*", "push* :**", "branch* -D*", "commit* --no-verify*", "commit -n*",
+    *(command for command in GIT_DENIED if not command.startswith(("push", "branch", "commit"))),
+)
 GH_WRITES = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # all but the first two make gh api POST
 DENY = (
     *(f"Bash(git {options}{command})" for options in GIT_OPTIONS for command in GIT_DENIED),
+    *(f"Bash({wrapper}{command})" for wrapper in (GIT_PATH, *GIT_SHELLS) for command in GIT_WRAPPED),
     *(f"Bash(gh pr {verb} *)" for verb in ("merge", "review", "comment", "close")),
     *(f"Bash(gh issue {verb} *)" for verb in ("comment", "close", "delete")),
     "Bash(gh repo delete *)",
@@ -51,6 +62,11 @@ DENY = (
     "Bash(gh api graphql *)",
 )
 LOCAL_SETTINGS = ".claude/settings.local.json"
+SHARED_SETTINGS = ".claude/settings.json"
+ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
+# Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
+RULE_FILES = {"claude.md", "review.md", "agents.md", "codeowners", ".mcp.json", ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml"}
+RULE_FOLDERS = {".claude", ".github", ".workshop", ".husky", ".githooks"}
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
@@ -75,6 +91,33 @@ def slug(key: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-")
 
 
+def looks_secret(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1].lower()
+    if name == ".env" or name.startswith(".env."):
+        return not name.endswith(ENV_EXAMPLES)
+    return name.endswith(".pem") or (name.startswith("id_") and "." not in name)
+
+
+def sets_rules(path: str) -> bool:
+    *folders, name = path.lower().split("/")
+    return name in RULE_FILES or bool(RULE_FOLDERS & set(folders))
+
+
+def _names(work: Path, *args: str) -> list[str]:
+    """Paths from git, each as it is, however odd its name."""
+    done = subprocess.run(["git", args[0], "-z", *args[1:]], cwd=work, capture_output=True)
+    if done.returncode != 0:
+        raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+    # git log can put a newline between one commit's names and the next.
+    return [name for part in os.fsdecode(done.stdout).split("\0") if (name := part.lstrip("\n"))]
+
+
+def _from_merge(work: Path, path: str) -> bool:
+    """Whether a merge in progress brings this very file, which makes it the other side's and not an agent's."""
+    ids = [subprocess.run(["git", "rev-parse", "--quiet", "--verify", f"{ref}:{path}"], cwd=work, capture_output=True, text=True).stdout.strip() for ref in ("MERGE_HEAD", "")]
+    return bool(ids[0]) and ids[0] == ids[1]
+
+
 def claude_settings() -> dict[str, Any]:
     path = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser() / "settings.json"
     try:
@@ -92,9 +135,20 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     """What every agent starts with: the deny list, and no MCP server its step didn't name."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
-    pushes = [f"Bash(git {options}push * {ref})" for options in GIT_OPTIONS for ref in (base, f"HEAD:{base}")] if base else []
+    refs = (base, f"HEAD:{base}") if base else ()
+    pushes = [
+        *(f"Bash(git {options}push * {ref})" for options in GIT_OPTIONS for ref in refs),
+        *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
+        *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
+    ]
     deny = [*DENY, *pushes, *edits, *([] if servers else ["mcp__*"])]
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+
+
+def settings_file(path: Path, settings: dict[str, Any]) -> str:
+    """For a claude command typed into a pane. The deny list is long, and a terminal can cut a long line short before its shell is ready."""
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    return shlex.quote(str(path))
 
 
 def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "") -> str:
@@ -223,10 +277,11 @@ class Tools:
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         (home / LOCAL_SETTINGS).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
+        flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", LEAD_TAB, "--focus")
         talked = any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
-        run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"claude --settings {shlex.quote(json.dumps(settings))}" + (" --continue" if talked else ""))
+        run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"claude --settings {flag}" + (" --continue" if talked else ""))
 
     def _to_top(self, workspace: str) -> None:
         # Only the socket API can reorder workspaces. The board works anywhere, so failing here doesn't matter.
@@ -442,16 +497,20 @@ class Tools:
         return json.loads(done.stdout)["result"]["agent"]["agent_status"]
         return json.loads(done.stdout)["result"]["agent"]["agent_status"]
 
-    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "") -> None:
-        """wrote gets what went into the checkout's local settings, before the start, which can fail."""
+    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", *, flag: Path) -> None:
+        """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
         settings = agent_settings(work, servers, base) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
+        # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
+        settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps(settings), encoding="utf-8")
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl)
             if wrote:
                 wrote(written)
-        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", json.dumps(settings))
+        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag))
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "") -> str:
         """What an agent in this checkout resumes with, written without starting one."""
@@ -473,7 +532,8 @@ class Tools:
         for process in found:
             argv = Path(f"/proc/{process['pid']}/cmdline").read_text(encoding="utf-8", errors="replace").split("\0")
             if "--settings" in argv[:-1]:
-                return json.loads(argv[argv.index("--settings") + 1])
+                given = argv[argv.index("--settings") + 1]
+                return json.loads(given if given.startswith("{") else Path(given).read_text(encoding="utf-8"))
         return {}
 
     def offered_tools(self, work: Path, since: float) -> list[str] | None:
@@ -493,7 +553,7 @@ class Tools:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {shlex.quote(json.dumps(agent_settings()))}")
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', agent_settings())}")
 
     def prompt(self, name: str, text: str) -> None:
         # Waits only until the agent has started, so "idle" afterwards means it finished.
@@ -507,7 +567,7 @@ class Tools:
         return run("git", "status", "--porcelain", "--untracked-files=no", cwd=work).splitlines()
 
     def snapshot(self, work: Path) -> str:
-        """The worktree as a git tree, new files included, touching nothing. Agents leave their work uncommitted, so there's no commit to compare with."""
+        """The worktree as a git tree, new files included, touching nothing. What a review looked at, whether or not it's committed."""
         excludes = [f":(exclude,glob)**/{g}/**" for g in GENERATED]
         with tempfile.TemporaryDirectory() as folder:
             index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
@@ -562,12 +622,38 @@ class Tools:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(pid, signal.SIGTERM)
 
-    def commit_all(self, work: Path, message: str) -> None:
+    def commit_all(self, work: Path, message: str) -> list[str]:
+        """Commits what the agents left, but for files that look like secrets. Returns their names."""
         self.stage(work)
+        held = [path for path in _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT") if looks_secret(path) and not _from_merge(work, path)]
+        if held:
+            run("git", "reset", "-q", "--", *(f":(literal){path}" for path in held), cwd=work)
         if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=work).returncode != 0:
             done = subprocess.run(["git", "commit", "-m", message], cwd=work, capture_output=True, text=True)
             if done.returncode != 0:
                 raise CommitRefused(f"git commit failed:\n{done.stdout.strip()}\n{done.stderr.strip()}".strip())
+        return held
+
+    def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
+        """Files that look like secrets, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
+        found = _names(work, "log", "--format=", "--name-only", "--no-renames", "--diff-merges=combined", "--diff-filter=AMT", f"{since}..HEAD", f"^origin/{base}", "--")
+        return sorted({path for path in found if looks_secret(path)})
+
+    def branch_secrets(self, work: Path, base: str) -> list[str]:
+        """Files that look like secrets in any of the branch's own commits, as one removed later still ships in the history."""
+        return self.secrets_committed(work, f"origin/{base}", base)
+
+    def rule_changes(self, work: Path, base: str) -> list[str]:
+        """The files that set rules which the branch changes, deletions included."""
+        return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_rules(path)]
+
+    def file_at(self, work: Path, ref: str, path: str) -> str | None:
+        """A file as a commit has it, or None where it has none."""
+        done = subprocess.run(["git", "cat-file", "blob", f"{ref}:{path}"], cwd=work, capture_output=True)
+        return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
+
+    def read_file(self, path: Path) -> str | None:
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
     def ahead(self, work: Path, base: str) -> int:
         return int(run("git", "rev-list", "--count", f"origin/{base}..HEAD", cwd=work).strip())
@@ -577,6 +663,16 @@ class Tools:
 
     def push(self, work: Path, branch: str) -> None:
         run("git", "push", "-u", "origin", branch, cwd=work)
+
+    def remote_tip(self, work: Path, branch: str) -> str:
+        """The branch's commit on origin, or "" where origin has no such branch."""
+        if not run("git", "ls-remote", "origin", f"refs/heads/{branch}", cwd=work).strip():
+            return ""
+        return self.tip(work, branch)
+
+    def made_here(self, work: Path, commit: str) -> bool:
+        """Whether this worktree's HEAD has been on the commit, as it has for any an agent made and pushed here."""
+        return commit in run("git", "log", "--walk-reflogs", "--format=%H", "HEAD", "--", cwd=work).split()
 
     def tip(self, work: Path, branch: str) -> str:
         run("git", "fetch", "origin", branch, cwd=work)
