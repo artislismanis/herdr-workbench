@@ -1865,7 +1865,7 @@ class FakeTools:
         return getattr(self, "pending", set())
 
     def spent(self, work, since, until):
-        return {"turns": 3, "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
+        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
 
     def close_pane(self, pane):
         self.closed.append(pane)
@@ -3587,7 +3587,9 @@ class AgentCommits(Case):
         run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
         self.assertEqual(self.engine.handover(run).splitlines()[-1], "- In the branch's commits, looks like a secret: id_rsa")
         # A run noted before this was listed has no such field.
-        self.engine.store.event(run, "committed", rules=[], held=[])
+        older = {"type": "committed", "repo": run.repo, "key": run.key, "rules": [], "held": []}
+        with (self.engine.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(older) + "\n")  # written as it was, since the store now refuses it
         self.assertEqual(self.engine.handover(run), "- Built it.")
 
     def test_a_branch_with_neither_adds_nothing(self):

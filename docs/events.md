@@ -1,0 +1,449 @@
+<!-- Generated from plugins/workshop/workshop/events.py, so don't edit it. Run: cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md -->
+# Events
+
+Workshop appends one JSON object a line to `~/.local/state/workshop/events.jsonl`. This lists each type: what it means, when it's logged and what it holds.
+
+A date under an event is when it was first logged. A date beside a field means it came later, so older lines don't have it. A field marked `always` is on every line written since then, `sometimes` only where it applies, and `older lines` is no longer written.
+
+Every line has:
+
+| Field | What it holds |
+|---|---|
+| `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
+| `type` | which event it is |
+| `repo` | the repo's name in your config, or `chat` for a chat call |
+| `key` | the run's key, or a chat call's name |
+
+## `after_merge`
+
+A PR merged and lists checks to make after the merge, so its run went back to make them. Since 2026-11-23.
+
+## `answered`
+
+A run's question was answered: by you, a comment on the ticket or the lead agent. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `where` | sometimes |  | `pane` when you answered in the agent's pane |
+
+## `approved`
+
+You said yes at a gate. Since 2026-10-31.
+
+## `check_failed`
+
+Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
+## `ci_started`
+
+The repo's `ci` command was run to start checks on a draft PR. Since 2026-11-22.
+
+## `claimed`
+
+A run started, and took its ticket or PR. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `override` | always |  | whether `--override` skipped the checks on taking it |
+| `restart` | always |  | whether it replaced an earlier run |
+
+## `claimed_review`
+
+You showed a review as yours on its PR. Since 2026-11-01.
+
+## `committed`
+
+Workshop looked at what the branch's commits hold, as it committed or after an agent did. Since 2026-11-29.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `rules` | always |  | files the branch changes that set rules |
+| `held` | always |  | files left uncommitted because they look like secrets |
+| `secrets` | always |  | files in the branch's commits that look like secrets |
+
+## `conflict`
+
+Moving a stacked branch hit a conflict, so an agent step was added to resolve it. Since 2026-11-23.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `onto` | always |  | the branch it moved onto, or tried to |
+
+## `created`
+
+A sweep's proposal you agreed to filed a ticket. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `ticket` | always |  | the ticket's key |
+
+## `decision_kept`
+
+You kept an answer as a standing decision for the repo. Since 2026-11-22.
+
+## `deployed`
+
+A merged PR was first seen in an environment. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `environment` | always |  | `preprod` or `prod` |
+
+## `dropped`
+
+A stopped run was ended without finishing. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
+## `finished`
+
+A run delivered its PR. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the PR's URL |
+
+## `green`
+
+A run fixing a PR's CI saw its checks pass. Since 2026-11-04.
+
+## `guided`
+
+You told a run what to do. It has one of the two fields. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `comments` | sometimes |  | how many of your ticket comments it acted on |
+| `proposal` | sometimes | 2026-11-01 | the number of the proposal you gave guidance on |
+
+## `held`
+
+The usage limits began or stopped keeping a run's next step back. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why it's held, empty once the hold lifts |
+
+## `hooks_accepted`
+
+You retried a run parked over changed hooks, which accepts them for that run. Since 2026-11-29.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `hooks` | always |  | a fingerprint of each one accepted |
+
+## `intervened`
+
+You did something to a run, logged before the event for what came of it. Since 2026-11-29.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `what` | always |  | `answer`, `retry`, `pass`, `drop`, `resume`, `approve`, `reject`, `talk`, `override`, `restart` or `self-review` |
+| `step` | always |  | the step the run was at, empty if none |
+
+## `kept_worktree`
+
+A finished run's worktree couldn't be removed, or holds work, so it stays. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
+## `landed`
+
+A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `state` | always |  | `merged` or `closed` |
+
+## `later`
+
+A step asked to run again after a wait. Since 2026-11-23.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `until` | always |  | when it runs again, in seconds since 1970 |
+
+## `lead_answered`
+
+The lead agent answered a run's question from your standing decisions. Since 2026-11-22.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `rule` | always |  | the line the answer came from |
+
+## `lead_left`
+
+The lead agent looked at a stopped run and left it for you. Since 2026-11-22.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `suggest` | always |  | what it suggests, which may be empty |
+
+## `lead_retried`
+
+The lead agent retried a stopped step. Since 2026-11-24.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `why` | always |  | its reason |
+
+## `left_alone`
+
+A sweep's proposal named a ticket that has a run or isn't open to it, so nothing was done. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `ticket` | always |  | the ticket's key |
+
+## `merged`
+
+A delivery's PR was first seen merged. Since 2026-11-23.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `by` | always |  | who merged it, or `someone` |
+| `approved` | always |  | whether it had an approval |
+
+## `move_failed`
+
+The ticket couldn't be moved to match its run. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `move` | always |  | where it was to go |
+| `reason` | always |  | why, as text |
+| `stage` | older lines |  | where it was to go, before `move` |
+
+## `noticed`
+
+Someone else acted on a PR you're reviewing. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `what` | always |  | a list of what they did |
+
+## `parked`
+
+A run stopped because something went wrong. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
+## `passed`
+
+A stopped step was taken as good enough by hand. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `note` | always |  | what you wrote with it, which may be empty |
+
+## `posted`
+
+A review was posted to its PR. Since 2026-11-01.
+
+## `prepared`
+
+A talk to prepare a ticket ended. Since 2026-11-01.
+
+## `pushed`
+
+Workshop pushed fixes to a run's PR. Since 2026-10-31.
+
+## `queued`
+
+A talk about a ticket settled its place in the queue, or took it out. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `place` | always |  | `out`, or the place agreed as text, counted from 1 |
+
+## `ready`
+
+You marked a draft PR ready for review. Since 2026-10-31.
+
+## `rejected`
+
+You said no at a gate. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `note` | always |  | what you wrote with it, which may be empty |
+
+## `replied`
+
+Your replies went out to a PR's comments. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `replies` | always |  | how many have gone out |
+
+## `report_failed`
+
+A comment couldn't be posted on the ticket or PR. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
+## `rerequest_failed`
+
+Asking for another review after your replies failed. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
+## `rerequested`
+
+After your replies, those who asked for changes were asked to review again. Since 2026-11-01.
+
+## `restacked`
+
+A stacked branch was moved to follow the one below it. Since 2026-11-23.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `onto` | always |  | the branch it moved onto, or tried to |
+
+## `resumed`
+
+A parked run was set going again. Since 2026-10-31.
+
+## `retried`
+
+A stopped step was set to run again. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `note` | always |  | what you wrote with it, which may be empty |
+
+## `review`
+
+A run's review was loaded into hunk. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `notes` | always |  | notes placed on the diff |
+| `outside` | always |  | notes that fit no line of it |
+
+## `review_failed`
+
+hunk couldn't be opened or loaded. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
+## `rework`
+
+Changes agreed in your self-review sent the run back to build. Since 2026-11-22.
+
+## `sent_back`
+
+A step's verdict sent the work back to an earlier step. Since 2026-11-08.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step it went back to |
+| `by` | always |  | the step that sent it |
+| `verdict` | always |  | what that step said |
+
+## `settings_restored`
+
+An agent changed the checkout's local Claude settings, and workshop put them back. Since 2026-11-28.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `copy` | always |  | where the changed file was kept, empty if it had been deleted |
+
+## `signed_off`
+
+A section you agreed was written on the ticket. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `section` | always |  | the section's heading |
+
+## `skipped`
+
+You said no to a sweep's proposal. Since 2026-11-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `proposal` | always |  | the proposal's number in its run, from 1 |
+| `proposals` | older lines |  | a list, before proposals were decided one at a time |
+
+## `spent`
+
+What a round of an agent step, a lead agent's look or a chat call used. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id, `lead`, or a chat call's name |
+| `turns` | always |  | the agent's turns |
+| `model` | always | 2026-11-01 | the model most turns used, empty if there were none |
+| `tokens_in` | always |  | input tokens, cache writes and reads included |
+| `tokens_out` | always |  | output tokens |
+| `minutes` | always |  | how long it took |
+| `usd` | always |  | API-equivalent dollars, null when unpriced |
+| `asked` | sometimes |  | whether an agent step's round stopped to ask you something |
+| `cache_write_5m` | sometimes | 2026-11-28 | input tokens written to the 5-minute cache |
+| `cache_write_1h` | sometimes | 2026-11-28 | input tokens written to the 1-hour cache |
+| `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a `fresh` step's new agent |
+
+## `split`
+
+A design that needs more than one PR filed a ticket for each of the rest. Since 2026-11-22.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `parts` | always |  | their keys, in build order |
+
+## `step`
+
+A step started or ended. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `state` | always |  | `running` or `done` |
+| `verdict` | sometimes |  | how it ended, which may be empty |
+| `usage` | sometimes |  | the usage limits as they stood, by window |
+| `pr` | sometimes |  | the PR's URL, from the step that opens it |
+
+## `swept`
+
+A scheduled look at a repo ended. Since 2026-11-01.
+
+## `tidied`
+
+A finished run's worktree and workspace were removed. Since 2026-11-01.
+
+## `waiting`
+
+A run stopped for you as planned, at a gate or with a question. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | what it asks |
+
+## `worktree`
+
+A run got its worktree. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `path` | always |  | the folder |

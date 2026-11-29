@@ -544,6 +544,10 @@ class Tools:
                     names |= {block["name"] for block in content if isinstance(block, dict) and block.get("type") == "tool_use"} if isinstance(content, list) else set()
         return sorted(names) if sessions else None
 
+    def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
+        """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
+        return cost.unread(cost.transcripts(work), since)
+
     def talk(self, pane: str, files: Path, text: str) -> None:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
