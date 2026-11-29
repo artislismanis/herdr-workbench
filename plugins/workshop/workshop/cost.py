@@ -25,6 +25,7 @@ RATES = {
 }
 HAIKU_LONG = 100_000  # Haiku 5.5 costs five times as much for a prompt over this
 INPUT = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+SYNTHETIC = "<synthetic>"  # the model on a message Claude Code writes itself, such as its usage-limit notice
 
 
 def transcripts(work: Path) -> Path:
@@ -174,7 +175,7 @@ def setup(folder: Path, since: float, until: float) -> int | None:
 
 def spent(work: Path, since: float, until: float) -> dict[str, Any]:
     folder = transcripts(work)
-    sent = list(messages(folder, since, until).values())
+    sent = [m for m in messages(folder, since, until).values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
     written = [writes(m.get("usage", {})) for m in sent]
     first = setup(folder, since, until)

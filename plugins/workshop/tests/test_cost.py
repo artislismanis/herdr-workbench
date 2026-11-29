@@ -118,6 +118,25 @@ class Spent(unittest.TestCase):
         self.assertEqual(cost.summary([]), "")
 
 
+class Synthetic(unittest.TestCase):
+    """Claude Code's own messages, such as the usage-limit notice, name no model."""
+
+    def spent(self, *lines):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.jsonl").write_text("\n".join(lines), encoding="utf-8")
+            with unittest.mock.patch("workshop.cost.transcripts", lambda work: Path(tmp)):
+                return cost.spent(Path("/w"), START, START + 3600)
+
+    def test_a_step_with_the_notice_is_priced_and_counts_no_turn_for_it(self):
+        turn = entry("m1", 1, {"input_tokens": 1_000_000})
+        found = self.spent(turn, entry("m2", 2, {"input_tokens": 0}, "<synthetic>"))
+        self.assertEqual((found["turns"], found["model"], found["usd"]), (1, "claude-sonnet-5-5", 2.0))
+
+    def test_a_step_that_is_only_the_notice_cost_nothing(self):
+        found = self.spent(entry("m1", 1, {"input_tokens": 0}, "<synthetic>"))
+        self.assertEqual((found["turns"], found["model"], found["usd"]), (0, "", 0))
+
+
 class Background(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
