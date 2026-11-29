@@ -91,6 +91,43 @@ def background(work: Path, since: float) -> set[str]:
     return started - ended
 
 
+TASK = "toolUseResult.backgroundTaskId on a user line"
+NOTICE = "a task notification carrying <task-id>"
+# What every turn must hold. The time is checked through turns(), which also needs to read it.
+TURN = ("message.id", "message.model", *(f"message.usage.{name}" for name in (*INPUT, "output_tokens", "cache_creation.ephemeral_1h_input_tokens")))
+
+
+def holds(value: object, dotted: str) -> bool:
+    for name in dotted.split("."):
+        if name not in fields(value):
+            return False
+        value = fields(value)[name]
+    return True
+
+
+def unread(folder: Path, since: float) -> tuple[list[str], list[str]]:
+    """What the sessions written since then lack of what's read above, and what they never had the chance to show. A rename in Claude Code fails silently: a step looks finished early, or costs nothing."""
+    paths = [path for path in folder.glob("*.jsonl") if path.stat().st_mtime >= since]
+    lines = [entry for path in paths for entry in entries(path)]
+    replies = [entry for entry in lines if entry.get("type") == "assistant"]
+    if not replies:
+        return ["type 'assistant'"], [TASK, NOTICE]
+    missing = [name for name in TURN if not any(holds(entry, name) for entry in replies)]
+    if not any(True for path in paths for _ in turns(path)):
+        missing.insert(0, "timestamp")
+    blocks = [(entry, block) for entry in lines for content in [fields(entry.get("message")).get("content")] if isinstance(content, list) for block in map(fields, content)]
+    asked = {b.get("id") for e, b in blocks if e.get("type") == "assistant" and b.get("type") == "tool_use" and b.get("name") == "Bash" and fields(b.get("input")).get("run_in_background")}
+    # A call that was refused or failed has no task for real reasons.
+    ran = [entry for entry, b in blocks if b.get("type") == "tool_result" and b.get("tool_use_id") in asked and not b.get("is_error")]
+    if not ran:
+        return missing, [TASK, NOTICE]
+    tasks = {task for e in ran if e.get("type") == "user" and (task := fields(e.get("toolUseResult")).get("backgroundTaskId"))}
+    ended = {told[1] for entry in lines if (told := TASK_ID.search(notice(entry)))}
+    if not tasks:  # with no id to match a notice to, any one shows they're still read
+        return [*missing, TASK, *([] if ended else [NOTICE])], []
+    return [*missing, *([] if tasks <= ended else [NOTICE])], []
+
+
 def writes(usage: dict[str, Any]) -> tuple[int, int]:
     """Tokens written to the 5-minute and the 1-hour cache."""
     long = usage.get("cache_creation", {}).get("ephemeral_1h_input_tokens", 0)
