@@ -666,6 +666,10 @@ class Engine:
             estimate = [parts[0][1]]  # this ticket builds the first PR
         if estimate:
             getattr(source, "set_estimate", lambda key, value: None)(run.key, estimate[-1])  # before the write, so a size Jira refuses stops it whole
+        handed = re.findall(r"^HANDOFF: (.+?)\s*$", text, re.MULTILINE)
+        text = re.sub(r"^HANDOFF: .*$", "", text, flags=re.MULTILINE)
+        if handed:
+            text = text.rstrip() + "\n\n### Handed on\n\n" + "".join(f"- {key}: {what}\n" for key, what in self._hand_on(run, source, handed))
         source.publish(run.key, step["section"], text, step["label"])
         source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])
@@ -673,6 +677,26 @@ class Engine:
             self._move(run, "designed")
         if len(parts) > 1:
             self._split(run, source, parts)
+
+    def _hand_on(self, run: Run, source: Source, lines: list[str]) -> list[tuple[str, str]]:
+        """Work this ticket gave away lands on the ticket that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""
+        noted = self.store.files(run) / "handoffs.json"
+        done = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else {}
+        handed = []
+        for line in lines:
+            target, *rest = [piece.strip() for piece in line.split("|")]
+            words = target.split()
+            fresh = words[:1] == ["new"]
+            what = " | ".join(rest[1:] if fresh else rest)
+            if line not in done:
+                if fresh:
+                    done[line] = source.hand_on_new(run.key, words[1] if len(words) > 1 else "", rest[0], what)
+                else:
+                    source.hand_on(run.key, target, what)
+                    done[line] = target
+                noted.write_text(json.dumps(done), encoding="utf-8")
+            handed.append((done[line], what))
+        return handed
 
     def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]]) -> None:
         """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice."""
@@ -1249,7 +1273,8 @@ class Engine:
             notes.write(f"{text}\n\n")
 
     def _write_brief(self, run: Run) -> None:
-        ticket = self.source_for(run).get(run.key)
+        source = self.source_for(run)
+        ticket = source.get(run.key)
         stack = (
             f"\n## Where this branch starts\n\nThis branch starts from `{run.base}`, the branch of {run.below}, whose PR hasn't merged yet. "
             f"Build only this ticket's part, on top of it. Where the ticket says to wait for {run.below} to merge, or to start from another branch, ignore that: "
@@ -1257,7 +1282,14 @@ class Engine:
             if run.below
             else ""
         )
-        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{stack}", encoding="utf-8")
+        decided = source.upstream(run.key) if hasattr(type(source), "upstream") else []
+        before = (
+            "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"
+            + "".join(f"\n### {key}\n\n{text.strip()}\n" for key, text in decided)
+            if decided
+            else ""
+        )
+        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{stack}{before}", encoding="utf-8")
 
     def _prepare(self, run: Run) -> None:
         # Each part records what it made, so a resume skips what already exists.

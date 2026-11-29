@@ -502,6 +502,40 @@ class JiraSource:
             self._call("POST", "issueLink", {"type": {"name": "Blocks"}, "inwardIssue": {"key": blocker}, "outwardIssue": {"key": key}})
         return key
 
+    def hand_on(self, origin: str, target: str, what: str) -> None:
+        """What another ticket gave this one, under its own heading inside the original, so a later prepare of this ticket keeps it. A rerun replaces it."""
+        block = f"h2. Taken over from {origin}\n\n{wiki(what)}"
+        earlier = re.compile(rf"^h2\. Taken over from {re.escape(origin)}[ \t]*\n.*?(?=^h2\. |\Z)", re.MULTILINE | re.DOTALL)
+        body = self.body(target)
+        self.rewrite(target, earlier.sub(lambda _: f"{block}\n\n", body, count=1) if earlier.search(body) else f"{body.rstrip()}\n\n{block}")
+        self._call("POST", "issueLink", {"type": {"name": "Relates"}, "inwardIssue": {"key": origin}, "outwardIssue": {"key": target}})
+
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str]) -> str:
+        """A ticket for work no ticket held yet, filed like its origin but not prepared or queued, in the repo named."""
+        f = self._call("GET", f"issue/{origin}?fields=labels,parent,assignee,priority,issuetype")["fields"]
+        labels = [name for name in f["labels"] if name not in (self.label, f"{self.label}-claimed", *drop)]
+        if repo:
+            labels = [name for name in labels if name != self.repo_name] + [repo]
+        fields: dict[str, Any] = {"project": {"key": origin.rsplit("-", 1)[0]}, "summary": title, "description": wiki(f"Taken over from {origin}.\n\n{what}"), "issuetype": {"id": f["issuetype"]["id"]}, "labels": labels}
+        for name in ("parent", "priority"):
+            if f.get(name):
+                fields[name] = {"key": f[name]["key"]} if name == "parent" else {"id": f[name]["id"]}
+        if f.get("assignee"):
+            fields["assignee"] = {"accountId": f["assignee"]["accountId"]}
+        key = self._call("POST", "issue", {"fields": fields})["key"]
+        self._call("POST", "issueLink", {"type": {"name": "Relates"}, "inwardIssue": {"key": origin}, "outwardIssue": {"key": key}})
+        return key
+
+    def upstream(self, key: str) -> list[tuple[str, str]]:
+        """What each ticket blocking this one agreed, in full, so a handover nobody wrote down still reaches the build."""
+        links = self._call("GET", f"issue/{key}?fields=issuelinks")["fields"].get("issuelinks", [])
+        found = []
+        for blocker in [link["inwardIssue"]["key"] for link in links if link["type"]["inward"] == "is blocked by" and "inwardIssue" in link]:
+            attached = self._attached(self._call("GET", f"issue/{blocker}?fields=attachment")["fields"].get("attachment") or [])
+            if text := "\n\n".join(attached[f"{name.lower()}.md"] for name in SECTIONS if f"{name.lower()}.md" in attached):
+                found.append((blocker, text))
+        return found
+
     def claim(self, key: str) -> None:
         labels = {"update": {"labels": [{"add": f"{self.label}-claimed"}]}}
         self._call("PUT", f"issue/{key}", labels)
@@ -882,6 +916,19 @@ class PrepareSource:
         if not (add := getattr(self.ticket, "add_part", None)):
             raise ToolError("this source can't file a ticket for each PR")
         return add(self._key(key), self._key(blocker), title, body)
+
+    def hand_on(self, key: str, target: str, what: str) -> None:
+        if not (hand_on := getattr(self.ticket, "hand_on", None)):
+            raise ToolError("this source can't hand work to another ticket")
+        hand_on(self._key(key), target, what)
+
+    def hand_on_new(self, key: str, repo: str, title: str, what: str) -> str:
+        if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
+            raise ToolError("this source can't file a ticket for work handed on")
+        return hand_on_new(self._key(key), repo, title, what, [self._label(stage) for stage in STAGES])
+
+    def upstream(self, key: str) -> list[tuple[str, str]]:
+        return getattr(self.ticket, "upstream", lambda key: [])(self._key(key))
 
     def queued(self) -> list[str]:
         return self.ticket.ready()
