@@ -30,6 +30,18 @@ A run's question was answered: by you, a comment on the ticket or the lead agent
 
 You said yes at a gate. Since 2026-10-31.
 
+## `budget`
+
+A run passed 80% of its budget, or you carried on from a budget stop. The first has `spent` and `limit`, the second the other three. Since 2026-11-29.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `spent` | sometimes |  | what the run had spent, in API-equivalent dollars |
+| `limit` | sometimes |  | the spend it stops at, in the same dollars |
+| `step` | sometimes |  | the step's id |
+| `passed` | sometimes |  | true when you carried on |
+| `note` | sometimes |  | what you wrote with it, which may be empty |
+
 ## `check_failed`
 
 Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on. Since 2026-10-31.
@@ -204,6 +216,7 @@ A sweep's proposal named a ticket that has a run or isn't open to it, so nothing
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `ticket` | always |  | the ticket's key |
+| `why` | always | 2026-11-29 | its reason |
 
 ## `merged`
 

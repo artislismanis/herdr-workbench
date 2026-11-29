@@ -90,6 +90,22 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
     return find
 
 
+def budget_for(cfg: dict[str, Any]) -> Callable[[Run], float]:
+    """A repo's max_usd beats the top level's, and 0 turns it off. A run whose repo has left the config has none."""
+
+    def find(run: Run) -> float:
+        repo = cfg.get("repos", {}).get(run.repo)
+        return 0 if repo is None else repo.get("max_usd", cfg.get("max_usd", 0))
+
+    return find
+
+
+def bad_budget(cfg: dict[str, Any]) -> bool:
+    """Checked at startup, as a wrong type would only fail once a step ends, outside what stops a run cleanly."""
+    found = [table["max_usd"] for table in (cfg, *cfg.get("repos", {}).values()) if "max_usd" in table]
+    return any(isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0 for value in found)
+
+
 def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
@@ -769,6 +785,9 @@ def main(argv: list[str]) -> int:
         # Without one, workshop's comments would read as yours and nothing could tell them apart.
         print(f"workshop: comment_prefix in {config_path()} can't be empty", file=sys.stderr)
         return 1
+    if bad_budget(cfg):
+        print(f"workshop: max_usd in {config_path()} must be a number, 0 or more", file=sys.stderr)
+        return 1
     try:
         hours_of(cfg.get("throttle", {}))
     except ValueError as bad:
@@ -776,7 +795,7 @@ def main(argv: list[str]) -> int:
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {})), prefix=prefix)
+    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {})), prefix=prefix, budget_for=budget_for(cfg))
     try:
         match command:
             case "tick":

@@ -114,6 +114,6 @@ description = "Annotate: review this pane's last 200 lines"
 # herdr's own rows otherwise, as of 0.9.5.
 [ui.sidebar.spaces]
 rows = [
-  ["state_icon", { token = "workspace", rules = [{ equals = "workshop", fg = "#61afef", bold = true }] }, { token = "$workshop", dim = true, rules = [{ equals = "fix", fg = "#e06c75", bold = true, dim = false }, { equals = "decide", fg = "#e5c07b", bold = true, dim = false }, { equals = "drafted", fg = "#e5c07b", dim = false }, { equals = "your turn", fg = "#e5c07b", dim = false }] }],
+  ["state_icon", { token = "workspace", rules = [{ equals = "workshop", fg = "#61afef", bold = true }] }, { token = "$workshop", dim = true, rules = [{ starts_with = "fix", fg = "#e06c75", bold = true, dim = false }, { starts_with = "decide", fg = "#e5c07b", bold = true, dim = false }, { starts_with = "drafted", fg = "#e5c07b", dim = false }, { starts_with = "your turn", fg = "#e5c07b", dim = false }] }],
   ["branch", "git_status"],
 ]

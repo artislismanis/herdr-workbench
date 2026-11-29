@@ -71,9 +71,9 @@ Reply with only a JSON object:
 
 
 def question(run: Run) -> str:
-    """Only an agent's own question. A gate or a stopped step is the person's."""
+    """Only an agent's own question. A gate, a stopped step or a spent budget is the person's."""
     step = run.current
-    if run.status != "waiting" or step is None or step["kind"] != "agent" or step.get("interactive"):
+    if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive"):
         return ""
     return run.reason
 
