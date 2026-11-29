@@ -17,7 +17,7 @@ from typing import Any
 from .backlog import SNAPSHOT, github_repo, poll
 from . import lead
 from .board import show
-from .boardview import full_pile, waiting
+from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine import ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, Engine, Park
@@ -369,14 +369,19 @@ def running(engine: Engine) -> list[Run]:
     return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at]  # a talk waits on you, so it takes no slot
 
 
+def work_of(cfg: dict[str, Any]) -> Work:
+    """Your working hours, which any wait on you is counted in."""
+    limits = DEFAULTS | cfg.get("throttle", {})
+    return tuple(limits["work_hours"]), limits["work_days"]
+
+
 def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     """Every 5 minutes, with no API calls: reminds you of what's waited, and puts each run's state back in herdr's sidebar, which forgets it on a restart."""
     runs = engine.store.all()
     for run in runs:
         engine.show(run)
-    limits = DEFAULTS | cfg.get("throttle", {})
     found = waiting(runs, engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), engine.reviewable, engine.store.history())
-    remind(engine.store, found, time.time(), engine.tools.notify, (tuple(limits["work_hours"]), limits["work_days"]))
+    remind(engine.store, found, time.time(), engine.tools.notify, work_of(cfg))
 
 
 def read_limits(engine: Engine) -> None:
@@ -391,6 +396,12 @@ def your_pile(engine: Engine, cfg: dict[str, Any]) -> str:
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)
     return len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or your_pile(engine, cfg))
+
+
+def self_review(engine: Engine, run: Run) -> str:
+    said = engine.review(run)
+    engine.self_review(run)
+    return said
 
 
 def keep(engine: Engine, run: Run, text: str) -> str:
@@ -669,7 +680,8 @@ def offer_reply(run: Run, source: Any, chat: Chat | None, started: float) -> Non
 
 def finish_reply(engine: Engine, run: Run, path: str, root: Path) -> int:
     """Shows everything that would leave this machine, then one go for all of it."""
-    changed = engine.tools.changes(Path(path))
+    behind = engine.tools.unpushed(Path(path), run.branch)
+    changed = engine.tools.changes(Path(path)) + ([f"{behind} commit(s) not pushed"] if behind else [])
     print(f"{run.repo}/{run.key}  {run.pr}")
     print("\n".join(["Fixes to push:", *changed]) if changed else "No fixes to push.")
     replies = engine.replies(run)
@@ -795,7 +807,7 @@ def main(argv: list[str]) -> int:
             case "explain":
                 print(engine.explain(engine.store.find(argv[1])))
             case "resume":
-                waited(root, lambda: print(engine.explain(engine.resume(engine.store.find(argv[1])))))
+                waited(root, lambda: print(engine.explain(engine.resume(engine.store.find(argv[1]), person=True))))
             case "pr":
                 mode = "claimed" if "--claimed" in argv else "silent" if "--silent" in argv else ""
                 waited(root, lambda: print(engine.explain(begin_review(engine, cfg, argv[1], mode))))
@@ -823,7 +835,7 @@ def main(argv: list[str]) -> int:
                     raise Park("Not now: every slot is busy, or the limits are holding new work.")
                 waited(root, lambda: print(engine.explain(begin_sweep(engine, cfg, argv[1], argv[2]))))
             case "review":
-                waited(root, lambda: print(engine.review(engine.store.find(argv[1]))))
+                waited(root, lambda: print(self_review(engine, engine.store.find(argv[1]))))
             case "finish":
                 return finish(engine, root, cfg)
             case "approve":
@@ -837,7 +849,7 @@ def main(argv: list[str]) -> int:
             case "keep":
                 waited(root, lambda: print(keep(engine, engine.store.find(argv[1]), argv[2])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:])))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True))))
             case "pass":
                 waited(root, lambda: print(engine.explain(engine.accept(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "drop":
@@ -850,7 +862,7 @@ def main(argv: list[str]) -> int:
             case "schedule":
                 print(schedule(argv[1:]))
             case "stats":
-                print(stats(engine.store.history()))
+                print(stats(engine.store.history(), work_of(cfg)))
             case "refresh":
                 read_limits(engine)
                 warm_tickets(engine)

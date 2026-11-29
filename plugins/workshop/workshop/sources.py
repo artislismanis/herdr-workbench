@@ -931,8 +931,12 @@ class SweepSource:
     def _open(self) -> list[Item]:
         return [item for item in self.tickets.backlog() if not item.queued]  # queued work is yours, so a sweep can't reach it
 
-    def open_keys(self) -> list[str]:
-        return [item.key for item in self._open()]
+    def out_of_reach(self, key: str) -> str:
+        """Why a ticket can't be touched, or nothing."""
+        found = next((item for item in self.tickets.backlog() if item.key == key), None)
+        if found is None:
+            return "it's no longer open, or it's claimed"
+        return "it's queued" if found.queued else ""
 
     def get(self, key: str) -> Ticket:
         tickets = [f"- {item.key}: {item.title}" for item in self._open()] or ["None."]

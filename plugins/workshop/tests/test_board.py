@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.backlog import SNAPSHOT  # noqa: E402
 from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, REVIEW, WHEEL, Ask, Board  # noqa: E402
-from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
+from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import FOCUS, Run, Store  # noqa: E402
@@ -301,6 +301,15 @@ class Ages(unittest.TestCase):
         lines = [line for line in deliveries([run("1", "parked"), run("2")], events, lambda r: "", WIDE, start + 5 * 3600) if line.run]
         ages = {line.run.key: next(span.style for span in line.spans if span.text.strip() == "5h") for line in lines}
         self.assertEqual(ages, {"1": "yellow", "2": "dim"})
+
+    def test_a_talk_leaves_the_wait_as_long_as_it_was(self):
+        start = datetime(2026, 11, 9, 8).timestamp()
+        events = [{"type": "parked", "repo": "r", "key": "1", "at": self.stamp(start)}, {"type": "intervened", "repo": "r", "key": "1", "at": self.stamp(start + 4 * 3600), "what": "talk", "step": "plan"}]
+        stopped = run("1", "parked")
+        for lines in (deliveries([stopped], events, lambda r: "", WIDE, start + 5 * 3600), now_view([stopped], [], lambda pr: None, lambda r: "", [], events, start + 5 * 3600, WIDE)):
+            self.assertIn("5h", next(line for line in lines if line.run).text)
+        self.assertEqual(waiting([stopped], [], lambda r: False, events)[0].since, self.stamp(start))
+        self.assertEqual([line.text.split()[-1] for line in recent(events, 5)], ["parked"])
 
     def test_a_run_waiting_on_reviewers_names_you_as_its_author(self):
         line = next(line for line in deliveries([run(status="done", pr="u", opened=True)], [], lambda r: "", WIDE) if line.run)
@@ -695,6 +704,19 @@ class PRs(unittest.TestCase):
         self.assertIn("not started", next(line for line in lines if "Queue" in line))
         self.assertIn("●", next(line for line in lines if "requirements.md" in line))
         self.assertIn("○", next(line for line in lines if "queue" in line and "Queue" not in line))
+
+    def test_a_sweep_says_what_it_left_alone_on_its_row_and_detail(self):
+        left = "Close 116, Say goodbye: it has a run, waiting."
+        found = run("sweep-docs-1", "done", sweeping="docs", landed="swept", left_alone=[left])
+        row = run_item(found, "docs sweep", "")
+        self.assertEqual((row.title, row.tone), ("docs sweep, left 1 alone", "yellow"))
+        self.assertIn(f"Left alone: {left}", joined(drill(found, [], "docs sweep", "", "", WIDE)))
+
+    def test_a_sweep_that_left_nothing_alone_looks_as_before(self):
+        found = run("sweep-docs-1", "done", sweeping="docs", landed="swept")
+        row = run_item(found, "docs sweep", "")
+        self.assertEqual((row.title, row.tone), ("docs sweep", ""))
+        self.assertNotIn("Left alone", joined(drill(found, [], "docs sweep", "", "", WIDE)))
 
     def test_a_review_starts_from_its_pr_and_a_sweep_from_its_brief(self):
         steps = [{"id": "look", "kind": "agent"}]
@@ -2301,6 +2323,8 @@ class OpenLead(unittest.TestCase):
                 Tools().open_lead(lead)
             self.assertIn("lead engineer", (lead / "CLAUDE.md").read_text())
             kept = json.loads((lead / ".claude" / "settings.local.json").read_text())
+            typed = shlex.split(called.call_args.args[4])
+            flag = json.loads(Path(typed[2]).read_text())
         self.assertEqual((kept["model"], kept["permissions"]["defaultMode"], kept["allowedMcpServers"]), ("opus", "auto", []))
         self.assertIn("Bash(git push --force*)", kept["permissions"]["deny"])
         self.assertIn("mcp__*", kept["permissions"]["deny"])
@@ -2308,9 +2332,8 @@ class OpenLead(unittest.TestCase):
         self.assertEqual(kept["permissions"]["additionalDirectories"], [str(lead.parent), f"{home}/.config/workshop", f"{home}/.herdr/worktrees"])
         asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Lead", "--focus")
         self.assertEqual(called.call_args.args[:4], ("herdr", "pane", "run", "w2:p5"))
-        argv = shlex.split(called.call_args.args[4])
-        self.assertEqual((argv[:2], argv[3:]), (["claude", "--settings"], ["--continue"]))
-        self.assertIn("Bash(git push --force*)", json.loads(argv[2])["permissions"]["deny"])
+        self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--continue"]))
+        self.assertIn("Bash(git push --force*)", flag["permissions"]["deny"])
 
     def test_a_first_talk_starts_fresh(self):
         tabs = {"result": {"tabs": []}}

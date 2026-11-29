@@ -1,6 +1,7 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from datetime import UTC, datetime
@@ -16,6 +17,29 @@ START = datetime(2026, 10, 31, 9, 0, tzinfo=UTC).timestamp()
 def entry(id_, minute, usage, model="claude-sonnet-5-5"):
     at = datetime(2026, 10, 31, 9, minute, tzinfo=UTC).isoformat().replace("+00:00", "Z")
     return json.dumps({"type": "assistant", "timestamp": at, "message": {"id": id_, "model": model, "usage": usage}})
+
+
+def result(value, output=""):
+    """A tool's result line: Claude Code's own account of it, beside the output the agent saw."""
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "content": output}]}, "toolUseResult": value}
+
+
+def notice(task):
+    return f"<task-notification>\n<task-id>{task}</task-id>\n</task-notification>"
+
+
+def started_text(task):
+    return f"Command running in background with ID: {task}. Async agent launched successfully. agentId: {task}"
+
+
+def quoted(text):
+    """The places a transcript holds text an agent read, ran or wrote."""
+    return [
+        result({"type": "text", "file": {"content": text}}, text),
+        result({"stdout": text, "stderr": ""}, text),
+        {"type": "api-request-blob", "content": text},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write", "input": {"content": text}}]}},
+    ]
 
 
 class Spent(unittest.TestCase):
@@ -94,24 +118,89 @@ class Spent(unittest.TestCase):
         self.assertEqual(cost.summary([]), "")
 
 
-
 class Background(unittest.TestCase):
-    def test_work_started_in_the_background_counts_until_its_notice_arrives(self):
-        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": tmp}):
-            folder = cost.transcripts(Path("/w"))
-            folder.mkdir(parents=True)
-            lines = [
-                "Command running in background with ID: b1. Output is being written to",
-                "Command did not complete within its 600s timeout and was moved to the background (ID: b2).",
-                "Async agent launched successfully. (This tool result is internal metadata)\\nagentId: a3 (internal ID",
-                "agentId: s4 (use SendMessage to continue)",
-                "<task-notification><task-id>b1</task-id><status>completed</status>",
-                "Command running in background with ID: b5. Output is being written to",
-                '{"message":"Successfully stopped task: b5 (pgrep -af run-local)"}',
-            ]
-            (folder / "t.jsonl").write_text("\n".join(json.dumps({"text": line}) for line in lines))
-            self.assertEqual(cost.background(Path("/w"), 0), {"b2", "a3"})
-            self.assertEqual(cost.background(Path("/w"), 9e12), set())
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patch = unittest.mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": tmp.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.folder = cost.transcripts(Path("/w"))
+        self.folder.mkdir(parents=True)
+
+    def running(self, *lines, since=0):
+        text = "\n".join(line if isinstance(line, str) else json.dumps(line) for line in lines)
+        (self.folder / "s.jsonl").write_text(text, encoding="utf-8")
+        return cost.background(Path("/w"), since)
+
+    def test_quoted_notices_start_nothing(self):
+        self.assertEqual(self.running(*quoted(started_text("q1"))), set())
+
+    def test_a_start_without_its_notice_is_running(self):
+        lines = [
+            result({"backgroundTaskId": "put"}),
+            result({"backgroundTaskId": "moved", "assistantAutoBackgrounded": True}),
+            result({"status": "async_launched", "agentId": "agent"}),
+            result({"status": "completed", "agentId": "done"}),
+        ]
+        self.assertEqual(self.running(*quoted(started_text("q1")), *lines), {"put", "moved", "agent"})
+
+    def test_a_queued_notice_ends_its_task(self):
+        line = {"type": "queue-operation", "operation": "enqueue", "content": notice("b1")}
+        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), result({"backgroundTaskId": "b2"}), line), {"b2"})
+
+    def test_a_notice_taken_up_mid_turn_ends_its_task(self):
+        line = {"type": "attachment", "attachment": {"commandMode": "task-notification", "prompt": notice("b1")}}
+        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), set())
+
+    def test_a_notice_sent_as_a_user_message_ends_its_task(self):
+        text = f"[SYSTEM NOTIFICATION]\n{notice('b1')}"
+        for content in (text, [{"type": "text", "text": text}]):
+            line = {"type": "user", "origin": {"kind": "task-notification"}, "message": {"content": content}}
+            self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), set())
+
+    def test_only_a_notices_first_task_id_counts(self):
+        line = {"type": "queue-operation", "operation": "enqueue", "content": notice("b1") + notice("b2")}
+        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), result({"backgroundTaskId": "b2"}), line), {"b2"})
+
+    def test_stopping_a_task_ends_it(self):
+        stop = result({"message": "stopped", "task_id": "b1", "task_type": "local_bash", "command": "sleep 9"})
+        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), stop), set())
+
+    def test_quoted_notices_end_nothing(self):
+        for text in (notice("b1"), f"Successfully stopped task: {'b1'}", json.dumps({"task_id": "b1", "task_type": "local_bash"})):
+            self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), *quoted(text)), {"b1"})
+
+    def test_only_a_tool_result_on_a_user_line_starts_a_task(self):
+        line = {**result({"backgroundTaskId": "b1"}), "type": "assistant"}
+        self.assertEqual(self.running(line), set())
+
+    def test_a_task_id_without_its_type_ends_nothing(self):
+        other = result({"task_id": "b1"})
+        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), other), {"b1"})
+
+    def test_a_queued_message_that_quotes_a_notice_ends_nothing(self):
+        line = {"type": "queue-operation", "operation": "enqueue", "content": f"See this: {notice('b1')}"}
+        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
+
+    def test_only_an_enqueued_operation_ends_a_task(self):
+        line = {"type": "queue-operation", "operation": "remove", "content": notice("b1")}
+        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
+
+    def test_unicode_line_breaks_stay_inside_their_line(self):
+        odd = "a\u0085b\u2028c\u2029d"
+        start = result({"backgroundTaskId": "b1", "stdout": odd})
+        end = {"type": "queue-operation", "operation": "enqueue", "content": notice("b1") + odd}
+        raw = [json.dumps(line, ensure_ascii=False) for line in (start, end)]  # as Claude Code writes them
+        self.assertEqual(self.running(raw[0]), {"b1"})
+        self.assertEqual(self.running(*raw), set())
+
+    def test_lines_of_another_shape_are_skipped(self):
+        odd = ['{"type": "user", "toolUseRes', "3", "[]", result("Error: no"), {"type": "user", "origin": "human"}, {"type": "attachment", "attachment": None}]
+        self.assertEqual(self.running(*odd, result({"backgroundTaskId": "b1"})), {"b1"})
+
+    def test_a_transcript_from_before_the_run_is_left_out(self):
+        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), since=time.time() + 60), set())
 
 
 class ByStep(unittest.TestCase):

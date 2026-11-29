@@ -17,7 +17,7 @@ DAILY_USD = 5.0
 CLAUDE_MD = 20_000  # characters of the repo's CLAUDE.md, enough for its rules
 TAIL = 8_000  # characters from the end of a stopped step's report, where the failure is
 # Stops only a person can clear, and loops that ran out of rounds: a retry would hand those a fresh set.
-PERSON = ("Rejected at", "is waiting for an answer in its pane", "someone else has pushed", "is checked out in", "changed tracked files", "still says", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on")
+PERSON = ("Rejected at", "is waiting for an answer in its pane", "someone else has pushed", "is checked out in", "changed tracked files", "still says", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "which run outside the deny list", "looks like a secret")
 
 ASK = """You are the lead engineer on a team. An agent building a change stopped to ask a person a question. Answer it only if the person's standing decisions, or the repo's own CLAUDE.md, already settle it. Otherwise leave it for the person, with the answer you'd suggest.
 
@@ -166,7 +166,7 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
     write(files, seen | {"also_retried": [step]})
     engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
     try:
-        return engine.retry(run, " ".join(part for part in (f"The lead agent: {seen['suggest']}", note) if part))
+        return engine.retry(run, " ".join(part for part in (f"The lead agent: {seen['suggest']}", note) if part), person=False)
     except STOPS as failed:  # one run's retry never stops the tick for the rest
         engine.store.event(run, "check_failed", reason=f"lead agent retry: {failed}")
         return engine.store.load(run.repo, run.key)
@@ -211,7 +211,7 @@ def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
         return run
     engine.store.event(run, "lead_answered", rule=seen["rule"])
     engine._post(run, f"The lead agent answered from the standing decisions: {seen['answer']}\n\nFrom: {seen['rule']}")
-    return engine.answer(run, seen["answer"], who="The lead agent, from the standing decisions,")
+    return engine.answer(run, seen["answer"], who="The lead agent, from the standing decisions,", person=False)
 
 
 def suggestion(engine: Engine, run: Run) -> str:

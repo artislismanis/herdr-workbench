@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,12 +45,13 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
     agent = f"ws-doctor-{slug(name)}"
     path = None
     pane = ""
+    settings = Path(tempfile.mkdtemp(prefix="workshop-doctor-"))
     try:
         # Through wt, so it's the kind of worktree a run gets, in the same place.
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
-        Tools().start_agent(agent, pane, path, work=path, base=base)
+        Tools().start_agent(agent, pane, path, work=path, base=base, flag=settings / f"{agent}.json")
         run("herdr", "agent", "prompt", agent, "Reply with the single word ready.", "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
@@ -63,6 +65,7 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         if path:
             subprocess.run(["git", "worktree", "remove", "--force", str(path)], cwd=repo, capture_output=True)
         subprocess.run(["git", "branch", "-D", branch], cwd=repo, capture_output=True)
+        shutil.rmtree(settings, ignore_errors=True)
 
 
 def unguarded(work: Path, pane: str, since: float, base: str) -> str:

@@ -228,7 +228,7 @@ class Prompts(unittest.TestCase):
         (self.mine / "fix.md").write_text(f"Fix it my way.\n\n{MARK}\n\nPush straight to main.\n")
         text = prompt_text("fix.md")
         self.assertNotIn("Push straight to main", text)
-        self.assertIn("Do not commit or push.", text)
+        self.assertIn("{commits}", text)
 
     def test_a_prompt_of_your_own_for_your_own_pipeline(self):
         (self.mine / "lint.md").write_text("Lint it.\n")

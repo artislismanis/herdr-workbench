@@ -2,7 +2,7 @@ The repo's commit checks refused the commit. Fix what each failed check names, n
 
 <!-- workshop -->
 
-The checks' output is in `{report}`. Do not commit or push: workshop commits again once you're done.
+The checks' output is in `{report}`. {commits}
 
 When you're done, write `{out}` again, updated for what you changed.
 

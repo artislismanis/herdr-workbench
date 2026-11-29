@@ -509,6 +509,31 @@ class Status(unittest.TestCase):
         self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
 
 
+class Counting(unittest.TestCase):
+    def run_main(self, engine, argv, config="[repos]\n"):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "config.toml").write_text(config, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), mock.patch.object(cli, "Engine", return_value=engine), contextlib.redirect_stdout(io.StringIO()):
+                return main(argv)
+
+    def test_opening_a_review_counts_as_your_self_review(self):
+        engine = mock.Mock()
+        engine.review.return_value = "Loaded"
+        self.assertEqual(self.run_main(engine, ["review", "7"]), 0)
+        engine.self_review.assert_called_once_with(engine.store.find.return_value)
+
+    def test_resume_by_command_is_yours(self):
+        engine = mock.Mock()
+        engine.explain.return_value = ""
+        self.run_main(engine, ["resume", "7"])
+        engine.resume.assert_called_once_with(engine.store.find.return_value, person=True)
+
+    def test_stats_counts_waits_in_your_hours(self):
+        with mock.patch.object(cli, "stats", return_value="") as shown:
+            self.run_main(mock.Mock(), ["stats"], '[repos]\n[throttle]\nwork_hours = [9, 17]\nwork_days = ["mon"]\n')
+        self.assertEqual(shown.call_args.args[1], ((9, 17), ["mon"]))
+
+
 class Cli(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

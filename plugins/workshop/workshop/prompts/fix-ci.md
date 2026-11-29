@@ -8,7 +8,9 @@ CI is failing on {pr}. Find out why before you change anything.
 
 <!-- workshop -->
 
-You may rerun failed checks. Do not commit, push, post or change anything else outside this checkout: workshop pushes your fix.
+{commits}
+
+You may rerun failed checks. Do not post, or change anything else outside this checkout.
 
 `{run}/ci.md`, if it exists, lists the checks that failed after workshop's last push, and `{run}/qa.md` has the output of the repo's own checks, if they ran. `{run}/feedback.md`, if it exists, says what the PR's author wants changed in your fix: do that first.
 
