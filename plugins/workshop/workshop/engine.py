@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .cost import breakdown, summary, total
-from .pipeline import PipelineError, contract, contract_text, prompt_text, prompts_of, shipped
+from .pipeline import EFFORT, PipelineError, blocks, contract, contract_text, prompt_text, prompts_of, shipped
 from .review import decisions, load_notes, load_replies, place, section
 from .shell import ToolError
 from .sources import Source
@@ -76,6 +76,11 @@ def _same_json(found: str | None, wrote: str) -> bool:
         return False
 
 
+def _effort_and_ttl(step: dict[str, Any], reviewing: bool) -> tuple[str, str]:
+    """A step's effort and prompt cache. The hour is for agents that wait on a person: talks, a PR's reviewer beside hunk, and the shared one that answers self-review."""
+    return step.get("effort", EFFORT), "5m" if step.get("fresh") and not step.get("interactive") and not reviewing else "1h"
+
+
 def pr_text(path: Path, key: str, headings: list[str]) -> tuple[str, str, str]:
     """The title and description pr-text wrote, and what's wrong with them, if anything."""
     lines = path.read_text(encoding="utf-8").strip().splitlines() if path.exists() else []
@@ -88,7 +93,7 @@ def pr_text(path: Path, key: str, headings: list[str]) -> tuple[str, str, str]:
 
 
 AFTER_MERGE_STEP = {"id": "after-merge", "stage": "Deploy", "kind": "agent", "prompt": "after-merge.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "LATER", "FAILED"], "then": {"LATER": {"wait": 6 * 3600, "max": 3}, "FAILED": {"park": "A check after the merge failed."}}}
-RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it."}}}
+RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "model": "sonnet", "advisor": "opus", "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it."}}}
 RESTACKS = 3  # conflicts an agent resolves for one run before it waits on you
 ENVIRONMENTS = {"main": "prod", "master": "prod", "dev": "preprod", "preprod": "preprod"}  # a repo can name its own
 NO_STEPS = {"none", "n/a", "nothing", "no"}
@@ -1150,15 +1155,21 @@ class Engine:
         self.store.event(run, "settings_restored", copy=copy)
 
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any]) -> None:
-        work, all_kept = Path(run.worktree), self.store.read(SETTINGS)
-        # Saved ahead of the start, which can fail: the next try mustn't take workshop's own file for what was there.
-        kept = all_kept.get(run.worktree) or {"before": self.tools.local_settings(work), "wrote": None}
+        before, wrote = self._keeping(run)
+        effort, ttl = _effort_and_ttl(step, run.reviewing)
+        self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, flag=self.store.root / "agent-settings" / f"{name}.json")
+
+    def _keeping(self, run: Run) -> tuple[str | None, Callable[[str], None]]:
+        """What the worktree's local settings held before any agent, and where to record what workshop writes over it."""
+        all_kept = self.store.read(SETTINGS)
+        # Saved ahead of the write, which can fail: the next try mustn't take workshop's own file for what was there.
+        kept = all_kept.get(run.worktree) or {"before": self.tools.local_settings(Path(run.worktree)), "wrote": None}
         self.store.write(SETTINGS, all_kept | {run.worktree: kept})
 
         def wrote(text: str) -> None:
             self.store.write(SETTINGS, self.store.read(SETTINGS) | {run.worktree: kept | {"wrote": text}})
 
-        self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), work, step.get("mcp", []), kept["before"], wrote, run.base, flag=self.store.root / "agent-settings" / f"{name}.json")
+        return kept["before"], wrote
 
     def _forget_settings(self, worktree: str) -> None:
         if worktree in (kept := self.store.read(SETTINGS)):
@@ -1723,6 +1734,11 @@ class Engine:
         if run.pr and run.pipeline["steps"][-1]["id"] == "restack":
             run.status = "done"  # delivered before, so it goes back to waiting on its PR
             self.save(run)
+            if not run.on_a_pr:
+                try:
+                    self._keep_lead(run)  # the restack agent's settings are still in the file
+                except STOPS as failed:
+                    self.store.event(run, "check_failed", reason=str(failed))
             return
         if run.merged_by and run.pipeline["steps"][-1]["id"] == "after-merge":
             run.status = "done"  # the next tick follows the PR on to prod, as before the checks
@@ -1782,13 +1798,26 @@ class Engine:
             self.store.event(run, "review_failed", reason=str(failed))
             self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again.")
 
+    def _lead_step(self, run: Run) -> dict[str, Any]:
+        """The first step the run's own agent ran. A pipeline whose steps are all fresh has none, so it gets what planning gets, not your default."""
+        return next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), None) or blocks()["tasks"]
+
+    def _keep_lead(self, run: Run) -> None:
+        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them."""
+        step = self._lead_step(run)
+        self._restore_settings(run)
+        before, wrote = self._keeping(run)
+        effort, ttl = _effort_and_ttl(step, run.reviewing)
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl))
+
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
-        first = next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), {})
-        self._restore_settings(run)
         if self.tools.agent_status(run.agent) == "gone":
-            self._start_agent(run, run.agent, run.pane, first)
+            self._restore_settings(run)
+            self._start_agent(run, run.agent, run.pane, self._lead_step(run))
             self.tools.point_review(Path(run.worktree), run.pane)
+        else:
+            self._keep_lead(run)
         told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
         sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"
         text = prompt_text("self-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr)

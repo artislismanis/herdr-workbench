@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: plan-without-fable
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  A config for the github repo, with no pipeline files written and no advisor lines anywhere, as the shipped defaults already fit the plan. Nothing under ~/.config/workshop is touched.

@@ -4,11 +4,11 @@ Turns a ticket from GitHub, Jira or a Markdown intent into a self-reviewed draft
 
 ## Set up
 
-Ask Claude to set up workshop's config: the `workshop-config` skill asks the critical questions one at a time and writes the file. Or copy `config.example.toml` to `~/.config/workshop/config.toml`, `chmod 600` it, and add your repos. Then:
+Ask Claude to set up workshop's config: the `workshop-config` skill asks the critical questions one at a time and writes the file. It also takes which models your Claude plan includes, and with a stronger one such as Fable it writes advisor lines for the planning talks and reviews into your pipeline files. Run it again after a plan change. Or copy `config.example.toml` to `~/.config/workshop/config.toml`, `chmod 600` it, and add your repos. Then:
 
 ```bash
 cd <repo> && claude     # accept folder trust once per clone; its worktrees inherit it
-workshop doctor         # checks tools, logins and repos, and launches a real agent
+workshop doctor         # checks tools, logins and repos, launches a real agent, and probes each model
 ```
 
 Each run gives its agent a folder of its own under `~/.local/state/workshop/runs`. Claude Code asks before it trusts a folder added that way, and the question stops a run nobody is watching. The install trusts that parent folder once, and `workshop doctor` checks it.
@@ -39,7 +39,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop stats` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
-| `workshop doctor [--no-launch]` | Finds what would stop a run, and with a launched agent, a change in Claude Code that would fool one |
+| `workshop doctor [--no-launch]` | Finds what would stop a run. It launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips both |
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
 
@@ -103,10 +103,10 @@ steps = ["tasks", "implement", "qa", "ai-review", "open-pr", "ci", "copilot"]
 
 | Pipeline | Steps |
 |---|---|
-| `ticket` | `tasks`, `implement`, `qa`, `ai-review` by a fresh agent, `pr-text`, `open-pr`, then `ci`, which waits for green checks on the draft and sends red back to `implement`, and `copilot` when `[review] copilot` is on |
+| `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for green checks on the draft and sends red back to `implement`, and `copilot` when `[review] copilot` is on |
 | `gated` | The same, with your approval after `tasks` |
 | `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
-| `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement`, `qa` and `ai-review`: an agent answers comments on your own PR |
+| `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR |
 | `fix-ci` | `fix-ci`, an agent finding why your PR's CI fails and fixing it, then `qa`, then `ci`, which pushes and watches the checks |
 | `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
 | `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it |
@@ -119,7 +119,27 @@ A `command` step runs what the repo sets for that step id under `[repos.<name>.c
 
 An agent step's `again` names the prompt for later rounds. In `ticket` and `gated`, a later `ai-review` looks only at what changed since the last one: are the flagged issues fixed, and do the changes add new bugs. That stops reviewers and agents changing code back and forth.
 
-Agent steps can set `model`, `advisor`, `mcp` and `minutes` (default 45). `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. Steps that aren't `fresh` share one agent, so they must agree on the model and the advisor.
+Agent steps can set `model`, `effort`, `advisor`, `mcp` and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. Workshop's steps start with:
+
+| Step | Model | Effort | Advisor | Agent |
+|---|---|---|---|---|
+| `tasks` | `opus` | `high` | | shared |
+| `implement` | `sonnet` | `medium` | `opus` | fresh each round |
+| `ai-review` | `opus` | `high` | | fresh |
+| `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
+| `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
+| `reply` | `opus` | `medium` | | shared |
+| `fix-ci` | `sonnet` | `medium` | `opus` | shared |
+
+The restack agent, which resolves a conflict with the branch below, is a Sonnet with the Opus advisor, and the after-merge agent a Sonnet. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
+
+Steps that aren't `fresh` share one agent, so they must agree on the model, the effort and the advisor. An unset effort counts as `medium`.
+
+The prompt cache follows from the step. A `fresh` step that isn't `interactive` gets the 5-minute cache. A talk, the shared agent, and the reviewer of someone else's PR, which stays beside hunk to answer you, get the 1-hour one, so a pause while you think doesn't rewrite it.
+
+The first step that isn't `fresh` sets the model self-review talks to, such as `tasks` in `ticket`. A pipeline whose steps are all fresh gets the `tasks` step's settings for it. When an agent comes back on the wrong model, look at `.claude/settings.local.json` in the run's worktree: workshop writes each agent's model, effort, advisor and cache there, and that's what a resume reads.
+
+`workshop doctor` warns when your own Claude settings, or a repo's `.claude/settings.json`, set `opusplan`, which is Sonnet outside plan mode, or `defaultMode: plan`, which stops an agent at its plan. It probes each model and advisor the pipelines name with one short call, which spends a few tokens, and names the steps where one isn't available or another model answers. It also warns of an advisor alias ranked below its step's model (`haiku`, `sonnet`, `opus`, `fable`).
 
 ## Writing a qa command
 
@@ -153,7 +173,7 @@ ticket_stage = "Plan and Design"
 steps = ["tasks", "implement", "qa", "ai-review", "security", "open-pr", "ci"]
 
 [step.ai-review]
-model = "opus"
+effort = "xhigh"
 
 [step.security]
 stage = "Test"
