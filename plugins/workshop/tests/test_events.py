@@ -1,0 +1,106 @@
+import ast
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections import defaultdict
+from pathlib import Path
+from unittest import mock
+
+PLUGIN = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PLUGIN))
+
+from workshop import cost, events  # noqa: E402
+from workshop.chat import Chat  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
+
+DOCS = PLUGIN.parents[1] / "docs" / "events.md"
+
+
+def calls():
+    """Every place the code logs an event: where, its type if that's written out, the fields written out, and whether more come through **."""
+    for path in sorted((PLUGIN / "workshop").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        own = {id(n) for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and c.name == "Store" for n in ast.walk(c)}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) or id(node) in own:
+                continue
+            on_store = ast.unparse(node.func.value).split(".")[-1] == "store"
+            if node.func.attr == "event" or node.func.attr == "note" and on_store:
+                at = 1 if node.func.attr == "event" else 2
+                kind = node.args[at].value if len(node.args) > at and isinstance(node.args[at], ast.Constant) else None
+                yield f"{path.name}:{node.lineno}", kind, [k.arg for k in node.keywords if k.arg], any(k.arg is None for k in node.keywords)
+
+
+class Events(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.store = Store(self.root / "state")
+        self.run_ = Run("r", "1", "/r", "main", {"steps": []})
+        self.log = self.store.root / "events.jsonl"
+
+    def spent_by_a_step(self):
+        folder = self.root / "transcripts"
+        folder.mkdir()
+        turn = {"type": "assistant", "timestamp": "2026-10-31T09:00:00+00:00", "message": {"id": "m", "model": "claude-sonnet-5-5", "usage": {"input_tokens": 1}}}
+        (folder / "s.jsonl").write_text(json.dumps(turn))
+        with mock.patch.object(cost, "transcripts", return_value=folder):
+            return cost.spent(Path("/w"), 0, 2e10)
+
+    def spent_by_one_call(self):
+        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "[]", "usage": {}}), "")
+        with mock.patch("workshop.tools.subprocess.run", return_value=done):
+            Chat({}, self.store, Tools().claude)._ask("chat-find", "hi", ["Read"])
+        return self.store.history()[-1]
+
+    def test_every_event_the_code_logs_is_in_the_table_with_its_fields(self):
+        logged, spread = defaultdict(set), set()
+        for where, kind, given, more in calls():
+            with self.subTest(where):
+                self.assertIsInstance(kind, str, "write the type out, so it can be checked")
+                self.assertIn(kind, events.EVENTS)
+                if more:
+                    spread.add(kind)
+                else:
+                    self.store.note("r", "1", kind, **dict.fromkeys(given))
+                logged[kind] |= set(given)
+        self.assertEqual(spread, {"spent"}, "log what a new ** passes here too")
+        self.store.event(self.run_, "spent", step="plan", asked=False, **self.spent_by_a_step())
+        for line in (self.store.history()[-1], self.spent_by_one_call()):
+            logged["spent"] |= line.keys() - events.COMMON.keys()
+        self.assertEqual(set(logged), set(events.EVENTS), "the table lists an event nothing logs")
+        for kind, event in events.EVENTS.items():
+            with self.subTest(kind):
+                self.assertEqual(logged[kind], {*event.required, *event.optional})
+
+    def test_an_unknown_type_is_refused_and_nothing_is_written(self):
+        with self.assertRaisesRegex(events.Refused, "'landd' isn't an event"):
+            self.store.event(self.run_, "landd", state="merged")
+        self.assertFalse(self.log.exists())
+
+    def test_a_missing_field_is_refused_and_nothing_is_written(self):
+        self.store.event(self.run_, "approved")
+        before = self.log.read_text()
+        with self.assertRaisesRegex(events.Refused, "a sent_back event needs by, verdict"):
+            self.store.note("r", "1", "sent_back", step="qa")
+        self.assertEqual(self.log.read_text(), before)
+
+    def test_an_empty_value_counts_as_there(self):
+        self.store.event(self.run_, "held", reason="")
+        self.assertEqual(self.store.history()[-1]["reason"], "")
+
+    def test_older_lines_read_back_as_they_are(self):
+        old = [{"type": "skipped", "repo": "r", "key": "1", "proposals": [1]}, {"type": "gone", "repo": "r", "key": "1"}, {"type": "spent", "repo": "r", "key": "1", "step": "plan"}]
+        self.log.write_text("".join(json.dumps(line) + "\n" for line in old))
+        self.assertEqual(self.store.events(self.run_), old)
+
+    def test_the_reference_page_is_the_tables(self):
+        self.assertEqual(DOCS.read_text(encoding="utf-8"), events.render(), "run: cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md")
+
+
+if __name__ == "__main__":
+    unittest.main()

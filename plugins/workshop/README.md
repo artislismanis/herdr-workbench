@@ -354,6 +354,8 @@ A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR
 
 Each agent step records its turns, tokens, minutes and API-equivalent dollars, read from Claude Code's transcripts. `workshop explain` shows them, the ticket gets the summary with the draft PR, and `workshop stats` adds them up across runs. On a subscription the dollars aren't a bill, they're for comparing steps. Prices live in `workshop/cost.py`, and a model not listed there shows as unpriced.
 
+All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a line. [docs/events.md](../../docs/events.md) lists each event and its fields, and workshop refuses to log one that isn't there or lacks a field it must have. For your own questions, use `jq` or DuckDB, such as `duckdb -c "select type, count(*) from read_json_auto('~/.local/state/workshop/events.jsonl') group by 1"`. A new event goes in `workshop/events.py`, then `cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md` rewrites the page.
+
 `workshop stats` also shows:
 
 | Line | What it counts |
