@@ -599,6 +599,7 @@ class Engine:
         alive = run.phase == "prompted" and self.tools.agent_status(run.step_agent or run.agent) != "gone"
         blocked = bool(run.blocked_at)
         run.status, run.reason, run.phase, run.blocked_at = "running", "", run.phase if alive or run.phase == "finished" else "", 0.0
+        run.cut_step = ""  # you stepped in, so a later cut-off gets its wait again
         self.store.event(run, "resumed")
         if blocked:  # parking moved the ticket to blocked, so it goes back as the work does
             self._move(run, "working")

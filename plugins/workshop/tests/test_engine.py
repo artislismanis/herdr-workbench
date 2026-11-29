@@ -2616,6 +2616,36 @@ class CutOff(Case):
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
 
+    def test_a_resume_after_a_second_cut_off_allows_another_wait(self):
+        run = self.after_reset(self.cut())
+        self.tools.statuses["ws-de-1"] = "idle"
+        run = self.engine.resume(self.engine.advance(run))
+        self.assertEqual(self.cut(run=run).resumes_at, self.RESET + RETRY_AFTER)
+
+    def test_passing_a_cut_off_step_forgets_its_retry(self):
+        run = self.after_reset(self.cut())
+        self.tools.statuses["ws-de-1"] = "idle"
+        run = self.engine.advance(run)
+        self.tools.resets = 0.0
+        run = self.engine.accept(run)
+        self.assertEqual((run.current["id"], run.cut_step), ("implement", ""))
+
+    def test_a_step_that_asked_you_something_asks_instead_of_waiting(self):
+        run = self.start()
+        (self.kept() / "ask.md").write_text("Which one?", encoding="utf-8")
+        run = self.cut(run=run)
+        self.assertEqual((run.status, run.reason, run.resumes_at), ("waiting", "tasks asks: Which one?", 0.0))
+
+    def test_the_cost_before_the_wait_isnt_counted_again(self):
+        spent, windows = self.tools.spent, []
+        self.tools.spent = lambda work, since, until: windows.append((since, until)) or spent(work, since, until)
+        run = self.start()
+        self.now = 2000.0
+        run = self.cut(run=run)
+        self.now = 3000.0
+        self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(windows, [(1000.0, 2000.0), (2000.0, 3000.0)])
+
     def test_an_ordinary_missing_report_still_parks(self):
         run = self.start()
         self.tools.statuses["ws-de-1"] = "idle"

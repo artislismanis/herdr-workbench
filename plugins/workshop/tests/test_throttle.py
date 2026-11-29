@@ -170,12 +170,16 @@ class Burn(Case):
     def test_a_burn_reaching_pause_new_at_holds_only_new_work(self):
         steps, new = self.held(66, (24, 62))  # 10 an hour, so 86 at the reset
         self.assertEqual(steps, "")
-        self.assertIn("would reach 80%", new)
+        self.assertIn("would reach 86% before its reset in 2h 0m. It's held at 80%.", new)
 
     def test_a_faster_burn_holds_steps_too_and_says_the_projection(self):
-        steps, new = self.held(66, (20, 62), (10, 64))  # 12 an hour, so 90
-        self.assertEqual(steps, "The 5h limit is 66% used and rising 12% an hour, so it would reach 90% before its reset in 2h 0m.")
-        self.assertIn("would reach 80%", new)
+        steps, new = self.held(66, (20, 61), (10, 63))  # 15 an hour, so 96
+        said = "The 5h limit is 66% used and rising 15% an hour, so it would reach 96% before its reset in 2h 0m."
+        self.assertEqual((steps, new), (f"{said} It's held at 90%.", f"{said} It's held at 80%."))
+
+    def test_a_projection_past_the_whole_window_says_so(self):
+        steps, _ = self.held(66, (20, 56))  # 30 an hour, so 126
+        self.assertIn("so it would pass 100% before its reset", steps)
 
     def test_samples_older_than_30_minutes_dont_count(self):
         self.assertEqual(self.held(66, (40, 20), (20, 66)), ("", ""))

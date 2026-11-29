@@ -182,9 +182,11 @@ class Throttle:
         if self.working():
             return ""
         rate = self._burn(used, left)
-        if rate <= 0 or used + rate * left < self.limits[at]:
+        projected = used + rate * left
+        if rate <= 0 or projected < self.limits[at]:
             return ""
-        return f"{said} and rising {rate * 3600:.0f}% an hour, so it would reach {self.limits[at]}% before its reset in {until(left)}."
+        reach = "pass 100%" if projected > 100 else f"reach {projected:.0f}%"
+        return f"{said} and rising {rate * 3600:.0f}% an hour, so it would {reach} before its reset in {until(left)}. It's held at {self.limits[at]}%."
 
     def _hold(self, at: str, week_margin: str) -> str:
         """Which rules the 5h window follows depends on the hour. The week always has to last to its reset, so running short means a break."""
