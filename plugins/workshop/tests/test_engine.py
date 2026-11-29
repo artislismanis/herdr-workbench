@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
-from workshop.engine import CI_NONE, CI_SETTLE, PREFIX, PROD_CHECK, STEP_TIMEOUT, RESTACK_STEP, RESTACKS, Engine, Park, ci_state, commit_rules  # noqa: E402
+from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, Item, PrepareSource, PullRequestSource, SweepSource, Ticket  # noqa: E402
@@ -1880,6 +1880,11 @@ class FakeTools:
     def background(self, work, since):
         return getattr(self, "pending", set())
 
+    resets = 0.0  # when the limit that cut the last turn off resets
+
+    def cut_off(self, work, since):
+        return self.resets
+
     def spent(self, work, since, until):
         return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
 
@@ -2561,6 +2566,107 @@ class Throttled(Case):
         self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
         tasks = [e for e in self.engine.store.events(run) if e["type"] == "step" and e["step"] == "tasks"]
         self.assertEqual([(e["state"], e["usage"]) for e in tasks], [("running", {"5h": 10, "7d": 20}), ("done", {"5h": 10, "7d": 20})])
+
+
+class CutOff(Case):
+    """A step the 5h limit cut off waits for the reset, then its agent carries on, once."""
+
+    RESET = 5000.0
+
+    def cut(self, agent="ws-de-1", run=None):
+        run = run or self.start()
+        self.tools.resets, self.tools.statuses[agent] = self.RESET, "idle"
+        return self.engine.advance(run)
+
+    def after_reset(self, run):
+        self.now = self.RESET + RETRY_AFTER
+        return self.engine.advance(run)
+
+    def holds(self, run):
+        return [e["reason"] for e in self.engine.store.events(run) if e["type"] == "held"]
+
+    def spends(self, run):
+        return [e for e in self.engine.store.events(run) if e["type"] == "spent"]
+
+    def test_it_waits_with_its_agent_then_prompts_it_once_and_finishes(self):
+        run = self.cut()
+        self.assertEqual((run.status, run.phase, run.resumes_at, run.cut_step), ("running", "prompted", self.RESET + RETRY_AFTER, "tasks"))
+        self.assertIn("Held: The usage limit cut tasks off", self.engine.explain(run))
+        self.assertEqual((self.tools.notes, len(self.spends(run))), ([], 1))
+        self.now = self.RESET
+        run = self.engine.advance(run)
+        self.assertEqual(len(self.tools.prompts), 1)
+        run = self.after_reset(run)
+        self.assertEqual(self.tools.prompts[-1], ("ws-de-1", CUT_OFF))
+        self.assertEqual((run.held, run.resumes_at, run.started_at, self.holds(run)[-1]), ("", 0.0, self.now, ""))
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.current["id"], run.cut_step, len(self.tools.prompts)), ("implement", "", 3))
+
+    def test_a_fresh_steps_agent_is_kept(self):
+        run = self.to_verify()
+        agent, closed = run.step_agent, list(self.tools.closed)
+        run = self.cut(agent, run)
+        self.assertEqual((run.step_agent, run.phase, self.tools.closed), (agent, "prompted", closed))
+        run = self.after_reset(run)
+        self.assertEqual(self.tools.prompts[-1], (agent, CUT_OFF))
+
+    def test_a_second_cut_off_parks(self):
+        run = self.after_reset(self.cut())
+        self.tools.statuses["ws-de-1"] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
+
+    def test_an_ordinary_missing_report_still_parks(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"] = "idle"
+        self.assertEqual(self.engine.advance(run).status, "parked")
+
+    def test_a_report_without_its_verdict_waits_too(self):
+        run = self.start()
+        (self.kept() / "tasks.md").write_text("half", encoding="utf-8")
+        self.assertEqual(self.cut(run=run).resumes_at, self.RESET + RETRY_AFTER)
+
+    def test_a_hold_at_the_reset_keeps_it_waiting(self):
+        run = self.cut()
+        self.throttle.held = "The weekly limit is used up."
+        run = self.after_reset(run)
+        self.assertEqual((run.held, len(self.tools.prompts)), ("The weekly limit is used up.", 1))
+        self.throttle.held = ""
+        run = self.engine.advance(run)
+        self.assertEqual((run.held, len(self.tools.prompts)), ("", 2))
+
+    def test_typing_in_its_pane_ends_the_wait_without_tripping_the_time_limit(self):
+        run = self.cut()
+        self.now += 3 * STEP_TIMEOUT
+        self.tools.statuses["ws-de-1"] = "working"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.resumes_at, run.held, run.started_at, self.holds(run)[-1]), ("running", 0.0, "", self.now, ""))
+
+    def test_the_wait_doesnt_count_against_the_time_limit(self):
+        run = self.cut()
+        self.now = self.RESET + 3 * STEP_TIMEOUT
+        run = self.engine.advance(run)
+        run = self.engine.advance(run)  # working again since the prompt
+        self.assertEqual(run.status, "running")
+
+    def test_a_report_that_appears_ends_the_wait(self):
+        run = self.finish_agent(self.cut(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.current["id"], run.resumes_at, run.held, self.holds(run)[-1]), ("implement", 0.0, "", ""))
+
+    def test_an_agent_that_goes_while_waiting_parks_and_a_retry_allows_another_wait(self):
+        run = self.cut()
+        self.tools.statuses["ws-de-1"] = "gone"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.resumes_at, run.held), ("parked", 0.0, ""))
+        run = self.engine.retry(run)
+        self.assertEqual(run.cut_step, "")
+        self.assertEqual(self.cut(run=run).resumes_at, self.RESET + RETRY_AFTER)
+
+    def test_what_it_spent_before_the_wait_counts_towards_the_budget(self):
+        self.engine.budget_for = lambda run: 0.4  # each of the two parts costs 0.25
+        run = self.after_reset(self.cut())
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.status, run.over_budget, len(self.spends(run))), ("waiting", True, 2))
 
 
 class Gates(Case):

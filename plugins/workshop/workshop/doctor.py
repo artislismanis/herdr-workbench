@@ -67,7 +67,7 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
         if missing:
             return Result(title, False, f"its transcript lacks what workshop reads, so a step could look finished early or cost nothing: {', '.join(missing)}")
-        skipped = f"it ran no background command, so these weren't checked: {', '.join(unseen)}. " if unseen else ""
+        skipped = f"the launched agent never had the chance to show these, so they weren't checked: {', '.join(unseen)}. " if unseen else ""
         return Result(title, True, note=f"{skipped}{NOT_PROBED}")
     except (ToolError, OSError, ValueError) as stop:
         return Result(title, False, f"{stop} {Tools().screen(pane)}".strip())

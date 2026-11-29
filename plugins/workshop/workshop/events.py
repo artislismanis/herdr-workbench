@@ -64,7 +64,7 @@ EVENTS = {
     "finished": Event("2026-10-31", "A run delivered its PR.", {"pr": Field("the PR's URL")}),
     "green": Event("2026-11-04", "A run fixing a PR's CI saw its checks pass."),
     "guided": Event("2026-10-31", "You told a run what to do. It has one of the two fields.", optional={"comments": Field("how many of your ticket comments it acted on"), "proposal": Field("the number of the proposal you gave guidance on", "2026-11-01")}),
-    "held": Event("2026-10-31", "The usage limits began or stopped keeping a run's next step back.", {"reason": Field("why it's held, empty once the hold lifts")}),
+    "held": Event("2026-10-31", "The usage limits began or stopped keeping a run's next step back, or a step they cut off began or stopped waiting.", {"reason": Field("why it's held, empty once the hold lifts")}),
     "hooks_accepted": Event("2026-11-29", "You retried a run parked over changed hooks, which accepts them for that run.", {"hooks": Field("a fingerprint of each one accepted")}),
     "intervened": Event(
         "2026-11-29",

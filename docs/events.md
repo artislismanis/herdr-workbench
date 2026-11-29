@@ -136,7 +136,7 @@ You told a run what to do. It has one of the two fields. Since 2026-10-31.
 
 ## `held`
 
-The usage limits began or stopped keeping a run's next step back. Since 2026-10-31.
+The usage limits began or stopped keeping a run's next step back, or a step they cut off began or stopped waiting. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
