@@ -1,6 +1,7 @@
 """How busy the machine and the limits have been, against the work running. Sampling reads /proc and a file, so it costs no tokens."""
 
 import json
+import os
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -16,6 +17,7 @@ DAY = 24 * 60 * 60
 WINDOWS = {"5h": 5 * 60 * 60, "7d": 7 * DAY}
 LOADS = (("0-2", 0, 2), ("3-4", 3, 4), ("5-8", 5, 8), ("9+", 9, 10**6))  # agents open at once
 ENOUGH_USE = 50  # points of the 5h limit, before its cost to the week means much
+TAIL = 4096  # bytes read from the end of the samples at first, which holds hours of them
 
 
 def sample(root: Path, limits: dict[str, float], agents: int, meter: Meter, clock: Callable[[], float] = time.time, wait: Callable[[float], None] = time.sleep) -> None:
@@ -34,15 +36,34 @@ def sample(root: Path, limits: dict[str, float], agents: int, meter: Meter, cloc
         path.write_text("".join(json.dumps(s) + "\n" for s in fresh), encoding="utf-8")
 
 
-def samples(root: Path) -> list[dict[str, Any]]:
-    path = root / SAMPLES
+def _parsed(text: str) -> list[dict[str, Any]]:
     found = []
-    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+    for line in text.splitlines():
         try:
             found.append(json.loads(line))
         except ValueError:
             continue  # a line cut short by a crash shouldn't lose the rest
     return found
+
+
+def samples(root: Path) -> list[dict[str, Any]]:
+    path = root / SAMPLES
+    return _parsed(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def recent(root: Path, since: float) -> list[dict[str, Any]]:
+    """The samples from then on, read from the end of the file: the board asks on every draw, and the file holds a month."""
+    path = root / SAMPLES
+    if not path.exists():
+        return []
+    with path.open("rb") as log:
+        size, back = log.seek(0, os.SEEK_END), TAIL
+        while True:
+            log.seek(max(0, size - back))
+            found = _parsed(log.read().decode("utf-8", errors="replace"))
+            if back >= size or (found and found[0]["at"] < since):
+                return [s for s in found if s["at"] >= since]
+            back *= 2
 
 
 def spent_at(event: dict[str, Any]) -> float:

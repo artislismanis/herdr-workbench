@@ -25,6 +25,7 @@ RATES = {
 }
 HAIKU_LONG = 100_000  # Haiku 5.5 costs five times as much for a prompt over this
 INPUT = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+SYNTHETIC = "<synthetic>"  # the model on a message Claude Code writes itself, such as its usage-limit notice
 
 
 def transcripts(work: Path) -> Path:
@@ -91,6 +92,34 @@ def background(work: Path, since: float) -> set[str]:
     return started - ended
 
 
+# Claude Code's account of a reply the usage limit refused. Only fields it writes itself: an agent can quote the notice's text.
+USAGE_LIMIT = "usage_limit_reached"
+LIMIT = ("apiError", "apiErrorParams.rate_limit_info.rateLimitType", "apiErrorParams.rate_limit_info.resetsAt")
+
+
+def cut_off(work: Path, since: float) -> float:
+    """When the 5h limit resets, if the last reply since then was Claude Code saying it's used up, otherwise 0. A weekly limit can be days off, so it doesn't count."""
+    last: tuple[float, dict[str, Any]] = (since, {})
+    for path in transcripts(work).glob("*.jsonl"):  # subagents' sit in folders below
+        if path.stat().st_mtime < since:
+            continue
+        for entry in entries(path):
+            if entry.get("type") != "assistant":
+                continue
+            try:
+                at = datetime.fromisoformat(entry["timestamp"]).timestamp()
+            except (ValueError, KeyError, TypeError):
+                continue
+            if at >= last[0]:
+                last = (at, entry)
+    found = last[1]
+    limit = fields(fields(found.get("apiErrorParams")).get("rate_limit_info"))
+    resets = limit.get("resetsAt")
+    if found.get("apiError") != USAGE_LIMIT or limit.get("rateLimitType") != "five_hour" or not isinstance(resets, (int, float)):
+        return 0
+    return resets
+
+
 TASK = "toolUseResult.backgroundTaskId on a user line"
 NOTICE = "a task notification carrying <task-id>"
 # What every turn must hold. The time is checked through turns(), which also needs to read it.
@@ -111,7 +140,11 @@ def unread(folder: Path, since: float) -> tuple[list[str], list[str]]:
     lines = [entry for path in paths for entry in entries(path)]
     replies = [entry for entry in lines if entry.get("type") == "assistant"]
     if not replies:
-        return ["type 'assistant'"], [TASK, NOTICE]
+        return ["type 'assistant'"], [TASK, NOTICE, *LIMIT]
+    # The limit can't be brought on to look, so its fields are only checked on a launch that happens to meet it.
+    refused = [entry for entry in replies if entry.get("error") == "rate_limit"]
+    gone = [name for name in LIMIT if refused and not any(holds(entry, name) for entry in refused)]
+    untried = [] if refused else list(LIMIT)
     missing = [name for name in TURN if not any(holds(entry, name) for entry in replies)]
     if not any(True for path in paths for _ in turns(path)):
         missing.insert(0, "timestamp")
@@ -120,12 +153,12 @@ def unread(folder: Path, since: float) -> tuple[list[str], list[str]]:
     # A call that was refused or failed has no task for real reasons.
     ran = [entry for entry, b in blocks if b.get("type") == "tool_result" and b.get("tool_use_id") in asked and not b.get("is_error")]
     if not ran:
-        return missing, [TASK, NOTICE]
+        return [*missing, *gone], [TASK, NOTICE, *untried]
     tasks = {task for e in ran if e.get("type") == "user" and (task := fields(e.get("toolUseResult")).get("backgroundTaskId"))}
     ended = {told[1] for entry in lines if (told := TASK_ID.search(notice(entry)))}
     if not tasks:  # with no id to match a notice to, any one shows they're still read
-        return [*missing, TASK, *([] if ended else [NOTICE])], []
-    return [*missing, *([] if tasks <= ended else [NOTICE])], []
+        return [*missing, TASK, *([] if ended else [NOTICE]), *gone], untried
+    return [*missing, *([] if tasks <= ended else [NOTICE]), *gone], untried
 
 
 def writes(usage: dict[str, Any]) -> tuple[int, int]:
@@ -174,7 +207,7 @@ def setup(folder: Path, since: float, until: float) -> int | None:
 
 def spent(work: Path, since: float, until: float) -> dict[str, Any]:
     folder = transcripts(work)
-    sent = list(messages(folder, since, until).values())
+    sent = [m for m in messages(folder, since, until).values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
     written = [writes(m.get("usage", {})) for m in sent]
     first = setup(folder, since, until)

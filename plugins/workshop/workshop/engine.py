@@ -6,6 +6,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ from .throttle import Throttle
 from .tools import LOCAL_SETTINGS, SHARED_SETTINGS, CommitRefused, Conflict, Tools, slug
 
 STEP_TIMEOUT = 45 * 60
+RETRY_AFTER = 60  # seconds past the 5h limit's reset before a step it cut off goes on, so the new window is open
+CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
@@ -317,6 +320,7 @@ class Engine:
     def _fresh_rounds(self, run: Run) -> None:
         # A person stepped in, so the rounds that ran out no longer apply. Attempt numbers (id#) keep agent names unique.
         run.loops = {step: used for step, used in run.loops.items() if step.endswith(("#", "!"))}
+        run.cut_step, run.resumes_at = "", 0.0
 
     def _keep_guidance(self, run: Run, note: str) -> None:
         """No agent is waiting for it, so it goes where the next one reads."""
@@ -396,7 +400,7 @@ class Engine:
         self.store.event(run, "passed", step=step["id"], note=note)
         self._keep_guidance(run, note)
         self._let_go(run)
-        run.status, run.reason, run.blocked_at, run.next_prompt = "running", "", 0.0, ""
+        run.status, run.reason, run.blocked_at, run.next_prompt, run.cut_step = "running", "", 0.0, "", ""
         run.step, run.phase = run.step + 1, ""
         self._move(run, "working")
         self.save(run)
@@ -600,6 +604,7 @@ class Engine:
         alive = run.phase == "prompted" and self.tools.agent_status(run.step_agent or run.agent) != "gone"
         blocked = bool(run.blocked_at)
         run.status, run.reason, run.phase, run.blocked_at = "running", "", run.phase if alive or run.phase == "finished" else "", 0.0
+        run.cut_step = ""  # you stepped in, so a later cut-off gets its wait again
         self.store.event(run, "resumed")
         if blocked:  # parking moved the ticket to blocked, so it goes back as the work does
             self._move(run, "working")
@@ -1436,6 +1441,9 @@ class Engine:
         if status not in ("working", "blocked", "gone") and not (step.get("verdict") and self._agreed(run, step)) and self.tools.background(Path(run.worktree), run.started_at):
             status = "working"  # it ended its turn to wait for its own background work, and wakes when that's done
         if status == "working":
+            if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
+                self._end_wait(run)
+                run.started_at = self.clock()
             if self.clock() - run.started_at > step.get("minutes", STEP_TIMEOUT / 60) * 60:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             return
@@ -1445,7 +1453,40 @@ class Engine:
             raise Park(f"Agent {agent} is waiting for an answer in its pane" + (f": {shown}" if shown else "."))
         if status == "gone":
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
-        self._agent_finished(run, step)
+        if not self._waits_for_limit(run, step, agent):
+            self._agent_finished(run, step)
+
+    def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
+        """A step the 5h limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
+        report = self._report(run, step)
+        if self._ask_file(run).exists() or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
+            self._end_wait(run)
+            return False
+        if run.resumes_at:
+            if self.clock() < run.resumes_at:
+                return True
+            if held := self.throttle.hold_steps():
+                run.held = held
+                return True
+            self._end_wait(run)
+            self.tools.prompt(agent, CUT_OFF)
+            run.started_at = self.clock()
+            return True
+        if run.cut_step == step["id"] or not (resets := self.tools.cut_off(Path(run.worktree), run.started_at)):
+            return False
+        self._log_spent(run, step)
+        run.cut_step, run.resumes_at = step["id"], resets + RETRY_AFTER
+        run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again
+        run.held = f"The usage limit cut {step['id']} off, so it goes on after the reset, from {datetime.fromtimestamp(run.resumes_at):%H:%M}."
+        self.store.event(run, "held", reason=run.held)
+        return True
+
+    def _end_wait(self, run: Run) -> None:
+        """Only a step about to start looks at the throttle's hold again, so a wait clears its own."""
+        if not run.resumes_at:
+            return
+        run.resumes_at, run.held = 0.0, ""
+        self.store.event(run, "held", reason="")
 
     def _talk(self, run: Run, step: dict[str, Any], agent: str, status: str) -> None:
         """A conversation has no time limit, and an agent going quiet just means it's your turn. Only a report with its verdict ends it."""
@@ -1606,10 +1647,7 @@ class Engine:
         self._step_done(run, step, report, verdict)
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
-        spent = self.tools.spent(Path(run.worktree), run.started_at, self.clock())
-        if not step.get("fresh"):  # a shared agent's first turn isn't this step's setup
-            spent.pop("setup_tokens", None)
-        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), **spent)
+        self._log_spent(run, step)
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
         if ask.exists():
@@ -1626,7 +1664,14 @@ class Engine:
         if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
 
+    def _log_spent(self, run: Run, step: dict[str, Any]) -> None:
+        spent = self.tools.spent(Path(run.worktree), run.started_at, self.clock())
+        if not step.get("fresh"):  # a shared agent's first turn isn't this step's setup
+            spent.pop("setup_tokens", None)
+        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), **spent)
+
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
+        run.cut_step = ""
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
@@ -1848,6 +1893,7 @@ class Engine:
 
     def _park(self, run: Run, reason: str) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
+        self._end_wait(run)
         run.status, run.reason = "parked", reason
         self.store.event(run, "parked", reason=reason)
         self._tell(run, f"Workshop stopped: {reason}")

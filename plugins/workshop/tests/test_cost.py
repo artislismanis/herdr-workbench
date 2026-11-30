@@ -118,6 +118,68 @@ class Spent(unittest.TestCase):
         self.assertEqual(cost.summary([]), "")
 
 
+class Synthetic(unittest.TestCase):
+    """Claude Code's own messages, such as the usage-limit notice, name no model."""
+
+    def spent(self, *lines):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.jsonl").write_text("\n".join(lines), encoding="utf-8")
+            with unittest.mock.patch("workshop.cost.transcripts", lambda work: Path(tmp)):
+                return cost.spent(Path("/w"), START, START + 3600)
+
+    def test_a_step_with_the_notice_is_priced_and_counts_no_turn_for_it(self):
+        turn = entry("m1", 1, {"input_tokens": 1_000_000})
+        found = self.spent(turn, entry("m2", 2, {"input_tokens": 0}, "<synthetic>"))
+        self.assertEqual((found["turns"], found["model"], found["usd"]), (1, "claude-sonnet-5-5", 2.0))
+
+    def test_a_step_that_is_only_the_notice_cost_nothing(self):
+        found = self.spent(entry("m1", 1, {"input_tokens": 0}, "<synthetic>"))
+        self.assertEqual((found["turns"], found["model"], found["usd"]), (0, "", 0))
+
+
+def refused(minute, kind="five_hour", error="usage_limit_reached", resets=START + 7200):
+    """The line Claude Code writes when a limit refuses a reply."""
+    line = json.loads(entry(f"n{minute}", minute, {"input_tokens": 0}, "<synthetic>"))
+    return json.dumps(line | {"error": "rate_limit", "apiError": error, "apiErrorParams": {"rate_limit_info": {"rateLimitType": kind, "resetsAt": resets}}})
+
+
+class CutOff(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def found(self, *lines, since=START, name="a.jsonl"):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines), encoding="utf-8")
+        with unittest.mock.patch("workshop.cost.transcripts", lambda work: self.folder):
+            return cost.cut_off(Path("/w"), since)
+
+    def test_the_notice_gives_the_reset(self):
+        self.assertEqual(self.found(entry("m1", 1, {}), refused(2)), START + 7200)
+
+    def test_one_from_before_then_doesnt_count(self):
+        self.assertEqual(self.found(refused(2), since=START + 600), 0)
+
+    def test_one_followed_by_another_turn_doesnt_count(self):
+        self.assertEqual(self.found(refused(2), entry("m2", 3, {})), 0)
+
+    def test_the_last_reply_counts_across_sessions(self):
+        self.found(entry("m2", 3, {}), name="b.jsonl")
+        self.assertEqual(self.found(refused(2)), 0)
+
+    def test_another_rate_limit_doesnt_count(self):
+        self.assertEqual(self.found(refused(2, error=None)), 0)
+
+    def test_the_weekly_limit_doesnt_count(self):
+        self.assertEqual(self.found(refused(2, kind="seven_day")), 0)
+
+    def test_a_subagents_notice_doesnt_count(self):
+        (self.folder / "s").mkdir()
+        self.assertEqual(self.found(refused(2), name="s/subagents/agent-a.jsonl"), 0)
+
+
 class Background(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -244,7 +306,7 @@ class Unread(unittest.TestCase):
         return self.unread([json.loads(json.dumps(line).replace(old, new)) for line in self.lines()])
 
     def test_a_whole_transcript_lacks_nothing(self):
-        self.assertEqual(self.unread(self.lines()), ([], []))
+        self.assertEqual(self.unread(self.lines()), ([], list(cost.LIMIT)))
 
     def test_each_renamed_turn_field_is_named(self):
         for name in ("timestamp", *cost.TURN):
@@ -255,28 +317,35 @@ class Unread(unittest.TestCase):
         self.assertEqual(self.renamed("2026-10-31T09:01:00Z", "soon")[0], ["timestamp"])
 
     def test_no_assistant_lines_at_all_names_the_type(self):
-        self.assertEqual(self.renamed('"assistant"', '"agent"'), (["type 'assistant'"], [cost.TASK, cost.NOTICE]))
+        self.assertEqual(self.renamed('"assistant"', '"agent"'), (["type 'assistant'"], [cost.TASK, cost.NOTICE, *cost.LIMIT]))
 
     def test_a_renamed_task_id_is_named(self):
         for old, new in (('"backgroundTaskId"', '"taskId"'), ('"toolUseResult"', '"result"'), ('"user"', '"tool"')):
-            self.assertEqual(self.renamed(old, new), ([cost.TASK], []), old)
+            self.assertEqual(self.renamed(old, new), ([cost.TASK], list(cost.LIMIT)), old)
 
     def test_a_notice_in_another_shape_is_named(self):
         for old, new in (("task-id>", "id>"), ('"enqueue"', '"queued"'), ('"queue-operation"', '"queue"')):
-            self.assertEqual(self.renamed(old, new), ([cost.NOTICE], []), old)
+            self.assertEqual(self.renamed(old, new), ([cost.NOTICE], list(cost.LIMIT)), old)
+
+    def test_the_limits_notice_fields_are_checked_when_a_launch_meets_it(self):
+        met = [*self.lines(), json.loads(refused(2))]
+        self.assertEqual(self.unread(met), ([], []))
+        for name in cost.LIMIT:
+            last = name.split(".")[-1]
+            self.assertEqual(self.unread([json.loads(json.dumps(line).replace(f'"{last}":', f'"{last}2":')) for line in met]), ([name], []), name)
 
     def test_a_notice_for_another_task_doesnt_count(self):
         lines = self.lines()
         lines[2]["content"] = notice("b2")
-        self.assertEqual(self.unread(lines), ([cost.NOTICE], []))
+        self.assertEqual(self.unread(lines), ([cost.NOTICE], list(cost.LIMIT)))
 
     def test_both_renamed_are_both_named(self):
         lines = self.lines()
         lines[1]["toolUseResult"] = {}
-        self.assertEqual(self.unread(lines[:2]), ([cost.TASK, cost.NOTICE], []))
+        self.assertEqual(self.unread(lines[:2]), ([cost.TASK, cost.NOTICE], list(cost.LIMIT)))
 
     def test_without_a_background_call_that_ran_nothing_is_said_to_be_missing(self):
-        unexercised = ([], [cost.TASK, cost.NOTICE])
+        unexercised = ([], [cost.TASK, cost.NOTICE, *cost.LIMIT])
         turn, ran, _ = self.lines()
         self.assertEqual(self.unread([turn]), unexercised)  # no result yet
         ran["message"]["content"][0]["is_error"] = True
@@ -286,7 +355,7 @@ class Unread(unittest.TestCase):
         self.assertEqual(self.unread([turn]), unexercised)
 
     def test_an_earlier_launchs_session_is_left_out(self):
-        self.assertEqual(self.unread(self.lines(), since=time.time() + 60), (["type 'assistant'"], [cost.TASK, cost.NOTICE]))
+        self.assertEqual(self.unread(self.lines(), since=time.time() + 60), (["type 'assistant'"], [cost.TASK, cost.NOTICE, *cost.LIMIT]))
 
 
 if __name__ == "__main__":
