@@ -1275,7 +1275,7 @@ class Engine:
         if run.pr:
             lines.append(f"PR: {run.pr}")
         events = self.store.events(run)
-        lines += [f"  {e['at']} {e['type']} {e.get('step', '')}".rstrip() for e in [e for e in events if e["type"] not in ("spent", "intervened")][-8:]]
+        lines += [f"  {e['at']} {e['type']} {e.get('step', '')}".rstrip() for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow")][-8:]]
         if cost := summary(events):
             lines.append(cost)
         return "\n".join(lines)

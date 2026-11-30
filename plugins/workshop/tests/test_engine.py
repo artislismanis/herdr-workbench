@@ -1977,6 +1977,7 @@ class Shadow(unittest.TestCase):
         self.assertIn("- Risk: 0th percentile of 10 past runs here", self.engine.handover(run))
         posted = next(r for r in self.source.reports if "Draft PR ready" in r)
         self.assertIn("percentile", posted)
+        self.assertNotIn("shadow", self.engine.explain(run))
         for word in ("passes", "asks"):
             self.assertNotIn(word, posted)
 
