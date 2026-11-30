@@ -1477,7 +1477,9 @@ class Engine:
             self._write_brief(run)
             self.store.event(run, "worktree", path=run.worktree)
         if not run.pane:
-            run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), run.key)
+            # A fix in the delivery's checkout opens the delivery's workspace, and herdr would relabel it after the fix.
+            owner = next((r.key for r in self.store.all() if r.repo == run.repo and r.key != run.key and r.worktree == run.worktree), run.key)
+            run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), owner)
             if self._shares_checkout(run):  # that's the delivery's workspace, and its pane holds the delivery's agent
                 run.pane = self.tools.split(run.pane, Path(run.worktree))
         if not run.agent:
