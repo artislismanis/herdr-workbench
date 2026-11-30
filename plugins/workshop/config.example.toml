@@ -191,6 +191,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # review_pipeline = "review"  # AI review of someone's PR
 # reply_pipeline = "reply"    # answering comments on your own PR
 # ci_pipeline = "fix-ci"      # fixing your PR's failing CI
+# conflict_pipeline = "fix-conflict"   # merging the base into your conflicting PR
 # prepare_pipeline = "prepare"   # grilling you on a ticket before it's queued
 #
 # [repos.my-app.review]       # this repo's own [review] settings, same keys as above

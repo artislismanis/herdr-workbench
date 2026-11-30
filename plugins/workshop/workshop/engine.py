@@ -138,7 +138,7 @@ class Engine:
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
 
-    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "") -> Run:
+    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False) -> Run:
         if self.store.exists(repo, key) and not restart:
             raise Park(f"{key} already has a run. Use workshop resume {repo}/{key}, or start it with --restart to redo it from the top.")
         if not self.tools.identity_ok(repo_path):
@@ -152,7 +152,7 @@ class Engine:
             except PipelineError as missing:
                 raise Park(str(missing)) from missing
         source.claim(key)
-        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below)
+        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving)
         if restart and self.store.exists(repo, key):
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             old = self.store.load(repo, key)
@@ -1303,9 +1303,12 @@ class Engine:
         """Pushes the fix and watches the PR's checks. A draft is yours alone, so its fix goes straight out. Once your team can see the PR, it waits for your go."""
         work = Path(run.worktree)
         if run.phase == "":
-            self._commit(run, work, f"Fix CI on {run.key.removeprefix('ci-')}")
+            if self.tools.merging(work):  # committing now would stage the conflict markers
+                raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
+            what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.resolving else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
+            self._commit(run, work, message)
             if self.tools.unpushed(work, run.branch) and not self.tools.pr_state(run.pr)["isDraft"]:
-                self._wait(run, "The CI fix is ready, and the PR is open to your team. Check it, then push it or say what to change.")
+                self._wait(run, f"The {what} fix is ready, and the PR is open to your team. Check it, then push it or say what to change.")
                 try:
                     self.tools.open_review(run.pane, work, f"origin/{run.branch}", True)
                 except STOPS as failed:  # the diff is in the workspace either way
@@ -1320,8 +1323,9 @@ class Engine:
         if head != self.tools.head(work):
             raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
         state = ci_state(checks)
-        if state == "none" and not run.fixing and self.clock() - run.started_at > CI_NONE:
-            self._report(run, step).write_text("No checks ran on the draft. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
+        # A CI fix has checks to wait for. A conflict's may be in a repo with none.
+        if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
+            self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
             run.step, run.phase = run.step + 1, ""
             return

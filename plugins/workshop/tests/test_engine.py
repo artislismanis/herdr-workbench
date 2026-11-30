@@ -1512,7 +1512,9 @@ class Replies(unittest.TestCase):
         self.assertIn("prefix+shift+u", self.engine.next_action(run))
 
 
-class FixingCi(unittest.TestCase):
+class OnAPr(unittest.TestCase):
+    """A run that fixes your own PR, whose checks a test sets."""
+
     URL = "https://example.test/o/r/pull/7"
     RED = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
     GREEN = [{"name": "test", "state": "SUCCESS", "link": "https://ci.test/2"}, {"name": "lint", "state": "SKIPPED", "link": ""}]
@@ -1526,16 +1528,18 @@ class FixingCi(unittest.TestCase):
         self.now = 1000.0
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
 
+    def later(self, run, seconds=CI_SETTLE + 1):
+        self.now += seconds
+        return self.engine.advance(run)
+
+
+class FixingCi(OnAPr):
     def start(self):
         return self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True)
 
     def agent_says(self, run, verdict):
         (self.engine.store.files(run) / "fix-ci.md").write_text(f"test failed: a typo\n\nVERDICT: {verdict}\n")
         self.tools.statuses[run.agent] = "idle"
-        return self.engine.advance(run)
-
-    def later(self, run, seconds=CI_SETTLE + 1):
-        self.now += seconds
         return self.engine.advance(run)
 
     def test_a_drafts_fix_is_pushed_and_watched_until_it_passes(self):
@@ -1626,6 +1630,65 @@ class FixingCi(unittest.TestCase):
 
     def test_one_failure_is_enough_and_skipped_checks_pass(self):
         self.assertEqual([ci_state(c) for c in ([], [{"state": "SUCCESS"}, {"state": "NEUTRAL"}, {"state": "SKIPPED"}], [{"state": "PENDING"}, {"state": "SUCCESS"}], [{"state": "IN_PROGRESS"}, {"state": "ERROR"}])], ["none", "passed", "pending", "failed"])
+
+
+class FixingConflicts(OnAPr):
+
+    SIDES = "## Needs you\n- app.py: main has `retry(3)`, this branch `retry(5)`. Both change the same behaviour. I'd keep 5.\n"
+
+    def start(self, **extra):
+        return self.engine.start("r", "conflict-7", self.root, "main", load("fix-conflict"), self.source, pr=self.URL, fixing=True, resolving=True, **extra)
+
+    def agent_says(self, run, verdict, report="Merged.\n"):
+        (self.engine.store.files(run) / "fix-conflict.md").write_text(f"{report}\nVERDICT: {verdict}\n")
+        self.tools.statuses[run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def test_a_conflict_resolved_is_checked_pushed_and_watched_until_it_passes(self):
+        run = self.start(commands={"qa": "make test"})
+        self.assertIn("git merge origin/main", self.tools.prompts[0][1])
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.current["id"], self.tools.commands, self.tools.pushes), ("qa", ["make test"], 0))
+        (self.engine.store.files(run) / "qa.exit").write_text("0\n")
+        run = self.engine.advance(run)
+        self.assertEqual((self.tools.commits, self.tools.pushes, run.current["id"]), (["Resolve conflicts on 7"], 1, "ci"))
+        self.tools.ci = self.GREEN
+        self.assertEqual(self.later(run).label, "green")
+
+    def test_a_conflict_sent_to_you_pushes_nothing_and_shows_both_sides(self):
+        run = self.agent_says(self.start(), "NEEDS_YOU", self.SIDES)
+        self.assertEqual((run.status, self.tools.pushes, self.tools.commits), ("parked", 0, []))
+        self.assertIn("A conflict needs your call", run.reason)
+        self.assertIn("main has `retry(3)`, this branch `retry(5)`", (self.engine.store.files(run) / "fix-conflict.md").read_text())
+        self.assertEqual(lead.stopped(run), "")
+
+    def test_a_merge_left_unfinished_commits_and_pushes_nothing(self):
+        self.tools.in_merge = True
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
+        self.assertIn("A merge is still in progress", run.reason)
+
+    def test_an_open_prs_resolved_conflict_waits_for_your_go(self):
+        self.tools.pr = {"isDraft": False}
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+        self.assertIn("The conflict fix is ready", run.reason)
+
+    def test_a_repo_with_no_ci_ends_once_its_clear_none_is_coming(self):
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual(self.later(run).status, "running")
+        self.assertEqual(self.later(run, CI_NONE).label, "green")
+
+    def test_still_red_goes_back_with_what_failed_then_stops_after_two_rounds(self):
+        run = self.agent_says(self.start(), "FIXED")
+        self.tools.ci = self.RED
+        run = self.later(run)
+        self.assertEqual(run.current["id"], "fix-conflict")
+        self.assertIn("conflicts with its base branch", self.tools.prompts[-1][1])
+        for _ in range(2):
+            run = self.later(self.agent_says(run, "FIXED"))
+        self.assertEqual(run.status, "parked")
+        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
 
 
 class Commands(unittest.TestCase):
@@ -2073,7 +2136,15 @@ class FakeTools:
         self.bodies = [*getattr(self, "bodies", []), body]
 
     def pr_state(self, url):
-        return self.pr if isinstance(self.pr, dict) else {"isDraft": True}
+        return {"state": "OPEN", "isDraft": True} | (self.pr if isinstance(self.pr, dict) else {})
+
+    in_merge = False
+
+    def merging(self, work):
+        return self.in_merge
+
+    def undo(self, work, old):
+        return [f"git revert -m 1 {self.head(work)}"]
 
     def checks(self, url):
         return self.ci_head or self.heads[0], list(self.ci)
