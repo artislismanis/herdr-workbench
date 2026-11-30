@@ -483,10 +483,25 @@ class Engine:
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.reason, run.blocked_at, run.next_prompt, run.cut_step = "running", "", 0.0, "", ""
-        run.step, run.phase = run.step + 1, ""
+        if agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears
+            report, verdict = agreed
+            run.phase = "finished"
+            self._sign_off(run, step)
+            run.phase = ""
+            self._step_done(run, step, report, verdict)
+        else:
+            run.step, run.phase = run.step + 1, ""
         self._move(run, "working")
         self.save(run)
         return self.advance(run)
+
+    def _talk_agreed(self, run: Run, step: dict[str, Any]) -> tuple[Path, str] | None:
+        """The report and verdict of a talk that stopped after you agreed, or nothing."""
+        if not (step["kind"] == "agent" and step.get("interactive") and "section" in step):
+            return None
+        report = self._report(run, step)
+        found = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE) if report.exists() else []
+        return (report, found[-1]) if found and found[-1] in step.get("verdict", []) else None
 
     def _carry_on(self, run: Run, step: dict[str, Any], note: str) -> Run:
         """A pass at a budget stop. The step had finished, so its verdict still routes the run: skipping to the next step would lose that."""
