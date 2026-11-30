@@ -370,6 +370,17 @@ hunk couldn't be opened or loaded. Since 2026-10-31.
 
 Changes agreed in your self-review sent the run back to build. Since 2026-11-22.
 
+## `rule_retried`
+
+A retry rule took a step's stop, or reran its flaky checks, so it didn't reach you or the lead agent. Since 2026-11-30.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `rule` | always |  | the rule's name |
+| `reason` | always |  | the stop's words, or the names of the flaky checks |
+| `until` | sometimes |  | when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check |
+
 ## `sent_back`
 
 A step's verdict sent the work back to an earlier step. Since 2026-11-08.

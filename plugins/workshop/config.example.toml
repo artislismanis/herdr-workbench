@@ -161,7 +161,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 
 # ── Lead agent ───────────────────────────────────────────────────────────────────────────────────
 # Answers a run's question from the Standing decisions in workflow.md before it reaches you,
-# and runs a step that stopped once more when the cause looks passing.
+# and runs a step that stopped once more when the cause looks passing. Stops that need no
+# judgement are retried by rule first, at no cost: README, The lead agent.
 # [lead]
 # enabled = true
 # model = "claude-opus-5-5"
@@ -183,7 +184,11 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # environments = { main = "prod", dev = "preprod" }
 #                             # replaces the default: main and master are prod, dev and preprod are preprod
 # max_usd = 30                # default: the top-level max_usd. This repo's budget per run, and 0 turns it off
-# qa_minutes = 90             # default: the qa step's minutes, else 45. Past it qa is stopped and the run waits for you
+# qa_minutes = 90             # default: the qa step's minutes, else 45. Past it qa is stopped and runs once more,
+#                             # then the run waits for you. A qa that changed files waits at once
+# flaky_checks = ["e2e-nightly"]
+#                             # default: none. Checks rerun once, by their name in gh pr checks, before
+#                             # the builder looks for a cause. GitHub Actions only
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
 # watch = true                # default: off. Each tick fixes conflicts and failing CI on PRs workshop delivered,

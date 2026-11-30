@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 
@@ -47,6 +48,21 @@ class Health(unittest.TestCase):
     def test_a_missing_answer_is_unknown(self):
         with mock.patch("workshop.tools.run_json", return_value={"state": "OPEN", "isDraft": True, "headRefOid": "abc", "statusCheckRollup": None}):
             self.assertEqual(Tools().health("u")["mergeable"], "UNKNOWN")
+
+
+class Rerun(unittest.TestCase):
+    RUN = "https://github.com/o/r/actions/runs/"
+
+    def test_each_run_is_rerun_once_by_its_run_not_its_job(self):
+        with mock.patch("workshop.tools.run") as called:
+            Tools().rerun_checks(Path("/w"), [self.RUN + "5/job/6", self.RUN + "5/job/7", self.RUN + "8"])
+        self.assertEqual(called.call_args_list, [mock.call("gh", "run", "rerun", n, "--failed", cwd=Path("/w")) for n in ("5", "8")])
+
+    def test_a_check_from_elsewhere_reruns_nothing(self):
+        for link in ("https://ci.test/1", ""):
+            with mock.patch("workshop.tools.run") as called, self.assertRaises(ToolError):
+                Tools().rerun_checks(Path("/w"), [self.RUN + "5/job/6", link])
+            called.assert_not_called()
 
 
 if __name__ == "__main__":

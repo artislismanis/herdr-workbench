@@ -39,6 +39,7 @@ Per repo, repeat until the user has no more:
 | `[repos.<name>.commands] qa` | none | Most valuable optional key: without it the `qa` step is skipped and the reviewer runs checks itself. Suggest from the repo (`uv.lock` → `uv run pytest`, `poetry.lock` → `poetry run pytest`, `package.json` scripts → `npm test`, `Makefile` test target). It runs as the user on PR branches under review too, so ask only for repos they trust. A list runs every command and fails at the end |
 | `[repos.<name>.commands] preflight` | none | Only beside `qa`, where it needs a login that expires, such as a cloud or warehouse one. A cheap command that fails when the login has (`aws sts get-caller-identity`). It runs before `qa`, and a failure or 2 minutes stops the run as `login` |
 | `qa_minutes` per repo | 45 | `qa` takes longer than that, or a hang should be stopped sooner. In the repo's own table |
+| `flaky_checks` per repo | `[]` | A GitHub Actions check fails now and then for no fault of the code, such as `["e2e-nightly"]`: it's rerun once before the builder looks for a cause. Names exactly as `gh pr checks` lists them. In the repo's own table |
 
 A Jira ticket is picked up only when assigned to the user and carrying both `label` and a label equal to the repo's table name. Ask what the tickets are labelled, and name the table to match.
 

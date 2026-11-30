@@ -99,6 +99,15 @@ class Interventions(unittest.TestCase):
             self.assertNotIn(line, text)
 
 
+class RetriedByRule(unittest.TestCase):
+    def test_they_are_counted_by_rule_with_no_intervention_to_stand_beside(self):
+        events = [spent("1", "qa"), *(at("rule_retried", key, 2, 9, rule=rule) for key, rule in (("1", "agent gone"), ("2", "CI pending"), ("3", "agent gone")))]
+        self.assertIn("Retried by rule, before reaching you: 3\n  2 x agent gone\n  1 x CI pending", stats(events))
+
+    def test_a_log_with_none_says_nothing(self):
+        self.assertNotIn("Retried by rule", stats([spent("1", "qa")]))
+
+
 def shadow(key, verdict="passes", step="handover", source="ticket", head="h"):
     return {"type": "shadow", "repo": "a", "key": key, "step": step, "verdict": verdict, "source": source, "why": [], **({"head": head} if step == "handover" else {})}
 

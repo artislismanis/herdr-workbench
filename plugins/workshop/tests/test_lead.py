@@ -93,11 +93,7 @@ class Lead(Case):
 class LeadOnStops(Lead):
     def parked(self):
         self.tools.claude = self.claude
-        run = self.start()
-        self.tools.statuses["ws-de-1"] = "gone"
-        run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
-        return run
+        return self.park_gone(self.start())
 
     def test_a_passing_stop_runs_the_step_once_more(self):
         self.reply = {"retry": True, "note": "Start the tasks again.", "why": "The agent went away mid-step."}

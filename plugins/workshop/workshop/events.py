@@ -107,6 +107,12 @@ EVENTS = {
     "review": Event("2026-10-31", "A run's review was loaded into hunk.", {"notes": Field("notes placed on the diff"), "outside": Field("notes that fit no line of it")}),
     "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
     "rework": Event("2026-11-22", "Changes agreed in your self-review sent the run back to build."),
+    "rule_retried": Event(
+        "2026-11-30",
+        "A retry rule took a step's stop, or reran its flaky checks, so it didn't reach you or the lead agent.",
+        {"step": STEP, "rule": Field("the rule's name"), "reason": Field("the stop's words, or the names of the flaky checks")},
+        {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check")},
+    ),
     "sent_back": Event("2026-11-08", "A step's verdict sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it"), "verdict": Field("what that step said")}),
     "settings_restored": Event("2026-11-28", "An agent changed the checkout's local Claude settings, and workshop put them back.", {"copy": Field("where the changed file was kept, empty if it had been deleted")}),
     "shadow": Event(

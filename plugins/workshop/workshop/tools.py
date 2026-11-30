@@ -408,6 +408,15 @@ class Tools:
         pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,statusCheckRollup")
         return {"state": pr["state"], "draft": pr["isDraft"], "mergeable": pr.get("mergeable") or "UNKNOWN", "head": pr["headRefOid"], "checks": _checks(pr)}
 
+    def rerun_checks(self, work: Path, links: list[str]) -> None:
+        """Runs the failed jobs again, in each GitHub Actions run these checks came from."""
+        found = [re.search(r"/actions/runs/(\d+)(?:/|$)", link) for link in links]
+        if not all(found):
+            raise ToolError("only a GitHub Actions check can be rerun")
+        # By run, not job: gh warns that the number in a job's link isn't always the id it takes.
+        for number in dict.fromkeys(match[1] for match in found if match):
+            run("gh", "run", "rerun", number, "--failed", cwd=work)
+
     def reached(self, repo: Path, pr: str, commit: str, branches: list[str]) -> bool:
         """Whether a merged PR is on any of these branches. Promotions can squash, so if its commit isn't there, its changes can be."""
         if (hit := self._warmed("reached", repo, pr, commit, branches)) is not None:
