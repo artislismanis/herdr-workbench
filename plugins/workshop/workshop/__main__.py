@@ -111,12 +111,20 @@ def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("qa_minutes", 0)
 
 
+def flaky_for(cfg: dict[str, Any]) -> Callable[[Run], list[str]]:
+    """The names of the repo's checks that get one rerun when they fail."""
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("flaky_checks", [])
+
+
 def bad_commands(cfg: dict[str, Any]) -> str:
-    """What's wrong with a repo's commands or qa_minutes, if anything. Checked at startup, as it would otherwise only fail once a run reaches it."""
+    """What's wrong with a repo's commands, qa_minutes or flaky_checks, if anything. Checked at startup, as it would otherwise only fail once a run reaches it."""
     for name, repo in cfg.get("repos", {}).items():
         minutes = repo.get("qa_minutes", 1)
         if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
             return f"repos.{name}.qa_minutes must be a whole number, 1 or more"
+        flaky = repo.get("flaky_checks", [])
+        if not isinstance(flaky, list) or not all(isinstance(one, str) and one.strip() for one in flaky):
+            return f"repos.{name}.flaky_checks must be a list of check names, none of them empty"
         commands = repo.get("commands", {})
         if not isinstance(commands, dict):
             return f"repos.{name}.commands must be a table"
@@ -819,7 +827,7 @@ def main(argv: list[str]) -> int:
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), qa_minutes_for=qa_minutes_for(cfg))
+    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg))
     try:
         match command:
             case "tick":

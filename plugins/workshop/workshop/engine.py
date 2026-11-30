@@ -13,11 +13,12 @@ from typing import Any
 from .cost import breakdown, summary, total
 from .pipeline import EFFORT, PipelineError, blocks, contract, contract_text, prompt_text, prompts_of, shipped
 from .review import decisions, load_notes, load_replies, place, section
+from .rules import CI, FLAKY, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
 from .shell import ToolError
 from .sources import Source
 from .store import FOCUS, SNAPSHOT, Run, Store
 from .throttle import Throttle
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, SHARED_SETTINGS, CommitRefused, Conflict, Tools, slug
+from .tools import KILL_GRACE, LOCAL_SETTINGS, PREFLIGHT_SECONDS, SHARED_SETTINGS, CommitRefused, Conflict, Tools, slug
 
 STEP_TIMEOUT = 45 * 60
 RETRY_AFTER = 60  # seconds past the 5h limit's reset before a step it cut off goes on, so the new window is open
@@ -107,6 +108,7 @@ CI_MINUTES = 60
 COPILOT_MINUTES = 20
 CI_NONE = 600  # seconds with no checks at all before a delivery counts the repo as having no CI
 FAILED_CHECKS = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
+PASSED_CHECKS = ("SUCCESS", "NEUTRAL", "SKIPPED")
 CI_LIVE = "ci-live.json"  # the checks as last seen, each with when it got to its state, for the board
 
 
@@ -121,7 +123,7 @@ def ci_state(checks: list[dict[str, str]]) -> str:
     if not checks:
         return "none"
     states = {c["state"] for c in checks}
-    return "failed" if states & set(FAILED_CHECKS) else "pending" if states - {"SUCCESS", "NEUTRAL", "SKIPPED"} else "passed"
+    return "failed" if states & set(FAILED_CHECKS) else "pending" if states - set(PASSED_CHECKS) else "passed"
 
 
 class Park(Exception):
@@ -129,10 +131,11 @@ class Park(Exception):
 
 
 class Engine:
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, qa_minutes_for: Callable[[Run], int] = lambda run: 0) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: []) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
         self.qa_minutes_for = qa_minutes_for  # the repo's time limit for qa, 0 for the step's own
+        self.flaky_for = flaky_for  # the repo's checks that get one rerun before the builder looks for a cause
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
 
@@ -249,13 +252,59 @@ class Engine:
                 else:
                     self._draft_pr(run)
             except Park as stop:
-                self._park(run, str(stop))
+                self._stopped(run, step, str(stop))
             except STOPS as stop:
-                self._park(run, f"{step['id']} failed: {stop}")
+                self._stopped(run, step, f"{step['id']} failed: {stop}")
             self.save(run)
             if (run.step, run.phase) == before:
                 break
         return run
+
+    def _stopped(self, run: Run, step: dict[str, Any], reason: str) -> None:
+        """A stop a rule can clear is tried again, and nobody hears of it. Any other parks the run."""
+        if rule := self._rule_for(run, step, reason):
+            try:
+                self._apply_rule(run, step, rule, reason)
+                return
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"{rule.name} rule: {failed}")
+        self._park(run, reason)
+
+    def _rule_for(self, run: Run, step: dict[str, Any], reason: str) -> Rule | None:
+        rule = match(reason)
+        # A gate or a talk is yours, and closing a talk's agent is your choice.
+        if rule is None or step["kind"] == "gate" or step.get("interactive") or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
+            return None
+        # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it.
+        if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or self._report(run, step).exists()):
+            return None
+        # Only where doing it again repeats nothing: Copilot's replies are set aside before they post, so a second go would drop the rest.
+        if rule == GITHUB and not (step["kind"] in ("draft_pr", "ci") or step["kind"] == "copilot" and run.phase == "asked"):
+            return None
+        return rule
+
+    def _apply_rule(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
+        if step["kind"] == "agent" and run.phase == "prompted":
+            self._log_spent(run, step)  # or the restarted step's cost would never count towards the budget
+        if rule == GONE:
+            self._pane_kept(run)
+        if rule == TIME and step.get("fresh"):
+            self._let_go_of_step(run)
+        if rule == CI:
+            run.watch_until = self.clock() + WATCH_MORE
+        elif rule != GITHUB:  # that tries the same thing again, from where it was
+            run.phase = ""
+        # A stopped command may clean up until it's killed, which mustn't meet the next one.
+        wait = 2 * KILL_GRACE if rule == TIME and step["kind"] == "command" else rule.wait
+        run.wake_at = max(self.clock() + wait if wait else 0.0, run.resumes_at)
+        self._end_wait(run)
+        self._count_rule(run, step, rule.name)
+        self.store.event(run, "rule_retried", step=step["id"], rule=rule.name, reason=reason, until=run.watch_until if rule == CI else run.wake_at)
+
+    def _count_rule(self, run: Run, step: dict[str, Any], name: str) -> None:
+        # Not in loops, which every retry wipes, so a rule would never run out.
+        key = f"{step['id']}:{name}"
+        run.ruled[key] = run.ruled.get(key, 0) + 1
 
     def answered_in_pane(self, run: Run) -> Run:
         """A person can answer in the agent's pane as well. The agent then clears its question, which is the only sign."""
@@ -1318,14 +1367,17 @@ class Engine:
         if head != self.tools.head(work):
             raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
         state = ci_state(checks)
+        deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
+        if state == "failed" and self._rerun_flaky(run, step, checks, deadline):
+            return
         if state == "none" and not run.fixing and self.clock() - run.started_at > CI_NONE:
             self._report(run, step).write_text("No checks ran on the draft. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
             run.step, run.phase = run.step + 1, ""
             return
         if state in ("pending", "none"):
-            if self.clock() - run.started_at > step.get("minutes", CI_MINUTES) * 60:
-                raise Park(f"CI hasn't finished after {step.get('minutes', CI_MINUTES)} minutes." if state == "pending" else "No checks ran on the fix.")
+            if self.clock() > deadline:
+                raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes." if state == "pending" else "No checks ran on the fix.")
             return
         verdict = "PASS" if state == "passed" else "FAILED"
         report = self._report(run, step)
@@ -1337,6 +1389,23 @@ class Engine:
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
             raise Park(f"CI still fails. See {report}.")
+
+    def _rerun_flaky(self, run: Run, step: dict[str, Any], checks: list[dict[str, str]], deadline: float) -> bool:
+        """Where only checks the repo knows as flaky failed, they run once more before anyone looks for a cause. Whether the step goes on waiting."""
+        red = [c for c in checks if c["state"] in FAILED_CHECKS]
+        if run.ruled.get(f"{step['id']}:{FLAKY}") or not {c["name"] for c in red} <= set(self.flaky_for(run)):
+            return False
+        if any(c["state"] not in (*FAILED_CHECKS, *PASSED_CHECKS) for c in checks):
+            return self.clock() <= deadline  # GitHub won't rerun a workflow that hasn't finished, and past the limit it isn't waited for
+        try:
+            self.tools.rerun_checks(Path(run.worktree), [c["link"] for c in red])
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"{FLAKY} rule: {failed}")
+            return False
+        self._count_rule(run, step, FLAKY)
+        self.store.event(run, "rule_retried", step=step["id"], rule=FLAKY, reason=", ".join(c["name"] for c in red))
+        run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
+        return True
 
     def _note_checks(self, run: Run, checks: list[dict[str, str]]) -> None:
         live = self.store.files(run) / CI_LIVE
@@ -1408,7 +1477,7 @@ class Engine:
         if (start := run.commands.get("ci")) and (pushed or not run.fixing) and self.tools.pr_state(run.pr)["isDraft"]:
             self.tools.start_ci(start, work, run.branch)
             self.store.event(run, "ci_started")
-        run.phase, run.started_at = "pushed", self.clock()
+        run.phase, run.started_at, run.watch_until = "pushed", self.clock(), 0.0
 
     def _report(self, run: Run, step: dict[str, Any]) -> Path:
         return self.store.files(run) / step.get("output", f"{step['id']}.md")

@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead  # noqa: E402
+from workshop import lead, rules  # noqa: E402
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
 from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
@@ -276,8 +276,9 @@ class Sweeps(unittest.TestCase):
 
     def test_a_drop_needs_no_pane_once_the_checkout_has_gone(self):
         run = self.start()
-        self.tools.statuses[run.step_agent] = "gone"
-        run = self.engine.advance(run)
+        for _ in range(2):
+            self.tools.statuses[run.step_agent] = "gone"
+            run = self.engine.advance(run)
         self.tools.lost = {run.pane}
         shutil.rmtree(run.worktree)
         with mock.patch.object(self.tools, "linked", side_effect=ToolError("herdr worktree failed: worktree path not found")):
@@ -1588,12 +1589,15 @@ class FixingCi(unittest.TestCase):
         self.assertEqual(self.later(run).status, "running")
 
     def test_ci_that_never_finishes_or_never_starts_stops(self):
-        for checks, why in (([{"name": "test", "state": "QUEUED", "link": ""}], "hasn't finished after 60 minutes"), ([], "No checks ran")):
+        for checks, why in (([{"name": "test", "state": "QUEUED", "link": ""}], "hasn't finished after 91 minutes"), ([], "No checks ran")):
             with self.subTest(why=why):
                 self.setUp()
                 run = self.agent_says(self.start(), "FIXED")
                 self.tools.ci = checks
                 run = self.later(run, 61 * 60)
+                if checks:  # pending is watched for longer first
+                    self.assertEqual(run.status, "running")
+                    run = self.later(run, 31 * 60)
                 self.assertEqual(run.status, "parked")
                 self.assertIn(why, run.reason)
 
@@ -1674,12 +1678,18 @@ class Commands(unittest.TestCase):
         self.assertEqual(run.status, "parked")
         self.assertIn("still says FAILED", run.reason)
 
-    def test_past_its_time_it_stops_and_parks(self):
+    def test_past_its_time_it_stops_runs_once_more_then_parks(self):
         run = self.at_qa({"qa": "x"})
         self.now += 301
         run = self.engine.advance(run)
+        self.assertEqual((run.status, self.tools.commands), ("running", ["x"]))  # the stopped one may still be cleaning up
+        self.now += 60
+        run = self.engine.advance(run)
+        self.assertEqual((run.phase, self.tools.commands), ("prompted", ["x", "x"]))
+        self.now += 301
+        run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
-        self.assertEqual(self.tools.stopped, [4242])
+        self.assertEqual(self.tools.stopped, [4242, 4242])
         self.assertTrue(lead.stopped(run))  # nothing changed, so the lead agent may try it again
 
     def stopped(self):
@@ -1809,6 +1819,11 @@ class Commands(unittest.TestCase):
         self.now += 301
         self.assertEqual(self.engine.advance(run).status, "running")
         self.now += 3300
+        run = self.engine.advance(run)
+        self.now += 60
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, self.tools.limits[-1]), ("running", (3600, 300)))  # run again, on the new limit
+        self.now += 3601
         self.assertEqual(self.engine.advance(run).status, "parked")
 
     def test_the_stack_dump_waits_at_most_five_minutes(self):
@@ -1960,6 +1975,7 @@ class FakeTools:
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.reruns = []
         self.efforts, self.ttls, self.kept = {}, {}, []
 
     def mark(self, pane, label):
@@ -1967,6 +1983,9 @@ class FakeTools:
 
     def start_ci(self, command, work, branch):
         self.ci_started.append((command, branch))
+
+    def rerun_checks(self, work, links):
+        self.reruns.append(links)
 
     def ask_copilot(self, work, pr):
         self.copilot_asked += 1
@@ -2253,6 +2272,14 @@ class Case(unittest.TestCase):
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
         return self.finish_agent(run, run.step_agent, "implement")
 
+    def park_gone(self, run):
+        """A gone agent starts again once, so it takes two goes to stop the run."""
+        for _ in range(2):
+            self.tools.statuses[run.step_agent or run.agent] = "gone"
+            run = self.engine.advance(run)
+        self.assertEqual(run.status, "parked")
+        return run
+
 
 TEMPLATE = "## Description\n<!-- what and why -->\n\n## Related Issue\n<!-- the ticket -->\n"
 
@@ -2468,8 +2495,252 @@ class TicketCopilot(Case):
         run = self.at_copilot()
         self.now += 21 * 60
         run = self.engine.advance(run)
+        self.now += 10 * 60
+        run = self.engine.advance(run)
+        self.now += 21 * 60
+        run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
         self.assertIn("Copilot hasn't reviewed the draft after 20 minutes", run.reason)
+
+
+class RulePatterns(unittest.TestCase):
+    def test_each_rule_takes_its_own_stop_and_no_other(self):
+        gh = "ci failed: gh pr failed: "
+        taken = {
+            "Agent ws-de-1 has gone, so tasks didn't finish.": rules.GONE,
+            "ai-review ran past its time limit. Look at agent ws-de-1-ai-review-1.": rules.TIME,
+            "qa ran past its time limit. See /runs/qa.md.": rules.TIME,
+            "Copilot hasn't reviewed the draft after 20 minutes. Retry asks it again.": rules.COPILOT,
+            "CI hasn't finished after 60 minutes.": rules.CI,
+            gh + "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)": rules.GITHUB,
+            "open-pr failed: gh pr failed: something\nHTTP 504: Gateway Timeout": rules.GITHUB,
+            "copilot failed: gh api failed: HTTP 503": rules.GITHUB,
+            gh + "dial tcp 1.2.3.4:443: connect: connection timed out": rules.GITHUB,
+            gh + "read: connection reset by peer": rules.GITHUB,
+            gh + "dial tcp: i/o timeout": rules.GITHUB,
+            gh + "net/http: TLS handshake timeout": rules.GITHUB,
+        }
+        for reason, rule in taken.items():
+            self.assertEqual(rules.match(reason), rule, reason)
+        left = (
+            "qa ran past its time limit and changed files, which would land in the PR. See qa.md.",
+            "qa ran past its time limit, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
+            "Agent ws-de-1 is waiting for an answer in its pane: qa ran past its time limit. Agent x has gone, so",
+            "No checks ran on the fix.",
+            "Copilot left 2 threads. See copilot.md.",
+            "GitHub didn't request a Copilot review, so Copilot isn't on for this repo.",
+            "ci still says FAILED after 2 rounds. See ci.md.",
+            "CI still fails. See ci.md.",
+            "login: preflight didn't finish in 2 minutes, so qa didn't run. See qa.md.",
+            gh + "HTTP 401: Bad credentials",
+            gh + "HTTP 422: Validation Failed",
+            "ci failed: git push failed: connection reset by peer",
+            "The PR's head is abc1234, not the fix workshop pushed, so someone else has pushed. Look before going on.",
+            "implement committed what looks like a secret: .env",
+        )
+        for reason in left:
+            self.assertIsNone(rules.match(reason), reason)
+
+
+class RetryRules(Case):
+    def ruled(self):
+        return [e for e in self.engine.store.history() if e["type"] == "rule_retried"]
+
+    def heard(self):
+        return len(self.tools.notes), len(self.source.reports), self.source.moves.count("blocked")
+
+    def taken(self, run, rule, before):
+        self.assertEqual((run.status, run.reason, self.heard()), ("running", "", before))
+        self.assertEqual([e["rule"] for e in self.ruled()], [rule.name])
+
+    def parks(self, run, words):
+        self.assertEqual(run.status, "parked")
+        self.assertIn(words, run.reason)
+        self.assertEqual((self.tools.notes[-1], self.source.moves[-1], lead.stopped(run)), ("Workshop: DE-1 needs you", "blocked", run.reason))
+
+    def later(self, run, seconds):
+        self.now += seconds
+        return self.engine.advance(run)
+
+    def gone(self, run):
+        self.tools.statuses[run.step_agent or run.agent] = "gone"
+        return self.engine.advance(run)
+
+    def test_a_gone_agent_starts_again_at_once_then_parks(self):
+        run, before = self.start(), self.heard()
+        self.tools.lost = {run.pane}
+        run = self.gone(run)
+        self.taken(run, rules.GONE, before)
+        self.assertEqual((run.phase, self.tools.started, run.pane), ("prompted", ["ws-de-1", "ws-de-1"], "p1"))
+        self.parks(self.gone(run), "has gone")
+        self.assertEqual(len(self.ruled()), 1)
+
+    def test_the_first_goes_spend_still_counts(self):
+        self.gone(self.start())
+        self.assertEqual([e["step"] for e in self.engine.store.history() if e["type"] == "spent"], ["tasks"])
+
+    def test_neither_your_retry_nor_the_lead_agents_gives_a_rule_another_go(self):
+        for person in (True, False):
+            with self.subTest(person=person):
+                self.setUp()
+                run = self.engine.retry(self.park_gone(self.start()), person=person)
+                self.parks(self.gone(run), "has gone")
+
+    def test_each_step_gets_its_own_go(self):
+        run = self.finish_agent(self.gone(self.start()), "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(self.gone(run).status, "running")
+
+    def test_a_talks_gone_agent_is_yours(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}, self.source)
+        self.assertEqual((self.gone(run).status, self.ruled()), ("parked", []))
+
+    def test_a_rule_that_fails_parks_with_the_stops_own_words(self):
+        run = self.start()
+        self.tools.pane_alive = mock.Mock(side_effect=ToolError("herdr pane failed"))
+        run = self.gone(run)
+        self.parks(run, "has gone")
+        self.assertEqual((run.ruled, self.ruled()), ({}, []))
+
+    def reviewing(self):
+        run = self.finish_agent(self.to_verify(), "ws-de-1", "unused")
+        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-1"))
+        return run
+
+    def test_a_fresh_agent_past_its_time_is_replaced_once(self):
+        run = self.to_verify()
+        before, closed = self.heard(), len(self.tools.closed)
+        run = self.later(run, STEP_TIMEOUT + 1)
+        self.taken(run, rules.TIME, before)
+        self.assertEqual((run.phase, run.step_agent, len(self.tools.closed)), ("prompted", "ws-de-1-ai-review-2", closed + 1))
+        self.parks(self.later(run, STEP_TIMEOUT + 1), "time limit")
+
+    def test_an_agent_past_its_time_that_may_have_work_to_lose_parks_first_time(self):
+        self.parks(self.later(self.start(), STEP_TIMEOUT + 1), "time limit")  # the run's own agent
+        self.setUp()
+        run = self.to_verify()
+        (self.kept() / "ai-review.md").write_text("Done.", encoding="utf-8")
+        self.parks(self.later(run, STEP_TIMEOUT + 1), "time limit")
+        self.assertEqual(self.ruled(), [])
+
+    def at(self, step):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(step), self.source, commands={"ci": "start"})
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        return self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+
+    def test_copilot_is_asked_again_after_ten_minutes_once(self):
+        run, before = self.at("copilot"), self.heard()
+        run = self.later(run, 21 * 60)
+        self.taken(run, rules.COPILOT, before)
+        self.assertEqual(self.ruled()[0]["until"], self.now + 600)
+        run = self.later(run, 599)
+        self.assertEqual(self.tools.copilot_asked, 1)
+        run = self.later(run, 1)
+        self.assertEqual((self.tools.copilot_asked, run.phase), (2, "asked"))
+        self.parks(self.later(run, 21 * 60), "Copilot hasn't reviewed")
+
+    def test_pending_ci_is_watched_for_longer_and_nothing_starts_again(self):
+        self.tools.ci = [{"name": "test", "state": "QUEUED", "link": ""}]
+        run = self.at("ci")
+        before, done = self.heard(), (self.tools.pushes, len(self.tools.ci_started))
+        run = self.later(run, 61 * 60)
+        self.taken(run, rules.CI, before)
+        run = self.later(run, 29 * 60)
+        self.assertEqual((run.status, run.phase, (self.tools.pushes, len(self.tools.ci_started))), ("running", "pushed", done))
+        self.parks(self.later(run, 2 * 60), "CI hasn't finished after 91 minutes")
+
+    def test_a_check_that_passes_in_the_longer_watch_goes_on(self):
+        self.tools.ci = [{"name": "test", "state": "QUEUED", "link": ""}]
+        run = self.later(self.at("ci"), 61 * 60)
+        self.tools.ci = [{"name": "test", "state": "SUCCESS", "link": ""}]
+        self.assertEqual(self.later(run, 60).status, "done")
+
+    def test_a_github_error_opening_the_pr_is_tried_again_after_five_minutes_once(self):
+        down = ToolError("gh pr failed: HTTP 502: Bad Gateway")
+        self.tools.find_pr = mock.Mock(side_effect=[down, down])
+        run = self.to_verify()
+        before = self.heard()
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.taken(run, rules.GITHUB, before)
+        run = self.later(run, 299)
+        self.assertEqual(self.tools.find_pr.call_count, 1)
+        self.parks(self.later(run, 1), "open-pr failed: gh pr failed: HTTP 502")
+
+    def test_a_github_error_keeps_where_ci_and_copilot_had_got_to(self):
+        for step, call, phase in (("ci", "checks", "pushed"), ("copilot", "copilot", "asked")):
+            with self.subTest(step):
+                self.setUp()
+                run = self.at(step)
+                setattr(self.tools, call, mock.Mock(side_effect=ToolError("gh pr failed: HTTP 503")))
+                run = self.later(run, CI_SETTLE + 1)
+                self.assertEqual((run.status, run.phase, run.wake_at, self.tools.copilot_asked), ("running", phase, self.now + 300, int(step == "copilot")))
+
+    def test_a_github_error_where_a_second_go_could_repeat_or_drop_something_parks(self):
+        down = ToolError("gh api failed: HTTP 502")
+        run = self.at("copilot")
+        self.tools.copilot_threads, self.tools.copilot_reviewed = [TicketCopilot.THREAD], True
+        run = self.engine.advance(run)
+        (self.kept() / "copilot-replies.json").write_text(json.dumps([{"thread": "T1", "reply": "Fixed."}]))
+        self.tools.answer_thread = mock.Mock(side_effect=down)
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        self.parks(run, "copilot failed: gh api failed")
+        self.setUp()
+        self.tools.spent = mock.Mock(side_effect=ToolError("gh api failed: HTTP 502"))  # any call from an agent step
+        self.parks(self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n"), "tasks failed: gh api")
+
+
+class FlakyChecks(Case):
+    RUN = "https://github.com/o/r/actions/runs/5/job/6"
+    RED = {"name": "e2e", "state": "FAILURE", "link": RUN}
+    GREEN = {"name": "e2e", "state": "SUCCESS", "link": RUN}
+    start, at_ci, later = TicketCi.start, TicketCi.at_ci, TicketCi.later
+
+    def setUp(self):
+        super().setUp()
+        self.engine.flaky_for = lambda run: ["e2e"]
+
+    def red(self, *more):
+        run = self.at_ci()
+        self.tools.ci = [self.RED, *more]
+        return self.later(run)
+
+    def checks_failed(self):
+        return [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+
+    def test_it_reruns_once_and_goes_on_when_that_passes(self):
+        run = self.red()
+        self.assertEqual((run.current["id"], run.phase, self.tools.reruns), ("ci", "pushed", [[self.RUN]]))
+        self.assertEqual([(e["rule"], e["reason"]) for e in self.engine.store.history() if e["type"] == "rule_retried"], [("flaky check", "e2e")])
+        self.assertEqual(self.engine.advance(run).current["id"], "ci")  # the old result is still showing
+        self.tools.ci = [self.GREEN]
+        self.assertEqual(self.later(run).status, "done")
+
+    def test_red_again_goes_to_the_builder(self):
+        run = self.later(self.red())
+        self.assertEqual((run.current["id"], len(self.tools.reruns)), ("implement", 1))
+
+    def test_another_failing_check_goes_straight_to_the_builder(self):
+        run = self.red({"name": "unit", "state": "FAILURE", "link": self.RUN})
+        self.assertEqual((run.current["id"], self.tools.reruns), ("implement", []))
+
+    def test_it_waits_for_the_other_checks_before_the_rerun(self):
+        pending = {"name": "unit", "state": "IN_PROGRESS", "link": ""}
+        run = self.red(pending)
+        self.assertEqual((run.current["id"], self.tools.reruns), ("ci", []))
+        self.tools.ci = [self.RED, {**pending, "state": "SUCCESS"}]
+        self.later(run)
+        self.assertEqual(self.tools.reruns, [[self.RUN]])
+
+    def test_a_check_still_pending_at_the_limit_leaves_the_failure_to_the_builder(self):
+        run = self.later(self.red({"name": "unit", "state": "IN_PROGRESS", "link": ""}), 61 * 60)
+        self.assertEqual((run.current["id"], self.tools.reruns), ("implement", []))
+
+    def test_a_rerun_that_fails_goes_to_the_builder_and_isnt_counted(self):
+        self.tools.rerun_checks = mock.Mock(side_effect=ToolError("only a GitHub Actions check can be rerun"))
+        run = self.red()
+        self.assertEqual((run.current["id"], run.ruled), ("implement", {}))
+        self.assertIn("only a GitHub Actions check", self.checks_failed()[0])
 
 
 class HappyPath(Case):
@@ -2766,10 +3037,7 @@ class Throttled(Case):
         self.assertEqual([e["reason"] for e in self.engine.store.events(run) if e["type"] == "held"], ["held", ""])
 
     def test_a_parked_run_held_after_resume_stays_running(self):
-        run = self.start()
-        self.tools.statuses["ws-de-1"] = "gone"
-        run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
+        run = self.park_gone(self.start())
         self.throttle.held = "held"
         run = self.engine.resume(run)
         self.assertEqual((run.status, run.held), ("running", "held"))
@@ -2896,8 +3164,21 @@ class CutOff(Case):
         run = self.finish_agent(self.cut(), "ws-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.current["id"], run.resumes_at, run.held, self.holds(run)[-1]), ("implement", 0.0, "", ""))
 
-    def test_an_agent_that_goes_while_waiting_parks_and_a_retry_allows_another_wait(self):
+    def test_an_agent_that_goes_while_waiting_starts_again_after_the_reset(self):
         run = self.cut()
+        self.tools.statuses["ws-de-1"] = "gone"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.resumes_at, run.held, run.wake_at), ("running", 0.0, "", self.RESET + RETRY_AFTER))
+        self.now = self.RESET
+        self.engine.advance(run)
+        self.assertEqual(self.tools.started, ["ws-de-1"])
+        run = self.after_reset(run)
+        self.assertEqual((run.phase, self.tools.started), ("prompted", ["ws-de-1", "ws-de-1"]))
+
+    def test_an_agent_that_goes_again_parks_and_a_retry_allows_another_wait(self):
+        run = self.cut()
+        self.tools.statuses["ws-de-1"] = "gone"
+        run = self.after_reset(self.engine.advance(run))
         self.tools.statuses["ws-de-1"] = "gone"
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.resumes_at, run.held), ("parked", 0.0, ""))
@@ -3276,9 +3557,7 @@ class Review(Case):
 
 class Telling(Case):
     def test_a_parked_run_notifies(self):
-        run = self.start()
-        self.tools.statuses["ws-de-1"] = "gone"
-        self.engine.advance(run)
+        self.park_gone(self.start())
         self.assertEqual(self.tools.notes, ["Workshop: DE-1 needs you"])
 
     def test_a_finished_run_notifies(self):
@@ -3344,9 +3623,7 @@ class Interventions(Case):
         return self.engine.advance(run)
 
     def parked(self):
-        run = self.start()
-        self.tools.statuses["ws-de-1"] = "gone"
-        return self.engine.advance(run)
+        return self.park_gone(self.start())
 
     def delivered(self):
         return self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
@@ -3529,9 +3806,7 @@ class Rework(Case):
         self.assertNotIn("v1", (self.kept() / "answers.md").read_text(encoding="utf-8"))
 
     def test_a_comment_can_restart_a_parked_step(self):
-        run = self.start()
-        self.tools.statuses["ws-de-1"] = "gone"
-        run = self.engine.advance(run)
+        run = self.park_gone(self.start())
         self.assertEqual((run.status, self.source.moves[-1]), ("parked", "blocked"))
         self.source.said = [Comment(run.blocked_at + 1, True, "me", "Try again")]
         run = self.engine.unblock(run)
@@ -4114,18 +4389,14 @@ class AgentCommits(Case):
         self.assertEqual((run.status, run.current["id"], len(self.tools.secret_checks)), ("running", "ai-review", 1))
 
     def test_a_step_that_stopped_partway_is_checked_from_where_it_began(self):
-        run = self.to_implement()
-        self.tools.statuses[run.step_agent] = "gone"
-        run = self.engine.advance(run)
+        run = self.park_gone(self.to_implement())
         self.tools.heads = ["later"]
         run = self.engine.retry(run)
         run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual(self.tools.secret_checks, [("one", "main")])
 
     def test_passing_a_stopped_step_still_checks_what_it_committed(self):
-        run = self.to_implement()
-        self.tools.statuses[run.step_agent] = "gone"
-        run = self.engine.advance(run)
+        run = self.park_gone(self.to_implement())
         self.tools.secrets = ["id_rsa"]
         run = self.engine.accept(run)
         self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))

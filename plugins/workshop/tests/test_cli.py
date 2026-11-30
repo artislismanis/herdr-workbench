@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import bad_commands, budget_for, finish_choices, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
+from workshop.__main__ import bad_commands, budget_for, finish_choices, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
@@ -183,6 +183,13 @@ class Commands(unittest.TestCase):
     def test_qa_minutes_is_a_whole_number_of_1_or_more(self):
         for minutes in (0, -1, 1.5, "30", True):
             self.assertIn("repos.r.qa_minutes", self.check(qa_minutes=minutes), minutes)
+
+    def test_flaky_checks_are_a_list_of_names(self):
+        self.assertEqual(self.check(flaky_checks=["e2e-nightly"]), "")
+        for names in ("e2e", [""], [" "], [1], {"a": 1}):
+            self.assertIn("repos.r.flaky_checks", self.check(flaky_checks=names), names)
+        find = flaky_for({"repos": {"r": {"flaky_checks": ["e2e"]}}})
+        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("r", "gone")], [["e2e"], []])
 
     def test_qa_minutes_is_the_runs_repos_own(self):
         find = qa_minutes_for({"repos": {"r": {"qa_minutes": 90}}})

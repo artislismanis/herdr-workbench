@@ -86,6 +86,8 @@ class Run:
     budget_told: bool = False  # you've had this allowance's 80% notice
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
     cut_step: str = ""  # the step that has had its one retry after a cut-off
+    ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
+    watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
 
     @property

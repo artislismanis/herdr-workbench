@@ -82,6 +82,8 @@ While the PR is a draft only you see it, so the fix goes straight out. Once it's
 
 Workshop doesn't read the logs itself, so any CI works. To say how this repo's logs are read, such as with `az pipelines` or a skill of yours, put a `fix-ci.md` in a `prompts/` folder: see Your own pipelines and step files. A PR workshop delivered is fixed in its own checkout, and a PR whose branch is checked out in your repo stops until you switch that checkout away.
 
+A check you know to be flaky can have one rerun before anyone looks for a cause. List its name, exactly as `gh pr checks` shows it, in the repo's table, as `flaky_checks = ["e2e-nightly"]`. Where every failing check is listed, the `ci` step, in a ticket as here, waits for the other checks to finish, then reruns the failed jobs with `gh run rerun --failed`, once for each run. A second failure goes on as usual, as does any other failing check beside them, or a rerun GitHub refuses. Only GitHub Actions checks can be rerun, and other checks still running at the time limit end the wait. `a` or `workshop fix-ci` on your own PR still starts with its agent.
+
 ## Chat
 
 `[chat]` connects Slack, or any chat with an MCP server, through a `claude -p` call that may use only the tools you name. See `config.example.toml`. Without it, workshop has no chat at all.
@@ -157,7 +159,7 @@ The first step that isn't `fresh` sets the model self-review talks to, such as `
   It runs before `qa`, and its output is the report until `qa` starts. If it fails, or hasn't finished in 2 minutes, as a login waiting for you in a browser won't, the run stops as `login` without running `qa` or sending any work back. Renew the login, then `retry`. `workshop doctor` runs it too.
 - **Clean up what it builds.** Drop schemas, stop clusters, remove temp files in a `trap … EXIT`. Add `trap "exit 143" TERM INT`: a `qa` past its time limit gets `SIGTERM` (to its whole process group), and without that line the cleanup doesn't run. Whatever is still running 30 seconds later is killed. In a list, each item needs its own traps.
 - **Keep runs apart.** Two runs can test at once, so name anything shared by the worktree, such as a schema suffix from `basename "$PWD"`.
-- **Fit the time limit.** `qa_minutes` under `[repos.<name>]`, else the step's `minutes`, else 45. It covers the whole of `qa`, a list included. A new `qa_minutes` counts for a `qa` already running, but workshop wakes itself only at the limit `qa` started with, so after raising it, a hang past the new limit waits for the next `tick` or agent event to be stopped. Build or test less than CI if needed, such as changed models and their direct children, and leave the rest to CI. For pytest, workshop sets `faulthandler_timeout` in `PYTEST_ADDOPTS` to a quarter of the limit, at most 300 seconds, so a test stuck that long leaves a stack dump in `qa.md`. That beats the repo's own ini setting, and one on the command line beats it.
+- **Fit the time limit.** `qa_minutes` under `[repos.<name>]`, else the step's `minutes`, else 45. It covers the whole of `qa`, a list included. A `qa` stopped there that changed no files runs once more, a minute later, before the run stops for you, so a hang can take twice the limit to reach you. A new `qa_minutes` counts for a `qa` already running, but workshop wakes itself only at the limit `qa` started with, so after raising it, a hang past the new limit waits for the next `tick` or agent event to be stopped. Build or test less than CI if needed, such as changed models and their direct children, and leave the rest to CI. For pytest, workshop sets `faulthandler_timeout` in `PYTEST_ADDOPTS` to a quarter of the limit, at most 300 seconds, so a test stuck that long leaves a stack dump in `qa.md`. That beats the repo's own ini setting, and one on the command line beats it.
 - **Settings arrive through `.worktreeinclude`.** A gitignored `.env` reaches the worktree only if the repo's `.worktreeinclude` lists it, and nothing loads it for you: `set -a; . ./.env; set +a`. In a list, load it in each item that needs it.
 - **Decide how it fails.** One string stops where your script does. A list runs every item and fails at the end, so one report shows every problem. Items share nothing, so a `cd` or a variable in one doesn't reach the next.
 
@@ -295,7 +297,19 @@ A run that stops with its own question gets a look from the lead agent first, on
 
 Otherwise the question stays with you, and the detail on the board shows what the lead agent suggests. Your answer goes to the agent in the message itself, with who gave it, as auto mode trusts a message and not a file. An agent never approves or merges a PR. It lists the PRs in `merges.md` and asks, and the card offers to approve and merge them. That runs `workshop merge-listed <[repo/]key>`, which approves each one and merges it as `M` does, then tells the agent what merged. After you answer, a card asks whether to keep the answer as a standing decision. Most answers are for one run, so only a yes adds it to the repo's standing decisions, as the question and your words. `workshop keep <[repo/]key> <text>` does the same. Tidy the line by hand if it reads badly.
 
-A run that stops by itself gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
+Some stops need no judgement, so a rule takes them before the run parks. Nothing is sent to you or the ticket: the run goes on, its log on the board shows `rule_retried`, the events log says which rule, and `workshop stats` counts them. Each rule works once for each step of a run, and no retry, yours or the lead agent's, gives it another go.
+
+| Rule | The stop | What happens |
+|---|---|---|
+| agent gone | An agent went away mid-step, or you closed its pane | The step starts again, at once, or after the reset if it was waiting on the 5h limit |
+| time limit | A command such as `qa` that changed no files, or a `fresh` step's agent with no report yet | The step runs again, a command after a minute, so the stopped one's cleanup is over |
+| Copilot | No review in time | It's asked again after 10 minutes |
+| CI pending | CI hasn't finished in time | The checks are watched for 30 more minutes. Nothing is pushed or started again |
+| GitHub | A `gh` call in `open-pr`, `ci` or `copilot` met a 502, 503, 504 or a dropped or timed-out connection. In `copilot`, only while waiting for the review | The same thing is tried after 5 minutes |
+
+Gates and talks with you are never taken. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
+
+Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
 - It never answers a gate, or anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
 - One look per question, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
@@ -393,7 +407,7 @@ All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a
 - At 80% you get one notification with the spend by step, and the run carries on.
 - At 100% the run stops as `decide`, with the spend by step. `a` on the board offers to carry on with another `max_usd` or to run the step again, and `d` drops it. Raising `max_usd` applies to a run already going, from the next step it finishes.
 - It's checked as each agent step finishes, so one long step can pass the budget before the run stops. A talk with you is never stopped, only noticed, and nor is a run after its last step.
-- Some spend isn't seen: a step that times out or whose agent goes records none, and a model with no price counts as 0, which the breakdown marks `plus unpriced`.
+- Some spend isn't seen: a step that times out or whose agent goes records none, unless a rule starts it again, and a model with no price counts as 0, which the breakdown marks `plus unpriced`.
 
 The run's detail on the board shows its spend against the budget, and the sidebar shows the spend.
 
@@ -412,6 +426,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Why runs stopped | By kind: login, budget, round cap, time limit, agent gone, question, Copilot, CI or other |
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |
+| Retried by rule, before reaching you | Stops a rule took and flaky checks it reran, by rule. It doesn't say whether the retry cleared them |
 | Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
 
 Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent and rounds from before they were recorded. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine. Interventions and waits have only been recorded since 2026-11-29, so a ticket already under way then counts only what you did afterwards.

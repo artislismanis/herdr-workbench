@@ -113,6 +113,13 @@ def _interventions(events: list[dict[str, Any]], work: Work) -> list[str]:
     return lines
 
 
+def _ruled(events: list[dict[str, Any]]) -> list[str]:
+    rules = Counter(e["rule"] for e in events if e["type"] == "rule_retried")
+    if not rules:
+        return []
+    return [f"Retried by rule, before reaching you: {rules.total()}", *(f"  {n} x {rule}" for rule, n in rules.most_common())]
+
+
 def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     spent = [e for e in events if e["type"] == "spent"]
     if not spent:
@@ -145,7 +152,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if +senders:
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in (+senders).most_common())]
-    lines += _interventions(events, work)
+    lines += _interventions(events, work) + _ruled(events)
     lines += _table("By step:", by_step) + _table("By model:", by_model) + _table("By repo:", by_repo) + _table("By ticket:", by_ticket)
     if alone := Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in sorted(alone.items()))]
