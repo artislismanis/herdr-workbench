@@ -847,6 +847,35 @@ class Prepare(unittest.TestCase):
         run = self.engine.resume(run)
         self.assertEqual([(blocker, title) for _, blocker, title, _ in filed], [("7", "Pin the libraries"), ("8", "Explain the policy")])
 
+    def handing(self):
+        handed, filed = [], []
+        self.ticket.hand_on = lambda origin, target, what: handed.append((origin, target, what))
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append((origin, repo, title, what, drop)) or "12"
+        return handed, filed
+
+    def test_work_handed_on_lands_on_the_ticket_that_takes_it(self):
+        handed, filed = self.handing()
+        report = "### What\n\nA thing.\n\nHANDOFF: 9 | Test the edge cases end to end.\nHANDOFF: new infra | Grant the read | Grant SELECT on both catalogs.\nVERDICT: READY\n"
+        self.agree(self.start(), text=report)
+        self.assertEqual(handed, [("7", "9", "Test the edge cases end to end.")])
+        self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed"])])
+        self.assertNotIn("HANDOFF", self.ticket.text)
+        self.assertIn("### Handed on\n\n- 9: Test the edge cases end to end.\n- 12: Grant SELECT on both catalogs.", self.ticket.text)
+
+    def test_a_handover_that_fails_part_way_resumes_without_writing_twice(self):
+        handed, filed = self.handing()
+        self.ticket.hand_on_new = mock.Mock(side_effect=ToolError("Jira down"))
+        run = self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nHANDOFF: new | C | Do C.\nVERDICT: READY\n")
+        self.assertEqual(run.status, "parked")
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append(title) or "12"
+        self.engine.resume(run)
+        self.assertEqual((len(handed), filed), (1, ["C"]))
+
+    def test_the_brief_holds_what_the_tickets_before_it_agreed(self):
+        self.ticket.upstream = lambda key: [("5", "### Out of scope\n\nThe edge cases go to 7.")]
+        run = self.start()
+        self.assertIn("### 5\n\n### Out of scope\n\nThe edge cases go to 7.", (self.engine.store.files(run) / "brief.md").read_text())
+
     def test_one_pr_files_nothing_more(self):
         filed, _ = self.splitting()
         self.design("### How\n\nLike so.\n\nPR: The whole thing\nQUEUE: hold\nVERDICT: READY\n")
