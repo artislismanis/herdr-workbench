@@ -6,6 +6,7 @@ from statistics import median
 from typing import Any
 
 from .boardview import WORK, Work, working
+from .pipeline import SIZES
 from .shadow import claims
 from .usage import spent_at
 
@@ -39,6 +40,28 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
 
 def _kind(reason: str) -> str:
     return next((kind for kind, words in STOPPED if re.match(words, reason)), "other")
+
+
+def _by_size(events: list[dict[str, Any]]) -> list[str]:
+    """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
+    sizes: dict[tuple[str, str], str] = {}
+    rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    blocked = set()
+    for e in events:
+        ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        if e["type"] == "sized":
+            sizes[ticket] = e["size"]  # the last one, as you can choose again
+        elif e["type"] == "spent" and e["key"].startswith("prep-"):
+            rounds[ticket].append(e)
+        elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
+            blocked.add(ticket)
+    lines = []
+    for size in (*SIZES, "unsized"):
+        if tickets := [t for t in sizes.keys() | rounds.keys() if sizes.get(t, "unsized") == size]:
+            spent = [e for t in tickets for e in rounds.get(t, [])]
+            unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
+            lines.append(f"  {size}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
+    return ["Prepare cost by size:", *lines] if lines else []
 
 
 def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
@@ -219,6 +242,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     lines += _table("By step:", by_step) + _table("By model:", by_model) + _table("By repo:", by_repo) + _table("By ticket:", by_ticket)
     if alone := Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in sorted(alone.items()))]
+    lines += _by_size(events)
     if done:
         lines += _split(ticket_rounds, len(done))
     lines += _cache_writes(spent) + _setup(spent)

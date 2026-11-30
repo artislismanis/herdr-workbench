@@ -2246,6 +2246,26 @@ class Shadow(unittest.TestCase):
         self.assertEqual((found["head"], found["percentile"], found["past"], found["files"], found["lines"], found["never_auto"]), ("one", 0.0, 10, 1, 1, []))
         self.assertEqual(found["reviewer"], {"risk": "low", "safe": ["new tests"], "confidence": 9})
 
+    def sized(self, size, repo="r", key="prep-7"):
+        self.engine.store.note(repo, key, "sized", size=size, by="you", suggested="")
+
+    def test_the_size_chosen_at_prepare_is_logged_and_only_small_can_pass(self):
+        self.past()
+        self.sized("S", key="prep-7")
+        self.sized("S", key="prep-8")
+        self.sized("M", key="prep-8")  # the last one counts
+        self.sized("L", repo="other", key="prep-7")
+        for key in ("7", "8"):
+            self.finish(key=key)
+        found = [(self.logged(key=key)[0]["size"], self.logged(key=key)[0]["verdict"]) for key in ("7", "8")]
+        self.assertEqual(found, [("S", "passes"), ("M", "asks")])
+        self.assertIn("it's sized M, and only S is a candidate", self.logged(key="8")[0]["why"])
+
+    def test_a_gate_logs_the_size_too(self):
+        self.sized("L")
+        self.finish("Tasks.\n\nVERDICT: PASS\n", {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]})
+        self.assertEqual(self.logged()[0]["size"], "L")
+
     def test_the_run_ends_the_same_whether_it_passes_or_asks(self):
         self.past()
         ran = []
