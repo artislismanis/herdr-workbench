@@ -468,6 +468,12 @@ def watch_prs(engine: Engine, cfg: dict[str, Any]) -> None:
             engine.store.event(run, "watch_stopped", reason=why)
             if why == "days up":
                 engine.tools.notify(f"Workshop: {run.key} is no longer watched", f"Its days are up, and it's still open: {run.pr}")
+        elif action == "spent":
+            # Marked as tried, so you're told once for this head.
+            engine.keep_watched(run.pr, entry | {"tried": entry["tried"] | {why: health["head"]}})
+            what = "It conflicts" if why == "conflict" else "CI is red"
+            pushed = ", ".join(tried["commit"][:12] for tried in entry["pushes"][why])
+            engine.tools.notify(f"Workshop: {run.key} needs you", f"{what} again after three pushes ({pushed}), so the watch starts no more fixes for that: {run.pr}")
         elif action:
             # Recorded first, so a start that fails isn't tried again every tick.
             engine.keep_watched(run.pr, entry | {"tried": entry["tried"] | {action: health["head"]}})

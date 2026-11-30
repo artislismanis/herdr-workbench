@@ -572,6 +572,16 @@ class Watching(unittest.TestCase):
         with mock.patch.object(self.tools, "checks", side_effect=ToolError("gh is down")):
             self.assertEqual(self.engine.drop(self.engine.store.load("r", "ci-7")).landed, "dropped")
 
+    def test_an_issue_back_after_its_third_push_tells_you_once(self):
+        self.look()
+        pushes = [{"commit": sha, "said": [], "red": []} for sha in ("aaa", "bbb", "ccc")]
+        self.engine.keep_watched(self.URL, self.entry() | {"pushes": {"ci": pushes}, "heads": ["ccc"], "tried": {"ci": "bbb"}})
+        self.tools.heads = ["ccc"]  # the third push passed, and now a check fails again
+        self.look()
+        self.look()
+        self.assertEqual((len(self.started), self.tools.notes), (1, ["Workshop: 7 needs you"]))  # only the first look's fix
+        self.assertIn("CI is red again after three pushes (aaa, bbb, ccc)", self.tools.bodies[-1])
+
     def test_a_conflict_gets_its_own_fix(self):
         self.tools.mergeable = "CONFLICTING"
         self.assertEqual(self.look(), [("conflict", self.URL)])

@@ -38,7 +38,7 @@ def cleared(entry: dict[str, Any], health: dict[str, Any]) -> dict[str, Any]:
 
 
 def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts) -> tuple[str, str]:
-    """`conflict` or `ci` to start that fix, `stop` to end the watch, with why, or nothing."""
+    """`conflict` or `ci` to start that fix, `stop` to end the watch, with why, `spent` for an issue that's back after its last push, or nothing."""
     if health["state"] != "OPEN":
         return "stop", health["state"].lower()
     if not facts.on:
@@ -52,6 +52,8 @@ def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts) -> tuple
         return "", ""
     # A conflict goes first, as CI may not run on a PR that has one.
     issue = "conflict" if health["mergeable"] == "CONFLICTING" else "ci" if checks == "failed" else ""
-    if not issue or entry["tried"].get(issue) == health["head"] or len(entry["pushes"].get(issue, [])) >= PUSHES:
+    if not issue or entry["tried"].get(issue) == health["head"]:
         return "", ""
+    if len(entry["pushes"].get(issue, [])) >= PUSHES:
+        return "spent", issue
     return issue, ""

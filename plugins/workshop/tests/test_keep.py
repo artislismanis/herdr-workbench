@@ -53,7 +53,9 @@ class Deciding(unittest.TestCase):
 
     def test_after_three_pushes_for_an_issue_nothing_more_starts(self):
         used = entry(pushes={"ci": [{}, {}, {}]})
-        self.assertEqual(decide(health(checks=RED), used, ON), ("", ""))
+        self.assertEqual(decide(health(checks=RED), used, ON), ("spent", "ci"))
+        self.assertEqual(decide(health(checks=RED), used | {"tried": {"ci": "a"}}, ON), ("", ""))
+        self.assertEqual(decide(health(), used, ON), ("", ""))
         self.assertEqual(decide(health("CONFLICTING"), used, ON), ("conflict", ""))
 
     def test_it_is_off_unless_the_repo_turns_it_on(self):

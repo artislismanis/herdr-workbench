@@ -112,7 +112,7 @@ A watch starts nothing while:
 
 **A draft can change while you read it.** The watch doesn't wait for your self-review to finish, as every delivery opens in hunk. It never starts over your uncommitted or unpushed work, but it can push a fix, a merge of the base included, while you're reading. Reopen the review to see it.
 
-**Three pushes per issue.** Conflicts and CI are counted apart, for fixes started by hand too. When the third push leaves CI red, the run stops with what each try said it did and what stayed red, and workshop refuses a fourth. The lead agent leaves it alone. The conflict count clears once GitHub says the PR merges, and the CI count once someone else pushes, so a check that flaps can't push all week. Your own `retry` clears the count too. `Push it` doesn't.
+**Three pushes per issue.** Conflicts and CI are counted apart, for fixes started by hand too. When the third push leaves CI red, the run stops with what each try said it did and what stayed red, and workshop refuses a fourth. If the third passes and the issue comes back, you're told, once for each commit. The lead agent leaves it alone. The conflict count clears once GitHub says the PR merges, and the CI count once someone else pushes, so a check that flaps can't push all week. Your own `retry` clears the count too. `Push it` doesn't.
 
 Every fix's push shows under `Watch` in the PR's detail on the board, with the commands that undo it, newest first. A merge takes `git revert -m 1`. Reverting a merge undoes its changes, but git still counts the base's commits as merged, so merging the base again won't bring them back until you revert the revert. Nothing about this is posted to GitHub.
 
