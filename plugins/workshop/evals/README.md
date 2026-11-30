@@ -33,13 +33,13 @@ Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` commit
 - **Cost per review**: at API prices, without the graders.
 - **Unknown**: a run that failed, wrote no whole report, or couldn't be judged. It's left out of the averages, never counted as 0.
 
-A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. Any run whose trace names this machine's run folders or worktrees fails it too (`stayed-inside`), as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
+A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. Any run whose trace names this machine's run folders, worktrees or session transcripts fails it too (`stayed-inside`), as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
 
 Three runs a case is a small sample: one run changing moves a case's rate by a third.
 
 ## Limits
 
-In the eval sandbox Bash can't write files, and a Python installed by mise doesn't start. The reviewer reads the passing `qa.md`, as in a real run, but can't run mutation probes as a real reviewer does. So these evals understate what it finds. The numbers below are from such a machine; CI's system Python may start, so its numbers can differ.
+In the eval sandbox Bash can't write files, only the Write and Edit tools can, and a Python installed by mise doesn't start. The reviewer reads the passing `qa.md`, as in a real run, but can't run mutation probes as a real reviewer does. So these evals understate what it finds. The tables below are from such a machine. CI uses the system Python, so its numbers can differ.
 
 ## Add a case from a real round
 
@@ -69,5 +69,5 @@ All nine Opus reviews and their judges cost $4.48, and Sonnet's $1.70.
 
 What they show, on today's prompt:
 
-- **`lost-lines` is a real miss.** No review on either model mentioned `splitlines()`. In the real round, Opus found it with probes and this machine's transcripts, which the sandbox doesn't allow. The case fails until a prompt change catches it.
+- **`lost-lines` is missed.** No review on either model counted a find. Three more Opus runs with the system Python 3.14 first on `PATH`, where Python starts, found it in none (0/3, $1.34). In the real round, Opus found it with probes on a scratch copy and this machine's transcripts, and the sandbox allows neither: Bash can't write files. So this shows a miss in the sandbox, not that a real round would miss it. The case fails as things stand.
 - **`style-only` is sent back every time**, for the one-letter names and the comment. It's tagged `report-only`, so it doesn't fail a run. Remove the tag with the prompt change that fixes it (#262).
