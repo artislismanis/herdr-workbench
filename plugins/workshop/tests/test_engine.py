@@ -1807,6 +1807,29 @@ class FixingConflicts(OnAPr):
         self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
         self.assertIn("A merge is still in progress", run.reason)
 
+    def test_a_fix_without_the_base_merged_in_is_never_pushed_or_ended_green(self):
+        for verdict in ("FIXED", "NEEDS_YOU"):
+            with self.subTest(verdict):
+                self.setUp()
+                self.tools.tips, self.tools.ancestor = {"main": "base"}, False
+                run = self.agent_says(self.start(), verdict)
+                if verdict == "NEEDS_YOU":
+                    run = self.engine.accept(run)
+                self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
+                self.assertIn("origin/main isn't merged into this branch", run.reason)
+                self.assertEqual(lead.stopped(run), "")
+        self.tools.ancestor = True  # merged by hand
+        self.assertEqual(self.engine.retry(run).current["id"], "ci")
+        self.assertEqual(self.tools.pushes, 1)
+
+    def test_the_base_to_merge_is_the_one_there_when_the_fix_started(self):
+        self.tools.tips = {"main": "then"}
+        run = self.start()
+        self.tools.tips = {"main": "later"}
+        with mock.patch.object(self.tools, "contains", side_effect=lambda work, commit: commit == "then"):
+            self.agent_says(run, "FIXED")
+        self.assertEqual(self.tools.pushes, 1)
+
     def test_an_open_prs_resolved_conflict_waits_for_your_go(self):
         self.tools.pr = {"isDraft": False}
         run = self.agent_says(self.start(), "FIXED")
