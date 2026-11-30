@@ -875,6 +875,17 @@ class Prepare(unittest.TestCase):
         self.assertNotIn("HANDOFF", self.ticket.text)
         self.assertIn("### Handed on\n\n- 9: Test the edge cases end to end.\n- 12: Grant SELECT on both catalogs.", self.ticket.text)
 
+    def test_new_with_a_comma_still_files_a_ticket(self):
+        _, filed = self.handing()
+        self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: new, infra | Grant the read | Grant it.\nVERDICT: READY\n")
+        self.assertEqual([(repo, title) for _, repo, title, _, _ in filed], [("infra", "Grant the read")])
+
+    def test_a_handover_to_no_ticket_stops_the_run_and_writes_nothing(self):
+        handed, _ = self.handing()
+        run = self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: someone else | Do B.\nVERDICT: READY\n")
+        self.assertEqual((run.status, handed, self.ticket.text), ("parked", [], "Body"))
+        self.assertIn("neither a ticket key nor new", run.reason)
+
     def test_a_handover_that_fails_part_way_resumes_without_writing_twice(self):
         handed, filed = self.handing()
         self.ticket.hand_on_new = mock.Mock(side_effect=ToolError("Jira down"))
