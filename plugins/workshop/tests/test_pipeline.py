@@ -247,7 +247,7 @@ class Prompts(unittest.TestCase):
         for name in ("ai-review.md", "ai-re-review.md"):
             (self.mine / name).write_text("Run /our-review.\n")
             text = prompt_text(name)
-            for words in ("`blocking`:", "`needs you`:", "`note`", "### F1 blocking: one line", "`VERDICT: NEEDS_YOU` where any finding is `needs you`, else `VERDICT: CHANGES_NEEDED` where any is `blocking`, else `VERDICT: PASS`"):
+            for words in ("`blocking`:", "`needs you`:", "`note`", "agrees with your recommendation means the `Bottom line:`", "### F1 blocking: one line", "`VERDICT: NEEDS_YOU` where any finding is `needs you`, else `VERDICT: CHANGES_NEEDED` where any is `blocking`, else `VERDICT: PASS`"):
                 self.assertIn(words, text, name)
         self.assertIn("Raise no new `note`", prompt_text("ai-re-review.md"))
 

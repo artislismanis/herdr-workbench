@@ -1319,6 +1319,8 @@ class ReviewKinds(unittest.TestCase):
                 self.assertEqual(self.run.current["id"], "ai-review")
                 self.assertIn(note, (self.files() / "answers.md").read_text())
                 self.assertIn("git diff tree1 tree2", self.tools.prompts[-1][1])
+                self.assertIn(f"under `## Decision` in the highest numbered `{self.files()}/ai-review-*.md`", self.tools.prompts[-1][1])
+                self.assertIn("needs you", (self.files() / "ai-review-1.md").read_text())
                 self.reviewed("CHANGES_NEEDED", self.BLOCKING)
                 self.assertEqual(self.run.current["id"], "implement")
                 self.assertIn("asked for changes", self.tools.prompts[-1][1])

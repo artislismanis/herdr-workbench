@@ -22,7 +22,7 @@ Write your report to `{run}/ai-review.md`:
   - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess.
   - Raise no new `note`, and leave earlier ones out: `notes.json` keeps them.
 - A `blocking` finding still open keeps its id, kind and heading, and gets one line starting `Tried:`, saying what this round did about it and why that isn't enough, or that nothing changed. Give only this round's, not an earlier one.
-- A `needs you` finding that `{run}/answers.md` settles becomes `blocking` until that's built, with no `Tried:` line in the round it changes. It's closed if the person accepted the code as it is.
+- A `needs you` finding that `{run}/answers.md` settles becomes `blocking` until that's built, with no `Tried:` line in the round it changes. It's closed if the person accepted the code as it is. An answer that agrees with your recommendation means the `Bottom line:` under `## Decision` in the highest numbered `{run}/ai-review-*.md`, which is also the report its question points to.
 - An `## Addressed` section with a bullet for each finding fixed or closed, with file and line. None of those goes under `## Findings`.
 - A `## Needs you` section with anything only a person can decide, or nothing under it. A question there changes the verdict only where it's a `needs you` finding.
 - If it passes, a `## Handover` section for the person who picks this up: two to four short bullets on what changed across the whole work and what's worth a look, then a line starting `Recommendation:` that says `approve`, or `approve after` and the specific checks a person should do first.
