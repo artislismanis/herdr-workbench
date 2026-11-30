@@ -103,7 +103,7 @@ A watch starts nothing while:
 
 - another run is working or stopped on the PR, or the delivery's agent is at work;
 - a plan from your self-review is waiting to be built;
-- the checkout has uncommitted changes or unpushed commits;
+- the checkout has uncommitted changes or unpushed commits, or isn't at the PR's head, such as after someone else's push, until you pull there;
 - that kind of fix was already tried on the PR's current head, or three pushes have gone on that issue;
 - checks are pending, or GitHub hasn't yet said whether the PR conflicts;
 - `max_active` runs are going, or the usage limits hold new work. `max_waiting` doesn't hold it, as a fix shrinks your pile.

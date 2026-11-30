@@ -431,7 +431,7 @@ def end_watches(engine: Engine, cfg: dict[str, Any]) -> None:
         engine.store.write(WATCH, entries)
 
 
-def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run) -> Facts:
+def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Facts:
     work, active = Path(run.worktree), running(engine)
     return Facts(
         on=True,
@@ -440,7 +440,8 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run) -> Facts:
         other_run=any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" for r in engine.store.all()),
         working=engine.tools.agent_status(run.agent) in ("working", "blocked"),
         rework=(engine.store.files(run) / "rework.md").exists(),
-        unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch)),
+        # A checkout that isn't at the PR's head, say after someone else's push, would get a fix it can't push.
+        unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch) or engine.tools.head(work) != head),
         full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active))),  # not max_waiting, as a fix shrinks that pile
     )
 
@@ -458,7 +459,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any]) -> None:
             health = engine.tools.health(run.pr)
             entry = cleared(entry, health)
             engine.keep_watched(run.pr, entry)
-            action, why = decide(health, entry, watch_facts(engine, cfg, run))
+            action, why = decide(health, entry, watch_facts(engine, cfg, run, health["head"]))
         except STOPS as failed:
             engine.store.event(run, "check_failed", reason=str(failed))
             continue

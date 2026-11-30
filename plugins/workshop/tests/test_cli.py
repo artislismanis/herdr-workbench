@@ -551,7 +551,7 @@ class Watching(unittest.TestCase):
     def test_a_red_pr_gets_one_fix_for_each_head(self):
         self.look()
         self.assertEqual(self.look(), [("ci", self.URL)])
-        self.tools.ci_head = "newer"
+        self.tools.heads = ["newer"]
         self.assertEqual(len(self.look()), 2)
         self.assertEqual(self.logged(), [("watching", "")])
 
@@ -591,6 +591,12 @@ class Watching(unittest.TestCase):
                 self.setUp()
                 guard()
                 self.assertEqual(self.look(), [])
+
+    def test_a_checkout_behind_someone_elses_push_gets_no_fix_until_it_catches_up(self):
+        self.tools.ci_head = "theirs"
+        self.assertEqual(self.look(), [])
+        self.tools.heads = ["theirs"]
+        self.assertEqual(len(self.look()), 1)
 
     def test_a_reply_that_waits_for_nothing_but_you_doesnt_hold_it(self):
         self.save("reply-7", replying=True)
