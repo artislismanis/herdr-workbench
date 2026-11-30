@@ -149,7 +149,7 @@ steps = ["tasks", "implement", "qa", "ai-review", "open-pr", "ci", "copilot"]
 | `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
 | `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
 | `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L |
-| `prepare-medium` | `plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M |
+| `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M |
 
 `ticket_stage` names the stage the ticket itself stands for. It has no steps yet, so it leads the Workflow panel with the ticket, and it counts in the strip. Any step can set `stage`, and the Workflow panel groups by it. It's a free name, so use your own, and leave it out for a flat list. The shipped pipelines use Build, Test and Deploy, from [the AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
 
@@ -168,7 +168,7 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp` and `minutes` (default 4
 | `ai-review` | `opus` | `high` | | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
 | `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
-| `plan` | `sonnet` | `medium` | | fresh |
+| `grill-plan` | `sonnet` | `medium` | | fresh |
 | `reply` | `opus` | `medium` | | shared |
 | `fix-ci`, `fix-conflict` | `sonnet` | `medium` | `opus` | shared |
 

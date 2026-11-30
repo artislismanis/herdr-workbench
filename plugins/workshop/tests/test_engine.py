@@ -789,7 +789,7 @@ class Prepare(unittest.TestCase):
         self.assertEqual(forwarded, [("7", "designed")])
 
     def medium(self, text):
-        return self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "plan", text)
+        return self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "grill-plan", text)
 
     def test_a_medium_talks_yes_signs_off_the_design_and_queues_with_no_plan_label(self):
         forwarded = []
@@ -799,6 +799,7 @@ class Prepare(unittest.TestCase):
         self.assertTrue(self.ticket.text.startswith("## Design\n\n### How"))
         self.assertEqual(self.ticket.tags, ["designed", "ai"])
         self.assertEqual((forwarded, run.status, run.landed_as), (["designed"], "done", "queued"))
+        self.assertIn(str(self.engine.store.files(run) / "grill-plan.md"), self.tools.prompts[0][1])
 
     def test_a_medium_talk_held_back_stays_designed(self):
         self.ticket.label = "ai"

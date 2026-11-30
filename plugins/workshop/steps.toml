@@ -102,7 +102,7 @@ label = "designed"
 queues = true
 
 # A medium ticket's one talk, over requirements and design together.
-[step.plan]
+[step.grill-plan]
 stage = "Design"
 kind = "agent"
 prompt = "grill-plan.md"

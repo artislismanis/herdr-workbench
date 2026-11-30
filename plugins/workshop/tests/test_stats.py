@@ -185,7 +185,7 @@ class PrepareBySize(unittest.TestCase):
         events = [
             sized("1", "S"), spent("1", "tasks", usd=9.0), tasks("1", "BLOCKED"), tasks("1", "BLOCKED"),
             sized("2", "S"), spent("prep-2", "size", usd=0.5),
-            sized("3", "L"), sized("3", "M"), spent("prep-3", "size", usd=0.5), spent("prep-3", "plan", usd=3.5), tasks("3", "READY"),
+            sized("3", "L"), sized("3", "M"), spent("prep-3", "size", usd=0.5), spent("prep-3", "grill-plan", usd=3.5), tasks("3", "READY"),
             spent("prep-4", "design", usd=2.0),
         ]
         self.assertEqual(self.block(events), [

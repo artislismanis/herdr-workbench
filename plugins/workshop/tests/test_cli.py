@@ -488,7 +488,7 @@ class PreparingBySize(Sized):
 
     def test_a_medium_ticket_gets_its_one_talk(self):
         self.begin("M")
-        self.assertEqual(self.started(), ["plan"])
+        self.assertEqual(self.started(), ["grill-plan"])
         self.assertEqual(self.engine.start.call_args.args[4]["name"], "prepare-medium")
 
     def test_a_repo_can_name_its_own_medium_pipeline(self):
@@ -508,7 +508,7 @@ class PreparingBySize(Sized):
     def test_a_hand_set_label_decides_with_no_flag(self):
         self.inner.labels.return_value = ["size-m"]
         self.begin()
-        self.assertEqual(self.started(), ["plan"])
+        self.assertEqual(self.started(), ["grill-plan"])
         self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("M", "label")])
 
     def test_a_flag_wins_over_the_label_and_replaces_it(self):
