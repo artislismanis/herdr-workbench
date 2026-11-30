@@ -1787,6 +1787,20 @@ class FixingConflicts(OnAPr):
         self.assertIn("main has `retry(3)`, this branch `retry(5)`", (self.engine.store.files(run) / "fix-conflict.md").read_text())
         self.assertEqual(lead.stopped(run), "")
 
+    def test_the_next_conflict_gets_nothing_that_was_said_or_found_about_the_last(self):
+        run = self.agent_says(self.start(), "NEEDS_YOU", self.SIDES)
+        run = self.agent_says(self.engine.retry(run, "Keep the base's side of app.py"), "FIXED")
+        files = self.engine.store.files(run)
+        for name in ("feedback.md", "qa.md"):
+            (files / name).write_text("about the first")
+        self.tools.ci = self.GREEN
+        self.assertEqual(self.later(run).label, "green")
+        self.start(restart=True)
+        for name in ("answers", "feedback", "qa", "ci"):
+            with self.subTest(name):
+                self.assertEqual(((files / f"{name}.md").exists(), (files / f"{name}-1.md").exists()), (False, True))
+        self.assertIn("Keep the base's side", (files / "answers-1.md").read_text())
+
     def test_a_merge_left_unfinished_commits_and_pushes_nothing(self):
         self.tools.in_merge = True
         run = self.agent_says(self.start(), "FIXED")

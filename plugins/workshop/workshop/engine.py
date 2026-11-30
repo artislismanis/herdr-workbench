@@ -159,6 +159,9 @@ class Engine:
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
+            if run.fixing:  # a new red or a new conflict, so nothing said or found about the last one counts
+                for name in ("answers.md", "feedback.md", "qa.md", "ci.md"):
+                    self._keep_earlier(self.store.files(run) / name)
             if run.replying:
                 self.save(run)
                 self._write_brief(run)  # the comments have moved on
