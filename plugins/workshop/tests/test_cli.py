@@ -644,6 +644,8 @@ class Watching(unittest.TestCase):
             self.look()
         self.assertEqual(start.call_count, 2)
         self.assertIn(f"the ci fix on {self.URL} didn't start: gh is down", self.said)
+        self.assertEqual(self.tools.notes, ["Workshop: 7's ci fix didn't start", "Workshop: 8's ci fix didn't start"])
+        self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"], ["The ci fix didn't start: gh is down"] * 2)
 
     def test_it_ends_at_the_day_limit_and_tells_you_once(self):
         self.tools.ci = []

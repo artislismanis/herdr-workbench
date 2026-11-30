@@ -99,7 +99,7 @@ Each `tick` then looks at every draft or open PR that workshop delivered in the 
 
 Both push as a CI fix does: straight to a draft, and on your go to an open PR. A repo with no checks ends the conflict fix after 10 minutes. `workshop fix-conflict <url>` starts one by hand, watched or not.
 
-Dropping a fix leaves the PR as it stands: the watch starts no other fix until it has a new commit.
+Dropping a fix leaves the PR as it stands: the watch starts no other fix until it has a new commit. A fix that fails to start tells you once, and isn't tried again on that commit.
 
 A watch starts nothing while:
 

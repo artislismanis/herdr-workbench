@@ -476,6 +476,8 @@ def watch_prs(engine: Engine, cfg: dict[str, Any]) -> None:
                 (begin_fix_conflict if action == "conflict" else begin_fix_ci)(engine, cfg, run.pr)
             except (Park, PipelineError, *STOPS) as failed:
                 print(f"{run.repo}: the {action} fix on {run.pr} didn't start: {failed}")
+                engine.store.event(run, "check_failed", reason=f"The {action} fix didn't start: {failed}")
+                engine.tools.notify(f"Workshop: {run.key}'s {action} fix didn't start", f"{failed} {run.pr}")
 
 
 def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str) -> Run | None:
