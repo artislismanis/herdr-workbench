@@ -281,7 +281,7 @@ class Tools:
         run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"exec {Path.home()}/.local/bin/workshop board")
         self._to_top(made["result"]["workspace"]["workspace_id"])
 
-    def open_lead(self, home: Path, servers: list[str] | None = None) -> None:
+    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None) -> None:
         """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it."""
         self.open_board()
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
@@ -294,6 +294,8 @@ class Tools:
         (home / "CLAUDE.md").write_text(LEAD_BRIEF.read_text(encoding="utf-8"), encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
         settings = agent_settings(home, servers)
+        # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
+        settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         (home / LOCAL_SETTINGS).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
