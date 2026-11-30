@@ -1608,6 +1608,11 @@ class FixingCi(OnAPr):
         self.assertEqual((run.status, run.label, self.tools.removed), ("done", "green", [self.tools.work]))
         self.assertIn("Workshop: ci-7 green", self.tools.notes)
 
+    def test_a_fix_in_the_deliverys_checkout_keeps_the_tickets_name_on_its_workspace(self):
+        self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "implement.md"}]}, self.source)
+        self.start()
+        self.assertEqual(self.tools.labels, ["DE-7", "DE-7"])
+
     def test_once_your_team_can_see_the_pr_the_fix_waits_for_your_go(self):
         self.tools.pr = {"isDraft": False}
         run = self.agent_says(self.start(), "FIXED")
@@ -2458,6 +2463,7 @@ class FakeTools:
         return self.work
 
     def linked(self, repo, path, label):
+        self.labels = [*getattr(self, "labels", []), label]
         return "p1"
 
     def split(self, pane, path):
