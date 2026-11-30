@@ -47,6 +47,12 @@ class Validate(unittest.TestCase):
         self.assertEqual([(s["section"], s["label"]) for s in steps if "section" in s], [("Requirements", "planned"), ("Design", "designed")])
         self.assertTrue(all(s["fresh"] and s["read_only"] and s["interactive"] for s in steps if s["kind"] == "agent"))
 
+    def test_a_medium_prepare_is_one_talk_on_sonnet_that_signs_off_the_design(self):
+        steps = load("prepare-medium")["steps"]
+        self.assertEqual([s["id"] for s in steps], ["plan", "queue"])
+        self.assertEqual((steps[0]["model"], steps[0]["section"], steps[0]["label"], steps[0]["queues"]), ("sonnet", "Design", "designed", True))
+        self.assertTrue(all(s["fresh"] and s["read_only"] and s["interactive"] for s in steps))
+
     def test_an_interactive_step_needs_a_verdict_to_know_when_youve_agreed(self):
         self.rejects({"name": "x", "steps": [agent(interactive=True)]}, "needs a verdict")
 
@@ -95,6 +101,7 @@ class Validate(unittest.TestCase):
             "reply": ("opus", "medium", "", False),
             "requirements": ("opus", "medium", "", True),
             "design": ("opus", "medium", "", True),
+            "plan": ("sonnet", "medium", "", True),
             "queue": ("opus", "medium", "", True),
             "sweep": ("sonnet", "medium", "", True),
             "fix-ci": ("sonnet", "medium", "opus", False),

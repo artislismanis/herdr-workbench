@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | claim <[repo/]key> | review <[repo/]key> | sample | prepare <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | claim <[repo/]key> | review <[repo/]key> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .backlog import SNAPSHOT, github_repo, poll
-from . import lead
+from . import lead, sizing
 from .board import show
 from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
@@ -28,7 +28,7 @@ from .schedule import schedule
 from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .stats import stats
-from .store import Run, Store
+from .store import SIZING, Run, Store
 from .throttle import Throttle, hours_of, usage_path
 from .system import Meter, agents_open
 from .tools import Tools, temp_folder
@@ -40,8 +40,9 @@ DECIDED = {"APPROVED": "Approved.", "CHANGES_REQUESTED": "Changes requested, see
 TICKET_KEY = re.compile(r"\d+|[A-Z][A-Z0-9]*-\d+")
 TITLE = 72
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
+SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "claim": 1, "review": 1, "prepare": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "claim": 1, "review": 1, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
 
 
 SHOWN_SECONDS = 1  # long enough to see it worked, with nothing to dismiss
@@ -262,8 +263,8 @@ def take_me_to(engine: Engine, run: Run) -> None:
         pass  # g on the board still goes there
 
 
-def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str) -> Run:
-    """A ticket key, or words, which you've just typed, so they become the ticket being prepared."""
+def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, str]:
+    """The repo and key. A ticket key, or words, which you've just typed, so they become the ticket being prepared."""
     first, slash, rest = ticket.partition("/")
     name, key = (first, rest.strip()) if slash and first in cfg["repos"] else ("", ticket.strip())
     if not name:
@@ -275,18 +276,81 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str) -> Run:
         key = make_source(name, cfg["repos"][name], cfg.get("jira", {})).create(title, key)
     if engine.store.exists(name, key):
         raise KeyError(f"{key} is already in delivery, so preparing it would change what's being built")
+    return name, key
+
+
+def prepare_source(cfg: dict[str, Any], name: str) -> PrepareSource:
+    return PrepareSource(make_source(name, cfg["repos"][name], cfg.get("jira", {})), cfg.get("backlog", {}))
+
+
+def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> None:
+    """Saves what the board needs to ask a ticket's size, under the words it asked with. The model is only read from where no label says."""
+    name, key = find_ticket(engine, cfg, asked)
+    source, prep = prepare_source(cfg, name), f"prep-{key}"
+    new = not source.stages(prep) and not source.in_queue(prep)  # past new, there's no size to ask
+    entry = {"ticket": f"{name}/{key}", "size": "", "why": "", "label": False, "ask": new}
+    if new:
+        if being_prepared(engine, name, key):
+            raise Park(f"{key} is already being prepared.")
+        if held := source.size(prep):
+            entry |= {"size": held, "label": True}
+        else:
+            try:
+                answer = engine.tools.claude(sizing.prompt(source.get(prep)), sizing.MODEL, [])
+                engine.store.note(name, prep, "spent", step="size", **{k: v for k, v in answer.items() if k != "result"})
+                entry["size"], entry["why"] = sizing.parse(answer["result"])
+            except STOPS as failed:  # you can still choose without a suggestion
+                print(f"size: {failed}")
+    waited(root, lambda: engine.store.write(SIZING, engine.store.read(SIZING) | {asked: entry}))
+
+
+def take_suggestion(engine: Engine, ticket: str) -> str:
+    """The size suggested for a ticket, removing what was saved to ask about it."""
+    saved = engine.store.read(SIZING)
+    used = [asked for asked, entry in saved.items() if entry["ticket"] == ticket]
+    if not used:
+        return ""
+    found = [saved.pop(asked)["size"] for asked in used]
+    engine.store.write(SIZING, saved)
+    return found[-1]
+
+
+def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "") -> Run | None:
+    """A new ticket gets as much preparing as its size says: L, or none given, is every talk, M is one, and S goes straight to the queue with no run."""
+    name, key = find_ticket(engine, cfg, ticket)
     repo = cfg["repos"][name]
-    source = PrepareSource(make_source(name, repo, cfg.get("jira", {})), cfg.get("backlog", {}))
-    pipeline = load(repo.get("prepare_pipeline", "prepare"), Path(repo["path"]).expanduser(), name)
-    prep = f"prep-{key}"
+    path = Path(repo["path"]).expanduser()
+    source, prep = prepare_source(cfg, name), f"prep-{key}"
+    suggested = take_suggestion(engine, f"{name}/{key}")
     stages = source.stages(prep)
+    new = not stages and not source.in_queue(prep)
+    chosen, by = "", ""
+    if new:
+        # Both before any label changes, so a refusal writes nothing.
+        if being_prepared(engine, name, key):
+            raise Park(f"{key} is already being prepared.")
+        if reason := source.guard(prep):
+            raise Park(f"{key} can't be prepared: {reason}")
+        held = "" if size else source.size(prep)
+        chosen, by = size or held or "L", "you" if size else "label" if held else "default"
+    which = ("medium_pipeline", "prepare-medium") if chosen == "M" else ("prepare_pipeline", "prepare")
+    pipeline = None if chosen == "S" else load(repo.get(*which), path, name)  # before the label, as a broken file stops here
+    if chosen:
+        source.set_size(prep, chosen)
+        engine.store.note(name, prep, "sized", size=chosen, by=by, suggested=suggested)
+    if pipeline is None:
+        source.move(prep, "designed")
+        source.enqueue(prep)
+        source.sign(prep, "designed")  # last, so a move that fails leaves a ticket you can size again
+        print(f"{name}/{key} is small, so it's queued with no talk. Delivery's tasks step plans it.")
+        return None
     # One stage at a time, whichever the ticket has reached, so each talk can wait for its moment. Past the last, you want to go again.
     gates = [i for i, step in enumerate(pipeline["steps"]) if step.get("label") in stages]
     at = gates[-1] + 1 if gates else 0
     at = 0 if at == len(pipeline["steps"]) else at
     until = max(i for i, step in enumerate(pipeline["steps"]) if step.get("stage") == pipeline["steps"][at].get("stage")) + 1
     again = engine.store.exists(name, prep) and bool(engine.store.load(name, prep).landed)
-    return engine.start(name, prep, Path(repo["path"]).expanduser(), repo.get("base", "main"), pipeline, source, restart=again, preparing=True, at=at, until=until)
+    return engine.start(name, prep, path, repo.get("base", "main"), pipeline, source, restart=again, preparing=True, at=at, until=until)
 
 
 def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> Run:
@@ -979,7 +1043,10 @@ def main(argv: list[str]) -> int:
             case "claim":
                 waited(root, lambda: print(engine.explain(engine.claim(engine.store.find(argv[1])))))
             case "prepare":
-                waited(root, lambda: take_me_to(engine, begin_prepare(engine, cfg, argv[1])))
+                size = next((size for flag, size in SIZE_FLAGS.items() if flag in argv[2:]), "")
+                waited(root, lambda: (run := begin_prepare(engine, cfg, argv[1], size)) and take_me_to(engine, run))
+            case "size":
+                size_ticket(engine, cfg, argv[1], root)
             case "sample":
                 read_limits(engine)
                 sample(root, engine.throttle.snapshot(), agents_open(), Meter())

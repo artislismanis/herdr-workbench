@@ -788,6 +788,23 @@ class Prepare(unittest.TestCase):
         self.agree(run, "design", "### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
         self.assertEqual(forwarded, [("7", "designed")])
 
+    def medium(self, text):
+        return self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "plan", text)
+
+    def test_a_medium_talks_yes_signs_off_the_design_and_queues_with_no_plan_label(self):
+        forwarded = []
+        self.ticket.forward = lambda key, move: forwarded.append(move)
+        self.ticket.label = "ai"
+        run = self.medium("### How\n\nLike so.\n\nQUEUE: 1\nVERDICT: READY\n")
+        self.assertTrue(self.ticket.text.startswith("## Design\n\n### How"))
+        self.assertEqual(self.ticket.tags, ["designed", "ai"])
+        self.assertEqual((forwarded, run.status, run.landed_as), (["designed"], "done", "queued"))
+
+    def test_a_medium_talk_held_back_stays_designed(self):
+        self.ticket.label = "ai"
+        self.medium("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual(self.ticket.tags, ["designed"])
+
     def finished(self):
         return self.design("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
 
@@ -860,7 +877,7 @@ class Prepare(unittest.TestCase):
         report = "### What\n\nA thing.\n\nHANDOFF: 9 | Test the edge cases end to end.\nHANDOFF: new infra | Grant the read | Grant SELECT on both catalogs.\nVERDICT: READY\n"
         self.agree(self.start(), text=report)
         self.assertEqual(handed, [("7", "9", "Test the edge cases end to end.")])
-        self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed"])])
+        self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed", "size-s", "size-m", "size-l"])])
         self.assertNotIn("HANDOFF", self.ticket.text)
         self.assertIn("### Handed on\n\n- 9: Test the edge cases end to end.\n- 12: Grant SELECT on both catalogs.", self.ticket.text)
 

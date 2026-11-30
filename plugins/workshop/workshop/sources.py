@@ -18,7 +18,7 @@ from typing import Any, Protocol
 from .chat import Chat
 from .prs import FAILING
 from .guard import Change, check
-from .pipeline import SECTIONS, STAGES
+from .pipeline import SECTIONS, SIZES, STAGES
 from .shell import ToolError, run, run_json
 
 
@@ -48,6 +48,7 @@ class Item:
 
 
 # Where a ticket has got to. Each source shows these its own way.
+SIZE_NAMES = {"S": "small", "M": "medium", "L": "large"}  # what [backlog] calls each size when you rename its label
 TICKET_MOVES = ("queued", "working", "blocked", "review", "approved", "preprod", "merged", "dropped")
 ORIGINAL = "Original ticket"
 HEADING = r"(?:## |h2\. )"  # Markdown, or Jira's wiki markup
@@ -864,6 +865,9 @@ class PrepareSource:
     def _label(self, stage: str) -> str:
         return self.names.get(stage, stage)
 
+    def _size_label(self, size: str) -> str:
+        return self.names.get(SIZE_NAMES[size], f"size-{size.lower()}")
+
     def guard(self, key: str) -> str:
         return "the ticket is closed." if self.ticket.closed(self._key(key)) else ""
 
@@ -877,6 +881,29 @@ class PrepareSource:
         """How far the ticket has been signed off, in the plain names pipelines use."""
         found = self.ticket.labels(self._key(key))
         return [stage for stage in STAGES if self._label(stage) in found]
+
+    def size(self, key: str) -> str:
+        """The size the ticket is labelled, or none where it has no size label or several."""
+        found = self.ticket.labels(self._key(key))
+        held = [size for size in SIZES if self._size_label(size) in found]
+        return held[0] if len(held) == 1 else ""
+
+    def set_size(self, key: str, size: str) -> None:
+        ticket = self._key(key)
+        found = self.ticket.labels(ticket)
+        for other in SIZES:
+            if other != size and self._size_label(other) in found:
+                self.ticket.untag(ticket, self._size_label(other))
+        self.ticket.tag(ticket, self._size_label(size))
+
+    def in_queue(self, key: str) -> bool:
+        """Whether the ticket carries the delivery label."""
+        label = getattr(self.ticket, "label", "")
+        return bool(label) and label in self.ticket.labels(self._key(key))
+
+    def sign(self, key: str, stage: str) -> None:
+        """A stage signed off with nothing to write on the ticket."""
+        self.ticket.tag(self._key(key), self._label(stage))
 
     def publish(self, key: str, section: str, text: str, stage: str) -> None:
         ticket = self._key(key)
@@ -925,7 +952,8 @@ class PrepareSource:
     def hand_on_new(self, key: str, repo: str, title: str, what: str) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
-        return hand_on_new(self._key(key), repo, title, what, [self._label(stage) for stage in STAGES])
+        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES)]
+        return hand_on_new(self._key(key), repo, title, what, drop)
 
     def upstream(self, key: str) -> list[tuple[str, str]]:
         return getattr(self.ticket, "upstream", lambda key: [])(self._key(key))

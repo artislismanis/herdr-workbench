@@ -427,6 +427,16 @@ A section you agreed was written on the ticket. Since 2026-11-01.
 | `step` | always |  | the step's id |
 | `section` | always |  | the section's heading |
 
+## `sized`
+
+A new ticket was given a size as its preparing began. Since 2026-11-30.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `size` | always |  | `S`, `M` or `L` |
+| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither |
+| `suggested` | always |  | the size suggested to you, empty if none |
+
 ## `skipped`
 
 You said no to a sweep's proposal. Since 2026-11-01.

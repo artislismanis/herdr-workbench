@@ -131,6 +131,11 @@ EVENTS = {
         },
     ),
     "signed_off": Event("2026-11-01", "A section you agreed was written on the ticket.", {"step": STEP, "section": Field("the section's heading")}),
+    "sized": Event(
+        "2026-11-30",
+        "A new ticket was given a size as its preparing began.",
+        {"size": Field("`S`, `M` or `L`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither"), "suggested": Field("the size suggested to you, empty if none")},
+    ),
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",

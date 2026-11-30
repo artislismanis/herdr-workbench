@@ -174,6 +174,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # [backlog]
 # planned = "planned"
 # designed = "designed"
+# small = "size-s"            # the size labels, which set how much preparing a new ticket gets
+# medium = "size-m"
+# large = "size-l"
 
 # ── Per-repo extras ──────────────────────────────────────────────────────────────────────────────
 # These go in a repo's own [repos.<name>] table, above its sub-tables such as .commands.
@@ -202,6 +205,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # ci_pipeline = "fix-ci"      # fixing your PR's failing CI
 # conflict_pipeline = "fix-conflict"   # merging the base into your conflicting PR
 # prepare_pipeline = "prepare"   # grilling you on a ticket before it's queued
+# medium_pipeline = "prepare-medium"   # the one talk for a ticket sized M
 #
 # [repos.my-app.review]       # this repo's own [review] settings, same keys as above
 # claim = "github-reviewer"
