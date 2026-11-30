@@ -446,6 +446,8 @@ class Engine:
         try:
             pr = self.tools.pr_state(run.pr)
             run.opened = run.opened or not pr["isDraft"]
+            if pr["state"] != "OPEN":
+                self._end_fixes(run.pr, pr["state"].lower())  # first, as a merge leaves through _merged, which removes the checkout
             if pr["state"] == "MERGED" and not run.on_a_pr:
                 self._merged(run, pr)
                 return run
@@ -461,6 +463,33 @@ class Engine:
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=str(failed))
         return run
+
+    def _end_fixes(self, url: str, how: str) -> None:
+        """The PR is over, so nothing is left for a fix to do: whatever one is in the middle of stops."""
+        for run in self.store.all():
+            if not run.fixing or run.pr != url or run.landed:
+                continue
+            try:
+                if run.command_pid:
+                    self.tools.stop_command(run.command_pid)
+                self._let_go(run, keep=False)
+                self._end_wait(run)
+                run.status, run.landed, run.reason, run.phase = "done", how, "", ""
+                run.held, run.blocked_at, run.command_pid, run.preflighting = "", 0.0, 0, False
+                self.store.event(run, "landed", state=how)
+                self.save(run)
+                self._release(run)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=str(failed))
+
+    def _release(self, run: Run) -> None:
+        """A finished fix's checkout goes, unless it's a delivery's: that keeps it, with its workspace and agent, and only the fix's pane closes."""
+        if run.worktree and self._shares_checkout(run):
+            pane, run.worktree, run.pane, run.agent = run.pane, "", "", ""
+            self.save(run)
+            self.tools.close_pane(pane)
+        else:
+            self._tidy(run)
 
     def prod_due(self, run: Run) -> bool:
         return not (run.deployed == "preprod" and run.merged_by and not run.worktree and self.clock() - run.prod_checked < PROD_CHECK)
@@ -1942,12 +1971,7 @@ class Engine:
             self.store.event(run, "green")
             self.save(run)
             self.tools.notify(f"Workshop: {run.key} green", f"{run.pr} passes its checks.")
-            if self._shares_checkout(run):
-                pane, run.worktree, run.pane, run.agent = run.pane, "", "", ""  # the delivery's checkout, workspace and agent stay
-                self.save(run)
-                self.tools.close_pane(pane)
-            else:
-                self._tidy(run)
+            self._release(run)
             return
         if run.sweeping:
             run.status, run.landed = "done", "swept"

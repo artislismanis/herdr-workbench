@@ -378,7 +378,8 @@ def warm_tickets(engine: Engine) -> None:
 
 
 def check_tickets(engine: Engine) -> None:
-    for run in engine.store.all():
+    for found in engine.store.all():
+        run = engine.store.load(found.repo, found.key)  # landing a delivery ends its fix runs, which an older copy would undo
         if run.reviewing and not run.claimed and not run.landed:
             run = engine.watch(run)
         if run.blocked_at:

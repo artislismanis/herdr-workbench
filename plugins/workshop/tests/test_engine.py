@@ -1715,6 +1715,48 @@ class ThreePushes(OnAPr):
         self.assertIn("The PR is merged, so workshop won't push to it", run.reason)
 
 
+class StopOnMerge(OnAPr):
+    """A delivery's PR ends while a fix is at work in its checkout."""
+
+    start = FixingCi.start
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "delivered").mkdir()
+        self.delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=str(self.root / "delivered"), branch="workshop/7", pane="p1", pr=self.URL, status="done")
+        self.engine.store.save(self.delivery)
+
+    def ends(self, state):
+        self.tools.pr = {"state": state, "isDraft": False, "headRefOid": "one", "reviewDecision": "", "baseRefName": "main", "body": "", "mergeCommit": {"oid": "m"}, "mergedBy": {"login": "me"}}
+        self.engine.land(self.engine.store.load("r", "7"))
+        return self.engine.store.load("r", "ci-7"), self.engine.store.load("r", "7")
+
+    def test_a_merge_or_close_ends_the_fix_and_only_then_goes_the_checkout(self):
+        for state in ("MERGED", "CLOSED"):
+            with self.subTest(state=state):
+                self.setUp()
+                run = self.start()
+                self.tools.removed.clear()
+                fix, delivery = self.ends(state)
+                self.assertEqual((fix.status, fix.landed, fix.worktree, delivery.landed), ("done", state.lower(), "", state.lower()))
+                self.assertEqual((self.tools.closed, self.tools.removed), (["p2"], [self.root / "delivered"]))
+                self.assertEqual(self.engine.advance(fix).landed, state.lower())
+                self.assertEqual(self.tools.pushes, 0)
+
+    def test_a_command_in_flight_is_stopped(self):
+        run = self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True, commands={"qa": "make test"})
+        (self.engine.store.files(run) / "fix-ci.md").write_text("VERDICT: FIXED\n")
+        self.tools.statuses[run.agent] = "idle"
+        self.assertEqual(self.engine.advance(run).current["id"], "qa")
+        fix, _ = self.ends("CLOSED")
+        self.assertEqual((self.tools.stopped, fix.command_pid, self.tools.pushes), ([4242], 0, 0))
+
+    def test_the_delivery_keeps_its_checkout_when_the_fix_ends(self):
+        self.start()
+        self.engine._end_fixes(self.URL, "merged")
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.engine.store.load("r", "7").worktree), ([], [], str(self.root / "delivered")))
+
+
 class FixingConflicts(OnAPr):
 
     SIDES = "## Needs you\n- app.py: main has `retry(3)`, this branch `retry(5)`. Both change the same behaviour. I'd keep 5.\n"

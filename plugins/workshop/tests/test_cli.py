@@ -17,6 +17,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop.__main__ import bad_commands, bad_watch, budget_for, finish_choices, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.store import Store  # noqa: E402
 
 
 class Merge(unittest.TestCase):
@@ -496,6 +497,19 @@ class WatchSettings(unittest.TestCase):
         for table, name in (({"watch": "yes"}, "watch must"), ({"watch": 1}, "watch must"), ({"watch_days": 0}, "watch_days"), ({"watch_days": 1.5}, "watch_days"), ({"watch_days": True}, "watch_days"), ({"watch_days": "7"}, "watch_days")):
             with self.subTest(table=table):
                 self.assertIn(f"repos.r.{name}", bad_watch({"repos": {"r": table}}))
+
+
+class CheckingTickets(unittest.TestCase):
+    def test_a_run_that_landing_another_ended_isnt_acted_on_from_the_older_list(self):
+        store = Store(Path(tempfile.mkdtemp()))
+        runs = [cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status=status, blocked_at=blocked) for key, status, blocked in (("7", "done", 0.0), ("ci-7", "parked", 1.0))]
+        for run in runs:
+            store.save(run)
+        engine = mock.Mock(store=store)
+        engine.land.side_effect = lambda run: store.save(cli.Run(**{**vars(runs[1]), "status": "done", "landed": "merged", "blocked_at": 0.0}))
+        cli.check_tickets(engine)
+        engine.unblock.assert_not_called()
+        self.assertEqual(engine.land.call_count, 1)
 
 
 class ReviewSettings(unittest.TestCase):
