@@ -185,6 +185,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # qa_minutes = 90             # default: the qa step's minutes, else 45. Past it qa is stopped and the run waits for you
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
+# watch = true                # default: off. Each tick fixes conflicts and failing CI on PRs workshop delivered,
+#                             # which runs base's code on your machine. Needs the tick timer on. README: Keeping a PR green
+# watch_days = 7              # how long each PR is watched
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
 #                             # on top of the blocker's open PR, up to five layers deep
 # pipeline = "ticket"         # or "gated", for your approval after planning. README: Your own pipelines

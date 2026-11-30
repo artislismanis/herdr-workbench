@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
 from .backlog import SNAPSHOT
-from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, waiting, wrapped
+from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, waiting, watch_notes, wrapped
 from .cost import transcripts
 from .lead import left, question, suggestion
 from .engine import CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
@@ -279,7 +279,9 @@ class Board:
             return pull_story(pr, None, "", "", "", [], width)
         events = [e for e in self.events if (e["repo"], e["key"]) == (run.repo, run.key)]
         stopped = self.stop_report(run)
-        return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [])
+        on_it = {(r.repo, r.key) for r in self.runs if r.pr == pr["url"]}  # a fix has ended by the time you read what it pushed
+        pushed = [e for e in self.events if e["type"] == "pushed" and "commit" in e and (e["repo"], e["key"]) in on_it]
+        return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [], watch_notes(pushed, width))
 
     def panel(self, width: int) -> list[Line]:
         """The selected item beside the list. Its actions are on the bottom row, as everywhere."""

@@ -15,6 +15,8 @@ BUDGET = r"It has spent \$"  # a waiting run that stopped for its budget
 STOPPED = (
     ("login", r"login:"),
     ("budget", BUDGET),
+    ("watch", r"watch:"),
+    ("conflict", r"A conflict needs your call|A merge is still in progress|fix-conflict failed:"),
     ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
     ("time limit", r"\S+ ran past its time limit"),
     ("agent gone", r"Agent \S+ has gone, so"),

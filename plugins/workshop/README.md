@@ -34,6 +34,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop pass <key> [note]` | Accepts a stopped agent or command step and moves on |
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
+| `workshop fix-conflict <url>` | Merges the base into your conflicting PR: see Keeping a PR green |
 | `workshop list` | Ready tickets |
 | `workshop schedule [<every>\|off]` | Shows, sets or stops the tick timer |
 | `workshop stats` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
@@ -52,7 +53,8 @@ A `decide` run stopped as planned, at a gate, with a question or over its budget
 - In a repo whose table sets `stack = true`, a ticket with one blocker starts once the PR for that blocker is open. It starts on top of the branch of that PR, and its own PR targets that branch, so its diff holds only its own change. Each tick moves it onto new commits below, and onto the base once the PR below merges. A conflict goes to a fresh agent, and waits on you after three. `M` refuses a PR until the one below it has merged. A stack stops at five layers: the sixth ticket waits for the bottom one to merge.
 - Gates are answered only from this command line, so nothing in a ticket can approve one.
 - A blocked run takes guidance only from a comment you wrote, and nobody else edited. Other people's comments reach the agent as background, never as instructions. Everything workshop posts starts with `comment_prefix`, `[ai]` by default, so it can't count as your comment.
-- Agents commit their own work, and workshop commits whatever a step leaves uncommitted before it pushes. Only workshop opens PRs, and only drafts. On a delivery an agent may push the run's branch with a plain push. On a reply or CI fix it only commits, as the push waits for your go. A review and a read-only step commit nothing, and a read-only step that does stops the run. Nor does a step of your own in a prepare, sweep or after-merge run. Where the repo's commit checks refuse workshop's commit, their output goes back to `implement` with `fix-commit.md`, twice at most. Workshop replaces a branch on GitHub only while it holds workshop's own push or a commit this worktree has been on.
+- A repo with `watch = true` has workshop merge its base into your PRs and run its `qa` command with what came in, so code written by anyone who can land on the base runs on your machine, with your access and nobody watching. It's set per repo, and off by default: see Keeping a PR green.
+- Agents commit their own work, and workshop commits whatever a step leaves uncommitted before it pushes. Only workshop opens PRs, and only drafts. On a delivery an agent may push the run's branch with a plain push. On a reply, CI fix or conflict fix it only commits, as workshop does the push, and on an open PR only on your go. A review and a read-only step commit nothing, and a read-only step that does stops the run. Nor does a step of your own in a prepare, sweep or after-merge run. Where the repo's commit checks refuse workshop's commit, their output goes back to `implement` with `fix-commit.md`, twice at most. Workshop replaces a branch on GitHub only while it holds workshop's own push or a commit this worktree has been on.
 - Files that look like secrets are `.env`, `.env.*` apart from `.example`, `.sample`, `.template` and `.dist`, `*.pem`, and `id_*` with no extension. Workshop leaves new and changed ones out of its commits, and the handover lists them. A deletion is committed, and so is the base's own copy in a merge. Where an agent's commit adds or changes one, the run stops as the step ends: rewrite the commit and retry. A pass, or a retry without rewriting, keeps it, and the handover lists those in the branch's commits once workshop commits for the PR, or a reply finishes. If the agent had already pushed it, workshop can only report it, so change the secret.
 - The handover lists under `Sets rules` every file the branch changes that sets rules: `CLAUDE.md`, `REVIEW.md`, `AGENTS.md`, `CODEOWNERS`, `.mcp.json` and git hook configs anywhere, and anything under `.claude/`, `.github/`, `.workshop/`, `.husky/` or `.githooks/`. They're committed like any file, so look at those first.
 - Hooks run outside the deny list, so before an agent starts, workshop reads `.claude/settings.json` in the checkout, on disk even where git ignores it, and in `HEAD`. Hooks that don't match the ones where the branch left its base, on the base now, in your main checkout, or on the PR of a run started from one, stop the run. Restore the file and retry, or retry as it is to accept those hooks, from the board or `workshop retry`. A ticket comment, `workshop resume` and the lead agent don't accept them, and hooks that change again stop it again. Until then, a talk beside the run opens in your main checkout.
@@ -82,6 +84,38 @@ While the PR is a draft only you see it, so the fix goes straight out. Once it's
 
 Workshop doesn't read the logs itself, so any CI works. To say how this repo's logs are read, such as with `az pipelines` or a skill of yours, put a `fix-ci.md` in a `prompts/` folder: see Your own pipelines and step files. A PR workshop delivered is fixed in its own checkout, and a PR whose branch is checked out in your repo stops until you switch that checkout away.
 
+## Keeping a PR green
+
+```toml
+[repos.my-app]
+watch = true      # off by default
+watch_days = 7    # how long each PR is watched
+```
+
+Each `tick` then looks at every draft or open PR that workshop delivered in the repo, until it merges or closes or `watch_days` are up. It needs the tick timer on: see Running it on a schedule. A stacked PR isn't watched while its branch sits on another, as the restack moves it. Comments aren't watched, so `reply` stays yours to start.
+
+- **Conflict.** `fix-conflict` merges the base into the branch, never rebasing. It resolves only what's mechanical, where both sides can stay as they are: separate additions, imports, lists, lock files regenerated by their tool, or a move on one side and an edit on the other. Where both sides changed the same behaviour, or one deleted what the other changed, it aborts the merge and stops at `fix`, with both sides quoted and a recommendation. Retry with your answer as the note.
+- **Failing CI.** `fix-ci`, as in Fixing CI on your PR. A conflict goes first, as CI may not run on a conflicted PR.
+
+Both push as a CI fix does: straight to a draft, and on your go to an open PR. A repo with no checks ends the conflict fix after 10 minutes. `workshop fix-conflict <url>` starts one by hand, watched or not.
+
+A watch starts nothing while:
+
+- another run is working or stopped on the PR, or the delivery's agent is at work;
+- a plan from your self-review is waiting to be built;
+- the checkout has uncommitted changes or unpushed commits;
+- that kind of fix was already tried on the PR's current head;
+- checks are pending, or GitHub hasn't yet said whether the PR conflicts;
+- `max_active` runs are going, or the usage limits hold new work. `max_waiting` doesn't hold it, as a fix shrinks your pile.
+
+**A draft can change while you read it.** The watch doesn't wait for your self-review to finish, as every delivery opens in hunk. It never starts over your uncommitted or unpushed work, but it can push a fix, a merge of the base included, while you're reading. Reopen the review to see it.
+
+**Three pushes per issue.** Conflicts and CI are counted apart, for fixes started by hand too. When the third push leaves CI red, the run stops with what each try said it did and what stayed red, and workshop refuses a fourth. The lead agent leaves it alone. The conflict count clears once GitHub says the PR merges, and the CI count once someone else pushes, so a check that flaps can't push all week. Your own `retry` clears the count too. `Push it` doesn't.
+
+Every fix's push shows under `Watch` in the PR's detail on the board, with the commands that undo it, newest first. A merge takes `git revert -m 1`. Reverting a merge undoes its changes, but git still counts the base's commits as merged, so merging the base again won't bring them back until you revert the revert. Nothing about this is posted to GitHub.
+
+Turning `watch` off ends the watches already going, at the next tick. Turned on again, each starts its days afresh and keeps its push counts. When the days run out you're told once. A merge or close ends the watch and stops any fix still at work on the PR.
+
 ## Chat
 
 `[chat]` connects Slack, or any chat with an MCP server, through a `claude -p` call that may use only the tools you name. See `config.example.toml`. Without it, workshop has no chat at all.
@@ -108,6 +142,7 @@ steps = ["tasks", "implement", "qa", "ai-review", "open-pr", "ci", "copilot"]
 | `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
 | `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR |
 | `fix-ci` | `fix-ci`, an agent finding why your PR's CI fails and fixing it, then `qa`, then `ci`, which pushes and watches the checks |
+| `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
 | `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
 | `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it |
 
@@ -129,7 +164,7 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp` and `minutes` (default 4
 | `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
 | `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
 | `reply` | `opus` | `medium` | | shared |
-| `fix-ci` | `sonnet` | `medium` | `opus` | shared |
+| `fix-ci`, `fix-conflict` | `sonnet` | `medium` | `opus` | shared |
 
 The restack agent, which resolves a conflict with the branch below, is a Sonnet with the Opus advisor, and the after-merge agent a Sonnet. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
 
@@ -409,7 +444,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Cost split by step | Rounds per ticket × tokens per round (in and out) × price per million tokens, so a change in spend shows as more rework, more context or a dearer price. The price also moves with how much is read from the cache |
 | Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
 | Setup tokens by step | The first turn's input of a `fresh` step's new agent, before it has done anything |
-| Why runs stopped | By kind: login, budget, round cap, time limit, agent gone, question, Copilot, CI or other |
+| Why runs stopped | By kind: login, budget, watch, conflict, round cap, time limit, agent gone, question, Copilot, CI or other |
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |
 | Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
