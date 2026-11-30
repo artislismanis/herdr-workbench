@@ -118,6 +118,7 @@ def validate(raw: Any) -> dict[str, Any]:
     ids = [s.get("id") for s in steps if isinstance(s, dict)]
     if len(ids) != len(steps) or None in ids or len(set(ids)) != len(ids):
         raise PipelineError(f"{raw['name']}: every step needs a unique id")
+    lead = next((s["id"] for s in steps if isinstance(s, dict) and s.get("kind") == "agent" and not s.get("fresh")), None)
     for step in steps:
         where = f"{raw['name']}.{step['id']}"
         if unknown := set(step) - STEP_KEYS:
@@ -145,8 +146,8 @@ def validate(raw: Any) -> dict[str, Any]:
             if "mcp" in step:
                 if not isinstance(step["mcp"], list) or not all(isinstance(s, str) and s for s in step["mcp"]):
                     raise PipelineError(f"{where}: mcp is a list of server names or URLs")
-                if not step.get("fresh"):
-                    raise PipelineError(f"{where}: mcp needs fresh = true, as a shared agent keeps the servers it started with")
+                if not step.get("fresh") and step["id"] != lead:
+                    raise PipelineError(f"{where}: mcp goes on {lead}, or this step needs fresh = true, as the run's own agent keeps the servers {lead} started it with")
             if step.get("interactive") and not step.get("verdict"):
                 raise PipelineError(f"{where}: an interactive step needs a verdict, the only sign you've agreed")
         elif step["kind"] == "gate":
