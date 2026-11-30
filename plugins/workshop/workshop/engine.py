@@ -817,8 +817,10 @@ class Engine:
         handed = []
         for line in lines:
             target, *rest = [piece.strip() for piece in line.split("|")]
-            words = target.split()
+            words = target.replace(",", " ").split()  # an agent writes "new, repo" as often as "new repo"
             fresh = words[:1] == ["new"]
+            if not fresh and not re.fullmatch(r"#?[A-Za-z][\w]*-\d+|#?\d+", target):
+                raise Park(f"A HANDOFF line names {target!r}, which is neither a ticket key nor new. Fix that line in the report, then retry.")
             what = " | ".join(rest[1:] if fresh else rest)
             if line not in done:
                 if fresh:
