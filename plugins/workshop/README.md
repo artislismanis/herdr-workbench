@@ -414,7 +414,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Where you stepped in | The five most frequent, by action and the step the run was at |
 | Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
 | Shadow false approvals | Runs the [shadow verdict](#shadow-verdict) would have passed that you changed, each named. Fix these before relaxing any rule |
-| Shadow verdict by source | Handovers and gates apart: how many were judged, matched you, were false approvals, or asked where you changed nothing. Changed is a rejection at a gate. At handover it's a rework, a PR closed or dropped, or a merge at another commit than the one judged |
+| Shadow verdict by source | Handovers and gates apart: how many were judged, matched you, were false approvals, or asked where you changed nothing. Changed is a rejection at a gate. At handover it's a rework, a PR closed or a run dropped before the merge, or a merge at another commit than the one judged |
 | Interventions an automatic approval would have saved | Your approvals and self-reviews where the verdict passed, by what and step |
 
 Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent and rounds from before they were recorded. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine. Interventions and waits have only been recorded since 2026-11-29, so a ticket already under way then counts only what you did afterwards.

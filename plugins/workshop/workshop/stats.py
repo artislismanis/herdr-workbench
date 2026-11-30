@@ -119,10 +119,10 @@ def _outcome(after: list[dict[str, Any]], step: str, head: str) -> str:
     if step != "handover":
         said = {e["what"] for e in after if e["type"] == "intervened" and e["step"] == step}
         return "changed" if "reject" in said else "unchanged" if "approve" in said else ""
-    if any(e["type"] in ("rework", "dropped") or e["type"] == "landed" and e.get("state") == "closed" for e in after):
-        return "changed"
     moved = False
-    for e in after:
+    for e in after:  # the first merge decides, as dropping a run that's merged changes none of its code
+        if e["type"] in ("rework", "dropped") or e["type"] == "landed" and e.get("state") == "closed":
+            return "changed"
         moved = moved or e["type"] == "restacked"
         if e["type"] == "merged":
             if moved:

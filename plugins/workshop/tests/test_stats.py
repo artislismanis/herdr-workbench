@@ -129,6 +129,7 @@ class ShadowVerdicts(unittest.TestCase):
         shadow("9"), then("merged", "9"),  # no head to compare
         shadow("10", step="approve", source="docs"), did("10", "approve", "approve"),
         shadow("11", step="approve"), did("11", "reject", "approve"), shadow("11", step="approve"), did("11", "approve", "approve"),
+        shadow("12", source="logs"), merged("12"), then("dropped", "12", reason=""),  # dropped after its merge
     ]
 
     def test_false_approvals_come_first_each_run_named(self):
@@ -137,7 +138,7 @@ class ShadowVerdicts(unittest.TestCase):
 
     def test_each_source_counts_its_handovers_and_gates_apart(self):
         text = stats(self.LOG)
-        self.assertIn("Shadow verdict on handovers, by source:\n  docs: 1 judged, 1 matched, 0 false approvals, 0 missed savings\n  ticket: 5 judged, 1 matched, 3 false approvals, 1 missed savings\n", text)
+        self.assertIn("Shadow verdict on handovers, by source:\n  docs: 1 judged, 1 matched, 0 false approvals, 0 missed savings\n  logs: 1 judged, 1 matched, 0 false approvals, 0 missed savings\n  ticket: 5 judged, 1 matched, 3 false approvals, 1 missed savings\n", text)
         self.assertIn("Shadow verdict on gates, by source:\n  docs: 1 judged, 1 matched, 0 false approvals, 0 missed savings\n  ticket: 1 judged, 0 matched, 1 false approvals, 0 missed savings", text)
         self.assertIn("Shadow handovers left out, as a restack moved the head: 1", text)
 

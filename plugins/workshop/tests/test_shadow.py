@@ -101,7 +101,7 @@ class Rules(unittest.TestCase):
         for path in (
             "CLAUDE.md", "REVIEW.md", ".claude/a", ".github/workflows/ci.yml", "CODEOWNERS", ".gitlab-ci.yml", "x/Jenkinsfile", ".circleci/config.yml", ".buildkite/p.yml", "azure-pipelines.yml",
             "app/auth/guard.py", "authors.py", "web/Login.tsx", "session_store.go", "permissions/a.py", "billing.py", "payments/a.py", "invoice.rb", "db/migrations/1.sql",
-            "plugins/workshop/workshop/prompts/ai-review.md", "pipelines/ticket.toml", "plugins/workshop/steps.toml",
+            "plugins/workshop/workshop/prompts/ai-review.md", "plugins/workshop/lead-chat.md", "pipelines/ticket.toml", "plugins/workshop/steps.toml",
         ):
             self.assertTrue(Policy().never_auto(path), path)
         for path in ("app/views.py", "docs/guide.md", "steps.py"):

@@ -1981,6 +1981,12 @@ class Shadow(unittest.TestCase):
         for word in ("passes", "asks"):
             self.assertNotIn(word, posted)
 
+    def test_a_rework_hides_the_last_rounds_percentile(self):
+        self.past()
+        run = self.finish()
+        self.engine.store.event(run, "rework")
+        self.assertEqual(self.engine.handover(run), "- Built it.")
+
     def test_there_is_no_risk_line_until_there_are_enough_past_runs(self):
         self.past(9)
         run = self.finish()
@@ -2015,12 +2021,20 @@ class Shadow(unittest.TestCase):
         self.finish(pipeline=gate, key="8")
         self.assertEqual([(e["source"], e["verdict"]) for key in ("7", "8") for e in self.logged(key=key)], [("ticket", "asks"), ("docs", "passes")])
 
+    def test_only_a_sweep_that_filed_the_ticket_is_its_source(self):
+        self.engine.store.note("r", "other-1", "created", ticket="7")
+        self.finish()
+        self.assertEqual(self.logged()[0]["source"], "ticket")
+
     def test_runs_that_arent_deliveries_log_nothing(self):
         gate = {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]}
         self.finish(pipeline=gate, preparing=True)
         self.finish(pipeline=gate, key="8", pr="https://example.test/o/r/pull/8", replying=True)
         release = {"name": "x", "steps": [{"id": "release", "kind": "gate", "report": "release"}]}
         self.finish(pipeline=release, key="9")
+        agent = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS"]}]}
+        reply = self.finish(pipeline=agent, key="10", pr="https://example.test/o/r/pull/10", replying=True)  # reaches its handover
+        self.assertEqual(reply.status, "done")
         self.assertEqual([e for e in self.engine.store.history() if e["type"] == "shadow"], [])
 
     def test_merging_records_the_prs_last_commit(self):
