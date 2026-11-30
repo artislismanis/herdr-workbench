@@ -434,6 +434,8 @@ class Engine:
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
+        if run.fixing:
+            self._leave_head(run)
         self._post(run, f"Dropped. {reason}".strip())
         self.store.event(run, "dropped", reason=reason)
         self._let_go(run, keep=False)  # nothing runs on, so a lost worktree needs no pane
@@ -1465,6 +1467,18 @@ class Engine:
         if entry := self.watched(run.pr):
             entry["pushes"].pop(self._issue(run), None)
             self.keep_watched(run.pr, entry)
+
+    def _leave_head(self, run: Run) -> None:
+        """A dropped fix is a no for the PR as it stands, which its own pushes may have moved since the watch started it."""
+        if not (entry := self.watched(run.pr)):
+            return
+        try:
+            head, _ = self.tools.checks(run.pr)
+        except STOPS as failed:  # the drop goes through either way
+            self.store.event(run, "check_failed", reason=str(failed))
+            return
+        entry["tried"] |= {"conflict": head, "ci": head}
+        self.keep_watched(run.pr, entry)
 
     def _still_red(self, run: Run, head: str, checks: list[dict[str, str]]) -> str:
         """Records what the last try left red. Once it was the third, why the run now stops, otherwise nothing."""

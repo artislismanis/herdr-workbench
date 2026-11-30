@@ -555,6 +555,23 @@ class Watching(unittest.TestCase):
         self.assertEqual(len(self.look()), 2)
         self.assertEqual(self.logged(), [("watching", "")])
 
+    def test_a_dropped_fix_isnt_started_again_until_the_pr_moves(self):
+        self.look()
+        self.tools.heads = ["pushed"]  # by the fix, which then stopped for you
+        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        self.engine.drop(self.engine.store.load("r", "ci-7"))
+        self.assertEqual(len(self.look()), 1)
+        self.tools.mergeable = "CONFLICTING"
+        self.assertEqual(len(self.look()), 1)
+        self.tools.heads = ["theirs"]
+        self.assertEqual(len(self.look()), 2)
+
+    def test_a_fix_is_dropped_even_if_the_prs_head_cant_be_read(self):
+        self.look()
+        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        with mock.patch.object(self.tools, "checks", side_effect=ToolError("gh is down")):
+            self.assertEqual(self.engine.drop(self.engine.store.load("r", "ci-7")).landed, "dropped")
+
     def test_a_conflict_gets_its_own_fix(self):
         self.tools.mergeable = "CONFLICTING"
         self.assertEqual(self.look(), [("conflict", self.URL)])
