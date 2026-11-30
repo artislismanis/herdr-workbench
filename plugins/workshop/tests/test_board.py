@@ -2399,6 +2399,21 @@ class OpenLead(unittest.TestCase):
             self.assertNotIn("mcp__*", settings["permissions"]["deny"])
             self.assertIn("Bash(git push --force*)", settings["permissions"]["deny"])
 
+    def test_the_tab_lifts_the_denies_you_allow(self):
+        tabs = {"result": {"tabs": []}}
+        made = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
+        with tempfile.TemporaryDirectory() as folder:
+            lead = Path(folder) / "lead"
+            with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
+                Tools().open_lead(lead, [], ["gh pr merge", "restore"])
+            kept = json.loads((lead / ".claude" / "settings.local.json").read_text())
+            flag = json.loads(Path(shlex.split(called.call_args.args[4])[2]).read_text())
+        for settings in (kept, flag):
+            deny = settings["permissions"]["deny"]
+            self.assertFalse([rule for rule in deny if "gh pr merge" in rule or "restore" in rule])
+            self.assertIn("Bash(gh pr close *)", deny)
+            self.assertIn("Bash(git push --force*)", deny)
+
     def test_a_first_talk_starts_fresh(self):
         tabs = {"result": {"tabs": []}}
         made = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
