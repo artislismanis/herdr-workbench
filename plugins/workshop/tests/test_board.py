@@ -2385,6 +2385,20 @@ class OpenLead(unittest.TestCase):
         self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--continue"]))
         self.assertIn("Bash(git push --force*)", flag["permissions"]["deny"])
 
+    def test_the_tab_takes_the_connectors_named_for_it(self):
+        tabs = {"result": {"tabs": []}}
+        made = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
+        with tempfile.TemporaryDirectory() as folder:
+            lead = Path(folder) / "lead"
+            with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
+                Tools().open_lead(lead, ["https://api.slite.com/mcp", "slack"])
+            kept = json.loads((lead / ".claude" / "settings.local.json").read_text())
+            flag = json.loads(Path(shlex.split(called.call_args.args[4])[2]).read_text())
+        for settings in (kept, flag):
+            self.assertEqual(settings["allowedMcpServers"], [{"serverUrl": "https://api.slite.com/mcp"}, {"serverName": "slack"}])
+            self.assertNotIn("mcp__*", settings["permissions"]["deny"])
+            self.assertIn("Bash(git push --force*)", settings["permissions"]["deny"])
+
     def test_a_first_talk_starts_fresh(self):
         tabs = {"result": {"tabs": []}}
         made = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
