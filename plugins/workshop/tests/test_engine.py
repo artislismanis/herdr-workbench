@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import lead  # noqa: E402
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
-from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, Engine, Park, ci_state, commit_rules  # noqa: E402
+from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, WATCH, Engine, Park, ci_state, commit_rules  # noqa: E402
+from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, Item, PrepareSource, PullRequestSource, SweepSource, Ticket  # noqa: E402
@@ -1630,6 +1631,88 @@ class FixingCi(OnAPr):
 
     def test_one_failure_is_enough_and_skipped_checks_pass(self):
         self.assertEqual([ci_state(c) for c in ([], [{"state": "SUCCESS"}, {"state": "NEUTRAL"}, {"state": "SKIPPED"}], [{"state": "PENDING"}, {"state": "SUCCESS"}], [{"state": "IN_PROGRESS"}, {"state": "ERROR"}])], ["none", "passed", "pending", "failed"])
+
+
+class ThreePushes(OnAPr):
+    """A watched PR whose CI fixes don't work."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine.keep_watched(self.URL, fresh("r", "7", self.now))
+        self.tools.tips = {"their-branch": "before"}
+        self.tools.ci = self.RED
+
+    start, agent_says = FixingCi.start, FixingCi.agent_says
+
+    def tried(self, run, said):
+        (self.engine.store.files(run) / "fix-ci.md").write_text(f"## Handover\n- {said}\n\nVERDICT: FIXED\n")
+        self.tools.statuses[run.agent] = "idle"
+        return self.later(self.engine.advance(run))
+
+    def stuck(self):
+        run = self.start()
+        for said in ("Fixed the typo", "Pinned the version", "Raised the timeout"):
+            run = self.tried(run, said)
+        return run
+
+    def pushes(self):
+        return len(self.engine.watched(self.URL)["pushes"].get("ci", []))
+
+    def test_after_the_third_it_stops_listing_each_try_and_starts_no_agent(self):
+        run = self.stuck()
+        self.assertEqual((run.status, self.tools.pushes, len(self.tools.prompts)), ("parked", 3, 3))
+        self.assertTrue(run.reason.startswith("watch: three pushes haven't settled CI. See "))
+        report = (self.engine.store.files(run) / "ci.md").read_text()
+        for number, said in enumerate(("Fixed the typo", "Pinned the version", "Raised the timeout"), 1):
+            self.assertIn(f"- Try {number}, commit one. Stayed red: test.\n  - {said}", report)
+        self.assertEqual(lead.stopped(run), "")
+
+    def test_a_fourth_push_is_refused_whatever_got_it_there(self):
+        self.stuck()
+        self.tools.pr = {"isDraft": False}
+        run = self.agent_says(self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, restart=True, pr=self.URL, fixing=True), "FIXED")
+        self.assertEqual((run.status, self.tools.pushes), ("waiting", 3))
+        run = self.engine.approve(run)
+        self.assertEqual((run.status, self.tools.pushes), ("parked", 3))
+        self.assertIn("won't push a fourth", run.reason)
+        self.assertEqual(self.engine.store.load("r", "ci-7").status, "parked")
+
+    def test_a_retry_that_isnt_yours_keeps_the_count(self):
+        run = self.stuck()
+        self.tools.behind = 0  # it's all pushed, so the retry only looks at CI again
+        run = self.later(self.engine.retry(run, "Try again", person=False))
+        self.assertEqual((run.status, self.pushes(), self.tools.pushes, len(self.tools.prompts)), ("parked", 3, 3, 3))
+        self.assertIn("watch: three pushes", run.reason)
+
+    def test_your_retry_gives_the_issue_its_pushes_back(self):
+        run = self.stuck()
+        self.tools.behind = 0
+        run = self.engine.retry(run)
+        self.assertEqual(self.pushes(), 0)
+        self.assertEqual(self.later(run).current["id"], "fix-ci")
+
+    def test_your_push_it_keeps_the_count(self):
+        self.tools.pr = {"isDraft": False}
+        self.engine.approve(self.agent_says(self.start(), "FIXED"))
+        self.assertEqual(self.pushes(), 1)
+
+    def test_each_push_says_what_it_was_for_and_how_to_undo_it(self):
+        run = self.tried(self.start(), "Fixed")
+        pushed = next(e for e in self.engine.store.events(run) if e["type"] == "pushed")
+        self.assertEqual((pushed["issue"], pushed["commit"], pushed["undo"]), ("ci", "one", ["git revert -m 1 one"]))
+        self.assertEqual(self.engine.watched(self.URL)["heads"], ["before", "one"])
+
+    def test_an_unwatched_pr_stops_at_its_round_limit_as_before(self):
+        self.engine.store.write(WATCH, {})
+        run = self.stuck()
+        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
+        self.assertEqual(self.engine.store.read(WATCH), {})
+
+    def test_a_pr_that_isnt_open_is_never_pushed_to(self):
+        self.tools.pr = {"state": "MERGED"}
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual((run.status, self.tools.pushes), ("parked", 0))
+        self.assertIn("The PR is merged, so workshop won't push to it", run.reason)
 
 
 class FixingConflicts(OnAPr):

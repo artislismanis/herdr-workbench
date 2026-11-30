@@ -358,6 +358,8 @@ class Engine:
         self._rearm(run)
         if person:
             self._intervened(run, "retry")
+            if run.fixing:  # you've looked, so its issue gets its pushes back
+                self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
             self._accept_hooks(run)
         self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {note}".strip())
@@ -618,7 +620,13 @@ class Engine:
     def approve(self, run: Run) -> Run:
         step = self._at_gate(run)
         if step["kind"] == "ci":
-            self._push_ci(run)
+            try:
+                self._push_ci(run)
+            except Park as stop:  # nothing around a go catches it, as advance does for a step
+                self._intervened(run, "approve")
+                self._park(run, str(stop))
+                self.save(run)
+                return run
             self._intervened(run, "approve")
             run.status, run.reason = "running", ""
             self.store.event(run, "approved")
@@ -1339,6 +1347,8 @@ class Engine:
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
             run.step, run.phase = run.step + 1, ""
+        elif run.fixing and (spent := self._still_red(run, head, checks)):  # before the round limit, whose stop wouldn't say what each try did
+            raise Park(spent)
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
@@ -1404,17 +1414,75 @@ class Engine:
         self.store.event(run, "step", step=step["id"], state="done", verdict="ANSWERED")
         run.step, run.phase = run.step + 1, ""
 
+    def watched(self, url: str) -> dict[str, Any] | None:
+        """The watch on a PR, while it's on."""
+        entry = self.store.read(WATCH).get(url)
+        return entry if entry and not entry["ended"] else None
+
+    def keep_watched(self, url: str, entry: dict[str, Any]) -> None:
+        self.store.write(WATCH, self.store.read(WATCH) | {url: entry})
+
+    def _issue(self, run: Run) -> str:
+        return "conflict" if run.resolving else "ci"
+
+    def _forget_pushes(self, run: Run) -> None:
+        if entry := self.watched(run.pr):
+            entry["pushes"].pop(self._issue(run), None)
+            self.keep_watched(run.pr, entry)
+
+    def _still_red(self, run: Run, head: str, checks: list[dict[str, str]]) -> str:
+        """Records what the last try left red. Once it was the third, why the run now stops, otherwise nothing."""
+        if not (entry := self.watched(run.pr)) or not (tries := entry["pushes"].get(self._issue(run))):
+            return ""
+        if tries[-1]["commit"] == head:
+            tries[-1]["red"] = [c["name"] for c in checks if c["state"] in FAILED_CHECKS]
+            self.keep_watched(run.pr, entry)
+        return self._three_pushes(run, tries) if len(tries) >= PUSHES else ""
+
+    def _three_pushes(self, run: Run, tries: list[dict[str, Any]], so: str = "") -> str:
+        """The stop report: what each try did, so you can see why the approach is wrong. It goes in the ci step's report, which the board shows."""
+        report = self._report(run, next(s for s in run.pipeline["steps"] if s["kind"] == "ci"))
+        before = report.read_text(encoding="utf-8").partition("\n## Needs you")[0].rstrip() if report.exists() else ""
+        listed = []
+        for number, tried in enumerate(tries, 1):
+            red = ", ".join(tried["red"]) or "no check recorded"
+            listed += [f"- Try {number}, commit {tried['commit'][:12]}. Stayed red: {red}.", *(f"  {line}" for line in tried["said"])]
+        report.write_text("\n".join([before, "", "## Needs you", "", *listed, ""]), encoding="utf-8")
+        what = "the conflict" if run.resolving else "CI"
+        return f"watch: three pushes haven't settled {what}{so}. See {report}."
+
     def _push_ci(self, run: Run) -> None:
         work = Path(run.worktree)
         pushed = bool(self.tools.unpushed(work, run.branch))
         if pushed:
-            self.tools.push(work, run.branch)
-            self.store.event(run, "pushed")
+            if (state := self.tools.pr_state(run.pr)["state"]) != "OPEN":
+                raise Park(f"The PR is {state.lower()}, so workshop won't push to it.")
+            if not run.fixing:
+                self.tools.push(work, run.branch)
+                self.store.event(run, "pushed")
+            else:
+                self._push_fix(run, work)
         # Some repos' CI skips drafts. Their ci command starts it, so a draft meets the bar a ready PR does.
         if (start := run.commands.get("ci")) and (pushed or not run.fixing) and self.tools.pr_state(run.pr)["isDraft"]:
             self.tools.start_ci(start, work, run.branch)
             self.store.event(run, "ci_started")
         run.phase, run.started_at = "pushed", self.clock()
+
+    def _push_fix(self, run: Run, work: Path) -> None:
+        """A fix's push counts against its issue on a watched PR, however the fix was started, and says how to undo it."""
+        entry, issue = self.watched(run.pr), self._issue(run)
+        if entry and len(tries := entry["pushes"].get(issue, [])) >= PUSHES:
+            raise Park(self._three_pushes(run, tries, ", so workshop won't push a fourth"))
+        old = self.tools.remote_tip(work, run.branch)
+        self.tools.push(work, run.branch)
+        commit = self.tools.head(work)
+        if entry:
+            agent = next((self._report(run, s) for s in run.pipeline["steps"] if s["kind"] == "agent"), None)
+            said = section(agent.read_text(encoding="utf-8", errors="replace"), "handover") if agent and agent.exists() else []
+            entry["pushes"].setdefault(issue, []).append({"commit": commit, "said": said, "red": []})
+            entry["heads"] += [sha for sha in (old, commit) if sha]
+            self.keep_watched(run.pr, entry)
+        self.store.event(run, "pushed", issue=issue, commit=commit, undo=self.tools.undo(work, old) if old else [])
 
     def _report(self, run: Run, step: dict[str, Any]) -> Path:
         return self.store.files(run) / step.get("output", f"{step['id']}.md")
