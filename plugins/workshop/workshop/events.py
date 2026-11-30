@@ -140,6 +140,8 @@ EVENTS = {
     ),
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
+    "watch_stopped": Event("2026-11-30", "The watch on a delivery's PR ended.", {"reason": Field("`merged`, `closed`, `dropped`, `removed`, `turned off` or `days up`")}),
+    "watching": Event("2026-11-30", "The watch began on a delivery's PR, or began again after it was turned off."),
     "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}),
     "worktree": Event("2026-10-31", "A run got its worktree.", {"path": Field("the folder")}),
 }

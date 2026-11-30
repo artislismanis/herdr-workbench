@@ -2274,6 +2274,12 @@ class FakeTools:
     def checks(self, url):
         return self.ci_head or self.heads[0], list(self.ci)
 
+    mergeable = "MERGEABLE"
+
+    def health(self, url):
+        head, checks = self.checks(url)
+        return {"mergeable": self.mergeable, "head": head, "checks": checks, "state": self.pr_state(url)["state"], "draft": self.pr_state(url)["isDraft"]}
+
     reaches = False
 
     def reached(self, repo, pr, commit, branches):

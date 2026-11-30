@@ -460,6 +460,18 @@ A run stopped for you as planned, at a gate or with a question. Since 2026-10-31
 |---|---|---|---|
 | `reason` | always |  | what it asks |
 
+## `watch_stopped`
+
+The watch on a delivery's PR ended. Since 2026-11-30.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | `merged`, `closed`, `dropped`, `removed`, `turned off` or `days up` |
+
+## `watching`
+
+The watch began on a delivery's PR, or began again after it was turned off. Since 2026-11-30.
+
 ## `worktree`
 
 A run got its worktree. Since 2026-10-31.

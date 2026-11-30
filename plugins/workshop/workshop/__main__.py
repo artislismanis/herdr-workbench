@@ -20,8 +20,8 @@ from .board import show
 from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
-from .engine import ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, Engine, Park
-from .keep import WATCH_DAYS
+from .engine import ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
+from .keep import WATCH_DAYS, Facts, cleared, decide, fresh
 from .pipeline import PipelineError, load
 from .remind import remind
 from .schedule import schedule
@@ -394,6 +394,89 @@ def restack_all(engine: Engine) -> None:
             engine.restack(run)
 
 
+def watched_runs(engine: Engine, cfg: dict[str, Any]) -> list[Run]:
+    """The deliveries to look at: an open PR, in a repo that watches, whose watch hasn't ended. A stacked branch is restack's to move."""
+    entries = engine.store.read(WATCH)
+    return [
+        r for r in engine.store.all()
+        if engine.delivered(r) and not r.below and not r.merged_by and cfg.get("repos", {}).get(r.repo, {}).get("watch") and entries.get(r.pr, {}).get("ended", "") in ("", "turned off")
+    ]
+
+
+def warm_watched(engine: Engine, cfg: dict[str, Any]) -> None:
+    """The GitHub read watch_prs makes, done before the lock like warm_tickets."""
+    for run in watched_runs(engine, cfg):
+        try:
+            engine.tools.warm("health", run.pr)
+        except STOPS:
+            pass  # watch_prs reads it live and reports what failed
+
+
+def end_watches(engine: Engine, cfg: dict[str, Any]) -> None:
+    """Ends the watch on a PR that's over, or whose repo has turned it off, and forgets those that landed."""
+    runs = {(r.repo, r.key): r for r in engine.store.all()}
+    entries = engine.store.read(WATCH)
+    changed = False
+    for url, entry in list(entries.items()):
+        run = runs.get((entry["repo"], entry["key"]))
+        over = "removed" if run is None else run.landed or ("merged" if run.merged_by else "")
+        why = over or ("" if cfg.get("repos", {}).get(entry["repo"], {}).get("watch") else "turned off")
+        if why and not entry["ended"]:
+            engine.store.note(entry["repo"], entry["key"], "watch_stopped", reason=why)
+            entry["ended"], changed = why, True
+        if run is None or run.landed:
+            del entries[url]
+            changed = True
+    if changed:
+        engine.store.write(WATCH, entries)
+
+
+def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run) -> Facts:
+    work, active = Path(run.worktree), running(engine)
+    return Facts(
+        on=True,
+        days=cfg["repos"][run.repo].get("watch_days", WATCH_DAYS),
+        now=engine.clock(),
+        other_run=any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" for r in engine.store.all()),
+        working=engine.tools.agent_status(run.agent) in ("working", "blocked"),
+        rework=(engine.store.files(run) / "rework.md").exists(),
+        unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch)),
+        full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active))),  # not max_waiting, as a fix shrinks that pile
+    )
+
+
+def watch_prs(engine: Engine, cfg: dict[str, Any]) -> None:
+    """One look at each watched PR, starting a fix where one is due."""
+    end_watches(engine, cfg)
+    for run in watched_runs(engine, cfg):
+        entry = engine.store.read(WATCH).get(run.pr)
+        if entry is None or entry["ended"]:  # turned back on, it gets its days again, though not its pushes
+            entry = (entry or fresh(run.repo, run.key, engine.clock())) | {"since": engine.clock(), "ended": ""}
+            engine.keep_watched(run.pr, entry)
+            engine.store.event(run, "watching")
+        try:
+            health = engine.tools.health(run.pr)
+            entry = cleared(entry, health)
+            engine.keep_watched(run.pr, entry)
+            action, why = decide(health, entry, watch_facts(engine, cfg, run))
+        except STOPS as failed:
+            engine.store.event(run, "check_failed", reason=str(failed))
+            continue
+        if action == "stop":
+            engine.keep_watched(run.pr, entry | {"ended": why})
+            engine.store.event(run, "watch_stopped", reason=why)
+            if why == "days up":
+                engine.tools.notify(f"Workshop: {run.key} is no longer watched", f"Its days are up, and it's still open: {run.pr}")
+        elif action:
+            # Recorded first, so a start that fails isn't tried again every tick.
+            engine.keep_watched(run.pr, entry | {"tried": entry["tried"] | {action: health["head"]}})
+            print(f"{run.repo}: starting the {action} fix on {run.pr}")
+            try:
+                (begin_fix_conflict if action == "conflict" else begin_fix_ci)(engine, cfg, run.pr)
+            except (Park, PipelineError, *STOPS) as failed:
+                print(f"{run.repo}: the {action} fix on {run.pr} didn't start: {failed}")
+
+
 def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str) -> Run | None:
     """The run a blocked ticket can start on top of: its one blocker's, with a PR open, in a repo that stacks."""
     blocker = re.fullmatch(r"blocked by #?([\w.-]+)\.", reason)
@@ -482,6 +565,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     """Reads that change nothing run outside the lock, so what you ask for meanwhile waits less. The board polls after, even when the workshop is full."""
     read_limits(engine)
     warm_tickets(engine)
+    warm_watched(engine, cfg)
     consulted = consult_lead(engine, cfg)
     check_chat(engine, cfg, root)
     started = time.monotonic()
@@ -496,6 +580,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     ask_lead(engine, cfg, consulted)
     check_tickets(engine)
     restack_all(engine)
+    watch_prs(engine, cfg)
     if consulted is None:
         check_chat(engine, cfg)
     start_ready(engine, cfg)
