@@ -84,6 +84,8 @@ class Run:
     over_budget: bool = False  # stopped for what it has spent, until you answer
     budget_from: float = 0.0  # what it had spent when you last let it carry on
     budget_told: bool = False  # you've had this allowance's 80% notice
+    resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
+    cut_step: str = ""  # the step that has had its one retry after a cut-off
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
 
     @property

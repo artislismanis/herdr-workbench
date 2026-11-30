@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.cost import NOTICE, TASK  # noqa: E402
+from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import Result, doctor, launch_test, models, pipelines, preflight, prompts, repo_settings, run_folder, settings_check, source_check, workflow, worktree_files  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
 
@@ -82,7 +82,12 @@ class Launch(unittest.TestCase):
         self.assertIn(TASK, found.note)
         self.assertIn("background agents", found.note)
         self.assertIn("background agents", self.launch().note)
-        self.assertNotIn("ran no background command", self.launch().note)
+        self.assertNotIn("never had the chance", self.launch().note)
+
+    def test_the_limit_notices_fields_going_unchecked_is_a_note(self):
+        found = self.launch(unread=[([], list(LIMIT))])
+        self.assertTrue(found.ok)
+        self.assertIn("apiErrorParams.rate_limit_info.resetsAt", found.note)
 
     def test_an_agent_that_stops_to_ask_while_the_notice_is_due_is_blocked(self):
         found = self.launch(unread=[([NOTICE], [])], status=["idle", "blocked"])

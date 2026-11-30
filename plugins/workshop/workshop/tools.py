@@ -320,6 +320,9 @@ class Tools:
     def background(self, work: Path, since: float) -> set[str]:
         return cost.background(work, since)
 
+    def cut_off(self, work: Path, since: float) -> float:
+        return cost.cut_off(work, since)
+
     def spent(self, work: Path, since: float, until: float) -> dict[str, Any]:
         return cost.spent(work, since, until)
 

@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.throttle import DAYS, STALE_AFTER, WEEK, Throttle, ahead, hours_of, live_windows, working  # noqa: E402
+from workshop.usage import SAMPLES  # noqa: E402
 
 NOW = datetime(2026, 11, 2, 10).timestamp()  # a Monday morning, here
 EVENING = datetime(2026, 11, 2, 18).timestamp()
@@ -139,17 +140,6 @@ class Outside(Case):
         self.usage(five=89, five_resets=NOW + 600)
         self.assertNotEqual(self.throttle.hold_new(0), "")
 
-    def test_new_tickets_stop_first_when_ahead_of_the_5h_pace(self):
-        self.at(EVENING)
-        self.usage(five=56, five_resets=EVENING + 9000)  # half the window gone
-        self.assertEqual(self.throttle.hold_steps(), "")
-        self.assertIn("faster than it can last", self.throttle.hold_new(0))
-
-    def test_steps_stop_too_when_well_ahead_of_the_5h_pace(self):
-        self.at(EVENING)
-        self.usage(five=66, five_resets=EVENING + 9000)
-        self.assertIn("faster than it can last", self.throttle.hold_steps())
-
     def test_a_window_used_up_holds_even_at_the_reset(self):
         self.at(EVENING)
         self.usage(five=100, five_resets=EVENING + 60)
@@ -159,6 +149,58 @@ class Outside(Case):
         self.at(EVENING)
         self.usage(five=4, five_resets=EVENING + 18000 - 60)
         self.assertEqual(self.throttle.hold_new(0), "")
+
+
+class Burn(Case):
+    """Out of hours, with 2h of the window left, work is held only if the burn lately would take it too far."""
+
+    LEFT = 2 * 3600
+
+    def held(self, used, *rows, now=EVENING, resets=None):
+        """Rows are samples as (minutes ago, 5h use)."""
+        self.usage(five=used, five_resets=resets or now + self.LEFT)
+        lines = [json.dumps({"at": now - ago * 60, "five": five}) for ago, five in rows]
+        (self.path.parent / SAMPLES).write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+        throttle = Throttle(self.path, {}, lambda: now, root=self.path.parent)
+        return throttle.hold_steps(), throttle.hold_new(0)
+
+    def test_a_slow_burn_with_a_third_left_runs(self):
+        self.assertEqual(self.held(66, (24, 65), (12, 66)), ("", ""))
+
+    def test_a_burn_reaching_pause_new_at_holds_only_new_work(self):
+        steps, new = self.held(66, (24, 62))  # 10 an hour, so 86 at the reset
+        self.assertEqual(steps, "")
+        self.assertIn("would reach 86% before its reset in 2h 0m. It's held at 80%.", new)
+
+    def test_a_faster_burn_holds_steps_too_and_says_the_projection(self):
+        steps, new = self.held(66, (20, 61), (10, 63))  # 15 an hour, so 96
+        said = "The 5h limit is 66% used and rising 15% an hour, so it would reach 96% before its reset in 2h 0m."
+        self.assertEqual((steps, new), (f"{said} It's held at 90%.", f"{said} It's held at 80%."))
+
+    def test_a_projection_past_the_whole_window_says_so(self):
+        steps, _ = self.held(66, (20, 56))  # 30 an hour, so 126
+        self.assertIn("so it would pass 100% before its reset", steps)
+
+    def test_samples_older_than_30_minutes_dont_count(self):
+        self.assertEqual(self.held(66, (40, 20), (20, 66)), ("", ""))
+
+    def test_in_hours_the_burn_doesnt_count(self):
+        self.assertEqual(self.held(66, (20, 30), now=NOW), ("", ""))
+
+    def test_a_reset_isnt_read_as_a_rise_from_the_window_before(self):
+        # The window opened 15 minutes ago, and the sample from before it is lower than the reading now.
+        self.assertEqual(self.held(30, (20, 5), (12, 30), resets=EVENING + 18000 - 900), ("", ""))
+
+    def test_only_samples_after_a_higher_one_count(self):
+        self.assertEqual(self.held(66, (25, 10), (20, 90), (15, 66)), ("", ""))
+
+    def test_under_10_minutes_of_samples_never_holds(self):
+        self.assertEqual(self.held(66, (9, 40)), ("", ""))
+
+    def test_no_samples_never_hold(self):
+        self.assertEqual(self.held(79), ("", ""))
+        self.usage(five=79, five_resets=EVENING + self.LEFT)
+        self.assertEqual(Throttle(self.path, {}, lambda: EVENING).hold_new(0), "")
 
 
 class Ceiling(Case):
@@ -181,7 +223,7 @@ class Ceiling(Case):
 
 
 class Reserve(Case):
-    HOURS = {"pause_steps_at": 99, "five_hour_pace_margin": 100, "five_hour_pace_stop": 100, "hours": {"mon": [20, 23]}}  # pace off, so only the reserve can hold
+    HOURS = {"pause_steps_at": 99, "hours": {"mon": [20, 23]}}  # no samples, so only the reserve can hold
     MONDAY = datetime(2026, 11, 2, 17).timestamp()
     TUESDAY = datetime(2026, 11, 3, 17).timestamp()
 

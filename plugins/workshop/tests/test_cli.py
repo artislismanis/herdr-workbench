@@ -545,6 +545,15 @@ class Counting(unittest.TestCase):
         self.assertEqual(self.run_main(engine, ["review", "7"]), 0)
         engine.self_review.assert_called_once_with(engine.store.find.return_value)
 
+    def test_the_engines_throttle_reads_the_usage_samples_in_the_state_folder(self):
+        engine = mock.Mock()
+        engine.explain.return_value = ""
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "config.toml").write_text("[repos]\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), mock.patch.object(cli, "Engine", return_value=engine) as built, contextlib.redirect_stdout(io.StringIO()):
+                main(["resume", "7"])
+                self.assertEqual(built.call_args.args[3].root, cli.state_root())
+
     def test_resume_by_command_is_yours(self):
         engine = mock.Mock()
         engine.explain.return_value = ""
