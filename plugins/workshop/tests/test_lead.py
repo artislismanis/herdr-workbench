@@ -128,6 +128,12 @@ class LeadOnStops(Lead):
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
+    def test_the_reviews_call_gets_no_look(self):
+        run = self.parked()
+        run.reason = "The AI review needs your call. See /ai-review.md."
+        lead.look_stopped(self.engine, run, {})
+        self.assertEqual(self.calls, [])
+
     def test_an_expired_login_gets_no_look(self):
         run = self.parked()
         for what in ("failed", "didn't finish in 2 minutes"):

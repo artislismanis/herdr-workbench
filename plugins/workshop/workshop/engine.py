@@ -14,7 +14,7 @@ from typing import Any
 from . import shadow
 from .cost import breakdown, summary, total
 from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_text, prompts_of, shipped
-from .review import decisions, load_notes, load_replies, place, risk_view, section
+from .review import decisions, load_notes, load_replies, place, review_report, risk_view, section, with_needs_you
 from .rules import CI, FLAKY, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
 from .shell import ToolError
 from .sources import Source
@@ -31,6 +31,7 @@ AGENT_NAME = 32  # herdr's limit
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
 CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
 PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "skip": ()}
+REVIEW_CALL = "The AI review needs your call"  # how steps.toml words that stop
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
 QUEUE = "queue.json"  # the delivery queue's order by repo, as tickets have no order of their own that every source shares
@@ -76,6 +77,11 @@ def hooks_of(text: str) -> str:
 def template_headings(work: Path) -> list[str]:
     found = next((work / path for path in TEMPLATES if (work / path).is_file()), None)
     return re.findall(r"^##\s+(.+?)\s*$", found.read_text(encoding="utf-8"), re.MULTILINE) if found else []
+
+
+def _sorts_findings(step: dict[str, Any]) -> bool:
+    """A delivery's review, which marks each finding by kind. A PR review has its own labels, and a run begun before the kinds has no NEEDS_YOU."""
+    return step.get("prompt") == "ai-review.md" and "NEEDS_YOU" in step.get("verdict", [])
 
 
 def _same_json(found: str | None, wrote: str) -> bool:
@@ -1373,6 +1379,8 @@ class Engine:
             return [("Push it", "approve", "")], "Say what to change", "reject"
         if run.status == "waiting":
             return [], "Your answer", "retry"
+        if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
+            return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
         return [("Run it again", "retry", "")], "Say what to change first", "retry"
 
     def next_action(self, run: Run) -> str:
@@ -1911,10 +1919,11 @@ class Engine:
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
         last = self._keep_earlier(self._report(run, step))
-        if run.on_a_pr:
+        if run.on_a_pr or step.get("again"):  # a later round writes over the notes, and a re-review starts from them
             self._keep_earlier(self.store.files(run) / "notes.json")
-            if run.step == 0:  # the first step drafts the replies, and the steps after it build on them
-                self._keep_earlier(self.store.files(run) / "replies.json")
+        if run.on_a_pr and run.step == 0:  # the first step drafts the replies, and the steps after it build on them
+            self._keep_earlier(self.store.files(run) / "replies.json")
+        run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
         if not step.get("read_only"):
@@ -2006,6 +2015,10 @@ class Engine:
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, f"A person decides from a brief, not your report, and yours has none. Add it to the top of `{self._report(run, step)}`, and keep the rest as it is.{contract_text('decision.md').replace('{run}', str(self.store.files(run)))}")
             return
+        if wanted := self._verdict_disagrees(run, step):
+            run.started_at = self.clock()
+            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
+            return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
         if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
@@ -2042,6 +2055,44 @@ class Engine:
         run.loops[asked] = 1
         return True
 
+    def _verdict_disagrees(self, run: Run, step: dict[str, Any]) -> str:
+        """The verdict a review's findings call for, where it gave another. The agent is told once a round, and after that its verdict stands."""
+        asked, report = f"{step['id']}?", self._report(run, step)
+        if not _sorts_findings(step) or run.loops.get(asked) or not report.exists():
+            return ""
+        said = review_report(report.read_text(encoding="utf-8", errors="replace"))
+        if said["findings"] is None or said["verdict"] not in step["verdict"]:
+            return ""
+        kinds = {f["kind"] for f in said["findings"]}
+        wanted = "NEEDS_YOU" if "needs you" in kinds else "CHANGES_NEEDED" if "blocking" in kinds else "PASS"
+        if wanted == said["verdict"]:
+            return ""
+        run.loops[asked] = 1
+        return wanted
+
+    def _say_tried(self, run: Run, step: dict[str, Any]) -> None:
+        """Adds what each round tried on every blocking finding still open to the report you're shown, as rounds failing the same way usually mean the approach is wrong."""
+        report = self._report(run, step)
+        if not _sorts_findings(step) or not report.exists():
+            return
+        text = report.read_text(encoding="utf-8", errors="replace")
+        still = [f for f in review_report(text)["findings"] or [] if f["kind"] == "blocking"]
+        numbered = {int(m[1]): path for path in report.parent.glob(f"{report.stem}-*{report.suffix}") if (m := re.fullmatch(rf"{re.escape(report.stem)}-(\d+)", path.stem))}
+        earlier = [review_report(numbered[n].read_text(encoding="utf-8", errors="replace"))["findings"] for n in sorted(numbered, reverse=True)]
+        listed, any_tried = [], False
+        for finding in still:
+            tries = [finding["tried"]] if finding["tried"] else []
+            for found in earlier if tries else []:
+                if found is None:  # a round that stopped, or wrote it some other way
+                    continue
+                if not (tried := next((f["tried"] for f in found if f["id"] == finding["id"]), "")):
+                    break  # where it was raised
+                tries.insert(0, tried)
+            any_tried = any_tried or bool(tries)
+            listed += [f"- {finding['id']}: {finding['summary']}", *(f"  - Tried: {tried}" for tried in tries or ["nothing yet"])]
+        if any_tried:
+            report.write_text(with_needs_you(text, listed), encoding="utf-8")
+
     def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str) -> None:
         if "park" in rule:
             raise Park(f"{rule['park']} {where}")
@@ -2061,6 +2112,7 @@ class Engine:
         if target <= run.step:  # going on regardless isn't another round
             run.loops[step["id"]] = used = run.loops.get(step["id"], 0) + 1
             if used > rule["max"]:
+                self._say_tried(run, step)
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} rounds. {where}")
         run.step, run.phase = target, ""
         back = target < run.index_of(step["id"])
@@ -2225,6 +2277,9 @@ class Engine:
         kept = self.store.files(run) / "rework-plan.md"
         self._keep_earlier(kept)
         plan.rename(kept)
+        notes = self.store.files(run) / "notes.json"
+        self._keep_earlier(notes)
+        notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
         self._fresh_rounds(run)
         run.loops["rework#"] = run.loops.get("rework#", 0) + 1
         run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""

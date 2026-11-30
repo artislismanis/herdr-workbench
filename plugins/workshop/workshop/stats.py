@@ -21,7 +21,7 @@ STOPPED = (
     ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
     ("time limit", r"\S+ ran past its time limit"),
     ("agent gone", r"Agent \S+ has gone, so"),
-    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying"),
+    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying|The AI review needs your call"),
     ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
     ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
 )

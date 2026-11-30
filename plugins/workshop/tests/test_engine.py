@@ -1262,6 +1262,160 @@ class DeliveryRounds(unittest.TestCase):
 
 
 
+class ReviewKinds(unittest.TestCase):
+    """The shipped ai-review, which marks each finding by kind."""
+
+    BLOCKING = "## Findings\n\n### F1 blocking: The total is wrong\n"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+        review = next(s for s in load("ticket")["steps"] if s["id"] == "ai-review")
+        self.pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, review]}
+        self.run = self.engine.start("r", "1", self.root, "main", self.pipeline, self.source)
+
+    def files(self):
+        return self.engine.store.files(self.run)
+
+    def built(self):
+        (self.files() / "implement.md").write_text("Done\n")
+        self.tools.statuses[self.run.agent] = "idle"
+        self.run = self.engine.advance(self.run)
+
+    def reviewed(self, verdict, body="", notes=None):
+        (self.files() / "ai-review.md").write_text(f"{body}\nVERDICT: {verdict}\n")
+        if notes is not None:
+            (self.files() / "notes.json").write_text(notes)
+        self.tools.statuses[self.run.step_agent] = "idle"
+        self.run = self.engine.advance(self.run)
+
+    def capped(self, *bodies):
+        for body in bodies:
+            self.built()
+            self.reviewed("CHANGES_NEEDED", body)
+        self.assertEqual(self.run.status, "parked")
+        self.assertIn("ai-review still says CHANGES_NEEDED after 2 rounds", self.run.reason)
+        return (self.files() / "ai-review.md").read_text()
+
+    def needs_you(self):
+        self.built()
+        self.reviewed("NEEDS_YOU", "## Findings\n\n### F1 needs you: This wants a redesign\n")
+        self.assertEqual((self.run.status, self.run.current["id"]), ("parked", "ai-review"))
+        self.assertTrue(self.run.reason.startswith("The AI review needs your call. See "))
+        self.assertEqual([e for e in self.engine.store.events(self.run) if e["type"] == "sent_back"], [])
+
+    def test_your_call_parks_with_its_recommendation_first_and_the_lead_leaves_it(self):
+        self.needs_you()
+        self.assertEqual(self.engine.choices(self.run), ([("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"))
+        self.assertEqual(lead.stopped(self.run), "")
+
+    def test_your_answer_reruns_the_review_which_can_then_send_it_back(self):
+        for note in ("Agreed, go with your recommendation", "Split the class instead"):
+            with self.subTest(note):
+                self.setUp()
+                self.needs_you()
+                self.run = self.engine.retry(self.run, note)
+                self.assertEqual(self.run.current["id"], "ai-review")
+                self.assertIn(note, (self.files() / "answers.md").read_text())
+                self.assertIn("git diff tree1 tree2", self.tools.prompts[-1][1])
+                self.reviewed("CHANGES_NEEDED", self.BLOCKING)
+                self.assertEqual(self.run.current["id"], "implement")
+                self.assertIn("asked for changes", self.tools.prompts[-1][1])
+
+    def test_passing_it_goes_on(self):
+        self.needs_you()
+        self.run = self.engine.accept(self.run)
+        self.assertEqual(self.run.status, "done")
+
+    def test_a_verdict_its_findings_dont_call_for_goes_back_once_a_round_then_stands(self):
+        self.built()
+        for verdict, body, wanted in (("PASS", self.BLOCKING, "CHANGES_NEEDED"), ("CHANGES_NEEDED", "## Findings\n\n### F2 note: A name\n", "PASS")):
+            reviewer = self.run.step_agent
+            self.reviewed(verdict, body)
+            self.assertEqual((self.run.current["id"], self.run.step_agent), ("ai-review", reviewer))
+            self.assertIn(f"call for `VERDICT: {wanted}`", self.tools.prompts[-1][1])
+            self.reviewed("CHANGES_NEEDED", body)
+            self.assertEqual(self.run.current["id"], "implement")
+            self.built()
+
+    def test_a_needed_call_beats_a_blocking_finding(self):
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING + "### F2 needs you: Redesign\n")
+        self.assertIn("call for `VERDICT: NEEDS_YOU`", self.tools.prompts[-1][1])
+
+    def test_findings_that_dont_parse_never_stop_it(self):
+        for body in ("A bug in a.py", "## Findings\n\n### The total is wrong\n"):
+            with self.subTest(body):
+                self.setUp()
+                self.built()
+                self.reviewed("CHANGES_NEEDED", body)
+                self.assertEqual(self.run.current["id"], "implement")
+
+    def test_a_run_begun_before_the_kinds_is_left_alone(self):
+        self.pipeline["steps"][1] = self.pipeline["steps"][1] | {"verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "implement", "max": 0}}}
+        self.run = self.engine.start("r", "2", self.root, "main", self.pipeline, self.source)
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING + "Tried: a lock\n")
+        self.assertIn("still says CHANGES_NEEDED", self.run.reason)
+        self.assertNotIn("## Needs you", (self.engine.store.files(self.run) / "ai-review.md").read_text())
+        self.setUp()
+        self.pipeline["steps"][1]["verdict"] = ["PASS", "CHANGES_NEEDED"]
+        self.run = self.engine.start("r", "3", self.root, "main", self.pipeline, self.source)
+        self.built()
+        self.reviewed("PASS", self.BLOCKING)
+        self.assertEqual(self.run.status, "done")
+
+    def test_the_round_cap_says_what_each_round_tried_on_the_findings_still_open(self):
+        two = "### F2 blocking: It leaks a handle\n"
+        report = self.capped(
+            self.BLOCKING + two,
+            self.BLOCKING + "Tried: rounded it\n" + two + "Tried: closed it late\n",
+            "## Findings\n\n### F1 blocking: The total is wrong\nTried: used decimals\n### F3 blocking: A new one\n### F4 note: A name\n\n## Addressed\n- F2\n\n## Needs you\n\nPick a currency.\n",
+        )
+        self.assertIn("Pick a currency.\n\n- F1: The total is wrong\n  - Tried: rounded it\n  - Tried: used decimals\n- F3: A new one\n  - Tried: nothing yet\n", report)
+        for gone in ("- F2: It leaks", "closed it late", "- F4: A name"):
+            self.assertNotIn(gone, report)
+        self.assertTrue(report.endswith("VERDICT: CHANGES_NEEDED\n"))
+
+    def test_tries_are_read_newest_first_by_number_not_name(self):
+        self.built()
+        for number in range(1, 11):
+            (self.files() / f"ai-review-{number}.md").write_text(self.BLOCKING + (f"Tried: try {number}\n" if number > 1 else ""))
+        step = self.pipeline["steps"][1]
+        (self.files() / "ai-review.md").write_text(self.BLOCKING + "Tried: last\n\nVERDICT: CHANGES_NEEDED\n")
+        self.engine._say_tried(self.run, step)
+        listed = re.findall(r"  - Tried: (.+)", (self.files() / "ai-review.md").read_text())
+        self.assertEqual(listed, [*(f"try {n}" for n in range(2, 11)), "last"])
+
+    def test_tries_stop_where_a_finding_was_raised_and_skip_a_round_that_lists_none(self):
+        rounds = [self.BLOCKING + "Tried: before it was raised\n", self.BLOCKING, self.BLOCKING + "Tried: a lock\n", "The agent stopped here.\n", self.BLOCKING + "Tried: a queue\n"]
+        for number, text in enumerate(rounds, 1):
+            (self.files() / f"ai-review-{number}.md").write_text(text)
+        (self.files() / "ai-review.md").write_text(self.BLOCKING + "Tried: last\n\nVERDICT: CHANGES_NEEDED\n")
+        self.engine._say_tried(self.run, self.pipeline["steps"][1])
+        self.assertEqual(re.findall(r"  - Tried: (.+)", (self.files() / "ai-review.md").read_text()), ["a lock", "a queue", "last"])
+
+    def test_with_nothing_tried_it_parks_as_before(self):
+        report = self.capped(self.BLOCKING, self.BLOCKING, self.BLOCKING)
+        self.assertEqual(report, self.BLOCKING + "\nVERDICT: CHANGES_NEEDED\n")
+
+    def test_each_round_keeps_its_notes_and_a_rework_starts_from_none(self):
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING, notes='[{"file": "a.py", "line": 1, "note": "first"}]')
+        self.built()
+        self.assertIn("first", (self.files() / "notes-1.json").read_text())
+        self.assertFalse((self.files() / "notes.json").exists())
+        self.reviewed("PASS", notes='[{"file": "a.py", "line": 1, "note": "second"}]')
+        self.run = replace(self.run, pr="https://github.com/o/r/pull/1")
+        (self.files() / "rework.md").write_text("Change it.\n")
+        self.run = self.engine.rework(self.run)
+        self.assertIn("second", (self.files() / "notes-2.json").read_text())
+        self.assertEqual((self.files() / "notes.json").read_text(), "[]\n")
+        self.built()
+        self.assertEqual((self.files() / "notes-3.json").read_text(), "[]\n")
+
+
 class CustomSteps(unittest.TestCase):
     STEPS = {"name": "x", "steps": [
         {"id": "build", "kind": "agent", "prompt": "implement.md"},
