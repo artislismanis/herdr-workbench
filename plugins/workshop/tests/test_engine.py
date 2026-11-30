@@ -724,6 +724,17 @@ class Prepare(unittest.TestCase):
         self.assertEqual(self.ticket.reports, [f"{PREFIX} Signed off the requirements."])
         self.assertEqual(run.current["id"], "design")
 
+    def test_a_pass_on_a_talk_you_agreed_still_writes_it(self):
+        run = self.start()
+        self.tools.changed = ["terraform/.terraform.lock.hcl"]
+        run = self.agree(run)
+        self.assertEqual((run.status, self.ticket.text), ("parked", "Body"))
+        self.tools.changed = []
+        run = self.engine.accept(run, "only a lock file")
+        self.assertTrue(self.ticket.text.startswith("## Requirements\n\n### What"))
+        self.assertIn(f"{PREFIX} Signed off the requirements.", self.ticket.reports)
+        self.assertEqual(run.current["id"], "design")
+
     def test_a_failed_write_stops_on_the_step_and_keeps_the_report(self):
         run = self.start()
         self.ticket.rewrite = mock.Mock(side_effect=ToolError("gh down"))
