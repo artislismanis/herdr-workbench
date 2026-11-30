@@ -486,6 +486,13 @@ class PreparingBySize(Sized):
             self.begin("S")
         self.assertEqual(self.tagged(), ["size-s"])
 
+    def test_a_small_ticket_whose_queue_move_fails_leaves_the_queue_to_be_sized_again(self):
+        self.inner.move.side_effect = ToolError("Jira down")
+        with self.assertRaises(ToolError):
+            self.begin("S")
+        self.assertEqual(self.tagged(), ["size-s", "ai"])
+        self.inner.untag.assert_called_once_with("7", "ai")
+
     def test_a_medium_ticket_gets_its_one_talk(self):
         self.begin("M")
         self.assertEqual(self.started(), ["grill-plan"])
