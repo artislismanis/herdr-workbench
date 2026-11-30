@@ -644,6 +644,10 @@ class MarkdownSource:
     def closed(self, key: str) -> bool:
         return False  # moving a file out of claimed/ isn't a signal anyone sends
 
+    def has(self, key: str) -> bool:
+        """Matched against the files there, as an idea's words can't safely make a path."""
+        return any(path.stem == key for pattern in ("*.md", "claimed/*.md") for path in self.folder.glob(pattern))
+
     def backlog(self) -> list[Item]:
         return [Item(key, self.get(key).title, [], True, str(self.folder / f"{key}.md")) for key in self.ready()]
 

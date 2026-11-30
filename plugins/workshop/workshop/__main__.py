@@ -26,7 +26,7 @@ from .pipeline import PipelineError, load
 from .remind import remind
 from .schedule import schedule
 from .shell import ToolError, run, run_json
-from .sources import CLAIMS, CiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
+from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .stats import stats
 from .store import SIZING, Run, Store
 from .throttle import Throttle, hours_of, usage_path
@@ -264,7 +264,7 @@ def take_me_to(engine: Engine, run: Run) -> None:
 
 
 def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, str]:
-    """The repo and key. A ticket key, or words, which you've just typed, so they become the ticket being prepared."""
+    """The repo and key. A ticket's key, or words, which you've just typed, so they become the ticket being prepared."""
     first, slash, rest = ticket.partition("/")
     name, key = (first, rest.strip()) if slash and first in cfg["repos"] else ("", ticket.strip())
     if not name:
@@ -272,8 +272,11 @@ def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, 
             raise KeyError(f"say which repo, as repo/key: {', '.join(cfg['repos'])}")
         name = next(iter(cfg["repos"]))
     if not TICKET_KEY.fullmatch(key):
-        title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
-        key = make_source(name, cfg["repos"][name], cfg.get("jira", {})).create(title, key)
+        tickets = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
+        # An intent file's key is its name, and creating it again would write over it.
+        if not (isinstance(tickets, MarkdownSource) and tickets.has(key)):
+            title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
+            key = tickets.create(title, key)
     if engine.store.exists(name, key):
         raise KeyError(f"{key} is already in delivery, so preparing it would change what's being built")
     return name, key

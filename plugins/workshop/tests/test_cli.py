@@ -20,7 +20,7 @@ from test_engine import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import WATCH, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import Ticket  # noqa: E402
+from workshop.sources import MarkdownSource, Ticket  # noqa: E402
 from workshop.store import SIZING, Run, Store  # noqa: E402
 
 
@@ -611,6 +611,18 @@ class SizingATicket(Sized):
     def test_an_idea_becomes_a_ticket_saved_under_its_words(self):
         self.assertEqual(self.size("Greet a team")["ticket"], "r/12")
         self.inner.create.assert_called_once()
+
+    def test_an_idea_in_a_folder_of_intents_is_written_once_and_kept(self):
+        folder = self.root / "intents"
+        folder.mkdir()
+        self.engine.tools.claude.return_value = self.ANSWER
+        with mock.patch.object(cli, "make_source", return_value=MarkdownSource(folder)), contextlib.redirect_stdout(io.StringIO()):
+            cli.size_ticket(self.engine, self.CFG, "Greet a team. Read names from a file.", self.root)
+            [saved] = self.engine.store.read(SIZING).values()
+            cli.begin_prepare(self.engine, self.CFG, saved["ticket"], "M")
+        [intent] = folder.glob("*.md")
+        self.assertIn("Read names from a file.", intent.read_text())
+        self.assertEqual(self.engine.start.call_args.args[1], "prep-greet-a-team")
 
     def test_a_ticket_being_prepared_isnt_read(self):
         self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
