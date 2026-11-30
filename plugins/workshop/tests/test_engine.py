@@ -2642,6 +2642,16 @@ class RetryRules(Case):
         self.assertIn(str(self.kept() / "implement-2.md"), self.tools.prompts[-1][1])
         self.assertEqual((self.kept() / "implement-2.md").read_text(encoding="utf-8"), "Half done.")
 
+    def test_a_rule_that_fails_partway_leaves_the_earlier_report_aside(self):
+        run = self.finish_agent(self.reviewing(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual(run.step_agent, "ws-de-1-ai-review-2")
+        self.tools.lost = {run.pane}
+        self.tools.linked = mock.Mock(side_effect=ToolError("herdr worktree failed"))
+        self.parks(self.gone(run), "has gone")
+        self.assertFalse((self.kept() / "ai-review.md").exists())
+        self.assertTrue((self.kept() / "ai-review-1.md").exists())
+
     def test_an_agent_with_a_question_for_you_is_never_replaced(self):
         for how in ("gone", "past its time limit"):
             with self.subTest(how):

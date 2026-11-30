@@ -292,15 +292,16 @@ class Engine:
     def _apply_rule(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
         if step["kind"] == "agent" and run.phase == "prompted":
             self._log_spent(run, step)  # or the restarted step's cost would never count towards the budget
-        if step["kind"] == "agent" and run.prompted_with:
-            # As it was prompted before, or a step sent back would lose the findings it was sent back with.
-            run.next_prompt, run.sent_back, earlier = run.prompted_with
-            if earlier and not (report := self._report(run, step)).exists():
-                Path(earlier).rename(report)  # where the new prompt finds the round before, as the first one did
         if rule == GONE:
             self._pane_kept(run)
         if rule == TIME and step.get("fresh"):
             self._let_go_of_step(run)
+        if step["kind"] == "agent" and run.prompted_with:
+            # As it was prompted before, or a step sent back would lose the findings it was sent back with.
+            # After what can fail, or a stop would leave the earlier report to pass for this go's.
+            run.next_prompt, run.sent_back, earlier = run.prompted_with
+            if earlier and not (report := self._report(run, step)).exists():
+                Path(earlier).rename(report)  # where the new prompt finds the round before, as the first one did
         if rule == CI:
             run.watch_until = self.clock() + WATCH_MORE
         elif rule != GITHUB:  # that tries the same thing again, from where it was
