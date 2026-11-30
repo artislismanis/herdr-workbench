@@ -124,3 +124,28 @@ def by_load(rows: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
         if group:
             found.append({"agents": name, "samples": len(group), "cpu": max(r["cpu"] for r in group), "ram": max(r["ram"] for r in group)})
     return found
+def total_spent_usd(events, key):
+    """
+    Calculate the total USD spent for a given ticket (identified by ``key``)
+    across a list of events.
+
+    Parameters
+    ----------
+    events : list[dict]
+        List of event dictionaries, typically produced during a run.
+    key : str
+        The ticket identifier whose spend we want to sum.
+
+    Returns
+    -------
+    float
+        The sum of ``usd`` values for all ``type == "spent"`` events that
+        match the provided ``key``. Non‑numeric ``usd`` values are ignored.
+    """
+    total = 0.0
+    for e in events:
+        if e.get("type") == "spent" and e.get("key") == key:
+            usd = e.get("usd")
+            if isinstance(usd, (int, float)):
+                total += usd
+    return total
