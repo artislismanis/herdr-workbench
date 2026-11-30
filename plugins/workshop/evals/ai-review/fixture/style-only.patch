@@ -1,0 +1,46 @@
+diff --git a/workshop/cost.py b/workshop/cost.py
+index 1358211..b234d83 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -72,23 +72,25 @@ def notice(entry: dict[str, Any]) -> str:
+ 
+ def background(work: Path, since: float) -> set[str]:
+     """Commands and agents an agent started in the background and hasn't heard back from. It ends its turn to wait, so its pane looks finished."""
+-    started: set[str] = set()
+-    ended: set[str] = set()
+-    # Only the fields Claude Code writes itself: anything an agent reads or runs can quote a notice.
+-    for path in transcripts(work).glob("*.jsonl"):
+-        if path.stat().st_mtime < since:
++    s: set[str] = set()
++    e: set[str] = set()
++    # It is only the fields that are written by Claude Code its own self that get looked at, on account of a notice being a thing that can be quoted by anything which an agent is reading or is running.
++    for p in transcripts(work).glob("*.jsonl"):
++        if p.stat().st_mtime < since:
+             continue
+-        for entry in entries(path):
+-            result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
+-            if task := result.get("backgroundTaskId"):
+-                started.add(task)
+-            if result.get("status") == "async_launched" and (task := result.get("agentId")):
+-                started.add(task)
+-            if "task_type" in result and (task := result.get("task_id")):  # stopping a task sends no notice
+-                ended.add(task)
+-            if found := TASK_ID.search(notice(entry)):  # the first: the event text after it can hold anything
+-                ended.add(found[1])
+-    return started - ended
++        for x in entries(p):
++            r = fields(x.get("toolUseResult")) if x.get("type") == "user" else {}
++            if t := r.get("backgroundTaskId"):
++                s.add(t)
++            if r.get("status") == "async_launched":
++                if t := r.get("agentId"):
++                    s.add(t)
++            if "task_type" in r:
++                if t := r.get("task_id"):  # stopping a task sends no notice
++                    e.add(t)
++            if m := TASK_ID.search(notice(x)):  # the first: the event text after it can hold anything
++                e.add(m[1])
++    return s - e
+ 
+ 
+ def writes(usage: dict[str, Any]) -> tuple[int, int]:

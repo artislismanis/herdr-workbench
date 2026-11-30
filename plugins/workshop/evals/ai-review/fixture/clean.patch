@@ -1,0 +1,240 @@
+diff --git a/tests/test_cost.py b/tests/test_cost.py
+index 140c801..6a0b0c1 100644
+--- a/tests/test_cost.py
++++ b/tests/test_cost.py
+@@ -1,6 +1,7 @@
+ import json
+ import sys
+ import tempfile
++import time
+ import unittest
+ import unittest.mock
+ from datetime import UTC, datetime
+@@ -18,6 +19,29 @@ def entry(id_, minute, usage, model="claude-sonnet-5-5"):
+     return json.dumps({"type": "assistant", "timestamp": at, "message": {"id": id_, "model": model, "usage": usage}})
+ 
+ 
++def result(value, output=""):
++    """A tool's result line: Claude Code's own account of it, beside the output the agent saw."""
++    return {"type": "user", "message": {"content": [{"type": "tool_result", "content": output}]}, "toolUseResult": value}
++
++
++def notice(task):
++    return f"<task-notification>\n<task-id>{task}</task-id>\n</task-notification>"
++
++
++def started_text(task):
++    return f"Command running in background with ID: {task}. Async agent launched successfully. agentId: {task}"
++
++
++def quoted(text):
++    """The places a transcript holds text an agent read, ran or wrote."""
++    return [
++        result({"type": "text", "file": {"content": text}}, text),
++        result({"stdout": text, "stderr": ""}, text),
++        {"type": "api-request-blob", "content": text},
++        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write", "input": {"content": text}}]}},
++    ]
++
++
+ class Spent(unittest.TestCase):
+     def setUp(self):
+         tmp = tempfile.TemporaryDirectory()
+@@ -94,24 +118,97 @@ class Spent(unittest.TestCase):
+         self.assertEqual(cost.summary([]), "")
+ 
+ 
+-
+ class Background(unittest.TestCase):
+-    def test_work_started_in_the_background_counts_until_its_notice_arrives(self):
+-        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": tmp}):
+-            folder = cost.transcripts(Path("/w"))
+-            folder.mkdir(parents=True)
+-            lines = [
+-                "Command running in background with ID: b1. Output is being written to",
+-                "Command did not complete within its 600s timeout and was moved to the background (ID: b2).",
+-                "Async agent launched successfully. (This tool result is internal metadata)\\nagentId: a3 (internal ID",
+-                "agentId: s4 (use SendMessage to continue)",
+-                "<task-notification><task-id>b1</task-id><status>completed</status>",
+-                "Command running in background with ID: b5. Output is being written to",
+-                '{"message":"Successfully stopped task: b5 (pgrep -af run-local)"}',
+-            ]
+-            (folder / "t.jsonl").write_text("\n".join(json.dumps({"text": line}) for line in lines))
+-            self.assertEqual(cost.background(Path("/w"), 0), {"b2", "a3"})
+-            self.assertEqual(cost.background(Path("/w"), 9e12), set())
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        patch = unittest.mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": tmp.name})
++        patch.start()
++        self.addCleanup(patch.stop)
++        self.folder = cost.transcripts(Path("/w"))
++        self.folder.mkdir(parents=True)
++
++    def running(self, *lines, since=0):
++        text = "\n".join(line if isinstance(line, str) else json.dumps(line) for line in lines)
++        (self.folder / "s.jsonl").write_text(text, encoding="utf-8")
++        return cost.background(Path("/w"), since)
++
++    def test_quoted_notices_start_nothing(self):
++        self.assertEqual(self.running(*quoted(started_text("q1"))), set())
++
++    def test_a_start_without_its_notice_is_running(self):
++        lines = [
++            result({"backgroundTaskId": "put"}),
++            result({"backgroundTaskId": "moved", "assistantAutoBackgrounded": True}),
++            result({"status": "async_launched", "agentId": "agent"}),
++            result({"status": "completed", "agentId": "done"}),
++        ]
++        self.assertEqual(self.running(*quoted(started_text("q1")), *lines), {"put", "moved", "agent"})
++
++    def test_a_queued_notice_ends_its_task(self):
++        line = {"type": "queue-operation", "operation": "enqueue", "content": notice("b1")}
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), result({"backgroundTaskId": "b2"}), line), {"b2"})
++
++    def test_a_notice_taken_up_mid_turn_ends_its_task(self):
++        line = {"type": "attachment", "attachment": {"commandMode": "task-notification", "prompt": notice("b1")}}
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), set())
++
++    def test_a_notice_sent_as_a_user_message_ends_its_task(self):
++        text = f"[SYSTEM NOTIFICATION]\n{notice('b1')}"
++        for content in (text, [{"type": "text", "text": text}]):
++            line = {"type": "user", "origin": {"kind": "task-notification"}, "message": {"content": content}}
++            self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), set())
++
++    def test_a_user_message_from_elsewhere_ends_nothing(self):
++        line = {"type": "user", "origin": {"kind": "human"}, "message": {"content": notice("b1")}}
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
++
++    def test_an_attachment_that_is_no_notification_ends_nothing(self):
++        line = {"type": "attachment", "attachment": {"commandMode": "prompt", "prompt": notice("b1")}}
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
++
++    def test_only_a_notices_first_task_id_counts(self):
++        line = {"type": "queue-operation", "operation": "enqueue", "content": notice("b1") + notice("b2")}
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), result({"backgroundTaskId": "b2"}), line), {"b2"})
++
++    def test_stopping_a_task_ends_it(self):
++        stop = result({"message": "stopped", "task_id": "b1", "task_type": "local_bash", "command": "sleep 9"})
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), stop), set())
++
++    def test_quoted_notices_end_nothing(self):
++        for text in (notice("b1"), f"Successfully stopped task: {'b1'}", json.dumps({"task_id": "b1", "task_type": "local_bash"})):
++            self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), *quoted(text)), {"b1"})
++
++    def test_only_a_tool_result_on_a_user_line_starts_a_task(self):
++        line = {**result({"backgroundTaskId": "b1"}), "type": "assistant"}
++        self.assertEqual(self.running(line), set())
++
++    def test_a_task_id_without_its_type_ends_nothing(self):
++        other = result({"task_id": "b1"})
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), other), {"b1"})
++
++    def test_a_queued_message_that_quotes_a_notice_ends_nothing(self):
++        line = {"type": "queue-operation", "operation": "enqueue", "content": f"See this: {notice('b1')}"}
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
++
++    def test_only_an_enqueued_operation_ends_a_task(self):
++        line = {"type": "queue-operation", "operation": "remove", "content": notice("b1")}
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
++
++    def test_unicode_line_breaks_stay_inside_their_line(self):
++        odd = "a\u0085b\u2028c\u2029d"
++        start = result({"backgroundTaskId": "b1", "stdout": odd})
++        end = {"type": "queue-operation", "operation": "enqueue", "content": notice("b1") + odd}
++        raw = [json.dumps(line, ensure_ascii=False) for line in (start, end)]  # as Claude Code writes them
++        self.assertEqual(self.running(raw[0]), {"b1"})
++        self.assertEqual(self.running(*raw), set())
++
++    def test_lines_of_another_shape_are_skipped(self):
++        odd = ['{"type": "user", "toolUseRes', "3", "[]", result("Error: no"), {"type": "user", "origin": "human"}, {"type": "attachment", "attachment": None}]
++        self.assertEqual(self.running(*odd, result({"backgroundTaskId": "b1"})), {"b1"})
++
++    def test_a_transcript_from_before_the_run_is_left_out(self):
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), since=time.time() + 60), set())
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/workshop/cost.py b/workshop/cost.py
+index b971157..1358211 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -32,20 +32,62 @@ def transcripts(work: Path) -> Path:
+     return config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(work))
+ 
+ 
+-STARTED = re.compile(r"running in background with ID: (\w+)|moved to the background \(ID: (\w+)\)|Async agent launched successfully.{0,300}?agentId: (\w+)")
+-ENDED = re.compile(r"<task-id>(\w+)</task-id>|Successfully stopped task: (\w+)")  # its notice, or the agent stopping it, which sends none
++TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
++
++
++def entries(path: Path) -> Iterator[dict[str, Any]]:
++    """Each line of a transcript that holds a JSON object. The last one may be half written."""
++    for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):  # splitlines() also breaks on U+2028 and the like, which JSON leaves unescaped
++        try:
++            entry = json.loads(line)
++        except ValueError:
++            continue
++        if isinstance(entry, dict):
++            yield entry
++
++
++def fields(value: object) -> dict[str, Any]:
++    return value if isinstance(value, dict) else {}
++
++
++def plain(content: object) -> str:
++    """A message's own text, leaving out tool results."""
++    if isinstance(content, list):
++        return "".join(str(block.get("text", "")) for block in map(fields, content) if block.get("type") == "text")
++    return content if isinstance(content, str) else ""
++
++
++def notice(entry: dict[str, Any]) -> str:
++    """The text of a task notification Claude Code put on this line, if it is one."""
++    kind, attachment = entry.get("type"), fields(entry.get("attachment"))
++    if kind == "user" and fields(entry.get("origin")).get("kind") == "task-notification":
++        return plain(fields(entry.get("message")).get("content"))  # a header may come before the tag
++    text = ""
++    if kind == "queue-operation" and entry.get("operation") == "enqueue":
++        text = plain(entry.get("content"))
++    elif kind == "attachment" and attachment.get("commandMode") == "task-notification":
++        text = plain(attachment.get("prompt"))
++    return text if text.startswith("<task-notification>") else ""
+ 
+ 
+ def background(work: Path, since: float) -> set[str]:
+     """Commands and agents an agent started in the background and hasn't heard back from. It ends its turn to wait, so its pane looks finished."""
+     started: set[str] = set()
+     ended: set[str] = set()
++    # Only the fields Claude Code writes itself: anything an agent reads or runs can quote a notice.
+     for path in transcripts(work).glob("*.jsonl"):
+         if path.stat().st_mtime < since:
+             continue
+-        text = path.read_text(encoding="utf-8", errors="replace")
+-        started |= {next(filter(None, found.groups())) for found in STARTED.finditer(text)}
+-        ended |= {next(filter(None, found.groups())) for found in ENDED.finditer(text)}
++        for entry in entries(path):
++            result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
++            if task := result.get("backgroundTaskId"):
++                started.add(task)
++            if result.get("status") == "async_launched" and (task := result.get("agentId")):
++                started.add(task)
++            if "task_type" in result and (task := result.get("task_id")):  # stopping a task sends no notice
++                ended.add(task)
++            if found := TASK_ID.search(notice(entry)):  # the first: the event text after it can hold anything
++                ended.add(found[1])
+     return started - ended
+ 
+ 
+@@ -65,9 +107,8 @@ def usd(model: str, usage: dict[str, Any]) -> float | None:
+ 
+ def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:
+     """Each assistant line of a transcript, with its time."""
+-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
++    for entry in entries(path):
+         try:
+-            entry = json.loads(line)
+             if entry.get("type") == "assistant" and isinstance(entry["message"], dict):
+                 yield datetime.fromisoformat(entry["timestamp"]).timestamp(), entry["message"]
+         except (ValueError, KeyError, TypeError):
