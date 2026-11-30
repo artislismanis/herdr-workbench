@@ -74,6 +74,8 @@ class Run:
     wake_at: float = 0.0  # a step that said LATER runs again from then
     sweeping: str = ""  # which scheduled look at the repo this is
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
+    resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
+    base_tip: str = ""  # the base's commit when that fix started, which has to be merged in before anything is pushed
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
     below_head: str = ""  # the commit of that PR this branch last moved onto
     pushed: str = ""  # the head workshop last pushed, so it only ever replaces its own push

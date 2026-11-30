@@ -12,11 +12,15 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import bad_commands, budget_for, finish_choices, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
+from workshop.__main__ import bad_commands, bad_watch, budget_for, finish_choices, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
+from test_engine import FakeThrottle, FakeTools  # noqa: E402
+from workshop.engine import WATCH, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.store import Store  # noqa: E402
 
 
 class Merge(unittest.TestCase):
@@ -487,6 +491,213 @@ class FinishWaits(unittest.TestCase):
                 cli.finish(mock.Mock(), Path(tmp), {})
             here.assert_not_called()
             post.assert_not_called()
+
+
+class WatchSettings(unittest.TestCase):
+    def test_watch_is_a_boolean_and_its_days_a_whole_number(self):
+        for table in ({}, {"watch": True}, {"watch": False, "watch_days": 1}):
+            self.assertEqual(bad_watch({"repos": {"r": table}}), "")
+        for table, name in (({"watch": "yes"}, "watch must"), ({"watch": 1}, "watch must"), ({"watch_days": 0}, "watch_days"), ({"watch_days": 1.5}, "watch_days"), ({"watch_days": True}, "watch_days"), ({"watch_days": "7"}, "watch_days")):
+            with self.subTest(table=table):
+                self.assertIn(f"repos.r.{name}", bad_watch({"repos": {"r": table}}))
+
+
+class CheckingTickets(unittest.TestCase):
+    def test_a_run_that_landing_another_ended_isnt_acted_on_from_the_older_list(self):
+        store = Store(Path(tempfile.mkdtemp()))
+        runs = [cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status=status, blocked_at=blocked) for key, status, blocked in (("7", "done", 0.0), ("ci-7", "parked", 1.0))]
+        for run in runs:
+            store.save(run)
+        engine = mock.Mock(store=store)
+        engine.land.side_effect = lambda run: store.save(cli.Run(**{**vars(runs[1]), "status": "done", "landed": "merged", "blocked_at": 0.0}))
+        cli.check_tickets(engine)
+        engine.unblock.assert_not_called()
+        self.assertEqual(engine.land.call_count, 1)
+
+
+class Watching(unittest.TestCase):
+    URL = "https://github.com/o/r/pull/7"
+    RED = [{"name": "test", "state": "FAILURE", "link": ""}]
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.now, self.throttle = FakeTools(self.root), 1000.0, FakeThrottle()
+        self.throttle.hold_new = lambda active: ""
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: mock.Mock(), self.throttle, clock=lambda: self.now)
+        self.tools.behind, self.tools.ci = 0, self.RED
+        self.cfg = {"repos": {"r": {"watch": True}}}
+        self.save("7")
+        self.started, self.said = [], ""
+        for name, kind in (("begin_fix_ci", "ci"), ("begin_fix_conflict", "conflict")):
+            patch = mock.patch.object(cli, name, side_effect=lambda engine, cfg, url, kind=kind: self.started.append((kind, url)))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def save(self, key, **fields):
+        self.engine.store.save(cli.Run(**{"repo": "r", "key": key, "repo_path": str(self.root), "base": "main", "pipeline": {"steps": []}, "status": "done", "pr": self.URL, "worktree": str(self.root), "branch": f"workshop/{key}", "agent": f"ws-{key}", **fields}))
+
+    def look(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.watch_prs(self.engine, self.cfg)
+        self.said += out.getvalue()
+        return self.started
+
+    def entry(self):
+        return self.engine.store.read(WATCH).get(self.URL)
+
+    def logged(self):
+        return [(e["type"], e.get("reason", "")) for e in self.engine.store.history() if e["type"].startswith("watch")]
+
+    def test_a_red_pr_gets_one_fix_for_each_head(self):
+        self.look()
+        self.assertEqual(self.look(), [("ci", self.URL)])
+        self.tools.heads = ["newer"]
+        self.assertEqual(len(self.look()), 2)
+        self.assertEqual(self.logged(), [("watching", "")])
+
+    def test_a_dropped_fix_isnt_started_again_until_the_pr_moves(self):
+        self.look()
+        self.tools.heads = ["pushed"]  # by the fix, which then stopped for you
+        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        self.engine.drop(self.engine.store.load("r", "ci-7"))
+        self.assertEqual(len(self.look()), 1)
+        self.tools.mergeable = "CONFLICTING"
+        self.assertEqual(len(self.look()), 1)
+        self.tools.heads = ["theirs"]
+        self.assertEqual(len(self.look()), 2)
+
+    def test_a_fix_is_dropped_even_if_the_prs_head_cant_be_read(self):
+        self.look()
+        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        with mock.patch.object(self.tools, "checks", side_effect=ToolError("gh is down")):
+            self.assertEqual(self.engine.drop(self.engine.store.load("r", "ci-7")).landed, "dropped")
+
+    def test_an_issue_back_after_its_third_push_tells_you_once(self):
+        self.look()
+        pushes = [{"commit": sha, "said": [], "red": []} for sha in ("aaa", "bbb", "ccc")]
+        self.engine.keep_watched(self.URL, self.entry() | {"pushes": {"ci": pushes}, "heads": ["ccc"], "tried": {"ci": "bbb"}})
+        self.tools.heads = ["ccc"]  # the third push passed, and now a check fails again
+        self.look()
+        self.look()
+        self.assertEqual((len(self.started), self.tools.notes), (1, ["Workshop: 7 needs you"]))  # only the first look's fix
+        self.assertIn("CI is red again after three pushes (aaa, bbb, ccc)", self.tools.bodies[-1])
+
+    def test_a_conflict_gets_its_own_fix(self):
+        self.tools.mergeable = "CONFLICTING"
+        self.assertEqual(self.look(), [("conflict", self.URL)])
+
+    def test_nothing_is_watched_unless_the_repo_says_so(self):
+        for repo in ({}, {"watch": False}):
+            self.cfg = {"repos": {"r": repo}}
+            self.assertEqual((self.look(), self.entry()), ([], None))
+
+    def test_only_an_open_delivery_with_nothing_below_is_watched(self):
+        for fields in ({"below": "6"}, {"status": "running"}, {"landed": "merged"}, {"merged_by": "me"}, {"replying": True}):
+            with self.subTest(**fields):
+                self.save("7", **fields)
+                self.assertEqual((self.look(), self.entry()), ([], None))
+
+    def test_it_leaves_alone_what_someone_is_working_on(self):
+        def working():
+            self.tools.statuses["ws-7"] = "working"
+
+        def rework():
+            (self.engine.store.files(self.engine.store.load("r", "7")) / "rework.md").write_text("plan")
+
+        def uncommitted():
+            self.tools.tracked = [" M a.py"]
+
+        def unpushed():
+            self.tools.behind = 1
+
+        def another():
+            self.save("reply-7", status="running", replying=True)
+
+        for guard in (working, rework, uncommitted, unpushed, another):
+            with self.subTest(guard.__name__):
+                self.setUp()
+                guard()
+                self.assertEqual(self.look(), [])
+
+    def test_a_checkout_behind_someone_elses_push_gets_no_fix_until_it_catches_up(self):
+        self.tools.ci_head = "theirs"
+        self.assertEqual(self.look(), [])
+        self.tools.heads = ["theirs"]
+        self.assertEqual(len(self.look()), 1)
+
+    def test_a_reply_that_waits_for_nothing_but_you_doesnt_hold_it(self):
+        self.save("reply-7", replying=True)
+        self.assertEqual(len(self.look()), 1)
+
+    def test_full_slots_or_a_held_throttle_start_nothing_but_a_full_pile_does(self):
+        self.save("8", status="running", pr="")
+        self.cfg["max_active"] = 1
+        self.assertEqual(self.look(), [])
+        self.cfg |= {"max_active": 2, "max_waiting": 1}
+        self.throttle.hold_new = lambda active: "held"
+        self.assertEqual(self.look(), [])
+        self.throttle.hold_new = lambda active: ""
+        self.save("9", status="parked", pr="other")
+        self.assertEqual(len(self.look()), 1)
+
+    def test_each_start_takes_a_slot_the_next_pr_sees(self):
+        self.save("8", pr=self.URL[:-1] + "8")
+        self.cfg["max_active"] = 1
+        with mock.patch.object(cli, "begin_fix_ci", side_effect=lambda engine, cfg, url: (self.started.append(url), self.save("ci-7", status="running", fixing=True))):
+            self.assertEqual(self.look(), [self.URL])
+
+    def test_a_start_that_fails_says_why_goes_on_and_isnt_tried_again(self):
+        other = self.URL[:-1] + "8"
+        self.save("8", pr=other)
+        with mock.patch.object(cli, "begin_fix_ci", side_effect=ToolError("gh is down")) as start:
+            self.look()
+            self.look()
+        self.assertEqual(start.call_count, 2)
+        self.assertIn(f"the ci fix on {self.URL} didn't start: gh is down", self.said)
+        self.assertEqual(self.tools.notes, ["Workshop: 7's ci fix didn't start", "Workshop: 8's ci fix didn't start"])
+        self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"], ["The ci fix didn't start: gh is down"] * 2)
+
+    def test_it_ends_at_the_day_limit_and_tells_you_once(self):
+        self.tools.ci = []
+        self.cfg["repos"]["r"]["watch_days"] = 2
+        self.look()
+        self.now += 2 * 86400
+        self.look()
+        self.tools.ci = self.RED
+        self.assertEqual(self.look(), [])
+        self.assertEqual((self.entry()["ended"], self.tools.notes), ("days up", ["Workshop: 7 is no longer watched"]))
+        self.assertEqual(self.logged(), [("watching", ""), ("watch_stopped", "days up")])
+
+    def test_turning_it_off_ends_it_and_on_again_keeps_the_pushes(self):
+        self.tools.ci = []
+        self.look()
+        self.engine.keep_watched(self.URL, self.entry() | {"pushes": {"ci": [{}]}, "heads": ["one"]})
+        self.cfg["repos"]["r"]["watch"] = False
+        self.look()
+        self.look()
+        self.assertEqual(self.entry()["ended"], "turned off")
+        self.cfg["repos"]["r"]["watch"] = True
+        self.now += 8 * 86400
+        self.look()
+        self.assertEqual((self.entry()["ended"], len(self.entry()["pushes"]["ci"])), ("", 1))
+        self.assertEqual([kind for kind, _ in self.logged()], ["watching", "watch_stopped", "watching"])
+
+    def test_a_landed_prs_entry_is_logged_and_forgotten(self):
+        self.look()
+        self.save("7", landed="merged")
+        self.look()
+        self.assertEqual((self.entry(), self.logged()[-1]), (None, ("watch_stopped", "merged")))
+
+    def test_a_pr_github_says_is_closed_ends_the_watch(self):
+        self.tools.pr = {"state": "CLOSED"}
+        self.assertEqual(self.look(), [])
+        self.assertEqual(self.entry()["ended"], "closed")
+
+    def test_the_read_made_before_the_lock_is_only_for_watched_prs(self):
+        self.save("8", pr="stacked", below="7")
+        engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
+        cli.warm_watched(engine, self.cfg)
+        engine.tools.warm.assert_called_once_with("health", self.URL)
 
 
 class ReviewSettings(unittest.TestCase):

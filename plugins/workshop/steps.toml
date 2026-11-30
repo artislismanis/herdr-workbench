@@ -149,6 +149,17 @@ verdict = ["FIXED", "RERUN", "NEEDS_YOU"]
 then.RERUN = { goto = "ci", max = 2 }
 then.NEEDS_YOU = { park = "CI needs something only a person can do." }
 
+# Your PR's conflict with its base, resolved by merging the base in. Only what's mechanical: the rest is yours.
+[step.fix-conflict]
+stage = "Fix"
+kind = "agent"
+prompt = "fix-conflict.md"
+model = "sonnet"
+effort = "medium"
+advisor = "opus"
+verdict = ["FIXED", "NEEDS_YOU"]
+then.NEEDS_YOU = { park = "A conflict needs your call." }
+
 # Pushes what's left and watches the PR's checks. A repo whose CI skips drafts starts it with its ci command.
 # Red goes back to the builder with the failing checks.
 [step.ci]

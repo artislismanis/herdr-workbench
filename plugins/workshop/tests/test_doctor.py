@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import Result, doctor, launch_test, models, pipelines, preflight, prompts, repo_settings, run_folder, settings_check, source_check, workflow, worktree_files  # noqa: E402
+from workshop.doctor import Result, _repo, doctor, launch_test, models, pipelines, preflight, prompts, repo_settings, run_folder, settings_check, source_check, workflow, worktree_files  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
 
 
@@ -333,6 +333,14 @@ class Prompts(unittest.TestCase):
             (tmp / "mine" / "security.md").write_text("Check it.")
             self.assertTrue(prompts("r", tmp / "r", [pipeline]).ok)
 
+
+    def test_a_repos_conflict_pipeline_is_checked_with_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+                _repo("r", {"path": tmp, "conflict_pipeline": "mine"}, {}, False, [])
+        self.assertIn("mine", named.call_args.args[2])
+        self.assertIn("fix-ci", named.call_args.args[2])
 
     def test_says_where_each_pipeline_comes_from_and_which_are_broken(self):
         tmp = Path(tempfile.mkdtemp())

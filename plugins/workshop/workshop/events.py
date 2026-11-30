@@ -85,7 +85,15 @@ EVENTS = {
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR."),
     "prepared": Event("2026-11-01", "A talk to prepare a ticket ended."),
-    "pushed": Event("2026-10-31", "Workshop pushed fixes to a run's PR."),
+    "pushed": Event(
+        "2026-10-31",
+        "Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields.",
+        optional={
+            "issue": Field("`ci` or `conflict`", "2026-11-30"),
+            "commit": Field("the head it pushed", "2026-11-30"),
+            "undo": Field("the commands that revert what it pushed, newest first, empty if the branch's old head isn't known", "2026-11-30"),
+        },
+    ),
     "queued": Event("2026-11-01", "A talk about a ticket settled its place in the queue, or took it out.", {"place": Field("`out`, or the place agreed as text, counted from 1")}),
     "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
     "rejected": Event("2026-10-31", "You said no at a gate.", {"note": NOTE}),
@@ -147,6 +155,8 @@ EVENTS = {
     ),
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
+    "watch_stopped": Event("2026-11-30", "The watch on a delivery's PR ended.", {"reason": Field("`merged`, `closed`, `dropped`, `removed`, `turned off` or `days up`")}),
+    "watching": Event("2026-11-30", "The watch began on a delivery's PR, or began again after it was turned off."),
     "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}),
     "worktree": Event("2026-10-31", "A run got its worktree.", {"path": Field("the folder")}),
 }

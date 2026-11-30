@@ -33,6 +33,8 @@ PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), 
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
 QUEUE = "queue.json"  # the delivery queue's order by repo, as tickets have no order of their own that every source shares
+WATCH = "watch.json"  # by PR URL: what the watch has tried and pushed. Not on a run, as a fix's push would change the delivery while a tick holds an older copy
+PUSHES = 3  # pushes for one issue before it's yours, as three failures the same way mean the approach is wrong
 SWEEP_EVERY = {"weekly": 7 * 86400, "monthly": 30 * 86400}
 MANUAL = "manual"  # a sweep only you start, from Operate
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
@@ -144,7 +146,7 @@ class Engine:
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
 
-    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "") -> Run:
+    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False) -> Run:
         if self.store.exists(repo, key) and not restart:
             raise Park(f"{key} already has a run. Use workshop resume {repo}/{key}, or start it with --restart to redo it from the top.")
         if not self.tools.identity_ok(repo_path):
@@ -157,14 +159,19 @@ class Engine:
                 prompt_text(name, repo_path, repo)
             except PipelineError as missing:
                 raise Park(str(missing)) from missing
+        # Read now, as origin's base moving on while the fix is checked mustn't stop it.
+        base_tip = self.tools.tip(repo_path, base) if resolving else ""
         source.claim(key)
-        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below)
+        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip)
         if restart and self.store.exists(repo, key):
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             old = self.store.load(repo, key)
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
+            if run.fixing:  # a new red or a new conflict, so nothing said or found about the last one counts
+                for name in ("answers.md", "feedback.md", "qa.md", "ci.md"):
+                    self._keep_earlier(self.store.files(run) / name)
             if run.replying:
                 self.save(run)
                 self._write_brief(run)  # the comments have moved on
@@ -366,6 +373,8 @@ class Engine:
         self._rearm(run)
         if person:
             self._intervened(run, "retry")
+            if run.fixing:  # you've looked, so its issue gets its pushes back
+                self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
             self._accept_hooks(run)
         self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {note}".strip())
@@ -435,6 +444,8 @@ class Engine:
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
+        if run.fixing:
+            self._leave_head(run)
         self._post(run, f"Dropped. {reason}".strip())
         self.store.event(run, "dropped", reason=reason)
         self._let_go(run, keep=False)  # nothing runs on, so a lost worktree needs no pane
@@ -452,6 +463,8 @@ class Engine:
         try:
             pr = self.tools.pr_state(run.pr)
             run.opened = run.opened or not pr["isDraft"]
+            if pr["state"] != "OPEN":
+                self._end_fixes(run.pr, pr["state"].lower())  # first, as a merge leaves through _merged, which removes the checkout
             if pr["state"] == "MERGED" and not run.on_a_pr:
                 self._merged(run, pr)
                 return run
@@ -467,6 +480,33 @@ class Engine:
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=str(failed))
         return run
+
+    def _end_fixes(self, url: str, how: str) -> None:
+        """The PR is over, so nothing is left for a fix to do: whatever one is in the middle of stops."""
+        for run in self.store.all():
+            if not run.fixing or run.pr != url or run.landed:
+                continue
+            try:
+                if run.command_pid:
+                    self.tools.stop_command(run.command_pid)
+                self._let_go(run, keep=False)
+                self._end_wait(run)
+                run.status, run.landed, run.reason, run.phase = "done", how, "", ""
+                run.held, run.blocked_at, run.command_pid, run.preflighting = "", 0.0, 0, False
+                self.store.event(run, "landed", state=how)
+                self.save(run)
+                self._release(run)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=str(failed))
+
+    def _release(self, run: Run) -> None:
+        """A finished fix's checkout goes, unless it's a delivery's: that keeps it, with its workspace and agent, and only the fix's pane closes."""
+        if run.worktree and self._shares_checkout(run):
+            pane, run.worktree, run.pane, run.agent = run.pane, "", "", ""
+            self.save(run)
+            self.tools.close_pane(pane)
+        else:
+            self._tidy(run)
 
     def prod_due(self, run: Run) -> bool:
         return not (run.deployed == "preprod" and run.merged_by and not run.worktree and self.clock() - run.prod_checked < PROD_CHECK)
@@ -626,7 +666,13 @@ class Engine:
     def approve(self, run: Run) -> Run:
         step = self._at_gate(run)
         if step["kind"] == "ci":
-            self._push_ci(run)
+            try:
+                self._push_ci(run)
+            except Park as stop:  # nothing around a go catches it, as advance does for a step
+                self._intervened(run, "approve")
+                self._park(run, str(stop))
+                self.save(run)
+                return run
             self._intervened(run, "approve")
             run.status, run.reason = "running", ""
             self.store.event(run, "approved")
@@ -1378,9 +1424,14 @@ class Engine:
         """Pushes the fix and watches the PR's checks. A draft is yours alone, so its fix goes straight out. Once your team can see the PR, it waits for your go."""
         work = Path(run.worktree)
         if run.phase == "":
-            self._commit(run, work, f"Fix CI on {run.key.removeprefix('ci-')}")
+            if self.tools.merging(work):  # committing now would stage the conflict markers
+                raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
+            if run.resolving and not self.tools.contains(work, run.base_tip):  # said FIXED or passed by hand, the PR would still conflict
+                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge origin/{run.base} in {work} and commit it, then retry, or drop this run and run workshop fix-conflict again.")
+            what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.resolving else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
+            self._commit(run, work, message)
             if self.tools.unpushed(work, run.branch) and not self.tools.pr_state(run.pr)["isDraft"]:
-                self._wait(run, "The CI fix is ready, and the PR is open to your team. Check it, then push it or say what to change.")
+                self._wait(run, f"The {what} fix is ready, and the PR is open to your team. Check it, then push it or say what to change.")
                 try:
                     self.tools.open_review(run.pane, work, f"origin/{run.branch}", True)
                 except STOPS as failed:  # the diff is in the workspace either way
@@ -1395,8 +1446,9 @@ class Engine:
         if head != self.tools.head(work):
             raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
         state = ci_state(checks)
-        if state == "none" and not run.fixing and self.clock() - run.started_at > CI_NONE:
-            self._report(run, step).write_text("No checks ran on the draft. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
+        # A CI fix has checks to wait for. A conflict's may be in a repo with none.
+        if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
+            self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
             run.step, run.phase = run.step + 1, ""
             return
@@ -1410,6 +1462,8 @@ class Engine:
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
             run.step, run.phase = run.step + 1, ""
+        elif run.fixing and (spent := self._still_red(run, head, checks)):  # before the round limit, whose stop wouldn't say what each try did
+            raise Park(spent)
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
@@ -1475,17 +1529,87 @@ class Engine:
         self.store.event(run, "step", step=step["id"], state="done", verdict="ANSWERED")
         run.step, run.phase = run.step + 1, ""
 
+    def watched(self, url: str) -> dict[str, Any] | None:
+        """The watch on a PR, while it's on."""
+        entry = self.store.read(WATCH).get(url)
+        return entry if entry and not entry["ended"] else None
+
+    def keep_watched(self, url: str, entry: dict[str, Any]) -> None:
+        self.store.write(WATCH, self.store.read(WATCH) | {url: entry})
+
+    def _issue(self, run: Run) -> str:
+        return "conflict" if run.resolving else "ci"
+
+    def _forget_pushes(self, run: Run) -> None:
+        if entry := self.watched(run.pr):
+            entry["pushes"].pop(self._issue(run), None)
+            self.keep_watched(run.pr, entry)
+
+    def _leave_head(self, run: Run) -> None:
+        """A dropped fix is a no for the PR as it stands, which its own pushes may have moved since the watch started it."""
+        if not (entry := self.watched(run.pr)):
+            return
+        try:
+            head, _ = self.tools.checks(run.pr)
+        except STOPS as failed:  # the drop goes through either way
+            self.store.event(run, "check_failed", reason=str(failed))
+            return
+        entry["tried"] |= {"conflict": head, "ci": head}
+        self.keep_watched(run.pr, entry)
+
+    def _still_red(self, run: Run, head: str, checks: list[dict[str, str]]) -> str:
+        """Records what the last try left red. Once it was the third, why the run now stops, otherwise nothing."""
+        if not (entry := self.watched(run.pr)) or not (tries := entry["pushes"].get(self._issue(run))):
+            return ""
+        if tries[-1]["commit"] == head:
+            tries[-1]["red"] = [c["name"] for c in checks if c["state"] in FAILED_CHECKS]
+            self.keep_watched(run.pr, entry)
+        return self._three_pushes(run, tries) if len(tries) >= PUSHES else ""
+
+    def _three_pushes(self, run: Run, tries: list[dict[str, Any]], so: str = "") -> str:
+        """The stop report: what each try did, so you can see why the approach is wrong. It goes in the ci step's report, which the board shows."""
+        report = self._report(run, next(s for s in run.pipeline["steps"] if s["kind"] == "ci"))
+        before = report.read_text(encoding="utf-8").partition("\n## Needs you")[0].rstrip() if report.exists() else ""
+        listed = []
+        for number, tried in enumerate(tries, 1):
+            red = ", ".join(tried["red"]) or "no check recorded"
+            listed += [f"- Try {number}, commit {tried['commit'][:12]}. Stayed red: {red}.", *(f"  {line}" for line in tried["said"])]
+        report.write_text("\n".join([before, "", "## Needs you", "", *listed, ""]), encoding="utf-8")
+        what = "the conflict" if run.resolving else "CI"
+        return f"watch: three pushes haven't settled {what}{so}. See {report}."
+
     def _push_ci(self, run: Run) -> None:
         work = Path(run.worktree)
         pushed = bool(self.tools.unpushed(work, run.branch))
         if pushed:
-            self.tools.push(work, run.branch)
-            self.store.event(run, "pushed")
+            if (state := self.tools.pr_state(run.pr)["state"]) != "OPEN":
+                raise Park(f"The PR is {state.lower()}, so workshop won't push to it.")
+            if not run.fixing:
+                self.tools.push(work, run.branch)
+                self.store.event(run, "pushed")
+            else:
+                self._push_fix(run, work)
         # Some repos' CI skips drafts. Their ci command starts it, so a draft meets the bar a ready PR does.
         if (start := run.commands.get("ci")) and (pushed or not run.fixing) and self.tools.pr_state(run.pr)["isDraft"]:
             self.tools.start_ci(start, work, run.branch)
             self.store.event(run, "ci_started")
         run.phase, run.started_at = "pushed", self.clock()
+
+    def _push_fix(self, run: Run, work: Path) -> None:
+        """A fix's push counts against its issue on a watched PR, however the fix was started, and says how to undo it."""
+        entry, issue = self.watched(run.pr), self._issue(run)
+        if entry and len(tries := entry["pushes"].get(issue, [])) >= PUSHES:
+            raise Park(self._three_pushes(run, tries, ", so workshop won't push a fourth"))
+        old = self.tools.remote_tip(work, run.branch)
+        self.tools.push(work, run.branch)
+        commit = self.tools.head(work)
+        if entry:
+            agent = next((self._report(run, s) for s in run.pipeline["steps"] if s["kind"] == "agent"), None)
+            said = section(agent.read_text(encoding="utf-8", errors="replace"), "handover") if agent and agent.exists() else []
+            entry["pushes"].setdefault(issue, []).append({"commit": commit, "said": said, "red": []})
+            entry["heads"] += [sha for sha in (old, commit) if sha]
+            self.keep_watched(run.pr, entry)
+        self.store.event(run, "pushed", issue=issue, commit=commit, undo=self.tools.undo(work, old) if old else [])
 
     def _report(self, run: Run, step: dict[str, Any]) -> Path:
         return self.store.files(run) / step.get("output", f"{step['id']}.md")
@@ -1945,12 +2069,7 @@ class Engine:
             self.store.event(run, "green")
             self.save(run)
             self.tools.notify(f"Workshop: {run.key} green", f"{run.pr} passes its checks.")
-            if self._shares_checkout(run):
-                pane, run.worktree, run.pane, run.agent = run.pane, "", "", ""  # the delivery's checkout, workspace and agent stay
-                self.save(run)
-                self.tools.close_pane(pane)
-            else:
-                self._tidy(run)
+            self._release(run)
             return
         if run.sweeping:
             run.status, run.landed = "done", "swept"

@@ -98,7 +98,13 @@ class Validate(unittest.TestCase):
             "queue": ("opus", "medium", "", True),
             "sweep": ("sonnet", "medium", "", True),
             "fix-ci": ("sonnet", "medium", "opus", False),
+            "fix-conflict": ("sonnet", "medium", "opus", False),
         })
+
+    def test_the_fix_conflict_pipeline_sends_failures_back_with_its_own_prompt(self):
+        steps = load("fix-conflict")["steps"]
+        self.assertEqual([(s["id"], s["kind"]) for s in steps], [("fix-conflict", "agent"), ("qa", "command"), ("ci", "ci")])
+        self.assertEqual([s["then"]["FAILED"] for s in steps[1:]], [{"goto": "fix-conflict", "max": 2, "prompt": "fix-conflict.md"}] * 2)
 
     def test_unknown_step_kind(self):
         self.rejects({"name": "x", "steps": [{"id": "a", "kind": "merge"}]}, "kind must be")

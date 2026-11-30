@@ -198,7 +198,7 @@ def stage_state(run: Run, indexes: list[int]) -> tuple[str, str, str]:
 
 def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
     """When each run last moved, which its age counts from. What you did is left out, as a talk leaves it stopped."""
-    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] != "intervened"}
+    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped")}  # the watch changes nothing you're waiting to do
 
 
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
@@ -574,11 +574,22 @@ def drafted(replies: list[dict[str, Any]], width: int) -> list[Line]:
     return lines
 
 
-def pull_story(pr: dict[str, Any], run: Run | None, advice: str, handover: str, stopped: str, workflow: list[Line], width: int, replies: list[dict[str, Any]] | None = None) -> list[Line]:
+def watch_notes(pushed: list[dict[str, Any]], width: int) -> list[Line]:
+    """What a fix pushed to the PR, newest first, with how to take each push back."""
+    lines = []
+    for e in reversed(pushed):
+        what = "a conflict fix, merging the base" if e["issue"] == "conflict" else "a CI fix"
+        lines += wrapped(f"  {e['at'][:16].replace('T', ' ')} UTC: pushed {what}, {e['commit'][:12]}. To undo it:", width)
+        lines += [plain(f"    {command}") for command in e["undo"]] or [plain("    Revert it by hand: the branch's earlier head isn't known.", "dim")]
+    return lines
+
+
+def pull_story(pr: dict[str, Any], run: Run | None, advice: str, handover: str, stopped: str, workflow: list[Line], width: int, replies: list[dict[str, Any]] | None = None, watched: list[Line] | None = None) -> list[Line]:
     """What a person needs to move on a PR, in the order they need it."""
     lines = [plain(), Line([Span("▌ Next", "yellow")]), *(plain("  " + part.text) for part in wrapped(step, width - 2))] if (step := next_move(pr, run, advice)) else []
     lines += [plain(), *needs_you(run, stopped, width)] if run and run.status in ("parked", "waiting") else []
-    return lines + drafted(replies or [], width) + briefing(handover, width) + ([plain(), rule("Workflow", width), *workflow] if workflow else [])
+    lines += drafted(replies or [], width) + briefing(handover, width) + ([plain(), rule("Watch", width), *watched] if watched else [])
+    return lines + ([plain(), rule("Workflow", width), *workflow] if workflow else [])
 
 
 def pulls(snapshot: dict[str, Any], width: int = 120, linked: Callable[[dict[str, Any]], Run | None] = lambda pr: None, now: float = 0.0, work: Work = WORK, keep_hours: float = DONE_HOURS) -> list[Line]:

@@ -273,7 +273,13 @@ A talk to prepare a ticket ended. Since 2026-11-01.
 
 ## `pushed`
 
-Workshop pushed fixes to a run's PR. Since 2026-10-31.
+Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields. Since 2026-10-31.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `issue` | sometimes | 2026-11-30 | `ci` or `conflict` |
+| `commit` | sometimes | 2026-11-30 | the head it pushed |
+| `undo` | sometimes | 2026-11-30 | the commands that revert what it pushed, newest first, empty if the branch's old head isn't known |
 
 ## `queued`
 
@@ -473,6 +479,18 @@ A run stopped for you as planned, at a gate or with a question. Since 2026-10-31
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | what it asks |
+
+## `watch_stopped`
+
+The watch on a delivery's PR ended. Since 2026-11-30.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | `merged`, `closed`, `dropped`, `removed`, `turned off` or `days up` |
+
+## `watching`
+
+The watch began on a delivery's PR, or began again after it was turned off. Since 2026-11-30.
 
 ## `worktree`
 

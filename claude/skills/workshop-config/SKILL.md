@@ -88,6 +88,7 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 | `[chat]` | No chat at all | Review asks arrive in Slack. Then also `[prs] intake = "chat"`, so GitHub requests alone don't reach Needs you |
 | `max_active` | 2 runs at once | Machine or limits want more or fewer |
 | `stack = true` per repo | A blocked ticket waits for its blocker to merge | Designs split into chains of PRs, and runs should overlap rather than queue |
+| `watch = true` per repo, with `watch_days` | Off: conflicts and failing CI wait for you. Days default to 7 | Delivered PRs go red or conflict before they merge. Say that it merges the base and runs `qa` unattended, so code from anyone who can land on base runs on this machine, and offer it only with the tick timer on |
 | `max_waiting` | Off | The pile on you grows faster than you clear it |
 | `max_usd`, top level or per repo | Off: a run spends whatever it takes | A run nobody watches shouldn't spend without limit. It stops for you at this many API-equivalent dollars, with a notice at 80%. A repo's 0 turns a top-level one off |
 | `[throttle]` | Your hours are weekdays 8-18: new tickets pause at 80% of the 5h limit in them, steps at 90% at any hour, and 10% is kept of any window reaching them | Different hours, per day in `[throttle.hours]`, or tolerances |
@@ -100,7 +101,7 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 | `[backlog]` labels | `planned`, `designed` | Team already uses other names |
 | `done_hours` | 24 | Finished work should linger longer or shorter |
 | `[review] after_post`, `block_failing_ci`, `[chat.reactions]` | Off, off, `eyes` for the claim and no other reaction | Fine-tuning chat reviews |
-| `pipeline` and friends per repo | `ticket`, `review`, `reply`, `fix-ci`, `prepare` | e.g. `gated` for an approval after planning. Custom pipelines: README, Your own pipelines |
+| `pipeline` and friends per repo | `ticket`, `review`, `reply`, `fix-ci`, `fix-conflict`, `prepare` | e.g. `gated` for an approval after planning. Custom pipelines: README, Your own pipelines |
 
 **Chat specifics.** Tool names depend on the user's MCP server. List the real ones (`claude mcp list`, or the tools visible in this session) and don't copy the example's: a claude.ai Slack connector's are `mcp__claude_ai_Slack__*`. `read_tools` gets read tools only (search, read channel, read thread), because message text steers that call. `react_tool` if `claim = "chat-reaction"` or `after_post = "chat-reply"`, and `reply_tool` only for `chat-reply`. With `chat-reply`, also propose `[chat.reactions]` with `approved` and `comments`: only reactions named there go out after a review, and nothing warns when none are. Take the names from the emoji the team already puts on recent asks, read with a read tool. Channels may need IDs; `slack_search_channels` can find them. Suggest a lower `check_minutes` (default 30) where chat is the review intake.
 

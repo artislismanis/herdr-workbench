@@ -37,6 +37,8 @@ New commits offer `a` again, in a fresh checkout, for a review of what's changed
 
 `a` on your own PR with failing CI has an agent find out why and fix it, and it comes before comments. On a draft the fix is pushed, and workshop watches CI until it passes. Once your team can see the PR, the fix waits under Needs you as `decide`: `g` shows it in hunk, and `a` pushes it or says what to change. A failure outside the code, such as a secret or a runner, stops at `fix` with what you need to do.
 
+In a repo with `watch = true`, workshop starts that CI fix itself for a PR it delivered, and merges the base in when the PR conflicts. A conflict that needs a choice stops at `fix` with both sides, and so does an issue that three pushes haven't settled. The PR's detail lists each push under `Watch`, with how to undo it. See the README, Keeping a PR green.
+
 Posting asks what the review should be. These are GitHub's own review types, and your inline comments and PR comment go with whichever you choose:
 
 | Choice | On GitHub |
