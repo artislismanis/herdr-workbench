@@ -3789,6 +3789,39 @@ class RealCommit(unittest.TestCase):
         self.assertEqual(len(self.git("rev-list", "--parents", "-1", "HEAD").split()), 3)
         self.assertEqual(self.git("diff", "main", "HEAD", "--", "CLAUDE.md"), "")
 
+    def test_a_merge_left_unfinished_is_seen_until_its_committed_or_aborted(self):
+        self.branch()
+        self.write("app.py", "ours")
+        self.git("commit", "-qam", "ours")
+        self.git("checkout", "-q", "main")
+        self.write("app.py", "theirs")
+        self.git("commit", "-qam", "theirs")
+        self.git("checkout", "-q", "work")
+        self.assertFalse(Tools().merging(self.work))
+        subprocess.run(["git", "merge", "main"], cwd=self.work, capture_output=True)
+        self.assertTrue(Tools().merging(self.work))
+        self.git("merge", "--abort")
+        self.assertFalse(Tools().merging(self.work))
+
+    def test_undo_reverts_each_commit_newest_first_and_a_merge_by_its_first_parent(self):
+        self.branch()
+        old = self.head()
+        self.git("checkout", "-q", "main")
+        self.write("base.py", "theirs")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "theirs")
+        self.git("checkout", "-q", "work")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "main")
+        merge = self.head()
+        self.write("app.py", "fix")
+        self.git("commit", "-qam", "fix")
+        fix = self.head()
+        commands = Tools().undo(self.work, old)
+        self.assertEqual(commands, [f"git revert {fix[:12]}", f"git revert -m 1 {merge[:12]}"])
+        for command in commands:
+            self.git(*command.split()[1:], "--no-edit")
+        self.assertEqual(self.git("diff", old, "HEAD"), "")
+
     def branch(self):
         self.git("checkout", "-qb", "work")
 

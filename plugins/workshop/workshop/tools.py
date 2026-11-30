@@ -84,6 +84,10 @@ def last_pane(layout: dict[str, Any], pane: str) -> str:
     row = [p for p in layout["panes"] if p["rect"]["y"] < rect["y"] + rect["height"] and rect["y"] < p["rect"]["y"] + p["rect"]["height"]]
     return max(row, key=lambda p: p["rect"]["x"] + p["rect"]["width"])["pane_id"]
 
+def _checks(pr: dict[str, Any]) -> list[dict[str, str]]:
+    return [{"name": c.get("name") or c.get("context", ""), "state": (c.get("conclusion") or c.get("status") or "") if c.get("__typename") == "CheckRun" else c.get("state", ""), "link": c.get("detailsUrl") or c.get("targetUrl") or ""} for c in pr["statusCheckRollup"] or []]
+
+
 class CommitRefused(ToolError):
     """The repo's own commit checks said no. Their output says why."""
 
@@ -395,8 +399,14 @@ class Tools:
     def checks(self, url: str) -> tuple[str, list[dict[str, str]]]:
         """The PR's head and its checks, check runs and commit statuses alike, so it doesn't matter which CI reports them."""
         found = run_json("gh", "pr", "view", url, "--json", "headRefOid,statusCheckRollup")
-        checks = [{"name": c.get("name") or c.get("context", ""), "state": (c.get("conclusion") or c.get("status") or "") if c.get("__typename") == "CheckRun" else c.get("state", ""), "link": c.get("detailsUrl") or c.get("targetUrl") or ""} for c in found["statusCheckRollup"] or []]
-        return found["headRefOid"], checks
+        return found["headRefOid"], _checks(found)
+
+    def health(self, url: str) -> dict[str, Any]:
+        """What the watch looks at, in one read. mergeable is UNKNOWN until GitHub has worked it out."""
+        if (hit := self._warmed("health", url)) is not None:
+            return hit
+        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,statusCheckRollup")
+        return {"state": pr["state"], "draft": pr["isDraft"], "mergeable": pr.get("mergeable") or "UNKNOWN", "head": pr["headRefOid"], "checks": _checks(pr)}
 
     def reached(self, repo: Path, pr: str, commit: str, branches: list[str]) -> bool:
         """Whether a merged PR is on any of these branches. Promotions can squash, so if its commit isn't there, its changes can be."""
@@ -674,6 +684,14 @@ class Tools:
             if done.returncode != 0:
                 raise CommitRefused(f"git commit failed:\n{done.stdout.strip()}\n{done.stderr.strip()}".strip())
         return held
+
+    def merging(self, work: Path) -> bool:
+        return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0
+
+    def undo(self, work: Path, old: str) -> list[str]:
+        """The commands that revert what's been committed since old, newest first. One can't cover both kinds, as a merge needs its first parent named."""
+        found = run("git", "log", "--first-parent", "--format=%H %P", f"{old}..HEAD", cwd=work).splitlines()
+        return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found)]
 
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
         """Files that look like secrets, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""

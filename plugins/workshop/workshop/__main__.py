@@ -21,6 +21,7 @@ from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine import ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, Engine, Park
+from .keep import WATCH_DAYS
 from .pipeline import PipelineError, load
 from .remind import remind
 from .schedule import schedule
@@ -124,6 +125,16 @@ def bad_commands(cfg: dict[str, Any]) -> str:
             steps = command if isinstance(command, list) and step != "ci" else [command]
             if not steps or not all(isinstance(one, str) and one.strip() for one in steps):
                 return f"repos.{name}.commands.{step} must be a command" + ("" if step == "ci" else " or a list of commands") + ", none of them empty"
+    return ""
+
+
+def bad_watch(cfg: dict[str, Any]) -> str:
+    for name, repo in cfg.get("repos", {}).items():
+        if not isinstance(repo.get("watch", False), bool):
+            return f"repos.{name}.watch must be true or false"
+        days = repo.get("watch_days", WATCH_DAYS)
+        if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+            return f"repos.{name}.watch_days must be a whole number, 1 or more"
     return ""
 
 
@@ -809,7 +820,7 @@ def main(argv: list[str]) -> int:
     if bad_budget(cfg):
         print(f"workshop: max_usd in {config_path()} must be a number, 0 or more", file=sys.stderr)
         return 1
-    if bad := bad_commands(cfg):
+    if bad := bad_commands(cfg) or bad_watch(cfg):
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     try:

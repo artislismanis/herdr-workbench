@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import bad_commands, budget_for, finish_choices, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
+from workshop.__main__ import bad_commands, bad_watch, budget_for, finish_choices, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
@@ -487,6 +487,15 @@ class FinishWaits(unittest.TestCase):
                 cli.finish(mock.Mock(), Path(tmp), {})
             here.assert_not_called()
             post.assert_not_called()
+
+
+class WatchSettings(unittest.TestCase):
+    def test_watch_is_a_boolean_and_its_days_a_whole_number(self):
+        for table in ({}, {"watch": True}, {"watch": False, "watch_days": 1}):
+            self.assertEqual(bad_watch({"repos": {"r": table}}), "")
+        for table, name in (({"watch": "yes"}, "watch must"), ({"watch": 1}, "watch must"), ({"watch_days": 0}, "watch_days"), ({"watch_days": 1.5}, "watch_days"), ({"watch_days": True}, "watch_days"), ({"watch_days": "7"}, "watch_days")):
+            with self.subTest(table=table):
+                self.assertIn(f"repos.r.{name}", bad_watch({"repos": {"r": table}}))
 
 
 class ReviewSettings(unittest.TestCase):
