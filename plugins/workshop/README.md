@@ -343,7 +343,7 @@ A run that stops by itself gets a look too: a test that hung, an agent that went
 
 `L` on the board opens a Lead tab beside the board, with a Claude session to talk to. Ask it what is going on, what to do next or to fix a stuck run. It reads the state and runs `workshop` commands for you, and asks before it merges, posts or touches preprod or prod. `workshop lead` and the herdr action do the same. A second press goes back to the tab. Closing it loses nothing: the next one picks up the last talk. The first time, Claude asks you to trust the folder.
 
-Its rules are in `lead-chat.md` in the plugin. Workshop writes them to `~/.local/state/workshop/lead/CLAUDE.md` each time the tab opens. It runs on Opus, in your own permission mode, with the same deny list and no connectors. It reads workshop's state and config folders and `~/.herdr/worktrees`.
+Its rules are in `lead-chat.md` in the plugin. Workshop writes them to `~/.local/state/workshop/lead/CLAUDE.md` each time the tab opens. It runs on Opus, in your own permission mode, with the same deny list. It has no connectors unless `[lead] mcp` names them, by URL or by name as a step's `mcp` does. It gets all of their tools, writes included, and they stay after a resume. It reads workshop's state and config folders and `~/.herdr/worktrees`.
 
 ## Concluding a stopped run
 

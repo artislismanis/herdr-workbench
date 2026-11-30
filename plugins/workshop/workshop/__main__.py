@@ -1019,7 +1019,7 @@ def main(argv: list[str]) -> int:
             case "open-board":
                 engine.tools.open_board()
             case "lead":
-                engine.tools.open_lead(root / "lead")
+                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []))
         return 0
     except (Park, PipelineError, ToolError, KeyError) as stop:
         print(f"workshop: {stop.args[0] if isinstance(stop, KeyError) and stop.args else stop}", file=sys.stderr)  # a KeyError quotes its message
