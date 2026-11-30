@@ -3,6 +3,7 @@ reads the run's file and an outside fact, so any process can take over from any 
 
 import hashlib
 import json
+import math
 import re
 import time
 from collections.abc import Callable
@@ -10,9 +11,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import shadow
 from .cost import breakdown, summary, total
-from .pipeline import EFFORT, PipelineError, blocks, contract, contract_text, prompt_text, prompts_of, shipped
-from .review import decisions, load_notes, load_replies, place, section
+from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_text, prompts_of, shipped
+from .review import decisions, load_notes, load_replies, place, risk_view, section
 from .shell import ToolError
 from .sources import Source
 from .store import FOCUS, SNAPSHOT, Run, Store
@@ -122,6 +124,12 @@ def ci_state(checks: list[dict[str, str]]) -> str:
         return "none"
     states = {c["state"] for c in checks}
     return "failed" if states & set(FAILED_CHECKS) else "pending" if states - {"SUCCESS", "NEUTRAL", "SKIPPED"} else "passed"
+
+
+def _risk_line(rated: dict[str, Any]) -> str:
+    nth = math.ceil(rated["percentile"])  # rounded up, so it never reads lower than it is
+    suffix = "th" if 10 <= nth % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(nth % 10, "th")
+    return f"- Risk: {nth}{suffix} percentile of {rated['past']} past runs here"
 
 
 class Park(Exception):
@@ -245,6 +253,8 @@ class Engine:
                 elif step.get("proposals"):
                     self._settle(run, step)
                 elif step["kind"] == "gate":
+                    if not (run.on_a_pr or run.preparing or run.sweeping or run.merged_by) and step["id"] != "release":
+                        self._shadow(run, step["id"])
                     self._wait(run, step.get("ask") or f"{step['report']} needs your approval.")
                 else:
                     self._draft_pr(run)
@@ -468,7 +478,7 @@ class Engine:
         """A branch is an environment. Only prod ends a run, so a ticket stays open while its work is in preprod."""
         if not run.merged_by:
             run.merged_by = (pr.get("mergedBy") or {}).get("login", "") or "someone"
-            self.store.event(run, "merged", by=run.merged_by, approved=pr.get("reviewDecision") == "APPROVED")
+            self.store.event(run, "merged", by=run.merged_by, approved=pr.get("reviewDecision") == "APPROVED", head=pr.get("headRefOid", ""))
             self.save(run)
         kinds = run.environments or ENVIRONMENTS
         place = kinds.get(pr.get("baseRefName", run.base), "")
@@ -1067,10 +1077,45 @@ class Engine:
         # From what workshop saw, as an agent's report can leave it out.
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
+        # This round's only, and never its verdict: seeing that would colour yours, and the two are compared.
+        rated = next((e for e in reversed(events) if e["type"] in ("claimed", "rework") or e["type"] == "shadow" and e["step"] == "handover"), None)
+        if rated and rated.get("percentile") is not None:  # none until there are enough past runs
+            said = [*said, _risk_line(rated)]
         if found := next((e for e in reversed(events) if e["type"] == "committed"), None):
             labels = (("rules", "Sets rules"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
             said += [f"- {label}: {', '.join(found[name])}" for name, label in labels if found.get(name)]
         return "\n".join(said)
+
+    def _source_kind(self, run: Run) -> str:
+        """The sweep that filed the ticket, from the log, as a ticket's text can be edited to claim one."""
+        for e in self.store.history():
+            if e["type"] == "created" and e["repo"] == run.repo and e.get("ticket") == run.key and e["key"].startswith("sweep-"):
+                return e["key"].removeprefix("sweep-").rpartition("-")[0]
+        return "ticket"
+
+    def _shadow(self, run: Run, step: str) -> None:
+        """Logs what an automatic approval would decide here. Nothing acts on it, so a failure never stops the run."""
+        try:
+            source = self._source_kind(run)
+            if step != "handover":
+                verdict, why = shadow.at_gate(source)
+                self.store.event(run, "shadow", step=step, verdict=verdict, why=why, source=source)
+                return
+            work = Path(run.worktree)
+            files = self.tools.changed_lines(work, run.base)
+            policy = shadow.load_policy(approvals_source(Path(run.repo_path), run.repo))  # the main checkout's, never the run's own
+            past = shadow.past_scores(self.store.history(), run.repo, run.key)
+            score = shadow.score(files, policy)
+            percentile = shadow.percentile(score, past)
+            report = next((self._report(run, s) for s in run.pipeline["steps"] if s["id"] == "ai-review"), None)
+            reviewer = risk_view(report.read_text(encoding="utf-8", errors="replace")) if report and report.exists() else None
+            verdict, why = shadow.decide(policy, files, percentile, source, reviewer)
+            self.store.event(
+                run, "shadow", step=step, verdict=verdict, why=why, source=source, score=score, percentile=percentile, past=len(past), files=len(files),
+                lines=sum((added or 0) + (deleted or 0) for _, added, deleted in files), never_auto=[path for path, _, _ in files if policy.never_auto(path)], reviewer=reviewer, head=self.tools.head(work),
+            )
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"shadow verdict: {failed}")
 
     def _commit(self, run: Run, work: Path, message: str) -> None:
         self._restore_settings(run)
@@ -1890,6 +1935,8 @@ class Engine:
                 self._note_commits(run, Path(run.worktree), [])  # its commits wait for your go, and you read the handover first
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=str(failed))
+        if not run.on_a_pr:
+            self._shadow(run, "handover")  # before the post, as the handover shows its percentile
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
         run.status, run.self_reviewed = "done", False

@@ -413,8 +413,25 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |
 | Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
+| Shadow false approvals | Runs the [shadow verdict](#shadow-verdict) would have passed that you changed, each named. Fix these before relaxing any rule |
+| Shadow verdict by source | Handovers and gates apart: how many were judged, matched you, were false approvals, or asked where you changed nothing. Changed is a rejection at a gate. At handover it's a rework, a PR closed or dropped, or a merge at another commit than the one judged |
+| Interventions an automatic approval would have saved | Your approvals and self-reviews where the verdict passed, by what and step |
 
 Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent and rounds from before they were recorded. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine. Interventions and waits have only been recorded since 2026-11-29, so a ticket already under way then counts only what you did afterwards.
+
+## Shadow verdict
+
+At each gate and at handover, workshop logs whether an automatic approval would have passed a ticket's run or asked you, and why. Nothing acts on it. The handover shows only the diff's risk percentile against the repo's past runs, so the verdict doesn't colour yours. It passes a handover when no changed file is `never_auto`, the percentile is within the source's bar, 20 for a `deps`, `docs` or `backlog` sweep's ticket and 5 otherwise, and the AI reviewer rates the risk low, every part in a safe category, with confidence 8 or more. A gate has no diff, so there a sweep's ticket passes and yours asks.
+
+Files that set rules, CI, auth, billing, migrations and workshop's own prompts and pipelines are always `never_auto`. Add your own rules in an `approvals.toml` beside the prompt folders: the first of `~/.config/workshop/repos/<repo>/`, `<repo>/.workshop/` and `~/.config/workshop/`. Every matching rule applies and the strictest wins, so a file can only tighten. `comments` is `never_auto` unless an `override` sets the bars a run must meet instead. Paths are globs from the repo's root, with `*` and `**`. A file that doesn't load means no pass.
+
+```toml
+[[rules]]
+purpose = "Public API"
+paths = ["src/api/**"]
+verdict = "comments"
+override = { percentile = 3, confidence = 9 }
+```
 
 ## Running it on a schedule
 

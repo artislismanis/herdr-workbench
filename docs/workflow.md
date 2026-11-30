@@ -18,6 +18,8 @@ The board is where you work. Open it with `prefix+shift+b`. You don't need to ke
 | Deploy | A merge to `dev` or `preprod` shows as `preprod`. A merge to `main` or `master` shows as `in prod` and closes the ticket | Do any listed release steps, then answer |
 | Maintain | Scheduled sweeps look at dependencies, docs, the backlog and logs | Approve or skip what they propose |
 
+Workshop also logs what an [automatic approval](../plugins/workshop/README.md#shadow-verdict) would have decided at each gate and handover, which `workshop stats` sets beside what you did, and nothing acts on it yet.
+
 Delivery owns a ticket until your self-review lets it go with `prefix+shift+u`. From then the PR is managed on the Review tab, and Delivery keeps one line saying `in review`. A review ends in a merge, and the ticket moves to the Operate tab.
 
 ## Reviewing a PR
