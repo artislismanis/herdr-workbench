@@ -49,6 +49,11 @@ def workflow_source(path: Path | None = None, repo: str = "") -> Path | None:
     return next((file for _, folder in prompt_dirs(path, repo) if (file := folder.parent / "workflow.md").is_file()), None)
 
 
+def approvals_source(path: Path | None = None, repo: str = "") -> Path | None:
+    """Your rules for the shadow verdict: the first approvals.toml beside the prompt folders."""
+    return next((file for _, folder in prompt_dirs(path, repo) if (file := folder.parent / "approvals.toml").is_file()), None)
+
+
 def contract(path: Path | None = None, repo: str = "") -> str:
     """Workshop's contract, then your workflow choices, which win over the repo's guidance but not over the step's rules after them."""
     text = contract_text("contract.md").strip()

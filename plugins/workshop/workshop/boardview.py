@@ -203,7 +203,7 @@ def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
 
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
     lines = []
-    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened")][-count:]):
+    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow")][-count:]):
         style = "red" if e["type"] in BAD_EVENTS else "green" if e["type"] in GOOD_EVENTS or e.get("state") == "done" else "dim"
         what = " ".join(part for part in (e["type"] if e["type"] != "step" else "", e.get("step", ""), e.get("state", "")) if part)
         what += f" by {e['by']}, not approved" if e["type"] == "merged" and not e.get("approved") else ""

@@ -1953,6 +1953,126 @@ def to_draft(*kept):
     return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] != "pr-text") or s["id"] in kept]}
 
 
+class Shadow(unittest.TestCase):
+    """The verdict is logged beside the run, and nothing acts on it."""
+
+    SAFE = "## Risk\n\n- Risk: low\n- Safe: new tests\n- Confidence: 9\n\n## Handover\n\n- Built it.\n\nVERDICT: PASS\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.tools.diff = [("tests/test_a.py", 1, 0)]
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+
+    def past(self, count=10):
+        for n in range(count):
+            self.engine.store.note("r", f"old-{n}", "shadow", step="handover", verdict="asks", why=[], source="ticket", score=500)
+
+    def finish(self, report=SAFE, pipeline=None, key="7", **start):
+        pipeline = pipeline or {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "CHANGES_NEEDED"]}, {"id": "open-pr", "kind": "draft_pr"}]}
+        self.tools.pr = ""
+        run = self.engine.start("r", key, self.root, "main", pipeline, self.source, **start)
+        (self.engine.store.files(run) / "ai-review.md").write_text(report)
+        self.tools.statuses[run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def logged(self, kind="shadow", key="7"):
+        return [e for e in self.engine.store.history() if e["type"] == kind and e["key"] == key]
+
+    def test_a_delivery_logs_one_verdict_with_the_commit_it_judged(self):
+        self.past()
+        self.finish()
+        [found] = self.logged()
+        self.assertEqual((found["step"], found["verdict"], found["why"], found["source"]), ("handover", "passes", [], "ticket"))
+        self.assertEqual((found["head"], found["percentile"], found["past"], found["files"], found["lines"], found["never_auto"]), ("one", 0.0, 10, 1, 1, []))
+        self.assertEqual(found["reviewer"], {"risk": "low", "safe": ["new tests"], "confidence": 9})
+
+    def test_the_run_ends_the_same_whether_it_passes_or_asks(self):
+        self.past()
+        ran = []
+        for key, diff in (("7", [("tests/test_a.py", 1, 0)]), ("8", [("app/auth/guard.py", 0, 1)])):
+            self.tools.diff = diff
+            run = self.finish(key=key)
+            ran.append((run.status, run.reason, run.step, run.phase, run.pr, run.opened, run.moved, self.tools.pr, getattr(self.tools, "readied", ""), [(e["step"], e.get("verdict")) for e in self.logged("step", key)]))
+        self.assertEqual([self.logged(key=key)[0]["verdict"] for key in ("7", "8")], ["passes", "asks"])
+        self.assertEqual(ran[0], ran[1])
+        self.assertEqual(ran[0][0], "done")
+
+    def test_the_handover_shows_the_percentile_and_never_the_verdict(self):
+        self.past()
+        run = self.finish()
+        self.assertIn("- Risk: 0th percentile of 10 past runs here", self.engine.handover(run))
+        posted = next(r for r in self.source.reports if "Draft PR ready" in r)
+        self.assertIn("percentile", posted)
+        self.assertNotIn("shadow", self.engine.explain(run))
+        for word in ("passes", "asks"):
+            self.assertNotIn(word, posted)
+
+    def test_a_rework_hides_the_last_rounds_percentile(self):
+        self.past()
+        run = self.finish()
+        self.engine.store.event(run, "rework")
+        self.assertEqual(self.engine.handover(run), "- Built it.")
+
+    def test_there_is_no_risk_line_until_there_are_enough_past_runs(self):
+        self.past(9)
+        run = self.finish()
+        self.assertEqual(self.engine.handover(run), "- Built it.")
+        self.assertEqual(self.logged()[0]["verdict"], "asks")
+
+    def test_your_approvals_file_comes_from_the_main_checkout(self):
+        self.past()
+        (self.root / ".workshop").mkdir()
+        (self.root / ".workshop" / "approvals.toml").write_text('[[rules]]\npurpose = "Tests"\npaths = ["tests/**"]\nverdict = "comments"\n')
+        self.finish()
+        self.assertEqual(self.logged()[0]["never_auto"], ["tests/test_a.py"])
+
+    def test_a_diff_that_cant_be_read_is_noted_and_the_run_still_finishes(self):
+        self.tools.diff = ToolError("git diff failed")
+        run = self.finish()
+        self.assertEqual((run.status, self.logged()), ("done", []))
+        self.assertIn("shadow verdict: git diff failed", self.logged("check_failed")[0]["reason"])
+
+    def test_a_gate_on_your_ticket_asks(self):
+        run = self.finish("Tasks.\n\nVERDICT: PASS\n", {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]})
+        [found] = self.logged()
+        self.assertEqual((run.status, found["step"], found["verdict"], found["source"]), ("waiting", "approve", "asks", "ticket"))
+        self.assertNotIn("score", found)
+
+    def test_a_sweeps_ticket_passes_its_gate_whatever_its_text_says(self):
+        gate = {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]}
+        self.source.get = lambda key: Ticket(key, "docs sweep", "Proposed by workshop's docs sweep.")
+        self.engine.store.note("other", "sweep-docs-19700101", "created", ticket="7")  # another repo's 7
+        self.finish(pipeline=gate)
+        self.engine.store.note("r", "sweep-docs-19700101", "created", ticket="8")
+        self.finish(pipeline=gate, key="8")
+        self.assertEqual([(e["source"], e["verdict"]) for key in ("7", "8") for e in self.logged(key=key)], [("ticket", "asks"), ("docs", "passes")])
+
+    def test_only_a_sweep_that_filed_the_ticket_is_its_source(self):
+        self.engine.store.note("r", "other-1", "created", ticket="7")
+        self.finish()
+        self.assertEqual(self.logged()[0]["source"], "ticket")
+
+    def test_runs_that_arent_deliveries_log_nothing(self):
+        gate = {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]}
+        self.finish(pipeline=gate, preparing=True)
+        self.finish(pipeline=gate, key="8", pr="https://example.test/o/r/pull/8", replying=True)
+        release = {"name": "x", "steps": [{"id": "release", "kind": "gate", "report": "release"}]}
+        self.finish(pipeline=release, key="9")
+        agent = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS"]}]}
+        reply = self.finish(pipeline=agent, key="10", pr="https://example.test/o/r/pull/10", replying=True)  # reaches its handover
+        self.assertEqual(reply.status, "done")
+        self.assertEqual([e for e in self.engine.store.history() if e["type"] == "shadow"], [])
+
+    def test_merging_records_the_prs_last_commit(self):
+        run = self.finish()
+        self.tools.pr = {"state": "MERGED", "isDraft": False, "mergedBy": {"login": "me"}, "headRefOid": "abc", "baseRefName": "main", "mergeCommit": {"oid": "def"}, "body": "", "reviewDecision": "APPROVED"}
+        self.engine.land(run)
+        self.assertEqual(self.logged("merged")[0]["head"], "abc")
+
+
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
 
@@ -2196,6 +2316,13 @@ class FakeTools:
 
     def file_at(self, work, ref, path):
         return self.files_at.get(ref)
+
+    diff: list = []
+
+    def changed_lines(self, work, base):
+        if isinstance(self.diff, Exception):
+            raise self.diff
+        return list(self.diff)
 
     def commit_all(self, work, message):
         if self.commit_fails:
@@ -3847,6 +3974,22 @@ class RealCommit(unittest.TestCase):
             self.write(path, "two")
         Tools().commit_all(self.work, "Change")
         self.assertEqual(Tools().rule_changes(self.work, "main"), [".github/workflows/ci.yml", ".husky/pre-commit", ".workshop/workflow.md", "CLAUDE.md", "docs/Agents.md", "sub/.claude/skills/a.md", "sub/lefthook.yml"])
+
+    def test_changed_lines_count_each_file_and_both_ends_of_a_rename(self):
+        self.write("old name.py", "a\nb\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "on the base")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.branch()
+        self.git("mv", "old name.py", "new.py")
+        (self.work / "logo.bin").write_bytes(b"\0\1\2")
+        self.write("app.py", "two\nthree\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+        found = {path: (added, deleted) for path, added, deleted in Tools().changed_lines(self.work, "main")}
+        self.assertEqual((found["old name.py"], found["new.py"], found["logo.bin"], found["app.py"][0]), ((0, 2), (2, 0), (None, None), 2))
+        with self.assertRaises(ToolError):
+            Tools().changed_lines(self.work, "nowhere")
 
     def test_secret_looking_files_stay_out_of_the_commit_and_are_named(self):
         self.branch()

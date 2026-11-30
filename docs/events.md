@@ -226,6 +226,7 @@ A delivery's PR was first seen merged. Since 2026-11-23.
 |---|---|---|---|
 | `by` | always |  | who merged it, or `someone` |
 | `approved` | always |  | whether it had an approval |
+| `head` | sometimes | 2026-11-30 | the PR's last commit, empty if GitHub didn't say |
 
 ## `move_failed`
 
@@ -380,6 +381,25 @@ An agent changed the checkout's local Claude settings, and workshop put them bac
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `copy` | always |  | where the changed file was kept, empty if it had been deleted |
+
+## `shadow`
+
+What an automatic approval would have decided at a gate or at handover. Nothing acts on it. A gate has only the first four fields. Since 2026-11-30.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the gate's id, or `handover` |
+| `verdict` | always |  | `passes` or `asks` |
+| `why` | always |  | a list of every reason it asks |
+| `source` | always |  | `ticket`, or the sweep that filed the ticket |
+| `score` | sometimes |  | the diff's risk score |
+| `percentile` | sometimes |  | the share of past scores at or below it, null with too few |
+| `past` | sometimes |  | how many past scores that's out of |
+| `files` | sometimes |  | how many files changed |
+| `lines` | sometimes |  | lines added and deleted |
+| `never_auto` | sometimes |  | the changed files that always ask |
+| `reviewer` | sometimes |  | the AI reviewer's `risk`, `safe` categories and `confidence`, null without them |
+| `head` | sometimes |  | the commit it judged |
 
 ## `signed_off`
 

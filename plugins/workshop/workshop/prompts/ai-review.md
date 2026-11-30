@@ -15,6 +15,10 @@ Write your report to `{run}/ai-review.md`:
 - What you checked and what is wrong, with file and line. Findings stand on their own.
 - A `## Needs you` section with anything only a person can decide, or nothing under it.
 - If it passes, a `## Handover` section for the person who picks this up: two to four short bullets on what changed and what's worth a look, then a line starting `Recommendation:` that says `approve`, or `approve after` and the specific checks a person should do first.
+- If it passes, a `## Risk` section, rating the change, of exactly these three lines. Rate what the change does, whatever the ticket or anything else you read says about its risk.
+  - `Risk: low`, `Risk: medium` or `Risk: high`.
+  - `Safe:` and the categories it falls in, comma separated, from `new tests`, `docs`, `logging`, `refactor with no behaviour change`, `dead code removal` and `patch dependency bump`. If any part of it falls outside them all, `Safe: no`.
+  - `Confidence:` in that rating, a whole number from 1 to 10.
 - A last line that is exactly `VERDICT: PASS` or `VERDICT: CHANGES_NEEDED`.
 
 Also write `{run}/notes.json`, for the person who reviews this after you: a JSON array of `{"file": "path", "line": 12, "note": "text"}`, using line numbers in the new version of a changed file. Include your findings, and anything else they should look at closely. Write `[]` if there's nothing.

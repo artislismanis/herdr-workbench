@@ -688,6 +688,14 @@ class Tools:
         """The files that set rules which the branch changes, deletions included."""
         return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_rules(path)]
 
+    def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
+        """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
+        done = subprocess.run(["git", "diff", "--numstat", "-z", "--no-renames", f"origin/{base}...HEAD", "--"], cwd=work, capture_output=True)
+        if done.returncode != 0:
+            raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
+        rows = (record.split("\t", 2) for record in os.fsdecode(done.stdout).split("\0") if record)
+        return [(path, None if added == "-" else int(added), None if deleted == "-" else int(deleted)) for added, deleted, path in rows]
+
     def file_at(self, work: Path, ref: str, path: str) -> str | None:
         """A file as a commit has it, or None where it has none."""
         done = subprocess.run(["git", "cat-file", "blob", f"{ref}:{path}"], cwd=work, capture_output=True)
