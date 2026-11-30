@@ -39,7 +39,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop stats` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
-| `workshop doctor [--no-launch]` | Finds what would stop a run. It launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips both |
+| `workshop doctor [--no-launch]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips the last two |
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
 
@@ -115,7 +115,7 @@ steps = ["tasks", "implement", "qa", "ai-review", "open-pr", "ci", "copilot"]
 
 `pr-text` writes the PR title and description to `pr.md` in the run folder. A fresh agent fills the repo's PR template from the ticket, the builder's report and the review. It uses your own prose style skill, or the repo's where you have none. `open-pr` checks that the title starts with the ticket key and that every `##` heading of the template is there. It sends the text back once with what's missing, and stops the run if it's still wrong. The commit takes the same title, and a later round rewrites the open PR's text. When a design splits a ticket, the ticket takes the name of PR 1, the only PR it builds.
 
-A `command` step runs what the repo sets for that step id under `[repos.<name>.commands]`, with no agent and no tokens. Its output is the report, and a failed `qa` goes back to `implement`. A repo without the command skips the step, shown as `SKIPPED`, and `ai-review` runs the repo's checks itself. Commands run as you, with your access, so only set them on repos you trust. A `ci` command starts CI on a draft, for a repo whose CI skips drafts, such as `az pipelines run --id 12 --branch "$BRANCH"`. The `ci` step runs it after each push, so the draft reaches you with green checks. A repo with no checks at all goes on after 10 minutes. When red CI comes from a conflict with the base, `implement` moves the branch onto the base, and `open-pr` replaces the branch on GitHub. It does that only while the branch still holds the commit workshop pushed last, or one this worktree has been on, such as an agent's own push. A push by anyone else stops the run.
+A `command` step runs what the repo sets for that step id under `[repos.<name>.commands]`, with no agent and no tokens. Its output is the report, and a failed `qa` goes back to `implement`. A command is a string, or a list of them: each item runs in its own shell from the worktree root, a failure doesn't stop the ones after it, and the step fails at the end, naming each item that failed. A repo without the command skips the step, shown as `SKIPPED`, and `ai-review` runs the repo's checks itself. Commands run as you, with your access, so only set them on repos you trust. A `ci` command starts CI on a draft, for a repo whose CI skips drafts, such as `az pipelines run --id 12 --branch "$BRANCH"`, and is one string, not a list. The `ci` step runs it after each push, so the draft reaches you with green checks. A repo with no checks at all goes on after 10 minutes. When red CI comes from a conflict with the base, `implement` moves the branch onto the base, and `open-pr` replaces the branch on GitHub. It does that only while the branch still holds the commit workshop pushed last, or one this worktree has been on, such as an agent's own push. A push by anyone else stops the run.
 
 An agent step's `again` names the prompt for later rounds. In `ticket` and `gated`, a later `ai-review` looks only at what changed since the last one: are the flagged issues fixed, and do the changes add new bugs. That stops reviewers and agents changing code back and forth.
 
@@ -145,13 +145,21 @@ The first step that isn't `fresh` sets the model self-review talks to, such as `
 
 `qa` is worth most when it runs what CI runs, including checks against your warehouse or cloud, so a run fixes its own failures before you see them. One line is fine for a small repo. Past that, put a script in `~/.config/workshop/qa/` and point `commands.qa` at it. What a run expects of it:
 
-- **Leave the worktree as it found it.** A review only posts from a clean checkout and parks if `qa` changed tracked files, and on your own branch the change would land in the PR. Run tools that rewrite files, such as `terraform init` and its lock file, in a temporary copy.
-- **Fail fast on an expired login.** OAuth tools often hang instead of failing. Put a short `timeout` around a cheap login check first, and say which command renews it.
-- **Clean up what it builds.** Drop schemas, stop clusters, remove temp files in a `trap … EXIT`. Add `trap "exit 143" TERM INT`: a `qa` that overruns its step gets `SIGTERM` (to its whole process group), and without that line the cleanup doesn't run.
+- **Leave the worktree as it found it.** After `qa`, workshop compares the files with how they were before it, ignored ones aside, and fails the step on any change, naming the files in `qa.md`, as they'd land in the PR. It lists them for a `qa` stopped at its time limit too, where the list may include temporary files its cleanup then removes. It doesn't put them back. A run that stops with such files waits for you, and the lead agent leaves it alone. A review parks instead if `qa` changed tracked files. Run tools that rewrite files, such as `terraform init` and its lock file, in a temporary copy.
+- **Check logins first.** Set `preflight` beside `qa` to a cheap command that fails on an expired login and says how to renew it:
+
+  ```toml
+  [repos.my-app.commands]
+  preflight = "aws sts get-caller-identity"
+  qa = ["npm run lint", "npm test"]
+  ```
+
+  It runs before `qa`, and its output is the report until `qa` starts. If it fails, or hasn't finished in 2 minutes, as a login waiting for you in a browser won't, the run stops as `login` without running `qa` or sending any work back. Renew the login, then `retry`. `workshop doctor` runs it too.
+- **Clean up what it builds.** Drop schemas, stop clusters, remove temp files in a `trap … EXIT`. Add `trap "exit 143" TERM INT`: a `qa` past its time limit gets `SIGTERM` (to its whole process group), and without that line the cleanup doesn't run. Whatever is still running 30 seconds later is killed. In a list, each item needs its own traps.
 - **Keep runs apart.** Two runs can test at once, so name anything shared by the worktree, such as a schema suffix from `basename "$PWD"`.
-- **Fit the step's time limit** (`minutes`, default 45). Build or test less than CI if needed, such as changed models and their direct children, and leave the rest to CI.
-- **Settings arrive through `.worktreeinclude`.** A gitignored `.env` reaches the worktree only if the repo's `.worktreeinclude` lists it, and nothing loads it for you: `set -a; . ./.env; set +a`.
-- **Decide how it fails.** Stopping at the first failure is quickest. Running every step and failing at the end shows every problem in one round.
+- **Fit the time limit.** `qa_minutes` under `[repos.<name>]`, else the step's `minutes`, else 45. It covers the whole of `qa`, a list included. A new `qa_minutes` counts for a `qa` already running, but workshop wakes itself only at the limit `qa` started with, so after raising it, a hang past the new limit waits for the next `tick` or agent event to be stopped. Build or test less than CI if needed, such as changed models and their direct children, and leave the rest to CI. For pytest, workshop sets `faulthandler_timeout` in `PYTEST_ADDOPTS` to a quarter of the limit, at most 300 seconds, so a test stuck that long leaves a stack dump in `qa.md`. That beats the repo's own ini setting, and one on the command line beats it.
+- **Settings arrive through `.worktreeinclude`.** A gitignored `.env` reaches the worktree only if the repo's `.worktreeinclude` lists it, and nothing loads it for you: `set -a; . ./.env; set +a`. In a list, load it in each item that needs it.
+- **Decide how it fails.** One string stops where your script does. A list runs every item and fails at the end, so one report shows every problem. Items share nothing, so a `cd` or a variable in one doesn't reach the next.
 
 ## Your own pipelines and step files
 
@@ -401,7 +409,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Cost split by step | Rounds per ticket × tokens per round (in and out) × price per million tokens, so a change in spend shows as more rework, more context or a dearer price. The price also moves with how much is read from the cache |
 | Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
 | Setup tokens by step | The first turn's input of a `fresh` step's new agent, before it has done anything |
-| Why runs stopped | By kind: budget, round cap, time limit, agent gone, question, Copilot, CI or other |
+| Why runs stopped | By kind: login, budget, round cap, time limit, agent gone, question, Copilot, CI or other |
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |
 | Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |

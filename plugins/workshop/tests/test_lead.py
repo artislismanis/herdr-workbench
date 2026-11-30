@@ -132,6 +132,13 @@ class LeadOnStops(Lead):
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
+    def test_an_expired_login_gets_no_look(self):
+        run = self.parked()
+        for what in ("failed", "didn't finish in 2 minutes"):
+            run.reason = f"login: preflight {what}, so qa didn't run. See qa.md."
+            lead.look_stopped(self.engine, run, {})
+        self.assertEqual(self.calls, [])
+
     def test_a_loop_out_of_rounds_gets_no_look(self):
         run = self.parked()
         for reason in ("ai-review still says CHANGES_NEEDED after 3 rounds. See it.", "CI still fails. See ci.md.", "The branch couldn't move onto the PR below it."):

@@ -13,6 +13,7 @@ BUDGET = r"It has spent \$"  # a waiting run that stopped for its budget
 # Why a run stopped, read from engine.py's own words so older events group too. Each matches only where the reason starts,
 # as the rest can quote an agent, a person, a screen or a tool. The first that matches wins.
 STOPPED = (
+    ("login", r"login:"),
     ("budget", BUDGET),
     ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
     ("time limit", r"\S+ ran past its time limit"),

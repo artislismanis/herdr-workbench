@@ -36,7 +36,9 @@ Per repo, repeat until the user has no more:
 | `intents` | none | markdown only, and required: folder of `*.md` intents |
 | `skip_statuses` | `[]` | jira only: statuses never picked up, such as `["Backlog"]` |
 | `base` | `main` | Detect with `git -C <path> symbolic-ref --short refs/remotes/origin/HEAD`. Write it only if not `main` |
-| `[repos.<name>.commands] qa` | none | Most valuable optional key: without it the `qa` step is skipped and the reviewer runs checks itself. Suggest from the repo (`uv.lock` → `uv run pytest`, `poetry.lock` → `poetry run pytest`, `package.json` scripts → `npm test`, `Makefile` test target). It runs as the user on PR branches under review too, so ask only for repos they trust |
+| `[repos.<name>.commands] qa` | none | Most valuable optional key: without it the `qa` step is skipped and the reviewer runs checks itself. Suggest from the repo (`uv.lock` → `uv run pytest`, `poetry.lock` → `poetry run pytest`, `package.json` scripts → `npm test`, `Makefile` test target). It runs as the user on PR branches under review too, so ask only for repos they trust. A list runs every command and fails at the end |
+| `[repos.<name>.commands] preflight` | none | Only beside `qa`, where it needs a login that expires, such as a cloud or warehouse one. A cheap command that fails when the login has (`aws sts get-caller-identity`). It runs before `qa`, and a failure or 2 minutes stops the run as `login` |
+| `qa_minutes` per repo | 45 | `qa` takes longer than that, or a hang should be stopped sooner. In the repo's own table |
 
 A Jira ticket is picked up only when assigned to the user and carrying both `label` and a label equal to the repo's table name. Ask what the tickets are labelled, and name the table to match.
 

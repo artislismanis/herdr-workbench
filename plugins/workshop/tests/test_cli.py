@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import budget_for, finish_choices, locked, main, repo_of, review_settings, waited  # noqa: E402
+from workshop.__main__ import bad_commands, budget_for, finish_choices, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
@@ -164,6 +164,29 @@ class Finish(unittest.TestCase):
     def test_a_pr_already_ready_is_never_marked_again(self):
         self.assertEqual(self.actions([" M a.py"], False), ["push"])
         self.assertEqual(self.actions([], False), ["comment"])
+
+
+class Commands(unittest.TestCase):
+    def check(self, **repo):
+        return bad_commands({"repos": {"r": repo}})
+
+    def test_strings_and_lists_pass(self):
+        self.assertEqual(self.check(), "")
+        self.assertEqual(self.check(qa_minutes=1, commands={"qa": ["a", "b"], "preflight": "c", "ci": "d", "logs": ["e"]}), "")
+
+    def test_what_a_run_couldnt_use_is_named(self):
+        for command in ("", " ", [], ["a", ""], ["a", 1], 3):
+            self.assertIn("repos.r.commands.qa ", self.check(commands={"qa": command}), command)
+        self.assertIn("repos.r.commands.ci ", self.check(commands={"ci": ["a"]}))
+        self.assertIn("repos.r.commands must be a table", self.check(commands="make test"))
+
+    def test_qa_minutes_is_a_whole_number_of_1_or_more(self):
+        for minutes in (0, -1, 1.5, "30", True):
+            self.assertIn("repos.r.qa_minutes", self.check(qa_minutes=minutes), minutes)
+
+    def test_qa_minutes_is_the_runs_repos_own(self):
+        find = qa_minutes_for({"repos": {"r": {"qa_minutes": 90}}})
+        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("r", "gone")], [90, 0])
 
 
 class Filling(unittest.TestCase):

@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -15,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import lead  # noqa: E402
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
 from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
@@ -1310,6 +1312,17 @@ class Snapshots(unittest.TestCase):
         status = subprocess.run(["git", "status", "--porcelain"], cwd=self.work, capture_output=True, text=True).stdout.splitlines()
         self.assertEqual(status[0], " M a.txt")
 
+    def test_touched_sees_a_modified_file_rewritten_and_leaves_ignored_ones_out(self):
+        tools = Tools()
+        (self.work / ".gitignore").write_text("*.log\n")
+        (self.work / "a.txt").write_text("two\n")
+        before = tools.snapshot(self.work)
+        self.assertEqual(tools.touched(self.work, before, tools.snapshot(self.work)), [])
+        (self.work / "a.txt").write_text("three\n")
+        (self.work / "new file.txt").write_text("new\n")
+        (self.work / "run.log").write_text("x\n")
+        self.assertEqual(tools.touched(self.work, before, tools.snapshot(self.work)), ["a.txt", "new file.txt"])
+
 
 class Replies(unittest.TestCase):
     URL = "https://example.test/o/r/pull/7"
@@ -1667,6 +1680,7 @@ class Commands(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
         self.assertEqual(self.tools.stopped, [4242])
+        self.assertTrue(lead.stopped(run))  # nothing changed, so the lead agent may try it again
 
     def stopped(self):
         run = self.at_qa({"qa": "x"})
@@ -1694,6 +1708,114 @@ class Commands(unittest.TestCase):
         self.assertEqual(len(self.tools.commands), 2)
         self.assertEqual((files / "qa-1.md").read_text(encoding="utf-8"), "old")
 
+    def preflighted(self, run, code, output="Code ABCD-1234 for you@example.com\n"):
+        files = self.engine.store.files(run)
+        (files / "qa.md").write_text(output, encoding="utf-8")
+        (files / "qa.preflight").write_text(f"{code}\n", encoding="utf-8")
+        return self.engine.advance(run)
+
+    def test_a_failing_preflight_parks_as_a_login_and_sends_nothing_back(self):
+        run = self.at_qa({"qa": "make test", "preflight": "login"})
+        self.assertEqual((self.tools.commands, run.phase, run.preflighting), (["login"], "prompted", True))
+        sent = len(self.tools.prompts)
+        run = self.preflighted(run, 1)
+        self.assertEqual((run.status, run.current["id"], run.phase, run.preflighting), ("parked", "qa", "", False))
+        self.assertTrue(run.reason.startswith("login: preflight failed"))
+        self.assertIn("qa.md", run.reason)
+        self.assertEqual((self.tools.commands, len(self.tools.prompts), run.loops.get("qa")), (["login"], sent, None))
+        self.assertFalse([text for text in self.source.reports if "ABCD-1234" in text])
+        self.assertFalse([e for e in self.engine.store.events(run) if e.get("step") == "qa"])
+        run = self.engine.retry(run)
+        self.assertEqual(self.tools.commands, ["login", "login"])
+        run = self.preflighted(run, 0)
+        self.assertEqual(self.tools.commands, ["login", "login", "make test"])
+        self.assertEqual((run.status, run.phase, run.preflighting), ("running", "prompted", False))
+        self.assertEqual([e["state"] for e in self.engine.store.events(run) if e.get("step") == "qa" and e["type"] == "step"], ["running"])
+        self.assertEqual(self.end(run, 0).current["id"], "after")
+
+    def test_a_preflight_that_hangs_is_stopped(self):
+        run = self.at_qa({"qa": "x", "preflight": "login"})
+        self.now += 119
+        self.assertEqual(self.engine.advance(run).status, "running")
+        self.now += 2
+        run = self.engine.advance(run)
+        self.assertTrue(run.reason.startswith("login: preflight didn't finish in 2 minutes"))
+        self.assertEqual((self.tools.stopped, self.tools.commands, run.phase, run.preflighting), ([4242], ["login"], "", False))
+
+    def test_preflight_goes_only_before_a_qa_that_runs(self):
+        run = self.at_qa({"preflight": "login"})
+        self.assertEqual((run.current["id"], self.tools.commands), ("after", []))
+        self.steps["steps"][1]["id"] = "logs"
+        del self.steps["steps"][1]["then"]
+        run = self.engine.start("r", "2", self.root, "main", self.steps, self.source, commands={"logs": ["a", "b"], "preflight": "login"})
+        run.step, run.phase = 1, ""
+        run = self.engine.advance(run)
+        self.assertEqual(self.tools.commands, [["a", "b"]])
+        self.assertEqual((run.qa_tree, self.engine.store.load("r", "2").commands["logs"]), ("", ["a", "b"]))
+
+    def test_a_qa_that_changes_files_fails_and_names_them(self):
+        self.tools.touched_files = ["uv.lock"]
+        run = self.at_qa({"qa": "x"})
+        tree, files = run.qa_tree, self.engine.store.files(run)
+        run = self.end(run, 0)
+        before, after = self.tools.touched_between
+        self.assertEqual((run.current["id"], before), ("work", tree))
+        self.assertNotEqual(before, after)
+        report = (files / "qa.md").read_text(encoding="utf-8")
+        self.assertIn("- uv.lock", report)
+        self.assertIn(f"git diff {before} {after}", report)
+        self.assertIn(f"git show {before}:<path>", report)
+        self.assertEqual([e["verdict"] for e in self.engine.store.events(run) if e.get("step") == "qa" and e.get("state") == "done"], ["FAILED"])
+
+    def test_a_qa_past_its_time_names_the_files_it_changed_and_waits_for_you(self):
+        self.tools.touched_files = ["uv.lock"]
+        run = self.at_qa({"qa": "x"})
+        self.now += 301
+        run = self.engine.advance(run)
+        self.assertIn("- uv.lock", (self.engine.store.files(run) / "qa.md").read_text(encoding="utf-8"))
+        self.assertIn("time limit", run.reason)
+        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+
+    def test_a_qa_past_its_time_whose_files_cant_be_checked_waits_for_you(self):
+        run = self.at_qa({"qa": "x"})
+        self.tools.touched = mock.Mock(side_effect=ToolError("a file went away"))
+        self.now += 301
+        run = self.engine.advance(run)
+        self.assertIn("time limit", run.reason)
+        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+
+    def test_changed_files_with_no_round_to_fix_them_wait_for_you(self):
+        del self.steps["steps"][1]["then"]
+        self.tools.touched_files = ["uv.lock"]
+        run = self.end(self.at_qa({"qa": "x"}), 0)
+        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+
+    def test_a_review_leaves_new_files_alone(self):
+        self.tools.touched_files = ["coverage.xml"]
+        run = self.at_qa({"qa": "x"})
+        run.reviewing = True
+        self.assertEqual(self.end(run, 0).current["id"], "after")
+
+    def test_a_run_from_before_the_clean_tree_check_skips_it(self):
+        self.tools.touched_files = ["uv.lock"]
+        run = self.at_qa({"qa": "x"})
+        run.qa_tree = ""
+        self.assertEqual(self.end(run, 0).current["id"], "after")
+
+    def test_qa_minutes_beats_the_steps_own_and_is_read_live(self):
+        run = self.at_qa({"qa": "x"})
+        self.assertEqual(self.tools.limits, [(300, 75)])
+        self.engine.qa_minutes_for = lambda run: 60
+        self.now += 301
+        self.assertEqual(self.engine.advance(run).status, "running")
+        self.now += 3300
+        self.assertEqual(self.engine.advance(run).status, "parked")
+
+    def test_the_stack_dump_waits_at_most_five_minutes(self):
+        self.engine.qa_minutes_for = lambda run: 90
+        self.at_qa({"qa": "x"})
+        self.assertEqual(self.tools.limits, [(5400, 300)])
+
 
 class RealCommand(unittest.TestCase):
     def test_output_and_exit_code_are_kept(self):
@@ -1705,6 +1827,80 @@ class RealCommand(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual((root / "qa.exit").read_text(encoding="utf-8").strip(), "3")
         self.assertEqual((root / "qa.md").read_text(encoding="utf-8"), "hello\n")
+
+    def test_what_is_added_to_the_report_survives_what_the_command_prints_next(self):
+        self.start("echo before; while [ ! -f go ]; do sleep 0.02; done; echo after")
+        self.until(lambda: self.read("qa.md"))
+        with (self.root / "qa.md").open("a", encoding="utf-8") as log:
+            log.write("added\n")
+        (self.root / "go").touch()
+        self.until(lambda: self.read("qa.exit"))
+        self.assertEqual(self.read("qa.md"), "before\nadded\nafter\n")
+
+    def start(self, command, then="echo x >> woke", **options):
+        self.root = Path(tempfile.mkdtemp())
+        return Tools().start_command(command, self.root, self.root / "qa.md", self.root / "qa.exit", then, **options)
+
+    def read(self, name):
+        path = self.root / name
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def until(self, true):
+        deadline = time.monotonic() + 10
+        while not true():
+            self.assertLess(time.monotonic(), deadline, "it never happened")
+            time.sleep(0.02)
+
+    def gone(self, pid):
+        """Nothing of the command's process group is left, not counting what nobody has waited for."""
+        with contextlib.suppress(ChildProcessError):
+            while os.waitpid(-pid, os.WNOHANG)[0]:
+                pass
+        found = subprocess.run(["ps", "-eo", "pgid=,stat="], capture_output=True, text=True, check=True).stdout.split("\n")
+        return not [line for line in found if line.split()[:1] == [str(pid)] and not line.split()[1].startswith("Z")]
+
+    def test_a_list_runs_every_step_and_names_the_ones_that_failed(self):
+        self.start(["mkdir sub && cd sub", "exit 1", "echo \"it's three\"; pwd"])
+        self.until(lambda: self.read("woke"))
+        output = self.read("qa.md")
+        self.assertEqual(self.read("qa.exit").strip(), "1")
+        self.assertIn(f"$ echo \"it's three\"; pwd\nit's three\n{self.root}\n", output)
+        self.assertTrue(output.endswith("Failed:\n  exit 1 (exit 1)\n"), output)
+
+    def test_a_list_that_passes_exits_0(self):
+        self.start(["true", "echo two"])
+        self.until(lambda: self.read("woke"))
+        self.assertEqual((self.read("qa.exit").strip(), "Failed" in self.read("qa.md")), ("0", False))
+
+    def test_a_command_past_its_limit_wakes_workshop(self):
+        pid = self.start("sleep 30", limit=0.1)
+        self.addCleanup(Tools().stop_command, pid, 0)
+        self.until(lambda: self.read("woke"))
+        self.assertEqual(self.read("qa.exit"), "")
+
+    def test_one_that_finishes_early_leaves_no_watcher(self):
+        self.start("true", limit=1)
+        time.sleep(3.5)  # past the limit, and past the watcher's next look
+        self.assertEqual(self.read("woke"), "x\n")
+
+    def test_stopping_ends_the_whole_tree_and_keeps_the_output(self):
+        pid = self.start("echo so far; sh -c 'sleep 30 & wait'")
+        self.until(lambda: self.read("qa.md"))
+        Tools().stop_command(pid, 5)
+        self.until(lambda: self.gone(pid))
+        self.assertEqual(self.read("qa.md"), "so far\n")
+
+    def test_a_command_that_ignores_the_stop_is_killed_after_the_grace(self):
+        pid = self.start("trap '' TERM; echo ready; sleep 30")
+        self.until(lambda: self.read("qa.md"))
+        Tools().stop_command(pid, 0.3)
+        self.until(lambda: self.gone(pid))
+
+    def test_the_stack_dump_option_follows_what_pytest_was_already_given(self):
+        with mock.patch.dict(os.environ, {"PYTEST_ADDOPTS": "-q"}):
+            self.start('echo "$PYTEST_ADDOPTS"', stack_dump=75)
+        self.until(lambda: self.read("woke"))
+        self.assertEqual(self.read("qa.md"), "-q -o faulthandler_timeout=75\n")
 
 
 def acted(engine):
@@ -1741,7 +1937,8 @@ class FakeTools:
         self.notes = []
         self.reviews, self.review_notes, self.open_already = [], None, False
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
-        self.commands, self.stopped = [], []
+        self.commands, self.stopped, self.limits = [], [], []
+        self.touched_files, self.touched_between = [], ()
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
         self.pr = ""
@@ -1781,13 +1978,18 @@ class FakeTools:
     def answer_thread(self, work, pr, comment, thread, body):
         self.answered_threads[thread] = (comment, body)
 
-    def start_command(self, command, work, output, finished, then=""):
+    def start_command(self, command, work, output, finished, then="", limit=0, stack_dump=0):
         self.commands.append(command)
         self.then = then
+        self.limits.append((limit, stack_dump))
         return 4242
 
     def stop_command(self, pid):
         self.stopped.append(pid)
+
+    def touched(self, work, before, after):
+        self.touched_between = (before, after)
+        return self.touched_files
     def identity_ok(self, repo):
         return self.identity
 

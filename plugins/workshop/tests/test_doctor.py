@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import Result, doctor, launch_test, models, pipelines, prompts, repo_settings, run_folder, settings_check, source_check, workflow, worktree_files  # noqa: E402
+from workshop.doctor import Result, doctor, launch_test, models, pipelines, preflight, prompts, repo_settings, run_folder, settings_check, source_check, workflow, worktree_files  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
 
 
@@ -464,6 +465,41 @@ class Models(unittest.TestCase):
         self.assertEqual([name for name in found if name.startswith("advisor")], ["advisor mine.a"])
         self.assertTrue(found["advisor mine.a"].ok)
         self.assertIn("warning: advisor sonnet", found["advisor mine.a"].note)
+
+
+class Preflight(unittest.TestCase):
+    def check(self, command, **options):
+        return preflight("r", Path(tempfile.mkdtemp()), command, **options)
+
+    def test_a_passing_login_check(self):
+        found = self.check(["true", "echo signed in"])
+        self.assertEqual((found.name, found.ok, found.detail), ("r preflight", True, ""))
+
+    def test_a_failing_one_shows_its_last_line(self):
+        found = self.check("echo checking; echo 'run: aws sso login' >&2; exit 2")
+        self.assertEqual((found.ok, found.detail), (False, "exit 2: run: aws sso login"))
+
+    def test_a_hanging_one_is_stopped_with_everything_it_started(self):
+        started = time.monotonic()
+        found = self.check("echo $$; sleep 30 & wait", limit=0.5)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(found.ok, False)
+        self.assertTrue(found.detail.startswith("didn't finish in 0.5 seconds: "), found.detail)
+        group = found.detail.rsplit(" ", 1)[1]
+        for _ in range(500):
+            left = [line.split() for line in subprocess.run(["ps", "-eo", "pgid=,stat="], capture_output=True, text=True).stdout.split("\n")]
+            if not [line for line in left if line[:1] == [group] and not line[1].startswith("Z")]:
+                break
+            time.sleep(0.01)
+        else:
+            self.fail("the sleep it started is still running")
+
+    def test_doctor_runs_it_even_without_a_launch(self):
+        repo = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        with mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+            found = doctor({"repos": {"r": {"path": str(repo), "commands": {"preflight": "exit 1"}}}}, launch=False)
+        self.assertEqual([r.ok for r in found if r.name == "r preflight"], [False])
 
 
 class KeptOnResume(unittest.TestCase):

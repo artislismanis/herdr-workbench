@@ -17,7 +17,7 @@ from .shell import ToolError
 from .sources import Source
 from .store import FOCUS, SNAPSHOT, Run, Store
 from .throttle import Throttle
-from .tools import LOCAL_SETTINGS, SHARED_SETTINGS, CommitRefused, Conflict, Tools, slug
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, SHARED_SETTINGS, CommitRefused, Conflict, Tools, slug
 
 STEP_TIMEOUT = 45 * 60
 RETRY_AFTER = 60  # seconds past the 5h limit's reset before a step it cut off goes on, so the new window is open
@@ -26,6 +26,7 @@ BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
+CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
 PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "skip": ()}
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
@@ -128,13 +129,14 @@ class Park(Exception):
 
 
 class Engine:
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, qa_minutes_for: Callable[[Run], int] = lambda run: 0) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
+        self.qa_minutes_for = qa_minutes_for  # the repo's time limit for qa, 0 for the step's own
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
 
-    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "") -> Run:
+    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "") -> Run:
         if self.store.exists(repo, key) and not restart:
             raise Park(f"{key} already has a run. Use workshop resume {repo}/{key}, or start it with --restart to redo it from the top.")
         if not self.tools.identity_ok(repo_path):
@@ -1529,36 +1531,98 @@ class Engine:
     def _command(self, run: Run, step: dict[str, Any]) -> None:
         """Runs the repo's command for this step. A repo without one skips it, and the timeline says so."""
         report = self._report(run, step)
-        finished = report.with_suffix(".exit")
+        finished, checked = report.with_suffix(".exit"), report.with_suffix(".preflight")
+        qa = step["id"] == "qa"
         if run.phase == "":
-            command = run.commands.get(step["id"])
-            if not command:
+            if not run.commands.get(step["id"]):
                 self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
                 run.step += 1
                 return
             self._keep_earlier(report)
-            finished.unlink(missing_ok=True)
-            run.command_pid = self.tools.start_command(command, Path(run.worktree), report, finished, "workshop advance")  # no agent event will wake the run
-            run.phase, run.started_at = "prompted", self.clock()
-            self.store.event(run, "step", step=step["id"], state="running")
+            # A review has its own check, and nothing in its checkout lands in the PR.
+            run.qa_tree = self.tools.snapshot(Path(run.worktree)) if qa and not run.reviewing else ""
+            run.preflighting = False
+            if qa and (preflight := run.commands.get("preflight")):
+                checked.unlink(missing_ok=True)
+                # Its output is the step's report, so a stop shows it wherever a failed qa would.
+                run.command_pid = self.tools.start_command(preflight, Path(run.worktree), report, checked, "workshop advance", limit=PREFLIGHT_SECONDS)
+                run.phase, run.preflighting, run.started_at = "prompted", True, self.clock()
+                return
+            self._start_step_command(run, step, report, finished)
+            return
+        if run.preflighting:
+            self._preflight(run, step, report, finished, checked)
             return
         if not finished.exists():
-            if self.clock() - run.started_at > step.get("minutes", STEP_TIMEOUT / 60) * 60:
+            if self.clock() - run.started_at > self._time_limit(run, step):
                 self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
-                raise Park(f"{step['id']} ran past its time limit. See {report}.")
+                # Listed now, as a retry takes the files as they then are for qa's starting point.
+                try:
+                    also = f" and {CHANGED}" if self._changed_by_qa(run, step, report) else ""
+                except STOPS:  # it may still be cleaning up under the check
+                    also = f", and workshop couldn't check whether it {CHANGED}"
+                raise Park(f"{step['id']} ran past its time limit{also}. See {report}.")
             return
         run.phase, run.command_pid = "", 0
         if run.reviewing and self.tools.tracked_changes(Path(run.worktree)):
             raise Park(f"{step['id']} changed tracked files, and a review only posts from a clean checkout. Restore them in {run.worktree}, then pass or retry.")
         verdict = "PASS" if finished.read_text(encoding="utf-8").strip() == "0" else "FAILED"
+        where = f"See {report}."
+        if self._changed_by_qa(run, step, report):
+            verdict, where = "FAILED", f"It {CHANGED}. {where}"
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
             run.step += 1
         elif rule := step.get("then", {}).get("FAILED"):
-            self._follow(run, step, rule, verdict, f"See {report}.")
+            self._follow(run, step, rule, verdict, where)
         else:
-            raise Park(f"{step['id']} failed. See {report}.")
+            raise Park(f"{step['id']} failed. {where}")
+
+    def _changed_by_qa(self, run: Run, step: dict[str, Any], report: Path) -> bool:
+        """Whether the files differ from before qa. The report then names them and says how to put them back, whichever prompt reads it."""
+        if step["id"] != "qa" or not run.qa_tree or run.reviewing:
+            return False
+        work, before = Path(run.worktree), run.qa_tree
+        after = self.tools.snapshot(work)
+        touched = self.tools.touched(work, before, after)
+        if not touched:
+            return False
+        files = "\n".join(f"- {path}" for path in touched)
+        with report.open("a", encoding="utf-8") as log:
+            # Two trees, as git diff against one leaves out new files, or shows them as deleted.
+            log.write(f"\nqa {CHANGED}:\n{files}\n\nSee the changes with `git diff {before} {after}` in the worktree. To fix this, either make a change part of the work on purpose, or put the file back: `git show {before}:<path> > <path>` restores one, and delete one that's new. Leaving them as they are isn't a fix, as the next qa would pass with them in. If only the qa command itself can stop it changing them, stop and ask.\n")
+        return True
+
+    def _time_limit(self, run: Run, step: dict[str, Any]) -> float:
+        """In seconds. The repo's qa_minutes beats the qa step's own, and is read as it is now, so raising it reaches a run already going."""
+        repos = self.qa_minutes_for(run) if step["id"] == "qa" else 0
+        return (repos or step.get("minutes", STEP_TIMEOUT / 60)) * 60
+
+    def _start_step_command(self, run: Run, step: dict[str, Any], report: Path, finished: Path) -> None:
+        finished.unlink(missing_ok=True)
+        limit = self._time_limit(run, step)
+        stack_dump = max(1, min(300, int(limit / 4))) if step["id"] == "qa" else 0
+        # No agent event will wake the run.
+        run.command_pid = self.tools.start_command(run.commands[step["id"]], Path(run.worktree), report, finished, "workshop advance", limit=limit, stack_dump=stack_dump)
+        run.phase, run.started_at = "prompted", self.clock()
+        self.store.event(run, "step", step=step["id"], state="running")
+
+    def _preflight(self, run: Run, step: dict[str, Any], report: Path, finished: Path, checked: Path) -> None:
+        """A failure is a login to renew, not the code's fault, so it never follows the step's FAILED rule."""
+        done = checked.exists()
+        if not done and self.clock() - run.started_at <= PREFLIGHT_SECONDS:
+            return
+        if not done:
+            self.tools.stop_command(run.command_pid)
+        # Cleared either way, so a resume can't take the main agent's life for a command's.
+        run.phase, run.preflighting, run.command_pid = "", False, 0
+        if done and checked.read_text(encoding="utf-8").strip() == "0":
+            self._start_step_command(run, step, report, finished)
+            return
+        # The report is named, never quoted: the reason goes on the ticket, and a login's output can hold a code or an account.
+        what = "failed" if done else f"didn't finish in {PREFLIGHT_SECONDS // 60} minutes"
+        raise Park(f"login: preflight {what}, so {step['id']} didn't run. See {report}.")
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)

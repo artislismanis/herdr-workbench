@@ -3,6 +3,7 @@
 import calendar
 import contextlib
 import json
+import math
 import os
 import re
 import shlex
@@ -24,6 +25,10 @@ LEAD_TAB = "Lead"
 LEAD_BRIEF = Path(__file__).parent.parent / "lead-chat.md"
 OPEN_BOARD = "prefix+shift+b opens it on the board."
 REVIEW_WAIT = 40  # half-second checks while hunk starts
+PREFLIGHT_SECONDS = 120  # a login check that takes longer is waiting for someone to sign in
+KILL_GRACE = 30  # seconds a stopped command has to clean up before it's killed
+# Wakes workshop once a command is past its limit. The finished file counts too, as an exited wrapper nobody has waited for still answers kill -0.
+WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ "$(date +%s)" -ge "$3" ] && { sh -c "$4" >/dev/null 2>&1; exit; }; sleep 1; done'
 # Running a repo's checks leaves these behind, even where it doesn't ignore them.
 USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
@@ -101,6 +106,17 @@ def looks_secret(path: str) -> bool:
 def sets_rules(path: str) -> bool:
     *folders, name = path.lower().split("/")
     return name in RULE_FILES or bool(RULE_FOLDERS & set(folders))
+
+
+def script(command: str | list[str]) -> str:
+    """A command as one shell script. A list runs every step, so one report shows every failure, not only the first."""
+    if isinstance(command, str):
+        return command
+    lines = ["failed="]
+    for step in command:
+        quoted = shlex.quote(step)
+        lines += [f"printf '$ %s\\n' {quoted}", f"sh -c {quoted}; code=$?", f'[ $code = 0 ] || failed="$failed\n  "{quoted}" (exit $code)"']
+    return "\n".join([*lines, '[ -z "$failed" ] || { printf \'Failed:%s\\n\' "$failed"; exit 1; }'])
 
 
 def _names(work: Path, *args: str) -> list[str]:
@@ -581,6 +597,10 @@ class Tools:
             run("git", "add", "-A", "--", ".", *excludes, cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip()
 
+    def touched(self, work: Path, before: str, after: str) -> list[str]:
+        """The files that differ between two snapshots. Trees, as a file that was already modified looks the same to git status."""
+        return _names(work, "diff-tree", "-r", "--name-only", before, after)
+
     def stage(self, work: Path) -> None:
         excludes = [f":(exclude,glob)**/{g}/**" for g in GENERATED]
         run("git", "add", "-A", "--", ".", *excludes, cwd=work)
@@ -618,16 +638,30 @@ class Tools:
             "usd": found.get("total_cost_usd"),
         }
 
-    def start_command(self, command: str, work: Path, output: Path, finished: Path, then: str = "") -> int:
-        """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs."""
-        with output.open("w", encoding="utf-8") as log:
+    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0) -> int:
+        """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs, which also runs once the command is past its limit in seconds."""
+        # Unbuffered, so the board shows Python's output as it comes, not in blocks at the end.
+        env = os.environ | {"PYTHONUNBUFFERED": "1"}
+        if stack_dump:  # a stuck pytest test then says where it is, before the limit stops it. Anything else ignores it
+            env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} -o faulthandler_timeout={stack_dump}".strip()
+        output.write_bytes(b"")
+        # Appending, so what a stopped command prints while it cleans up lands after workshop's own lines, not over them.
+        with output.open("ab") as log:
             wrapper = 'sh -c "$1"; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
-            # Unbuffered, so the board shows Python's output as it comes, not in blocks at the end.
-            return subprocess.Popen(["sh", "-c", wrapper, "sh", command, str(finished), then], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=os.environ | {"PYTHONUNBUFFERED": "1"}).pid
+            pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
+        if limit and then:
+            # A second past the limit, so the check has passed when it wakes. In its own session, as stopping the command would otherwise stop the wake part-way.
+            deadline = math.ceil(time.time() + limit) + 1
+            subprocess.Popen(["sh", "-c", WATCH, "sh", str(pid), str(finished), str(deadline), then], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return pid
 
-    def stop_command(self, pid: int) -> None:
-        with contextlib.suppress(ProcessLookupError):
+    def stop_command(self, pid: int, grace: float = KILL_GRACE) -> None:
+        """Asks the command to stop, and kills whatever of it is left after the grace, which gives a trap time to clean up."""
+        try:
             os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        subprocess.Popen(["sh", "-c", 'sleep "$1"; kill -9 -"$2"', "sh", str(grace), str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def commit_all(self, work: Path, message: str) -> list[str]:
         """Commits what the agents left, but for files that look like secrets. Returns their names."""
