@@ -2622,6 +2622,65 @@ class RetryRules(Case):
         self.parks(self.later(run, STEP_TIMEOUT + 1), "time limit")
         self.assertEqual(self.ruled(), [])
 
+    def test_a_restarted_step_keeps_the_findings_it_was_sent_back_with(self):
+        for how in ("gone", "past its time limit"):
+            with self.subTest(how):
+                self.setUp()
+                run = self.finish_agent(self.reviewing(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+                first = self.tools.prompts[-1][1]
+                run = self.gone(run) if how == "gone" else self.later(run, STEP_TIMEOUT + 1)
+                agent, again = self.tools.prompts[-1]
+                self.assertEqual((run.status, agent, len(self.ruled())), ("running", "ws-de-1-implement-3", 1))
+                self.assertEqual(again.replace("implement-3.md`", "implement-2.md`"), first)  # only the prompt's own name moves on
+                for words in (str(self.kept() / "ai-review.md"), str(self.kept() / "implement-1.md")):
+                    self.assertIn(words, again)
+
+    def test_a_restarted_step_starts_from_what_its_gone_agent_wrote(self):
+        run = self.finish_agent(self.reviewing(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        (self.kept() / "implement.md").write_text("Half done.", encoding="utf-8")
+        self.gone(run)
+        self.assertIn(str(self.kept() / "implement-2.md"), self.tools.prompts[-1][1])
+        self.assertEqual((self.kept() / "implement-2.md").read_text(encoding="utf-8"), "Half done.")
+
+    def test_an_agent_with_a_question_for_you_is_never_replaced(self):
+        for how in ("gone", "past its time limit"):
+            with self.subTest(how):
+                self.setUp()
+                run = self.reviewing()
+                (self.kept() / "ask.md").write_text("Which one?", encoding="utf-8")
+                if how == "gone":
+                    run = self.gone(run)
+                else:
+                    self.tools.statuses[run.step_agent] = "working"
+                    run = self.later(run, STEP_TIMEOUT + 1)
+                self.parks(run, "has gone" if how == "gone" else "time limit")
+                self.assertEqual(self.ruled(), [])
+
+    def test_only_qa_among_commands_runs_again_after_its_time_limit(self):
+        pipeline = {"name": "x", "steps": [{"id": "migrate", "kind": "command"}]}
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands={"migrate": "./migrate"})
+        self.parks(self.later(run, STEP_TIMEOUT + 1), "time limit")
+        self.assertEqual((self.ruled(), self.tools.commands), ([], ["./migrate"]))
+
+    def test_a_fix_rounds_ci_doesnt_inherit_the_longer_watch(self):
+        pipeline = to_draft("ci")
+        next(s for s in pipeline["steps"] if s["id"] == "ci")["minutes"] = 10
+        pending, red = [{"name": "test", "state": "QUEUED", "link": ""}], [{"name": "test", "state": "FAILURE", "link": ""}]
+        self.tools.ci = pending
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.later(run, 11 * 60)
+        self.tools.ci = red
+        run = self.later(run, 60)
+        self.assertEqual(run.current["id"], "implement")
+        self.tools.ci = pending
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual((run.current["id"], run.phase), ("ci", "pushed"))
+        self.parks(self.later(run, 11 * 60), "CI hasn't finished after 10 minutes")
+
     def at(self, step):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(step), self.source, commands={"ci": "start"})
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")

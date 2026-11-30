@@ -275,6 +275,12 @@ class Engine:
         # A gate or a talk is yours, and closing a talk's agent is your choice.
         if rule is None or step["kind"] == "gate" or step.get("interactive") or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
             return None
+        # A question is yours to answer, and left behind it would come back as the new agent's.
+        if rule in (GONE, TIME) and self._ask_file(run).exists():
+            return None
+        # A command may leave work half done when it's stopped, and only qa is checked for what it changed.
+        if rule == TIME and step["kind"] == "command" and step["id"] != "qa":
+            return None
         # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it.
         if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or self._report(run, step).exists()):
             return None
@@ -286,6 +292,11 @@ class Engine:
     def _apply_rule(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
         if step["kind"] == "agent" and run.phase == "prompted":
             self._log_spent(run, step)  # or the restarted step's cost would never count towards the budget
+        if step["kind"] == "agent" and run.prompted_with:
+            # As it was prompted before, or a step sent back would lose the findings it was sent back with.
+            run.next_prompt, run.sent_back, earlier = run.prompted_with
+            if earlier and not (report := self._report(run, step)).exists():
+                Path(earlier).rename(report)  # where the new prompt finds the round before, as the first one did
         if rule == GONE:
             self._pane_kept(run)
         if rule == TIME and step.get("fresh"):
@@ -1741,6 +1752,7 @@ class Engine:
             text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, and write `{{out}}` in full."
         for mark, value in fills.items():
             text = text.replace(mark, value)
+        run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]
         run.next_prompt, run.sent_back = "", ""
         # One short typed line: a long paste reaches the agent as pasted text, where a /skill is only words.
         # A new name each round: an agent that keeps its session reads the same line twice as nothing new to do.

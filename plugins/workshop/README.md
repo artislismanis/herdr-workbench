@@ -302,12 +302,12 @@ Some stops need no judgement, so a rule takes them before the run parks. Nothing
 | Rule | The stop | What happens |
 |---|---|---|
 | agent gone | An agent went away mid-step, or you closed its pane | The step starts again, at once, or after the reset if it was waiting on the 5h limit |
-| time limit | A command such as `qa` that changed no files, or a `fresh` step's agent with no report yet | The step runs again, a command after a minute, so the stopped one's cleanup is over |
+| time limit | A `qa` that changed no files, or a `fresh` step's agent with no report yet. Other commands aren't taken, as one stopped partway may have left work half done | The step runs again, `qa` after a minute, so the stopped one's cleanup is over |
 | Copilot | No review in time | It's asked again after 10 minutes |
 | CI pending | CI hasn't finished in time | The checks are watched for 30 more minutes. Nothing is pushed or started again |
 | GitHub | A `gh` call in `open-pr`, `ci` or `copilot` met a 502, 503, 504 or a dropped or timed-out connection. In `copilot`, only while waiting for the review | The same thing is tried after 5 minutes |
 
-Gates and talks with you are never taken. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
+Gates and talks with you are never taken, nor is an agent that's gone or out of time with a question for you. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
 
 Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
