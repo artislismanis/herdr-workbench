@@ -36,6 +36,19 @@ class WarmedReads(unittest.TestCase):
             self.assertEqual([tools.pr_state("u")["n"], tools.pr_state("u")["n"]], [1, 2])
         self.assertEqual(live.call_count, 2)
 
+class Health(unittest.TestCase):
+    def test_one_read_gives_the_state_the_head_and_every_check(self):
+        reply = {"state": "OPEN", "isDraft": False, "mergeable": "CONFLICTING", "headRefOid": "abc", "statusCheckRollup": [{"__typename": "CheckRun", "name": "test", "conclusion": "FAILURE", "detailsUrl": "d"}, {"__typename": "StatusContext", "context": "ci", "state": "PENDING"}]}
+        with mock.patch("workshop.tools.run_json", return_value=reply) as live:
+            found = Tools().health("u")
+        self.assertEqual(live.call_count, 1)
+        self.assertEqual((found["state"], found["draft"], found["mergeable"], found["head"]), ("OPEN", False, "CONFLICTING", "abc"))
+        self.assertEqual([(c["name"], c["state"]) for c in found["checks"]], [("test", "FAILURE"), ("ci", "PENDING")])
+
+    def test_a_missing_answer_is_unknown(self):
+        with mock.patch("workshop.tools.run_json", return_value={"state": "OPEN", "isDraft": True, "headRefOid": "abc", "statusCheckRollup": None}):
+            self.assertEqual(Tools().health("u")["mergeable"], "UNKNOWN")
+
 
 class Rerun(unittest.TestCase):
     RUN = "https://github.com/o/r/actions/runs/"

@@ -18,6 +18,8 @@ The board is where you work. Open it with `prefix+shift+b`. You don't need to ke
 | Deploy | A merge to `dev` or `preprod` shows as `preprod`. A merge to `main` or `master` shows as `in prod` and closes the ticket | Do any listed release steps, then answer |
 | Maintain | Scheduled sweeps look at dependencies, docs, the backlog and logs | Approve or skip what they propose |
 
+Workshop also logs what an [automatic approval](../plugins/workshop/README.md#shadow-verdict) would have decided at each gate and handover, which `workshop stats` sets beside what you did, and nothing acts on it yet.
+
 Delivery owns a ticket until your self-review lets it go with `prefix+shift+u`. From then the PR is managed on the Review tab, and Delivery keeps one line saying `in review`. A review ends in a merge, and the ticket moves to the Operate tab.
 
 ## Reviewing a PR
@@ -34,6 +36,8 @@ New commits offer `a` again, in a fresh checkout, for a review of what's changed
 `a` on your own PR with comments has an agent draft the fixes and replies. A small fix runs the repo's checks. A bigger change comes to you first as a plan, and your yes builds it, then checks and reviews it as a ticket's work is. Nothing goes out yet: the row moves to Needs you, and its detail shows each reply. `g` opens the fix in hunk beside the agent, so you can tell it what to change. `prefix+shift+u` then pushes the fix and sends the replies, and a reply about a fix names its commit. That also re-requests review from whoever asked for changes, on GitHub, and the workspace and checkout go, as with a posted review. If you push fixes some other way, the row says `re-review`, under Needs you, because GitHub keeps showing changes requested until it's reviewed again, and `a` asks for another look. A reply to an inline comment joins that thread. Comments in a review's summary have no thread on GitHub, so those replies are general comments that quote what they answer.
 
 `a` on your own PR with failing CI has an agent find out why and fix it, and it comes before comments. On a draft the fix is pushed, and workshop watches CI until it passes. Once your team can see the PR, the fix waits under Needs you as `decide`: `g` shows it in hunk, and `a` pushes it or says what to change. A failure outside the code, such as a secret or a runner, stops at `fix` with what you need to do.
+
+In a repo with `watch = true`, workshop starts that CI fix itself for a PR it delivered, and merges the base in when the PR conflicts. A conflict that needs a choice stops at `fix` with both sides, and so does an issue that three pushes haven't settled. The PR's detail lists each push under `Watch`, with how to undo it. See the README, Keeping a PR green.
 
 Posting asks what the review should be. These are GitHub's own review types, and your inline comments and PR comment go with whichever you choose:
 

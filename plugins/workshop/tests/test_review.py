@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.review import decisions, load_notes, place  # noqa: E402
+from workshop.review import decisions, load_notes, place, risk_view  # noqa: E402
 
 FILES = [{"path": "a.py", "hunks": [{"newRange": [3, 5]}, {"newRange": [10, 10]}]}]
 
@@ -73,6 +73,28 @@ class Decisions(unittest.TestCase):
 
     def test_a_question_keeps_its_lead_in(self):
         self.assertEqual(decisions("tasks asks: What: A\nAsk: B\n")[1], [{"What": "A", "Ask": "B"}])
+
+
+class Risk(unittest.TestCase):
+    LINES = ["- Risk: low", "- Safe: new tests, docs", "- Confidence: 8"]
+
+    def report(self, lines=LINES, verdict="PASS"):
+        return "\n".join(["Checked.", "", "## Risk", "", *lines, "", "## Handover", "", "- Risk: high", "", f"VERDICT: {verdict}", ""])
+
+    def test_a_good_rating(self):
+        self.assertEqual(risk_view(self.report()), {"risk": "low", "safe": ["new tests", "docs"], "confidence": 8})
+        self.assertEqual(risk_view(self.report(["**Risk:** High", "`Safe: no`", "Confidence: 10."])), {"risk": "high", "safe": [], "confidence": 10})
+
+    def test_anything_missing_or_odd_is_no_rating(self):
+        for n in range(3):
+            self.assertIsNone(risk_view(self.report(self.LINES[:n] + self.LINES[n + 1 :])), self.LINES[n])
+        for n, line in ((0, "Risk: tiny"), (1, "Safe: refactor"), (1, "Safe: docs, no"), (2, "Confidence: 0"), (2, "Confidence: 11"), (2, "Confidence: 8/10")):
+            self.assertIsNone(risk_view(self.report([*self.LINES[:n], line, *self.LINES[n + 1 :]])), line)
+        self.assertIsNone(risk_view(self.report([*self.LINES, "Risk: low"])))
+        self.assertIsNone(risk_view("VERDICT: PASS\n"))
+
+    def test_only_a_passed_change_is_rated(self):
+        self.assertIsNone(risk_view(self.report(verdict="CHANGES_NEEDED")))
 
 
 if __name__ == "__main__":

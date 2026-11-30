@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import lead, rules  # noqa: E402
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
-from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, Engine, Park, ci_state, commit_rules  # noqa: E402
+from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, WATCH, Engine, Park, ci_state, commit_rules  # noqa: E402
+from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, Item, PrepareSource, PullRequestSource, SweepSource, Ticket  # noqa: E402
@@ -848,6 +849,35 @@ class Prepare(unittest.TestCase):
         run = self.engine.resume(run)
         self.assertEqual([(blocker, title) for _, blocker, title, _ in filed], [("7", "Pin the libraries"), ("8", "Explain the policy")])
 
+    def handing(self):
+        handed, filed = [], []
+        self.ticket.hand_on = lambda origin, target, what: handed.append((origin, target, what))
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append((origin, repo, title, what, drop)) or "12"
+        return handed, filed
+
+    def test_work_handed_on_lands_on_the_ticket_that_takes_it(self):
+        handed, filed = self.handing()
+        report = "### What\n\nA thing.\n\nHANDOFF: 9 | Test the edge cases end to end.\nHANDOFF: new infra | Grant the read | Grant SELECT on both catalogs.\nVERDICT: READY\n"
+        self.agree(self.start(), text=report)
+        self.assertEqual(handed, [("7", "9", "Test the edge cases end to end.")])
+        self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed"])])
+        self.assertNotIn("HANDOFF", self.ticket.text)
+        self.assertIn("### Handed on\n\n- 9: Test the edge cases end to end.\n- 12: Grant SELECT on both catalogs.", self.ticket.text)
+
+    def test_a_handover_that_fails_part_way_resumes_without_writing_twice(self):
+        handed, filed = self.handing()
+        self.ticket.hand_on_new = mock.Mock(side_effect=ToolError("Jira down"))
+        run = self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nHANDOFF: new | C | Do C.\nVERDICT: READY\n")
+        self.assertEqual(run.status, "parked")
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append(title) or "12"
+        self.engine.resume(run)
+        self.assertEqual((len(handed), filed), (1, ["C"]))
+
+    def test_the_brief_holds_what_the_tickets_before_it_agreed(self):
+        self.ticket.upstream = lambda key: [("5", "### Out of scope\n\nThe edge cases go to 7.")]
+        run = self.start()
+        self.assertIn("### 5\n\n### Out of scope\n\nThe edge cases go to 7.", (self.engine.store.files(run) / "brief.md").read_text())
+
     def test_one_pr_files_nothing_more(self):
         filed, _ = self.splitting()
         self.design("### How\n\nLike so.\n\nPR: The whole thing\nQUEUE: hold\nVERDICT: READY\n")
@@ -1513,7 +1543,9 @@ class Replies(unittest.TestCase):
         self.assertIn("prefix+shift+u", self.engine.next_action(run))
 
 
-class FixingCi(unittest.TestCase):
+class OnAPr(unittest.TestCase):
+    """A run that fixes your own PR, whose checks a test sets."""
+
     URL = "https://example.test/o/r/pull/7"
     RED = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
     GREEN = [{"name": "test", "state": "SUCCESS", "link": "https://ci.test/2"}, {"name": "lint", "state": "SKIPPED", "link": ""}]
@@ -1527,16 +1559,18 @@ class FixingCi(unittest.TestCase):
         self.now = 1000.0
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
 
+    def later(self, run, seconds=CI_SETTLE + 1):
+        self.now += seconds
+        return self.engine.advance(run)
+
+
+class FixingCi(OnAPr):
     def start(self):
         return self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True)
 
     def agent_says(self, run, verdict):
         (self.engine.store.files(run) / "fix-ci.md").write_text(f"test failed: a typo\n\nVERDICT: {verdict}\n")
         self.tools.statuses[run.agent] = "idle"
-        return self.engine.advance(run)
-
-    def later(self, run, seconds=CI_SETTLE + 1):
-        self.now += seconds
         return self.engine.advance(run)
 
     def test_a_drafts_fix_is_pushed_and_watched_until_it_passes(self):
@@ -1630,6 +1664,226 @@ class FixingCi(unittest.TestCase):
 
     def test_one_failure_is_enough_and_skipped_checks_pass(self):
         self.assertEqual([ci_state(c) for c in ([], [{"state": "SUCCESS"}, {"state": "NEUTRAL"}, {"state": "SKIPPED"}], [{"state": "PENDING"}, {"state": "SUCCESS"}], [{"state": "IN_PROGRESS"}, {"state": "ERROR"}])], ["none", "passed", "pending", "failed"])
+
+
+class ThreePushes(OnAPr):
+    """A watched PR whose CI fixes don't work."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine.keep_watched(self.URL, fresh("r", "7", self.now))
+        self.tools.tips = {"their-branch": "before"}
+        self.tools.ci = self.RED
+
+    start, agent_says = FixingCi.start, FixingCi.agent_says
+
+    def tried(self, run, said):
+        (self.engine.store.files(run) / "fix-ci.md").write_text(f"## Handover\n- {said}\n\nVERDICT: FIXED\n")
+        self.tools.statuses[run.agent] = "idle"
+        return self.later(self.engine.advance(run))
+
+    def stuck(self):
+        run = self.start()
+        for said in ("Fixed the typo", "Pinned the version", "Raised the timeout"):
+            run = self.tried(run, said)
+        return run
+
+    def pushes(self):
+        return len(self.engine.watched(self.URL)["pushes"].get("ci", []))
+
+    def test_after_the_third_it_stops_listing_each_try_and_starts_no_agent(self):
+        run = self.stuck()
+        self.assertEqual((run.status, self.tools.pushes, len(self.tools.prompts)), ("parked", 3, 3))
+        self.assertTrue(run.reason.startswith("watch: three pushes haven't settled CI. See "))
+        report = (self.engine.store.files(run) / "ci.md").read_text()
+        for number, said in enumerate(("Fixed the typo", "Pinned the version", "Raised the timeout"), 1):
+            self.assertIn(f"- Try {number}, commit one. Stayed red: test.\n  - {said}", report)
+        self.assertEqual(lead.stopped(run), "")
+
+    def test_a_fourth_push_is_refused_whatever_got_it_there(self):
+        self.stuck()
+        self.tools.pr = {"isDraft": False}
+        run = self.agent_says(self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, restart=True, pr=self.URL, fixing=True), "FIXED")
+        self.assertEqual((run.status, self.tools.pushes), ("waiting", 3))
+        run = self.engine.approve(run)
+        self.assertEqual((run.status, self.tools.pushes), ("parked", 3))
+        self.assertIn("won't push a fourth", run.reason)
+        self.assertEqual(self.engine.store.load("r", "ci-7").status, "parked")
+
+    def test_a_retry_that_isnt_yours_keeps_the_count(self):
+        run = self.stuck()
+        self.tools.behind = 0  # it's all pushed, so the retry only looks at CI again
+        run = self.later(self.engine.retry(run, "Try again", person=False))
+        self.assertEqual((run.status, self.pushes(), self.tools.pushes, len(self.tools.prompts)), ("parked", 3, 3, 3))
+        self.assertIn("watch: three pushes", run.reason)
+
+    def test_your_retry_gives_the_issue_its_pushes_back(self):
+        run = self.stuck()
+        self.tools.behind = 0
+        run = self.engine.retry(run)
+        self.assertEqual(self.pushes(), 0)
+        self.assertEqual(self.later(run).current["id"], "fix-ci")
+
+    def test_your_push_it_keeps_the_count(self):
+        self.tools.pr = {"isDraft": False}
+        self.engine.approve(self.agent_says(self.start(), "FIXED"))
+        self.assertEqual(self.pushes(), 1)
+
+    def test_each_push_says_what_it_was_for_and_how_to_undo_it(self):
+        run = self.tried(self.start(), "Fixed")
+        pushed = next(e for e in self.engine.store.events(run) if e["type"] == "pushed")
+        self.assertEqual((pushed["issue"], pushed["commit"], pushed["undo"]), ("ci", "one", ["git revert -m 1 one"]))
+        self.assertEqual(self.engine.watched(self.URL)["heads"], ["before", "one"])
+
+    def test_an_unwatched_pr_stops_at_its_round_limit_as_before(self):
+        self.engine.store.write(WATCH, {})
+        run = self.stuck()
+        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
+        self.assertEqual(self.engine.store.read(WATCH), {})
+
+    def test_a_pr_that_isnt_open_is_never_pushed_to(self):
+        self.tools.pr = {"state": "MERGED"}
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual((run.status, self.tools.pushes), ("parked", 0))
+        self.assertIn("The PR is merged, so workshop won't push to it", run.reason)
+
+
+class StopOnMerge(OnAPr):
+    """A delivery's PR ends while a fix is at work in its checkout."""
+
+    start = FixingCi.start
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "delivered").mkdir()
+        self.delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=str(self.root / "delivered"), branch="workshop/7", pane="p1", pr=self.URL, status="done")
+        self.engine.store.save(self.delivery)
+
+    def ends(self, state):
+        self.tools.pr = {"state": state, "isDraft": False, "headRefOid": "one", "reviewDecision": "", "baseRefName": "main", "body": "", "mergeCommit": {"oid": "m"}, "mergedBy": {"login": "me"}}
+        self.engine.land(self.engine.store.load("r", "7"))
+        return self.engine.store.load("r", "ci-7"), self.engine.store.load("r", "7")
+
+    def test_a_merge_or_close_ends_the_fix_and_only_then_goes_the_checkout(self):
+        for state in ("MERGED", "CLOSED"):
+            with self.subTest(state=state):
+                self.setUp()
+                run = self.start()
+                self.tools.removed.clear()
+                fix, delivery = self.ends(state)
+                self.assertEqual((fix.status, fix.landed, fix.worktree, delivery.landed), ("done", state.lower(), "", state.lower()))
+                self.assertEqual((self.tools.closed, self.tools.removed), (["p2"], [self.root / "delivered"]))
+                self.assertEqual(self.engine.advance(fix).landed, state.lower())
+                self.assertEqual(self.tools.pushes, 0)
+
+    def test_a_command_in_flight_is_stopped(self):
+        run = self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True, commands={"qa": "make test"})
+        (self.engine.store.files(run) / "fix-ci.md").write_text("VERDICT: FIXED\n")
+        self.tools.statuses[run.agent] = "idle"
+        self.assertEqual(self.engine.advance(run).current["id"], "qa")
+        fix, _ = self.ends("CLOSED")
+        self.assertEqual((self.tools.stopped, fix.command_pid, self.tools.pushes), ([4242], 0, 0))
+
+    def test_the_delivery_keeps_its_checkout_when_the_fix_ends(self):
+        self.start()
+        self.engine._end_fixes(self.URL, "merged")
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.engine.store.load("r", "7").worktree), ([], [], str(self.root / "delivered")))
+
+
+class FixingConflicts(OnAPr):
+
+    SIDES = "## Needs you\n- app.py: main has `retry(3)`, this branch `retry(5)`. Both change the same behaviour. I'd keep 5.\n"
+
+    def start(self, **extra):
+        return self.engine.start("r", "conflict-7", self.root, "main", load("fix-conflict"), self.source, pr=self.URL, fixing=True, resolving=True, **extra)
+
+    def agent_says(self, run, verdict, report="Merged.\n"):
+        (self.engine.store.files(run) / "fix-conflict.md").write_text(f"{report}\nVERDICT: {verdict}\n")
+        self.tools.statuses[run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def test_a_conflict_resolved_is_checked_pushed_and_watched_until_it_passes(self):
+        run = self.start(commands={"qa": "make test"})
+        self.assertIn("git merge origin/main", self.tools.prompts[0][1])
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.current["id"], self.tools.commands, self.tools.pushes), ("qa", ["make test"], 0))
+        (self.engine.store.files(run) / "qa.exit").write_text("0\n")
+        run = self.engine.advance(run)
+        self.assertEqual((self.tools.commits, self.tools.pushes, run.current["id"]), (["Resolve conflicts on 7"], 1, "ci"))
+        self.tools.ci = self.GREEN
+        self.assertEqual(self.later(run).label, "green")
+
+    def test_a_conflict_sent_to_you_pushes_nothing_and_shows_both_sides(self):
+        run = self.agent_says(self.start(), "NEEDS_YOU", self.SIDES)
+        self.assertEqual((run.status, self.tools.pushes, self.tools.commits), ("parked", 0, []))
+        self.assertIn("A conflict needs your call", run.reason)
+        self.assertIn("main has `retry(3)`, this branch `retry(5)`", (self.engine.store.files(run) / "fix-conflict.md").read_text())
+        self.assertEqual(lead.stopped(run), "")
+
+    def test_the_next_conflict_gets_nothing_that_was_said_or_found_about_the_last(self):
+        run = self.agent_says(self.start(), "NEEDS_YOU", self.SIDES)
+        run = self.agent_says(self.engine.retry(run, "Keep the base's side of app.py"), "FIXED")
+        files = self.engine.store.files(run)
+        for name in ("feedback.md", "qa.md"):
+            (files / name).write_text("about the first")
+        self.tools.ci = self.GREEN
+        self.assertEqual(self.later(run).label, "green")
+        self.start(restart=True)
+        for name in ("answers", "feedback", "qa", "ci"):
+            with self.subTest(name):
+                self.assertEqual(((files / f"{name}.md").exists(), (files / f"{name}-1.md").exists()), (False, True))
+        self.assertIn("Keep the base's side", (files / "answers-1.md").read_text())
+
+    def test_a_merge_left_unfinished_commits_and_pushes_nothing(self):
+        self.tools.in_merge = True
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
+        self.assertIn("A merge is still in progress", run.reason)
+
+    def test_a_fix_without_the_base_merged_in_is_never_pushed_or_ended_green(self):
+        for verdict in ("FIXED", "NEEDS_YOU"):
+            with self.subTest(verdict):
+                self.setUp()
+                self.tools.tips, self.tools.ancestor = {"main": "base"}, False
+                run = self.agent_says(self.start(), verdict)
+                if verdict == "NEEDS_YOU":
+                    run = self.engine.accept(run)
+                self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
+                self.assertIn("origin/main isn't merged into this branch", run.reason)
+                self.assertEqual(lead.stopped(run), "")
+        self.tools.ancestor = True  # merged by hand
+        self.assertEqual(self.engine.retry(run).current["id"], "ci")
+        self.assertEqual(self.tools.pushes, 1)
+
+    def test_the_base_to_merge_is_the_one_there_when_the_fix_started(self):
+        self.tools.tips = {"main": "then"}
+        run = self.start()
+        self.tools.tips = {"main": "later"}
+        with mock.patch.object(self.tools, "contains", side_effect=lambda work, commit: commit == "then"):
+            self.agent_says(run, "FIXED")
+        self.assertEqual(self.tools.pushes, 1)
+
+    def test_an_open_prs_resolved_conflict_waits_for_your_go(self):
+        self.tools.pr = {"isDraft": False}
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+        self.assertIn("The conflict fix is ready", run.reason)
+
+    def test_a_repo_with_no_ci_ends_once_its_clear_none_is_coming(self):
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual(self.later(run).status, "running")
+        self.assertEqual(self.later(run, CI_NONE).label, "green")
+
+    def test_still_red_goes_back_with_what_failed_then_stops_after_two_rounds(self):
+        run = self.agent_says(self.start(), "FIXED")
+        self.tools.ci = self.RED
+        run = self.later(run)
+        self.assertEqual(run.current["id"], "fix-conflict")
+        self.assertIn("conflicts with its base branch", self.tools.prompts[-1][1])
+        for _ in range(2):
+            run = self.later(self.agent_says(run, "FIXED"))
+        self.assertEqual(run.status, "parked")
+        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
 
 
 class Commands(unittest.TestCase):
@@ -1939,6 +2193,126 @@ def to_draft(*kept):
     return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] != "pr-text") or s["id"] in kept]}
 
 
+class Shadow(unittest.TestCase):
+    """The verdict is logged beside the run, and nothing acts on it."""
+
+    SAFE = "## Risk\n\n- Risk: low\n- Safe: new tests\n- Confidence: 9\n\n## Handover\n\n- Built it.\n\nVERDICT: PASS\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.tools.diff = [("tests/test_a.py", 1, 0)]
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+
+    def past(self, count=10):
+        for n in range(count):
+            self.engine.store.note("r", f"old-{n}", "shadow", step="handover", verdict="asks", why=[], source="ticket", score=500)
+
+    def finish(self, report=SAFE, pipeline=None, key="7", **start):
+        pipeline = pipeline or {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "CHANGES_NEEDED"]}, {"id": "open-pr", "kind": "draft_pr"}]}
+        self.tools.pr = ""
+        run = self.engine.start("r", key, self.root, "main", pipeline, self.source, **start)
+        (self.engine.store.files(run) / "ai-review.md").write_text(report)
+        self.tools.statuses[run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def logged(self, kind="shadow", key="7"):
+        return [e for e in self.engine.store.history() if e["type"] == kind and e["key"] == key]
+
+    def test_a_delivery_logs_one_verdict_with_the_commit_it_judged(self):
+        self.past()
+        self.finish()
+        [found] = self.logged()
+        self.assertEqual((found["step"], found["verdict"], found["why"], found["source"]), ("handover", "passes", [], "ticket"))
+        self.assertEqual((found["head"], found["percentile"], found["past"], found["files"], found["lines"], found["never_auto"]), ("one", 0.0, 10, 1, 1, []))
+        self.assertEqual(found["reviewer"], {"risk": "low", "safe": ["new tests"], "confidence": 9})
+
+    def test_the_run_ends_the_same_whether_it_passes_or_asks(self):
+        self.past()
+        ran = []
+        for key, diff in (("7", [("tests/test_a.py", 1, 0)]), ("8", [("app/auth/guard.py", 0, 1)])):
+            self.tools.diff = diff
+            run = self.finish(key=key)
+            ran.append((run.status, run.reason, run.step, run.phase, run.pr, run.opened, run.moved, self.tools.pr, getattr(self.tools, "readied", ""), [(e["step"], e.get("verdict")) for e in self.logged("step", key)]))
+        self.assertEqual([self.logged(key=key)[0]["verdict"] for key in ("7", "8")], ["passes", "asks"])
+        self.assertEqual(ran[0], ran[1])
+        self.assertEqual(ran[0][0], "done")
+
+    def test_the_handover_shows_the_percentile_and_never_the_verdict(self):
+        self.past()
+        run = self.finish()
+        self.assertIn("- Risk: 0th percentile of 10 past runs here", self.engine.handover(run))
+        posted = next(r for r in self.source.reports if "Draft PR ready" in r)
+        self.assertIn("percentile", posted)
+        self.assertNotIn("shadow", self.engine.explain(run))
+        for word in ("passes", "asks"):
+            self.assertNotIn(word, posted)
+
+    def test_a_rework_hides_the_last_rounds_percentile(self):
+        self.past()
+        run = self.finish()
+        self.engine.store.event(run, "rework")
+        self.assertEqual(self.engine.handover(run), "- Built it.")
+
+    def test_there_is_no_risk_line_until_there_are_enough_past_runs(self):
+        self.past(9)
+        run = self.finish()
+        self.assertEqual(self.engine.handover(run), "- Built it.")
+        self.assertEqual(self.logged()[0]["verdict"], "asks")
+
+    def test_your_approvals_file_comes_from_the_main_checkout(self):
+        self.past()
+        (self.root / ".workshop").mkdir()
+        (self.root / ".workshop" / "approvals.toml").write_text('[[rules]]\npurpose = "Tests"\npaths = ["tests/**"]\nverdict = "comments"\n')
+        self.finish()
+        self.assertEqual(self.logged()[0]["never_auto"], ["tests/test_a.py"])
+
+    def test_a_diff_that_cant_be_read_is_noted_and_the_run_still_finishes(self):
+        self.tools.diff = ToolError("git diff failed")
+        run = self.finish()
+        self.assertEqual((run.status, self.logged()), ("done", []))
+        self.assertIn("shadow verdict: git diff failed", self.logged("check_failed")[0]["reason"])
+
+    def test_a_gate_on_your_ticket_asks(self):
+        run = self.finish("Tasks.\n\nVERDICT: PASS\n", {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]})
+        [found] = self.logged()
+        self.assertEqual((run.status, found["step"], found["verdict"], found["source"]), ("waiting", "approve", "asks", "ticket"))
+        self.assertNotIn("score", found)
+
+    def test_a_sweeps_ticket_passes_its_gate_whatever_its_text_says(self):
+        gate = {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]}
+        self.source.get = lambda key: Ticket(key, "docs sweep", "Proposed by workshop's docs sweep.")
+        self.engine.store.note("other", "sweep-docs-19700101", "created", ticket="7")  # another repo's 7
+        self.finish(pipeline=gate)
+        self.engine.store.note("r", "sweep-docs-19700101", "created", ticket="8")
+        self.finish(pipeline=gate, key="8")
+        self.assertEqual([(e["source"], e["verdict"]) for key in ("7", "8") for e in self.logged(key=key)], [("ticket", "asks"), ("docs", "passes")])
+
+    def test_only_a_sweep_that_filed_the_ticket_is_its_source(self):
+        self.engine.store.note("r", "other-1", "created", ticket="7")
+        self.finish()
+        self.assertEqual(self.logged()[0]["source"], "ticket")
+
+    def test_runs_that_arent_deliveries_log_nothing(self):
+        gate = {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]}
+        self.finish(pipeline=gate, preparing=True)
+        self.finish(pipeline=gate, key="8", pr="https://example.test/o/r/pull/8", replying=True)
+        release = {"name": "x", "steps": [{"id": "release", "kind": "gate", "report": "release"}]}
+        self.finish(pipeline=release, key="9")
+        agent = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS"]}]}
+        reply = self.finish(pipeline=agent, key="10", pr="https://example.test/o/r/pull/10", replying=True)  # reaches its handover
+        self.assertEqual(reply.status, "done")
+        self.assertEqual([e for e in self.engine.store.history() if e["type"] == "shadow"], [])
+
+    def test_merging_records_the_prs_last_commit(self):
+        run = self.finish()
+        self.tools.pr = {"state": "MERGED", "isDraft": False, "mergedBy": {"login": "me"}, "headRefOid": "abc", "baseRefName": "main", "mergeCommit": {"oid": "def"}, "body": "", "reviewDecision": "APPROVED"}
+        self.engine.land(run)
+        self.assertEqual(self.logged("merged")[0]["head"], "abc")
+
+
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
 
@@ -2092,10 +2466,24 @@ class FakeTools:
         self.bodies = [*getattr(self, "bodies", []), body]
 
     def pr_state(self, url):
-        return self.pr if isinstance(self.pr, dict) else {"isDraft": True}
+        return {"state": "OPEN", "isDraft": True} | (self.pr if isinstance(self.pr, dict) else {})
+
+    in_merge = False
+
+    def merging(self, work):
+        return self.in_merge
+
+    def undo(self, work, old):
+        return [f"git revert -m 1 {self.head(work)}"]
 
     def checks(self, url):
         return self.ci_head or self.heads[0], list(self.ci)
+
+    mergeable = "MERGEABLE"
+
+    def health(self, url):
+        head, checks = self.checks(url)
+        return {"mergeable": self.mergeable, "head": head, "checks": checks, "state": self.pr_state(url)["state"], "draft": self.pr_state(url)["isDraft"]}
 
     reaches = False
 
@@ -2186,6 +2574,13 @@ class FakeTools:
 
     def file_at(self, work, ref, path):
         return self.files_at.get(ref)
+
+    diff: list = []
+
+    def changed_lines(self, work, base):
+        if isinstance(self.diff, Exception):
+            raise self.diff
+        return list(self.diff)
 
     def commit_all(self, work, message):
         if self.commit_fails:
@@ -4133,6 +4528,39 @@ class RealCommit(unittest.TestCase):
         self.assertEqual(len(self.git("rev-list", "--parents", "-1", "HEAD").split()), 3)
         self.assertEqual(self.git("diff", "main", "HEAD", "--", "CLAUDE.md"), "")
 
+    def test_a_merge_left_unfinished_is_seen_until_its_committed_or_aborted(self):
+        self.branch()
+        self.write("app.py", "ours")
+        self.git("commit", "-qam", "ours")
+        self.git("checkout", "-q", "main")
+        self.write("app.py", "theirs")
+        self.git("commit", "-qam", "theirs")
+        self.git("checkout", "-q", "work")
+        self.assertFalse(Tools().merging(self.work))
+        subprocess.run(["git", "merge", "main"], cwd=self.work, capture_output=True)
+        self.assertTrue(Tools().merging(self.work))
+        self.git("merge", "--abort")
+        self.assertFalse(Tools().merging(self.work))
+
+    def test_undo_reverts_each_commit_newest_first_and_a_merge_by_its_first_parent(self):
+        self.branch()
+        old = self.head()
+        self.git("checkout", "-q", "main")
+        self.write("base.py", "theirs")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "theirs")
+        self.git("checkout", "-q", "work")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "main")
+        merge = self.head()
+        self.write("app.py", "fix")
+        self.git("commit", "-qam", "fix")
+        fix = self.head()
+        commands = Tools().undo(self.work, old)
+        self.assertEqual(commands, [f"git revert {fix[:12]}", f"git revert -m 1 {merge[:12]}"])
+        for command in commands:
+            self.git(*command.split()[1:], "--no-edit")
+        self.assertEqual(self.git("diff", old, "HEAD"), "")
+
     def branch(self):
         self.git("checkout", "-qb", "work")
 
@@ -4162,6 +4590,22 @@ class RealCommit(unittest.TestCase):
             self.write(path, "two")
         Tools().commit_all(self.work, "Change")
         self.assertEqual(Tools().rule_changes(self.work, "main"), [".github/workflows/ci.yml", ".husky/pre-commit", ".workshop/workflow.md", "CLAUDE.md", "docs/Agents.md", "sub/.claude/skills/a.md", "sub/lefthook.yml"])
+
+    def test_changed_lines_count_each_file_and_both_ends_of_a_rename(self):
+        self.write("old name.py", "a\nb\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "on the base")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.branch()
+        self.git("mv", "old name.py", "new.py")
+        (self.work / "logo.bin").write_bytes(b"\0\1\2")
+        self.write("app.py", "two\nthree\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+        found = {path: (added, deleted) for path, added, deleted in Tools().changed_lines(self.work, "main")}
+        self.assertEqual((found["old name.py"], found["new.py"], found["logo.bin"], found["app.py"][0]), ((0, 2), (2, 0), (None, None), 2))
+        with self.assertRaises(ToolError):
+            Tools().changed_lines(self.work, "nowhere")
 
     def test_secret_looking_files_stay_out_of_the_commit_and_are_named(self):
         self.branch()

@@ -6,6 +6,7 @@ from statistics import median
 from typing import Any
 
 from .boardview import WORK, Work, working
+from .shadow import claims
 from .usage import spent_at
 
 ASKED = r"[a-z][a-z0-9-]* asks:"  # a waiting run that asked something, not one at a gate
@@ -15,6 +16,8 @@ BUDGET = r"It has spent \$"  # a waiting run that stopped for its budget
 STOPPED = (
     ("login", r"login:"),
     ("budget", BUDGET),
+    ("watch", r"watch:"),
+    ("conflict", r"A conflict needs your call|A merge is still in progress|fix-conflict failed:"),
     ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
     ("time limit", r"\S+ ran past its time limit"),
     ("agent gone", r"Agent \S+ has gone, so"),
@@ -120,6 +123,66 @@ def _ruled(events: list[dict[str, Any]]) -> list[str]:
     return [f"Retried by rule, before reaching you: {rules.total()}", *(f"  {n} x {rule}" for rule, n in rules.most_common())]
 
 
+def _outcome(after: list[dict[str, Any]], step: str, head: str) -> str:
+    """What you did with what a shadow verdict judged: unchanged, changed, restacked, or nothing yet."""
+    if step != "handover":
+        said = {e["what"] for e in after if e["type"] == "intervened" and e["step"] == step}
+        return "changed" if "reject" in said else "unchanged" if "approve" in said else ""
+    moved = False
+    for e in after:  # the first merge decides, as dropping a run that's merged changes none of its code
+        if e["type"] in ("rework", "dropped") or e["type"] == "landed" and e.get("state") == "closed":
+            return "changed"
+        moved = moved or e["type"] == "restacked"
+        if e["type"] == "merged":
+            if moved:
+                return "restacked"  # the head moved without the code changing
+            return ("unchanged" if e["head"] == head else "changed") if e.get("head") else ""
+    return ""
+
+
+def _shadow(events: list[dict[str, Any]]) -> list[str]:
+    """The shadow verdict beside what you did, from the first at each gate and the first handover of each claim."""
+    judged: dict[str, dict[str, Counter[str]]] = {"handovers": defaultdict(Counter), "gates": defaultdict(Counter)}
+    false, saved, restacked = [], Counter(), 0
+    for (repo, key), attempts in claims(events).items():
+        for attempt in attempts:
+            latest: dict[str, str] = {}
+            seen = set()
+            for n, e in enumerate(attempt):
+                if e["type"] == "intervened":
+                    # An approval or self-review that a passing verdict would have saved you.
+                    step = e["step"] if e["what"] == "approve" else "handover" if e["what"] == "self-review" else ""
+                    if latest.get(step) == "passes":
+                        saved[f"{e['what']} at {e['step']}" if e["step"] else e["what"]] += 1
+                if e["type"] != "shadow":
+                    continue
+                latest[e["step"]] = e["verdict"]
+                if e["step"] in seen:
+                    continue
+                seen.add(e["step"])
+                outcome = _outcome(attempt[n + 1 :], e["step"], e.get("head", ""))
+                if outcome == "restacked":
+                    restacked += 1
+                elif outcome:
+                    passed, changed = e["verdict"] == "passes", outcome == "changed"
+                    found = "false" if passed and changed else "missed" if not passed and not changed else "matched"
+                    judged["handovers" if e["step"] == "handover" else "gates"][e["source"]].update(["judged", found])
+                    if found == "false":
+                        false.append(f"  {repo}/{key} at {e['step']} ({e['source']})")
+    lines = []
+    if any(judged.values()):
+        lines += ["Shadow false approvals, passed and then changed by you:", *false] if false else ["Shadow false approvals: none"]
+    for what, sources in judged.items():
+        if sources:
+            lines.append(f"Shadow verdict on {what}, by source:")
+            lines += [f"  {source}: {n['judged']} judged, {n['matched']} matched, {n['false']} false approvals, {n['missed']} missed savings" for source, n in sorted(sources.items())]
+    if restacked:
+        lines.append(f"Shadow handovers left out, as a restack moved the head: {restacked}")
+    if saved:
+        lines += [f"Interventions an automatic approval would have saved: {saved.total()}", *(f"  {n} x {what}" for what, n in saved.most_common())]
+    return lines
+
+
 def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     spent = [e for e in events if e["type"] == "spent"]
     if not spent:
@@ -152,7 +215,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if +senders:
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in (+senders).most_common())]
-    lines += _interventions(events, work) + _ruled(events)
+    lines += _interventions(events, work) + _ruled(events) + _shadow(events)
     lines += _table("By step:", by_step) + _table("By model:", by_model) + _table("By repo:", by_repo) + _table("By ticket:", by_ticket)
     if alone := Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in sorted(alone.items()))]

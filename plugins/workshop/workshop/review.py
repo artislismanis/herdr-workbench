@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 
 
+RISK_LINE = re.compile(r"^[-*\s]*(Risk|Safe|Confidence):\*{0,2}\s*(.+?)[\s.*]*$")
+SAFE = ("new tests", "docs", "logging", "refactor with no behaviour change", "dead code removal", "patch dependency bump")
 BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Background|Bottom line|Ask):\*{0,2}\s*(.+)$")
 
 
@@ -22,6 +24,19 @@ def section(text: str, heading: str) -> list[str]:
         elif depth and line.strip() and not line.startswith("VERDICT:"):
             found.append(line)
     return found
+
+
+def risk_view(text: str) -> dict[str, Any] | None:
+    """The reviewer's rating of a change it passed. It writes this by hand, so anything missing or odd means no rating. `safe` is empty when part of the change falls in no safe category."""
+    verdicts = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)
+    found = [match for line in section(text, "risk") if (match := RISK_LINE.match(line.replace("`", "").strip()))]
+    said = {match[1]: match[2].lower() for match in found}
+    if verdicts[-1:] != ["PASS"] or len(found) != 3 or len(said) != 3:
+        return None
+    safe = [] if said["Safe"] == "no" else [part.strip() for part in said["Safe"].split(",")]
+    if said["Risk"] not in ("low", "medium", "high") or set(safe) - set(SAFE) or not re.fullmatch(r"10|[1-9]", said["Confidence"]):
+        return None
+    return {"risk": said["Risk"], "safe": safe, "confidence": int(said["Confidence"])}
 
 
 def decisions(text: str) -> tuple[str, list[dict[str, str]]]:

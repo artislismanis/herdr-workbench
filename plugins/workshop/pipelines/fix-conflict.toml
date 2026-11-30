@@ -1,0 +1,10 @@
+# Your PR's conflict with its base to passing checks. The repo's own checks run before anything is pushed.
+steps = ["fix-conflict", "qa", "ci"]
+
+[step.qa]
+stage = "Fix"
+then.FAILED = { goto = "fix-conflict", max = 2, prompt = "fix-conflict.md" }
+
+[step.ci]
+stage = "Fix"
+then.FAILED = { goto = "fix-conflict", max = 2, prompt = "fix-conflict.md" }

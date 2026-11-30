@@ -309,6 +309,36 @@ class TicketWrites(unittest.TestCase):
         attach.assert_called_once_with("AB-12", "design.md", "The design")
         self.assertEqual(calls[-1], ("POST", "issueLink", {"type": {"name": "Blocks"}, "inwardIssue": {"key": "AB-11"}, "outwardIssue": {"key": "AB-12"}}))
 
+    def test_jira_hands_work_on_once_inside_the_original_and_links_both(self):
+        source, calls = self.jira(), []
+        body = ["h2. Requirements\n\nR\n\nh2. Original ticket\n\nO"]
+        source._call = lambda method, path, payload=None: calls.append((method, path, payload)) or ({"fields": {"description": body[0]}} if method == "GET" else {})
+        source.rewrite = lambda key, text: body.__setitem__(0, text)
+        source.hand_on("AB-1", "AB-2", "Test `x`.")
+        source.hand_on("AB-1", "AB-2", "Test y.")
+        self.assertEqual(body[0], "h2. Requirements\n\nR\n\nh2. Original ticket\n\nO\n\nh2. Taken over from AB-1\n\nTest y.\n\n")
+        self.assertIn(("POST", "issueLink", {"type": {"name": "Relates"}, "inwardIssue": {"key": "AB-1"}, "outwardIssue": {"key": "AB-2"}}), calls)
+
+    def test_jira_files_work_handed_on_in_the_repo_named_without_its_stage(self):
+        source, calls = self.jira(), []
+        original = {"fields": {"labels": ["r", "ai", "planned", "epic-x"], "parent": {"key": "AB-1"}, "assignee": {"accountId": "me"}, "issuetype": {"id": "7"}}}
+        source._call = lambda method, path, body=None: calls.append((method, path, body)) or (original if method == "GET" else {"key": "AB-12"})
+        self.assertEqual(source.hand_on_new("AB-10", "infra", "Grant it", "Grant SELECT.", ["planned", "designed"]), "AB-12")
+        fields = calls[1][2]["fields"]
+        self.assertEqual((fields["labels"], fields["parent"], fields["assignee"]), (["epic-x", "infra"], {"key": "AB-1"}, {"accountId": "me"}))
+        self.assertEqual(fields["description"], "Taken over from AB-10.\n\nGrant SELECT.")
+        self.assertEqual(calls[-1][2]["outwardIssue"], {"key": "AB-12"})
+
+    def test_jira_reads_what_each_blocker_agreed(self):
+        source = self.jira()
+        replies = {
+            "issue/AB-3?fields=issuelinks": {"fields": {"issuelinks": [{"type": {"inward": "is blocked by"}, "inwardIssue": {"key": "AB-1"}}, {"type": {"inward": "relates to"}, "inwardIssue": {"key": "AB-2"}}]}},
+            "issue/AB-1?fields=attachment": {"fields": {"attachment": ["a"]}},
+        }
+        source._call = lambda method, path, body=None: replies[path]
+        with mock.patch.object(source, "_attached", return_value={"requirements.md": "R", "design.md": "D"}):
+            self.assertEqual(source.upstream("AB-3"), [("AB-1", "R\n\nD")])
+
     def test_github_files_a_part_blocked_by_the_one_before(self):
         source = GitHubSource(Path("/repo"), "ai")
         with mock.patch.object(source, "labels", return_value=["ai", "designed"]), mock.patch("workshop.sources.run", return_value="https://github.com/o/r/issues/13\n") as run, mock.patch("workshop.sources.run_json", return_value={"id": 555}):

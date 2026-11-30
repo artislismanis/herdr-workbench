@@ -530,6 +530,41 @@ def pr(url="u", move="you", mine=False, state="needs review", **fields):
     return {"repo": "r", "number": 7, "title": "A change", "url": url, "author": "them", "mine": mine, "move": move, "state": state, "checks": "SUCCESS", "threads": 0, "reviews": {}, "waiting_on": [], "beaten": [], "updated": "2026-11-01T10:00:00Z", **fields}
 
 
+class WatchNote(unittest.TestCase):
+    URL = "https://github.com/o/r/pull/7"
+
+    def board(self, *events):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = Store(Path(tmp.name))
+        runs = [run("7", "done", pr=self.URL), run("ci-7", "done", pr=self.URL, fixing=True, landed="green"), run("conflict-7", "done", pr=self.URL, fixing=True, resolving=True, landed="green"), run("ci-8", "done", pr="other", fixing=True, landed="green")]
+        for found in runs:
+            store.save(found)
+        for key, fields in events:
+            store.event(run(key), "pushed", **fields)
+        engine = mock.Mock(store=store, **{"handover.return_value": "", "reviewable.return_value": False})
+        board = Board(engine, {"repos": {}}, lambda: 500.0)
+        board.reload()
+        return texts(board.pull_context(pr(self.URL, mine=True), WIDE))
+
+    def test_each_fixs_push_shows_on_the_pr_with_how_to_undo_it_newest_first(self):
+        text = self.board(
+            ("ci-7", {"issue": "ci", "commit": "a" * 40, "undo": ["git revert aaa"]}),
+            ("conflict-7", {"issue": "conflict", "commit": "b" * 40, "undo": ["git revert bbb", "git revert -m 1 ccc"]}),
+            ("ci-8", {"issue": "ci", "commit": "d" * 40, "undo": ["git revert ddd"]}),
+        )
+        start = next(i for i, line in enumerate(text) if line.startswith("─ Watch "))
+        found = text[start + 1 : start + 6]
+        self.assertIn("pushed a conflict fix, merging the base, bbbbbbbbbbbb", found[0])
+        self.assertEqual(found[1:3], ["    git revert bbb", "    git revert -m 1 ccc"])
+        self.assertIn("pushed a CI fix, aaaaaaaaaaaa", found[3])
+        self.assertEqual(found[4], "    git revert aaa")
+        self.assertNotIn("ddd", " ".join(text))
+
+    def test_a_pr_nothing_was_fixed_on_has_no_watch_section(self):
+        self.assertFalse(any("Watch" in line for line in self.board(("7", {}))))
+
+
 class Operate(unittest.TestCase):
     def test_sweeps_say_when_they_ran_and_when_they_run_next(self):
         row = {"repo": "r", "sweep": "docs", "cadence": "weekly", "every": 7 * 86400, "last": 1000.0}

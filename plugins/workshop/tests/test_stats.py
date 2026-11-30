@@ -108,6 +108,65 @@ class RetriedByRule(unittest.TestCase):
         self.assertNotIn("Retried by rule", stats([spent("1", "qa")]))
 
 
+def shadow(key, verdict="passes", step="handover", source="ticket", head="h"):
+    return {"type": "shadow", "repo": "a", "key": key, "step": step, "verdict": verdict, "source": source, "why": [], **({"head": head} if step == "handover" else {})}
+
+
+def then(kind, key, **fields):
+    return {"type": kind, "repo": "a", "key": key, **fields}
+
+
+def merged(key, head="h"):
+    return then("merged", key, head=head)
+
+
+def did(key, what, step=""):
+    return then("intervened", key, what=what, step=step)
+
+
+class ShadowVerdicts(unittest.TestCase):
+    LOG = [
+        spent("1", "build"),
+        shadow("1"), did("1", "self-review"), merged("1"),  # passed, unchanged
+        shadow("2"), merged("2", "other"),  # passed, a moved branch
+        shadow("3", "asks"), merged("3"),  # asked, unchanged
+        shadow("4", "asks", source="docs"), then("rework", "4"), shadow("4", source="docs"), merged("4"),  # asked, reworked
+        shadow("5"), then("landed", "5", state="closed"),
+        shadow("6"), then("dropped", "6", reason=""),
+        shadow("7"),  # still open
+        shadow("8"), then("restacked", "8", onto="main"), merged("8", "other"),
+        shadow("9"), then("merged", "9"),  # no head to compare
+        shadow("10", step="approve", source="docs"), did("10", "approve", "approve"),
+        shadow("11", step="approve"), did("11", "reject", "approve"), shadow("11", step="approve"), did("11", "approve", "approve"),
+        shadow("12", source="logs"), merged("12"), then("dropped", "12", reason=""),  # dropped after its merge
+    ]
+
+    def test_false_approvals_come_first_each_run_named(self):
+        text = stats(self.LOG)
+        self.assertIn("Shadow false approvals, passed and then changed by you:\n  a/2 at handover (ticket)\n  a/5 at handover (ticket)\n  a/6 at handover (ticket)\n  a/11 at approve (ticket)\nShadow verdict", text)
+
+    def test_each_source_counts_its_handovers_and_gates_apart(self):
+        text = stats(self.LOG)
+        self.assertIn("Shadow verdict on handovers, by source:\n  docs: 1 judged, 1 matched, 0 false approvals, 0 missed savings\n  logs: 1 judged, 1 matched, 0 false approvals, 0 missed savings\n  ticket: 5 judged, 1 matched, 3 false approvals, 1 missed savings\n", text)
+        self.assertIn("Shadow verdict on gates, by source:\n  docs: 1 judged, 1 matched, 0 false approvals, 0 missed savings\n  ticket: 1 judged, 0 matched, 1 false approvals, 0 missed savings", text)
+        self.assertIn("Shadow handovers left out, as a restack moved the head: 1", text)
+
+    def test_interventions_a_passing_verdict_would_have_saved(self):
+        self.assertIn("Interventions an automatic approval would have saved: 3\n  2 x approve at approve\n  1 x self-review", stats(self.LOG))
+
+    def test_an_asking_verdict_saves_nothing(self):
+        events = [spent("1", "build"), shadow("1", "asks", "approve"), did("1", "approve", "approve"), shadow("1", "asks"), did("1", "self-review")]
+        self.assertNotIn("would have saved", stats(events))
+
+    def test_a_restart_is_judged_as_its_own_attempt(self):
+        events = [spent("1", "build"), then("claimed", "1"), shadow("1"), then("dropped", "1"), then("claimed", "1"), shadow("1"), merged("1")]
+        self.assertIn("ticket: 2 judged, 1 matched, 1 false approvals", stats(events))
+
+    def test_none_false_says_so_and_a_log_without_any_shows_nothing(self):
+        self.assertIn("Shadow false approvals: none", stats([spent("1", "build"), shadow("1"), merged("1")]))
+        self.assertNotIn("Shadow", stats([spent("1", "build"), merged("1")]))
+
+
 class Stats(unittest.TestCase):
     def test_nothing_yet(self):
         self.assertEqual(stats([]), "Nothing recorded yet.")
@@ -219,6 +278,18 @@ class Stats(unittest.TestCase):
         events += [{"type": "waiting", "repo": "a", "key": "1", "reason": r} for r in ("tasks asks: Which colour?", "Are these the right tasks to build?", "It's in prod, and it has release steps to do by hand.")]
         listed = stats(events).split("Why runs stopped:\n")[1].splitlines()
         self.assertCountEqual(listed, ["  4 x CI", "  3 x question", "  3 x round cap", "  3 x Copilot", "  1 x agent gone", "  1 x time limit", "  1 x other"])
+
+    def test_the_watchs_stops_and_conflicts_have_their_own_kinds(self):
+        reasons = [
+            "watch: three pushes haven't settled CI. See /ci.md.",
+            "watch: three pushes haven't settled the conflict, so workshop won't push a fourth. See /ci.md.",
+            "A conflict needs your call. See /fix-conflict.md.",
+            "A merge is still in progress in /w, so nothing was committed or pushed.",
+            "fix-conflict failed: herdr agent failed",
+            "login: preflight failed, so qa didn't run. See /qa.md.",
+        ]
+        events = [spent("1", "build"), *({"type": "parked", "repo": "a", "key": "1", "reason": r} for r in reasons)]
+        self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  3 x conflict", "  2 x watch", "  1 x login"])
 
     def test_words_quoted_in_a_reason_dont_decide_its_kind(self):
         asked = ("What should show when CI still fails?", "Retry a step that ran past its time limit?", "If the agent has gone, so what?")
