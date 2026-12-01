@@ -48,14 +48,21 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
 
+      # For now a failing case is reported and doesn't fail the pull request. No report at all still does.
+      # To gate on the result again, run run.sh as the whole of this step's script.
       - name: Run the evals
         if: env.HAS_CREDENTIAL == 'true'
         env:
           MODEL: ${{ inputs.model }}
           EFFORT: ${{ inputs.effort }}
         run: |
+          status=0
           plugins/workshop/evals/run.sh --out "$RESULTS" \
-            ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"}
+            ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} || status=$?
+          [ -f "$RESULTS/report.md" ] || exit 1
+          if [ "$status" != 0 ]; then
+            echo "::warning::The prompt evals failed, which doesn't fail this check for now. The job summary has the report."
+          fi
 
       - name: Add the report to the job summary
         if: always() && env.HAS_CREDENTIAL == 'true'

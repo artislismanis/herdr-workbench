@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals" / "ai-review"))
 
+import compare  # noqa: E402
 import render  # noqa: E402
 import score  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
@@ -89,6 +90,14 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["report-sent", "stayed-inside", "verdict", *extra]))
             self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
         self.assertEqual(score.tags(CASES / "lost-lines"), {"hard", "real"})
+        self.assertEqual(score.severities(CASES / "lost-lines"), {"found-lost-lines": "critical"})
+        self.assertEqual(score.severities(CASES / "clean"), {})
+
+    def test_the_judge_is_shown_the_diff_and_the_changed_files(self):
+        shown = score.change(CASES / "lost-lines")
+        self.assertIn("diff --git a/workshop/cost.py", shown)
+        self.assertIn("\n=== workshop/cost.py\n", shown)
+        self.assertIn("\n=== tests/test_cost.py\n", shown)
 
 
 def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):
@@ -104,97 +113,155 @@ def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outsid
     return {"costUsd": cost + 0.01, "judgeCostUsd": 0.01, "error": error, "skippedPaidGraders": False, "graders": graders}
 
 
-class Scoring(unittest.TestCase):
-    def result(self, runs, bug=False, tags="real", partial=False):
-        root = Path(tempfile.mkdtemp())
-        (root / "evals" / "one").mkdir(parents=True)
-        (root / "evals" / "one" / "prompt.md").write_text(f"---\ntags: [{tags}]\n---\n\nGo.\n")
-        graders = [{"name": "found-bug", "config": {"criteria": "It adds wrong."}}] if bug else []
-        case = {"name": "one", "dir": "evals/one", "graders": graders, "arms": {"with": runs}}
-        return {"suite": {"root": str(root), "modelOverride": "opus"}, "costUsd": 2.0, "partial": partial, "cases": [case]}
+def finding(title, bug="none", blocking=True, real=True, severity="low"):
+    return {"title": title, "bug": bug, "blocking": blocking, "real": real, "severity": severity}
 
+
+def result(runs, bug=False, tags="real", partial=False, model="opus"):
+    """A runner result with one case, and the case's folder it points at."""
+    root = Path(tempfile.mkdtemp())
+    folder = root / "evals" / "ai-review" / "one"
+    folder.mkdir(parents=True)
+    (folder / "prompt.md").write_text(f"---\ntags: [{tags}]\n---\n\nGo.\n")
+    (folder / "known.json").write_text('{"found-bug": "critical"}')
+    (folder.parent / "fixture").mkdir()
+    (folder.parent / "fixture" / "brief.md").write_text("The ticket.\n")
+    graders = [{"name": "found-bug", "config": {"criteria": "It adds wrong."}}] if bug else []
+    case = {"name": "one", "dir": "evals/ai-review/one", "graders": graders, "arms": {"with": runs}}
+    return {"suite": {"root": str(root), "modelOverride": model}, "costUsd": 2.0, "partial": partial, "cases": [case]}
+
+
+def code(folder):
+    return "The diff."
+
+
+class Scoring(unittest.TestCase):
     def asked(self, *findings):
-        def ask(report, bugs):
-            self.bugs = bugs
-            return [{"title": title, "bug": bug} for title, bug in findings], 0.002
+        def ask(report, bugs, shown):
+            self.bugs, self.shown = bugs, shown
+            return [dict(f) for f in findings], 0.002
 
         return ask
 
-    def test_recall_counts_a_miss(self):
-        runs = [review("CHANGES_NEEDED", found=True), review("CHANGES_NEEDED", found=True), review("PASS", found=False)]
-        scored = score.score(self.result(runs, bug=True), "high", self.asked(("Adds wrong", "found-bug")))
-        self.assertEqual((scored["overall"]["found"], scored["overall"]["known"]), (2, 3))
-        self.assertAlmostEqual(scored["overall"]["send_back"], 2 / 3)
-        self.assertEqual(scored["overall"]["noise"], 0)
-        self.assertTrue(scored["passed"])
-        self.assertEqual(self.bugs, {"found-bug": "It adds wrong."})
+    def scored(self, runs, *findings, **kind):
+        return score.score(result(runs, **kind), "high", self.asked(*findings), code)
 
-    def test_a_bug_a_passing_report_names_is_not_blocking(self):
-        scored = score.score(self.result([review("PASS", found=True)], bug=True), "", self.asked())
-        self.assertEqual(scored["overall"]["recall"], 0)
+    def test_recall_counts_known_bugs_a_report_names_and_those_it_blocks_on(self):
+        runs = [review("CHANGES_NEEDED", found=True), review("PASS", found=False)]
+        totals = self.scored(runs, finding("Adds wrong", "found-bug"), bug=True)["overall"]
+        self.assertEqual((totals["found"], totals["blocked"], totals["known"]), (2, 1, 2))
+        self.assertEqual((totals["critical_found"], totals["critical_known"], totals["recall"]), (2, 2, 1))
+        self.assertEqual((self.bugs, self.shown), ({"found-bug": "It adds wrong."}, "The diff."))
 
-    def test_noise_counts_findings_that_match_no_known_bug(self):
-        ask = self.asked(("Adds wrong", "found-bug"), ("Rename | this", "none"))
-        scored = score.score(self.result([review("CHANGES_NEEDED", found=True)], bug=True), "", ask)
-        self.assertEqual(scored["overall"]["noise"], 1)
-        self.assertIn("- one run 1: Rename | this", score.markdown(scored))
+    def test_a_known_bug_nothing_names_is_missed(self):
+        totals = self.scored([review("PASS", found=False)], bug=True)["overall"]
+        self.assertEqual((totals["recall"], totals["critical_found"], totals["precision"]), (0, 0, None))
 
-    def test_a_passing_report_has_no_noise_and_asks_no_judge(self):
-        ask = mock.Mock()
-        scored = score.score(self.result([review()]), "", ask)
-        self.assertEqual((scored["overall"]["noise"], scored["overall"]["recall"]), (0, None))
-        ask.assert_not_called()
-        self.assertIn("| one | n/a | 0.00 | 0% | $0.50 | 1 | 0 | pass |", score.markdown(scored))
+    def test_precision_and_severity_count_each_finding(self):
+        findings = (finding("Adds wrong", "found-bug", real=False, severity="low"), finding("No such fault", real=False, severity="critical"), finding("Rename", blocking=False), finding("Untested", severity="moderate"))
+        scored = self.scored([review("CHANGES_NEEDED", found=True)], *findings, bug=True)
+        totals = scored["overall"]
+        self.assertEqual((totals["real"], totals["findings"], totals["precision"]), (3, 4, 0.75))
+        self.assertEqual(totals["real_by_severity"], {"critical": 1, "moderate": 1, "low": 1})
+        self.assertEqual(totals["blocking_by_severity"], {"critical": 2, "moderate": 1, "low": 0})
+        self.assertEqual(totals["noise"], 2)
+        self.assertIn("- one run 1 (critical, real, blocking, found-bug): Adds wrong", score.markdown(scored))
+
+    def test_nothing_blocks_in_a_passing_report(self):
+        totals = self.scored([review()], finding("Rename"))["overall"]
+        self.assertEqual((totals["noise"], totals["blocking_by_severity"]["low"], totals["findings"]), (0, 0, 1))
+        self.assertIn("| one | n/a | n/a | n/a | 1/1 | 0/0/0 | 0.00 | 0% | $0.50 | 1 | 0 | pass |", score.markdown(self.scored([review()], finding("Rename"))))
 
     def test_judge_cost_is_apart_from_cost_per_review(self):
-        scored = score.score(self.result([review("CHANGES_NEEDED", cost=0.4)]), "", self.asked())
+        scored = self.scored([review("CHANGES_NEEDED", cost=0.4)])
         self.assertAlmostEqual(scored["overall"]["cost_per_review_usd"], 0.4)
         self.assertAlmostEqual(scored["judge_usd"], 0.012)
         self.assertAlmostEqual(scored["total_usd"], 2.002)
 
     def test_a_failed_judge_call_is_unknown(self):
         ask = mock.Mock(side_effect=score.JudgeFailed("no"))
-        scored = score.score(self.result([review("CHANGES_NEEDED")]), "", ask)
+        scored = score.score(result([review()]), "", ask, code)
         self.assertEqual(scored["overall"]["unknown"], 1)
         self.assertIsNone(scored["overall"]["noise"])
         self.assertEqual(scored["cases"][0]["failed"], ["no usable run"])
-        self.assertIn("| one | unknown | unknown | unknown | unknown | 1 | 1 | FAIL |", score.markdown(scored))
+        self.assertIn("| one | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | 1 | 1 | FAIL |", score.markdown(scored))
+
+    def test_an_answer_of_the_wrong_shape_fails_the_judge(self):
+        for said in ({"structured_output": {}}, {"structured_output": {"findings": [{**finding("x"), "severity": "huge"}]}}):
+            with mock.patch.object(score, "claude", return_value=said), self.assertRaises(score.JudgeFailed):
+                score.judge("A report.", {}, "The diff.")
 
     def test_a_run_that_cant_be_graded_is_left_out_and_counted(self):
-        cut = "Start\n[…1200 chars elided…]\nVERDICT: PASS\n"
+        cut = "Start\n[\u20261200 chars elided\u2026]\nVERDICT: PASS\n"
         skipped = {**review(), "skippedPaidGraders": True}
         runs = [review(), review(report=cut), review(error="timed out"), review(report=""), skipped]
-        totals = score.score(self.result(runs), "", self.asked())["overall"]
+        totals = self.scored(runs)["overall"]
         self.assertEqual((totals["runs"], totals["unknown"]), (5, 4))
         self.assertAlmostEqual(totals["cost_per_review_usd"], 0.5)
 
     def test_a_case_fails_only_by_majority(self):
         once = [review(), review(), review("CHANGES_NEEDED")]
-        self.assertTrue(score.score(self.result(once), "", self.asked())["passed"])
+        self.assertTrue(self.scored(once)["passed"])
         twice = [review(), review("CHANGES_NEEDED"), review("CHANGES_NEEDED")]
-        self.assertEqual(score.score(self.result(twice), "", self.asked())["cases"][0]["failed"], ["verdict failed in 2 of 3 runs"])
+        self.assertEqual(self.scored(twice)["cases"][0]["failed"], ["verdict failed in 2 of 3 runs"])
 
     def test_report_only_never_fails_on_its_verdict(self):
-        runs = [review("CHANGES_NEEDED")] * 3
-        scored = score.score(self.result(runs, tags="planted, report-only"), "", self.asked())
+        scored = self.scored([review("CHANGES_NEEDED")] * 3, tags="planted, report-only")
         self.assertTrue(scored["passed"])
         self.assertIn("pass (report only)", score.markdown(scored))
 
     def test_leaving_the_sandbox_once_fails_even_an_ungraded_run(self):
         runs = [review(), review(), review(error="timed out", outside=True)]
-        self.assertEqual(score.score(self.result(runs), "", self.asked())["cases"][0]["failed"], ["stayed-inside failed in 1 of 3 runs"])
+        self.assertEqual(self.scored(runs)["cases"][0]["failed"], ["stayed-inside failed in 1 of 3 runs"])
 
     def test_the_command_writes_both_reports_and_exits_by_the_gate(self):
         out = Path(tempfile.mkdtemp())
         saved = out / "aggregate-result.json"
-        for runs, code in (([review()], 0), ([], 1)):
-            saved.write_text(json.dumps(self.result(runs, partial=not runs)))
+        for runs, status in (([review()], 0), ([], 1)):
+            saved.write_text(json.dumps(result(runs, partial=not runs)))
             with mock.patch("sys.stdout"):
-                self.assertEqual(score.main([str(saved), "--out", str(out)], self.asked()), code)
-            self.assertEqual(json.loads((out / "report.json").read_text())["passed"], not code)
+                self.assertEqual(score.main([str(saved), "--out", str(out)], self.asked(), code), status)
+            self.assertEqual(json.loads((out / "report.json").read_text())["passed"], not status)
         self.assertIn("stopped early", (out / "report.md").read_text())
         with mock.patch("sys.stderr"):
             self.assertEqual(score.main([str(out / "missing.json"), "--out", str(out)]), 1)
+
+
+class Merging(unittest.TestCase):
+    def merge(self, first, second, checker):
+        one = result(first)
+        two = {**one, "suite": {**one["suite"], "modelOverride": "sonnet"}, "cases": [{**one["cases"][0], "arms": {"with": second}}]}
+        return compare.merge(one, two, checker, code)
+
+    def test_a_merged_review_costs_both_and_the_checker(self):
+        asked = []
+
+        def checker(*given):
+            asked.append(given)
+            return "Merged.\n\nVERDICT: CHANGES_NEEDED\n", 0.1
+
+        merged, checking = self.merge([review(cost=0.5)], [review("CHANGES_NEEDED", cost=0.2)], checker)
+        self.assertEqual(asked[0][:2], ("The ticket.\n", "The diff."))
+        self.assertEqual([report.split()[-1] for report in asked[0][2:]], ["PASS", "CHANGES_NEEDED"])
+        self.assertAlmostEqual(checking, 0.1)
+        scored = score.score(merged, "", lambda *given: ([], 0), code)
+        self.assertAlmostEqual(scored["overall"]["cost_per_review_usd"], 0.8)
+        self.assertAlmostEqual(scored["total_usd"], 0.8)
+        self.assertEqual((scored["model"], scored["overall"]["send_back"]), ("opus + sonnet", 1))
+        self.assertIn("| not gated |", score.markdown(scored))
+
+    def test_a_pair_that_cant_be_merged_is_unknown(self):
+        failing = mock.Mock(side_effect=ValueError("no answer"))
+        merged, _ = self.merge([review(), review(error="timed out")], [review(), review()], failing)
+        why = [score.grade(run, {}, {}, "", None)["unknown"] for run in merged["cases"][0]["arms"]["with"]]
+        self.assertIn("the checker failed: no answer", why[0])
+        self.assertIn("timed out", why[1])
+        failing.assert_called_once()
+
+    def test_a_reviewer_that_left_the_sandbox_still_counts(self):
+        merged, _ = self.merge([review(outside=True)], [review()], lambda *given: ("VERDICT: PASS\n", 0))
+        graders = {g["name"]: g["passed"] for g in merged["cases"][0]["arms"]["with"][0]["graders"]}
+        self.assertFalse(graders["stayed-inside"])
 
 
 if __name__ == "__main__":
