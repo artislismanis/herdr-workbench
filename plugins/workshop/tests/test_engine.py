@@ -21,7 +21,7 @@ from workshop.__main__ import advance_all, finish_reply  # noqa: E402
 from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, WATCH, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
-from workshop.shell import ToolError  # noqa: E402
+from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import Comment, Item, PrepareSource, PullRequestSource, SweepSource, Ticket  # noqa: E402
 from workshop.store import FOCUS, Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -776,8 +776,9 @@ class Prepare(unittest.TestCase):
         self.assertEqual(run.current["id"], "design")
 
     def test_a_pass_on_a_talk_you_agreed_still_writes_it(self):
+        self.tools.changed = [" M terraform/.terraform.lock.hcl"]
         run = self.start()
-        self.tools.changed = ["terraform/.terraform.lock.hcl"]
+        self.tools.changed = ["MM terraform/.terraform.lock.hcl"]
         run = self.agree(run)
         self.assertEqual((run.status, self.ticket.text), ("parked", "Body"))
         self.tools.changed = []
@@ -2038,6 +2039,16 @@ class FixingCi(OnAPr):
         run = self.later(run)
         self.assertEqual((run.label, self.tools.removed, self.tools.closed_workspaces, self.tools.closed), ("green", [], [], ["p2"]))
 
+    def test_a_rebased_fix_replaces_only_workshops_own_branch(self):
+        for branch, forced, pushes in (("workshop/de-7", ["workshop/de-7"], 0), ("their-branch", [], 1)):
+            with self.subTest(branch):
+                self.setUp()
+                self.tools.work.mkdir()
+                self.tools.pr_worktree = lambda repo, number, base, branch=branch: (self.tools.work, branch)
+                self.tools.tips, self.tools.made, self.tools.ancestor = {branch: "old"}, ["old"], False
+                run = self.agent_says(self.start(), "FIXED")
+                self.assertEqual((getattr(self.tools, "forced", []), self.tools.pushes, run.current["id"]), (forced, pushes, "ci"))
+
     def test_your_own_checkout_is_never_taken_over(self):
         self.tools.pr_worktree = lambda repo, number, base: (self.root, "my-branch")
         run = self.start()
@@ -3095,6 +3106,15 @@ class FakeTools:
     def push(self, work, branch):
         self.pushes += 1
 
+    branch_kept = True
+
+    def has_branch(self, repo, branch):
+        return self.branch_kept
+
+    def discard(self, work, paths):
+        self.discarded = [*getattr(self, "discarded", []), *paths]
+        self.changed = [line for line in self.changed if line[3:] not in paths]
+
     def find_pr(self, work, branch):
         return self.pr
 
@@ -3884,10 +3904,11 @@ class Resume(Case):
         self.assertEqual(self.tools.started.count("ws-de-1"), 2)
 
     def test_a_read_only_breach_reruns_the_step_on_resume(self):
+        self.tools.changed = [" M src/a.py"]
         run = self.start()
-        self.tools.changed = ["M src/a.py"]
+        self.tools.changed = ["MM src/a.py"]
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
-        self.tools.changed = []
+        self.tools.changed = [" M src/a.py"]
         prompts = len(self.tools.prompts)
         run = self.engine.resume(run)
         self.assertEqual(len(self.tools.prompts), prompts + 1)
@@ -3932,10 +3953,12 @@ class Parking(Case):
         run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: MAYBE\n")
         self.assertIn("no valid verdict", run.reason)
 
-    def test_a_read_only_step_that_edits_parks(self):
+    def test_a_read_only_step_that_edits_a_file_already_changed_parks(self):
+        self.tools.changed = [" M src/a.py"]
         run = self.start()
-        self.tools.changed = ["M src/a.py"]
+        self.tools.changed = ["MM src/a.py"]
         self.assertIn("read-only", self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n").reason)
+        self.assertFalse(hasattr(self.tools, "discarded"))
 
     def test_a_step_past_its_time_limit_parks(self):
         run = self.start()
@@ -3948,6 +3971,69 @@ class Parking(Case):
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertIn("changed nothing", run.reason)
         self.assertEqual(self.tools.pushes, 0)
+
+
+class Recovers(Case):
+    """Stops that workshop clears by itself, so the run moves on without you."""
+
+    def events(self, kind):
+        return [e for e in self.engine.store.history() if e["type"] == kind]
+
+    def test_a_worktree_removed_under_the_run_is_made_again(self):
+        run = self.start()
+        shutil.rmtree(self.tools.work)
+        self.tools.statuses["ws-de-1"] = "gone"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, self.tools.worktrees, Path(run.worktree).is_dir()), ("running", "prompted", 2, True))
+        self.assertEqual([e["path"] for e in self.events("worktree_gone")], [str(self.tools.work)])
+
+    def test_a_worktree_gone_with_its_branch_and_commits_parks(self):
+        run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        shutil.rmtree(self.tools.work)
+        self.tools.branch_kept = False
+        run = self.park_gone(run)
+        self.assertIn("its commits are lost", run.reason)
+        self.assertEqual(self.tools.worktrees, 1)
+
+    def test_a_read_only_steps_stray_files_are_put_back_and_its_report_taken(self):
+        run = self.start()
+        self.tools.changed = ["?? notes.md", " M src/a.py"]
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.status, run.current["id"], self.tools.discarded, self.tools.changed), ("running", "implement", ["notes.md", "src/a.py"], []))
+        self.assertEqual(self.events("discarded")[0]["paths"], ["notes.md", "src/a.py"])
+
+    def test_a_run_parked_on_a_pane_prompt_goes_on_once_the_agent_has_finished(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"] = "blocked"
+        self.assertIn("is waiting for an answer in its pane", self.engine.advance(run).reason)
+        notes = len(self.tools.notes)
+        advance_all(self.engine)
+        self.assertEqual((self.engine.store.find("DE-1").status, len(self.tools.notes)), ("parked", notes))
+        (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n", encoding="utf-8")
+        self.tools.statuses["ws-de-1"] = "idle"
+        advance_all(self.engine)
+        run = self.engine.store.find("DE-1")
+        self.assertEqual((run.status, run.current["id"], len(self.events("unparked")), self.events("intervened")), ("running", "implement", 1, []))
+
+    def test_gh_unable_to_reach_github_leaves_the_step_for_the_next_tick(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("copilot"), self.source)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        with mock.patch.object(self.tools, "copilot", side_effect=Offline("gh api failed: error connecting to api.github.com")):
+            run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, self.tools.notes), ("running", "asked", []))
+        self.assertEqual(self.events("offline")[0]["step"], "copilot")
+        self.tools.copilot_reviewed = True
+        self.assertEqual(self.engine.advance(run).status, "done")
+
+    def test_gh_retries_a_connection_error_but_not_an_answer_from_github(self):
+        failed = lambda words: subprocess.CompletedProcess([], 1, "", words)  # noqa: E731
+        for words, kind, calls in (("error connecting to api.github.com", Offline, 3), ("HTTP 404: Not Found", ToolError, 1)):
+            with self.subTest(words), mock.patch("workshop.shell.subprocess.run", return_value=failed(words)) as ran, mock.patch("workshop.shell.time.sleep") as slept:
+                with self.assertRaises(ToolError) as raised:
+                    Tools().find_pr(self.root, "workshop/de-1")
+                self.assertEqual((type(raised.exception), ran.call_count, slept.call_count), (kind, calls, calls - 1))
 
 
 class Guard(Case):
@@ -5212,6 +5298,13 @@ class RealCommit(unittest.TestCase):
         engine, run = Engine(Tools(), None, None, None), Run(repo="r", key="1", repo_path="", base="main", pipeline={}, branch="work")
         with self.assertRaisesRegex(Park, "Someone else pushed"):
             engine._push(run, self.work)
+
+    def test_discard_puts_back_only_the_files_named(self):
+        self.write("app.py", "changed")
+        self.write("new.txt", "the step's")
+        self.write("keep.txt", "yours")
+        Tools().discard(self.work, ["app.py", "new.txt"])
+        self.assertEqual((Tools().changes(self.work), (self.work / "app.py").read_text()), (["?? keep.txt"], "one"))
 
     def test_an_agents_push_then_a_rebase_is_replaced(self):
         self.branch()

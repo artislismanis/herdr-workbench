@@ -65,6 +65,7 @@ EVENTS = {
     "created": Event("2026-11-01", "A sweep's proposal you agreed to filed a ticket.", {"ticket": TICKET}),
     "decision_kept": Event("2026-11-22", "You kept an answer as a standing decision for the repo."),
     "deployed": Event("2026-11-01", "A merged PR was first seen in an environment.", {"environment": Field("`preprod` or `prod`")}),
+    "discarded": Event("2026-12-01", "A read-only step changed files that were clean before it, so workshop put them back and took its report.", {"step": STEP, "paths": Field("the files put back or removed")}),
     "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
     "finished": Event(
         "2026-10-31",
@@ -103,6 +104,7 @@ EVENTS = {
     ),
     "move_failed": Event("2026-10-31", "The ticket couldn't be moved to match its run.", {"move": Field("where it was to go"), "reason": REASON}, retired={"stage": Field("where it was to go, before `move`")}),
     "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
+    "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "parked": Event("2026-10-31", "A run stopped because something went wrong.", {"reason": REASON}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR."),
@@ -191,10 +193,12 @@ EVENTS = {
     ),
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
+    "unparked": Event("2026-12-01", "A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step.", {"step": STEP, "reason": Field("why it had parked")}),
     "watch_stopped": Event("2026-11-30", "The watch on a delivery's PR ended.", {"reason": Field("`merged`, `closed`, `dropped`, `removed`, `turned off` or `days up`")}),
     "watching": Event("2026-11-30", "The watch began on a delivery's PR, or began again after it was turned off."),
     "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}),
     "worktree": Event("2026-10-31", "A run got its worktree.", {"path": Field("the folder")}),
+    "worktree_gone": Event("2026-12-01", "A run's worktree was removed under it, so workshop made it again.", {"path": Field("the folder that had gone")}),
 }
 
 

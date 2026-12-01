@@ -2,13 +2,23 @@
 
 import json
 import os
+import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
 
+OFFLINE = re.compile(r"error connecting to|connection (timed out|reset|refused)|i/o timeout|TLS handshake timeout|no such host")
+GH_TRIES = 3  # a few seconds in all, as a tick holds the lock while it waits
+
+
 class ToolError(RuntimeError):
     pass
+
+
+class Offline(ToolError):
+    """gh couldn't reach GitHub, which passes. An answer from GitHub, such as a 4xx, is a plain ToolError."""
 
 
 def write_private(path: Path, text: str) -> None:
@@ -19,9 +29,14 @@ def write_private(path: Path, text: str) -> None:
 
 
 def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None) -> str:
-    done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True, text=True, env=env)
+    for tried in range(1, GH_TRIES + 1):
+        done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True, text=True, env=env)
+        offline = done.returncode != 0 and argv[0] == "gh" and bool(OFFLINE.search(done.stderr))
+        if not offline or tried == GH_TRIES:
+            break
+        time.sleep(tried)
     if done.returncode != 0:
-        raise ToolError(f"{argv[0]} {argv[1] if len(argv) > 1 else ''} failed: {done.stderr.strip()}")
+        raise (Offline if offline else ToolError)(f"{argv[0]} {argv[1] if len(argv) > 1 else ''} failed: {done.stderr.strip()}")
     return done.stdout
 
 
