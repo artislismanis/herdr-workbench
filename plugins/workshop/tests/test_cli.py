@@ -1048,6 +1048,49 @@ class Cli(unittest.TestCase):
         self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("a", "b", "c", "gone")], [20, 5.5, 0, 0])
         self.assertEqual(budget_for({"repos": {"a": {}}})(SimpleNamespace(repo="a")), 0)
 
+    def token_config(self, text):
+        found = self.config.parent / "token"
+        if text is not None:
+            found.write_text(text, encoding="utf-8")
+        self.config.write_text(f'[repos]\n[github]\nagent_token_file = "{found}"\n', encoding="utf-8")
+        return found
+
+    def test_a_token_file_that_cant_give_one_token_stops_every_command(self):
+        for text, why in ((None, "can't read"), ("", "must hold one token"), (" \n", "must hold one token"), ("agent-token-for-tests more", "must hold one token")):
+            with self.subTest(text=text):
+                found = self.token_config(text)
+                for command in ("status", "tick", "advance", "doctor"):
+                    code, err = self.run_main(command)
+                    self.assertEqual(code, 1)
+                    self.assertIn(str(found), err)
+                    self.assertIn(why, err)
+                    self.assertNotIn("agent-token-for-tests", err)
+
+    def test_a_token_file_must_be_a_full_path(self):
+        for text in ('agent_token_file = "token"', 'agent_token_file = ""', "agent_token_file = 3"):
+            self.config.write_text(f"[repos]\n[github]\n{text}\n", encoding="utf-8")
+            code, err = self.run_main("status")
+            self.assertEqual(code, 1)
+            self.assertIn("agent_token_file must be a full path", err)
+
+    def test_the_token_goes_to_the_tools_and_never_into_workshops_own_environment(self):
+        found = self.token_config("agent-token-for-tests\n")
+        before = dict(os.environ)
+        for cfg, token in (({"github": {"agent_token_file": str(found)}}, "agent-token-for-tests"), ({"github": {}}, ""), ({}, "")):
+            self.assertEqual(cli.agent_token(cfg), token)
+        engine = mock.Mock()
+        engine.explain.return_value = ""
+        with mock.patch.object(cli, "Engine", return_value=engine) as built, contextlib.redirect_stdout(io.StringIO()):
+            main(["resume", "7"])
+        self.assertEqual(built.call_args.args[0].agent_token, "agent-token-for-tests")
+        self.assertEqual({name: os.environ.get(name) for name in ("GH_TOKEN", "GITHUB_TOKEN")}, {name: before.get(name) for name in ("GH_TOKEN", "GITHUB_TOKEN")})
+        self.assertEqual(cli.chat_of({"chat": {}, "github": {"agent_token_file": str(found)}}).ask_claude.__self__.agent_token, "agent-token-for-tests")
+
+    def test_a_token_file_from_home_is_found(self):
+        Path(self.config.parent, "token").write_text("agent-token-for-tests", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HOME": str(self.config.parent)}):
+            self.assertEqual(cli.agent_token({"github": {"agent_token_file": "~/token"}}), "agent-token-for-tests")
+
     def test_a_mistake_in_your_hours_is_an_error(self):
         self.config.write_text('[repos]\n[throttle.hours]\ntues = [20, 23]\n', encoding="utf-8")
         for command in ("status", "doctor"):

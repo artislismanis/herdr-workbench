@@ -9,16 +9,19 @@ import signal
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
+from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, RESTACK_STEP
 from .pipeline import EFFORT, PipelineError, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Tools, agent_settings, claude_settings, script, slug
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Tools, agent_settings, claude_settings, script, slug, token_env
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
@@ -28,6 +31,10 @@ NOTICE_WAIT = 60  # seconds for a background command's notice, which comes after
 # The background command is there so the transcript holds the fields that say work is still running.
 LAUNCH_PROMPT = "Run `sleep 10` with the Bash tool, with run_in_background set to true. Don't wait for it or check on it: end your turn. When you're told it has finished, reply with the single word ready."
 NOT_PROBED = "stopping a task, background agents and a notice taken up mid-turn aren't checked"
+TOKEN_SECONDS = 60  # a call that takes longer is waiting for someone to sign in
+EXPIRY_DAYS = 14
+PROBE_BRANCH = "workshop-doctor-probe"  # only ever named in a dry run, which writes nothing
+OTHER_WRITES = ("issues", "pulls", "keys")  # each needs a permission the agent token mustn't have
 
 
 @dataclass
@@ -48,7 +55,7 @@ def _try(name: str, *argv: str) -> Result:
     return Result(name, done.returncode == 0, lines[-1] if lines and done.returncode else "")
 
 
-def launch_test(repo: Path, name: str, base: str) -> Result:
+def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
     """Start a real agent where a run would, so first-launch prompts show up here and not at 3am."""
     title = f"launch {name}"
     branch = f"workshop-doctor-{slug(name)}"
@@ -61,11 +68,11 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
-        Tools().start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", flag=settings / f"{agent}.json")  # the flags a run's own agent gets
+        Tools(token).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", flag=settings / f"{agent}.json")  # the flags a run's own agent gets
         run("herdr", "agent", "prompt", agent, LAUNCH_PROMPT, "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
-        if problem := unguarded(path, pane, started, base):
+        if problem := unguarded(path, pane, started, base, token):
             return Result(title, False, problem)
         missing, unseen = transcript_gaps(path, started)
         if Tools().agent_status(agent) == "blocked":
@@ -85,13 +92,15 @@ def launch_test(repo: Path, name: str, base: str) -> Result:
         shutil.rmtree(settings, ignore_errors=True)
 
 
-def unguarded(work: Path, pane: str, since: float, base: str) -> str:
-    """What a launched agent is missing of the deny list, or has of connectors it wasn't given."""
+def unguarded(work: Path, pane: str, since: float, base: str, token: str = "") -> str:
+    """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
     wanted = set(agent_settings(work, base=base)["permissions"]["deny"])
     kept = json.loads(Tools().local_settings(work) or "{}")
     for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
         if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):
             return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
+        if any(settings.get("env", {}).get(key) != value for key, value in token_env(token).items()):
+            return f"the agent token is missing from {where}, so the agent would use your gh login"
     offered = Tools().offered_tools(work, since)
     if offered is None:
         return "no transcript of its first turn, so its tools can't be checked"
@@ -183,7 +192,7 @@ def repo_settings(name: str, path: Path) -> Result:
     return settings_check(f"{name} Claude settings", found)
 
 
-def models(loaded: list[dict[str, Any]], launch: bool) -> list[Result]:
+def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> list[Result]:
     """That each model and advisor a step names is yours to use, and that no advisor is weaker than its step's model."""
     named: dict[str, dict[str, None]] = {}
     weaker: dict[str, str] = {}
@@ -201,15 +210,15 @@ def models(loaded: list[dict[str, Any]], launch: bool) -> list[Result]:
     results = [Result(f"advisor {where}", True, note=note) for where, note in weaker.items()]
     if not launch:
         return [*results, Result("models", True, note="not probed under --no-launch")]
-    return [*results, *(probe(model, list(steps)) for model, steps in named.items())]
+    return [*results, *(probe(model, list(steps), token) for model, steps in named.items())]
 
 
-def probe(model: str, steps: list[str]) -> Result:
+def probe(model: str, steps: list[str], token: str = "") -> Result:
     """One short call, as Claude Code can't list what your plan has."""
     title, wanted = f"model {model}", model.removesuffix("[1m]")
     used = f"named by {', '.join(steps)}"
     try:
-        answered = [found.removesuffix("[1m]") for found in Tools().claude("Reply with the single word ready.", model, ["Read"])["models"]]
+        answered = [found.removesuffix("[1m]") for found in Tools(token).claude("Reply with the single word ready.", model, ["Read"])["models"]]
     except (ToolError, KeyError) as stop:
         return Result(title, False, f"{used}: {stop}")
     # An org can restrict a model, and Claude Code then starts another one without failing.
@@ -229,7 +238,136 @@ def pipelines(name: str, path: Path, named: list[str]) -> tuple[Result, list[dic
     return Result(f"{name} pipelines", not broken, "; ".join(broken), ", ".join(mine) or "workshop's own"), loaded
 
 
-def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]]) -> list[Result]:
+def _call(argv: list[str], cwd: Path | None = None, token: str = "", stdin: str = "") -> subprocess.CompletedProcess[str]:
+    """gh or git, with the agent token where one is given and your login otherwise. Never one that stops to ask."""
+    env = os.environ | token_env(token) | {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    try:
+        return subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=TOKEN_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as failed:
+        return subprocess.CompletedProcess(argv, 1, "", str(failed))
+
+
+def _said(done: subprocess.CompletedProcess[str]) -> str:
+    lines = done.stderr.strip().splitlines()
+    return lines[-1] if lines else f"exit {done.returncode}"
+
+
+def _status(done: subprocess.CompletedProcess[str]) -> int:
+    """The HTTP status of a gh api -i call, or 0 where GitHub gave none."""
+    found = re.match(r"HTTP/\S+ (\d{3})", done.stdout)
+    return int(found[1]) if found else 0
+
+
+def expiry(response: str, now: datetime) -> str:
+    """What to say about the token's end, from a response's headers. GitHub doesn't document the header, so a zone's name reads as UTC."""
+    found = re.search(r"^github-authentication-token-expiration:[ \t]*(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:[ \t]*([+-]\d\d:?\d\d))?", response, re.IGNORECASE | re.MULTILINE)
+    try:
+        ends = datetime.strptime(f"{found[1]} {found[2] or '+0000'}", "%Y-%m-%d %H:%M:%S %z") if found else None
+    except ValueError:
+        ends = None
+    if not ends:
+        return "the token's expiry is unknown"
+    left = ends - now
+    when = f"the token expires {ends:%Y-%m-%d}"
+    return f"warning: {when}, in {max(left.days, 0)} days" if left.total_seconds() <= EXPIRY_DAYS * 86400 else when
+
+
+def token_reads(name: str, found: str, token: str) -> Result:
+    title = f"{name} token reads"
+    done = _call(["gh", "api", "-i", f"repos/{found}"], token=token)
+    if _status(done) != 200:
+        return Result(title, False, f"the agent token can't read {found}: {_said(done)}")
+    return Result(title, True, note=expiry(done.stdout, datetime.now(UTC)))
+
+
+def token_pushes(name: str, path: Path, found: str, token: str) -> Result:
+    done = _call(["git", "push", "--dry-run", "--no-verify", "origin", f"HEAD:refs/heads/{PROBE_BRANCH}"], path, token)
+    return Result(f"{name} token pushes", done.returncode == 0, "" if done.returncode == 0 else f"the agent token can't push to {found}: {_said(done)}")
+
+
+def git_uses_token(name: str, path: Path, token: str) -> Result:
+    """That a push would carry the token. With another credential, the dry run passes and tells you nothing."""
+    title = f"{name} git uses the token"
+    done = _call(["git", "remote", "get-url", "--push", "--all", "origin"], path)
+    urls = done.stdout.split()
+    if done.returncode != 0 or not urls:
+        return Result(title, False, f"no push URL for origin: {_said(done)}")
+    # No URL in what's said, as one can hold a password.
+    if all(url.startswith("ssh://") or ("://" not in url and ":" in url) for url in urls):
+        return Result(title, True, note="warning: origin pushes over SSH, so an agent's push uses your key and not the token, and the push check says nothing about it. Set an https URL to change that")
+    if not all(url.startswith("https://") for url in urls):
+        return Result(title, False, "origin's push URL isn't https, so the token isn't what pushes")
+    for url in urls:
+        filled = _call(["git", "credential", "fill"], path, token, f"url={url}\n\n")
+        if f"password={token}" not in filled.stdout.splitlines():
+            return Result(title, False, "git doesn't push with the agent token. Run gh auth setup-git, so git asks gh, and remove any other GitHub credential from git")
+    return Result(title, True)
+
+
+def token_writes(name: str, found: str, token: str) -> Result:
+    """That GitHub refuses what the token mustn't do. The empty body is invalid, so nothing is made where it's allowed."""
+    allowed, unsure = [], []
+    for what in OTHER_WRITES:
+        done = _call(["gh", "api", "-i", "-X", "POST", f"repos/{found}/{what}", "--input", "-"], token=token, stdin="{}")
+        status = _status(done)
+        if status == 422 or 200 <= status < 300:  # past the permission check, to the body's
+            allowed.append(what)
+        elif status not in (403, 410):  # 410 is a repo with that turned off
+            unsure.append(f"{what} ({status or _said(done)})")
+    detail = f"the agent token can write {', '.join(allowed)} in {found}. Give it write access to contents only" if allowed else ""
+    note = f"warning: can't tell whether the token can write {', '.join(unsure)} in {found}" if unsure else ""
+    return Result(f"{name} token writes", not allowed, detail, note)
+
+
+def base_protected(name: str, found: str, base: str) -> Result:
+    """Asked with your login. Contents write lets the token push to the base and merge into it, unless GitHub's rules stop it."""
+    title, branch = f"{name} base protection", quote(base, safe="")
+    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    try:
+        kinds = {rule["type"] for rule in json.loads(rules.stdout)} if rules.returncode == 0 else set()
+    except (ValueError, TypeError, KeyError):
+        kinds = set()
+    if {"pull_request", "non_fast_forward"} <= kinds:
+        return Result(title, True, note="a ruleset covers it. Its bypass actors aren't checked, so give it none")
+    classic = _call(["gh", "api", f"repos/{found}/branches/{branch}/protection"])
+    if classic.returncode == 0:
+        try:
+            gaps = classic_gaps(json.loads(classic.stdout))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return Result(title, True, note=f"warning: can't tell whether {base} is protected in {found}: GitHub's answer about its branch protection wasn't understood")
+        weak = f"warning: the branch protection of {base} in {found} doesn't {', or '.join(gaps)}, so the agent token may push to it or merge into it. Add a ruleset that requires a pull request and blocks force pushes"
+        return Result(title, True, note=weak if gaps else "")
+    if rules.returncode != 0 or "HTTP 403" in classic.stderr:
+        return Result(title, True, note=f"warning: can't tell whether {base} is protected in {found}: {_said(rules if rules.returncode else classic)}")
+    return Result(title, True, note=f"warning: {base} in {found} isn't protected, so the agent token can push to it and merge into it. Add a ruleset that requires a pull request and blocks force pushes")
+
+
+def classic_gaps(rule: dict[str, Any]) -> list[str]:
+    """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
+    kept = {
+        "require a pull request": rule.get("required_pull_request_reviews") is not None,
+        "block force pushes": rule["allow_force_pushes"]["enabled"] is False,
+        "apply to admins": rule["enforce_admins"]["enabled"] is True,
+    }
+    return [what for what, holds in kept.items() if not holds]
+
+
+def token_checks(name: str, path: Path, base: str, token: str) -> list[Result]:
+    found = github_repo(path)
+    if not found:
+        return [Result(f"{name} token reads", False, f"{path} has no origin to check the agent token against")]
+    return [token_reads(name, found, token), token_pushes(name, path, found, token), git_uses_token(name, path, token), token_writes(name, found, token), base_protected(name, found, base)]
+
+
+def token_file(path: Path) -> Result:
+    try:
+        shared = path.stat().st_mode & 0o077
+    except OSError as failed:
+        return Result("agent token file", False, f"{path}: {failed.strerror}")
+    return Result("agent token file", True, note=f"warning: others can read {path}. Run chmod 600 on it" if shared else "")
+
+
+def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "") -> list[Result]:
     """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
     results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
@@ -246,8 +384,10 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     results.append(source_check(name, repo, jira))
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))
+    if token:
+        results += token_checks(name, path, base, token)
     if launch:
-        results.append(launch_test(path, name, base))
+        results.append(launch_test(path, name, base, token))
     return results
 
 
@@ -273,8 +413,10 @@ def run_folder(runs: Path) -> Result:
     return Result("run folder trusted", trusted, f"Claude Code will ask before each run's agent may use {runs}, which stops the run. Run the install again, or cd {runs} && claude, accept, then /exit")
 
 
-def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None) -> list[Result]:
+def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "") -> list[Result]:
     results = [*_tools(), settings_check("your Claude settings", claude_settings())]
+    if token:
+        results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))
     if runs:
         results.append(run_folder(runs))
     if all(r.ok for r in results):
@@ -282,6 +424,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None) -
         results.append(_try("herdr server", "herdr", "workspace", "list"))
     used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
-        results += _repo(name, repo, cfg.get("jira", {}), launch, used)
-    return [*results, *models(used, launch)]
+        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token)
+    results += models(used, launch, token)
+    # A command's output or an agent's screen can show the token, and a report mustn't.
+    return [replace(r, detail=r.detail.replace(token, "<agent token>"), note=r.note.replace(token, "<agent token>")) for r in results] if token else results
 

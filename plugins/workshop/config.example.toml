@@ -117,6 +117,14 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 
 # ══ 3. Enhancements ══════════════════════════════════════════════════════════════════════════════
 
+# ── A GitHub token for agents ────────────────────────────────────────────────────────────────────
+# Agents get your gh login unless you name a token here. Make a fine-grained one for these repos with
+# Contents read and write; Pull requests, Issues, Actions, Commit statuses and Dependabot alerts
+# read-only; nothing else. Save it in a file and chmod 600 it. Workshop's own steps keep your login.
+# README: A token that can't act as you
+# [github]
+# agent_token_file = "~/.config/workshop/agent-token"   # a path, never the token itself
+
 # ── Chat ─────────────────────────────────────────────────────────────────────────────────────────
 # Slack, or any chat with an MCP server set up in Claude Code. Leave it out for no chat at all.
 # Picks up PR links from channels as review asks. Tool names depend on your server: `claude mcp list`, or

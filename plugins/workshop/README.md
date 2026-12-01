@@ -40,7 +40,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop stats` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
-| `workshop doctor [--no-launch]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips the last two |
+| `workshop doctor [--no-launch]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips the last two. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
 
@@ -78,7 +78,7 @@ Reviewing the same PR again, once it has new commits, follows the PR's head and 
 
 ## Fixing CI on your PR
 
-`a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. The agent lists the PR's checks with `gh pr checks`, reads the failing ones' logs, and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky check it reruns. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more.
+`a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. Workshop lists the failing checks for the agent, which reads their logs and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky GitHub Actions check workshop reruns on the agent's word, once the other checks have finished, and a flaky check of another CI the agent reruns with that CI's tool. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more.
 
 While the PR is a draft only you see it, so the fix goes straight out. Once it's open to your team, the fix waits: the run says `decide`, `g` shows the fix in hunk beside the agent, and `a` pushes it or tells the agent what to change. Someone else pushing to the PR in the meantime stops the run rather than overwrite it.
 
@@ -288,6 +288,39 @@ The git rules hold after `git -C` and `git -c` too, behind a full path such as `
 
 These rules match a command's text, so they stop mistakes and ordinary injected instructions, not a determined agent. These get past them, among other wordings: `-n` further along a commit, such as `git commit -a -n` or `-an`, `-uf`, `git push origin +branch`, `feature:main`, a bare `git push` while on the base, another shell or option order such as `bash -e -c`, `env git`, a relative path such as `./git`, a script, and a hook an agent writes into its settings, which Claude reloads while it runs. Inside a shell's `-c`, a base push with more of the command after the branch gets past too. `workshop doctor` checks the list on a real launched agent. It also has that agent run a short background command, and fails if its transcript lacks a field that `workshop/cost.py` reads for cost or for work still running, naming it. If the agent runs no background command, doctor says what went unchecked. The fields of Claude Code's usage-limit notice are only checked on a launch that meets the limit. Stopping a task, background agents and a notice taken up mid-turn are never checked.
 
+### A token that can't act as you
+
+By default an agent has your `gh` login. To give agents less, make a [fine-grained token](https://github.com/settings/personal-access-tokens) for the repos workshop runs in, with these repository permissions and no others:
+
+| Permission | Access |
+| --- | --- |
+| Contents | Read and write |
+| Pull requests, Issues, Actions, Commit statuses, Dependabot alerts | Read-only |
+
+Save it in a file only you can read (`chmod 600`), and name the file:
+
+```toml
+[github]
+agent_token_file = "~/.config/workshop/agent-token"
+```
+
+Each agent then gets it as `GH_TOKEN` and `GITHUB_TOKEN`: a run's agents, a talk beside a stopped run, and workshop's single calls. Workshop's own pushes, PRs, reviews, replies, reruns and merges keep your login, and so does the Lead tab, where you're at the keyboard. A token file that's missing, empty or unreadable stops every command. Without `agent_token_file`, nothing changes.
+
+An agent's push uses the token only where `origin` is an https URL and git asks `gh` for the login (`gh auth setup-git`). Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
+
+`workshop doctor` checks that the token reads each repo and can push to it, that git pushes with it, and that GitHub refuses it a new issue, PR or deploy key. It warns 14 days before the token expires, where a base branch isn't protected, and where others can read the file. Classic branch protection counts only if it requires a pull request, blocks force pushes and applies to admins. A ruleset's bypass actors aren't checked.
+
+The limits:
+
+- It stops an agent acting as you by accident, or on an injected instruction that uses the token it has. It doesn't stop a script that goes looking for your login on disk. Only a separate user or a sandbox would.
+- Write access to contents is more than pushing. The token can merge a PR that branch protection lets it merge, and can create or delete branches, tags and releases.
+- The repo's `qa` command, and git hooks in workshop's own commits, still run with your login, so code an agent writes isn't covered there.
+- A fine-grained token covers one owner, so `doctor` fails, by name, for repos under another owner.
+- Agents already running keep your login until they're restarted.
+- The token is in the local settings of each run's worktree until the worktree goes. Any Claude session there reads it, yours too, also in a worktree you already had that a run used. Your `gh` writes and `hunk-pr-push` fail there. `prefix+shift+u` still works.
+- A repo that tracks `.claude/settings.local.json`, or whose `.gitignore` lets it back in, stops the run, as the token would be committed.
+- The token can't push a change under `.github/workflows`. Don't grant it Workflows: the agent leaves the refused push, and workshop's push carries the change with your login. It can then run on the draft PR with the repo's Actions token and secrets, so look at what the handover lists under `Sets rules`.
+
 **Connectors and MCP servers.** Agents start with none, so Claude may warn that they're blocked by policy. A `fresh` step that needs some names them, by URL for a claude.ai connector (`claude mcp list` shows it) or by name: `mcp = ["https://mcp.atlassian.com/v2/mcp"]`. So can the step that starts the run's own agent, such as `tasks`. That agent keeps them for the later steps it runs and for your self-review. It gets all of that server's tools, writes included. Such a step has a weaker guard, as it can widen its own list. A resumed agent loses them.
 
 ## Terms
@@ -393,7 +426,7 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 
 `M` on the board merges your PR, from its row or its run, once you confirm. It takes the first method the repo allows: squash, then a merge commit, then a rebase. It merges only an approved PR, unless the repo's table sets `merge = "admin"`. Then it merges with GitHub's admin override, and the card says so before you confirm. Either way it refuses while a check fails or still runs, or while a review thread is open, since the override skips the rules of GitHub. GitHub merges a stacked PR only through its async API, which `M` uses for one. `M` on a PR in a stack merges every PR below it too, one commit each. GitHub then moves the rest onto the base. Branch protection lets an admin through without asking. Where a ruleset blocks the merge, `M` asks GitHub to bypass it, which GitHub allows only on the bottom PR of a stack. However a PR merges, the event log records who merged it and whether it was approved. A merge with no approval shows in the recent events, and `workshop stats` counts them for each repo.
 
-Some checks can only run once a PR has merged, such as reading the runs a change to the Dependabot config starts. A PR lists them under an `After merge` heading, or in checklist items that start with "After merge". On the first merge, into preprod or prod, the run gains an `after-merge` step. A fresh Sonnet runs each check from a new checkout of the base. Where a check fails and the fix is a file change, it opens the fix as a draft PR. `PASS` sends the run on to wait for prod as before. `LATER` runs the step again in 6 hours, up to three times, and frees its slot meanwhile. `FAILED` stops the run for you, with the report.
+Some checks can only run once a PR has merged, such as reading the runs a change to the Dependabot config starts. A PR lists them under an `After merge` heading, or in checklist items that start with "After merge". On the first merge, into preprod or prod, the run gains an `after-merge` step. A fresh Sonnet runs each check from a new checkout of the base. Where a check fails and the fix is a file change, it pushes the fix on a branch of its own, and workshop opens that as a draft PR when the step ends. `PASS` sends the run on to wait for prod as before. `LATER` runs the step again in 6 hours, up to three times, and frees its slot meanwhile. `FAILED` stops the run for you, with the report.
 
 If the PR or the ticket's design has a `Release steps` heading, the run stops at a `release` gate once it's in prod, with the steps in `release.md`. `workshop approve` says they're done and lands it.
 

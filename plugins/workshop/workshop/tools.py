@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import cost
-from .shell import ToolError, run, run_json
+from .shell import ToolError, run, run_json, write_private
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -165,18 +165,31 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
+def token_env(token: str) -> dict[str, str]:
+    """What gives a process the agent token in place of your gh login, or nothing without one. Both names, so a script that reads the other one gets it too."""
+    return {"GH_TOKEN": token, "GITHUB_TOKEN": token} if token else {}
+
+
+def with_token(settings: dict[str, Any], token: str) -> dict[str, Any]:
+    """Claude settings whose env carries the agent token, beside any env already there."""
+    return settings | {"env": settings.get("env", {}) | token_env(token)} if token else settings
+
+
 def settings_file(path: Path, settings: dict[str, Any]) -> str:
     """For a claude command typed into a pane. The deny list is long, and a terminal can cut a long line short before its shell is ready."""
-    path.write_text(json.dumps(settings), encoding="utf-8")
+    write_private(path, json.dumps(settings))
     return shlex.quote(str(path))
 
 
-def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "") -> str:
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", token: str = "") -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
     """
     path = work / LOCAL_SETTINGS
+    # An exclude does nothing for a file the repo tracks, so a fix's git add -A would commit the token.
+    if token and (path.parent.is_symlink() or subprocess.run(["git", "ls-files", "--error-unmatch", LOCAL_SETTINGS], cwd=work, capture_output=True).returncode == 0):
+        raise ToolError(f"{path} is tracked by the repo, or sits behind a link, so the agent token would be committed with it. Take it out of git, then retry.")
     found = json.loads(before) if before else {}
     found |= {k: v for k, v in (("model", model), ("effortLevel", effort), ("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
     rules = found.setdefault("permissions", {})
@@ -187,14 +200,19 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
         kept = [rule for rule in kept if rule != "mcp__*"]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
+    found = with_token(found, token)
     written = json.dumps(found, indent=2) + "\n"
-    Tools().restore_settings(work, written)
+    # Before the write, so the token is never in a file git would pick up.
     if subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
         # Fixes are committed with git add -A, so the file must never ride along.
         exclude = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=work).strip()) / "info" / "exclude"
         exclude.parent.mkdir(exist_ok=True)
         with exclude.open("a", encoding="utf-8") as out:
             out.write("/.claude/settings.local.json\n")
+        # A .gitignore that lets the file back in beats the exclude.
+        if token and subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
+            raise ToolError(f"git doesn't ignore {path}, so the agent token could be committed. Look for a ! rule in the repo's .gitignore, then retry.")
+    Tools().restore_settings(work, written)
     return written
 
 
@@ -205,6 +223,11 @@ def temp_folder() -> str:
 
 
 class Tools:
+    agent_token = ""  # what agents get in place of your gh login. Workshop's own calls never use it
+
+    def __init__(self, agent_token: str = "") -> None:
+        self.agent_token = agent_token
+
     def warm(self, read: str, *args: Any) -> Any:
         """A read made before the lock, for the next same call to use once."""
         found = getattr(self, read)(*args)
@@ -545,7 +568,7 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        flag.write_text(json.dumps(settings), encoding="utf-8")
+        write_private(flag, json.dumps(with_token(settings, self.agent_token)))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl)
             if wrote:
@@ -554,7 +577,7 @@ class Tools:
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "") -> str:
         """What an agent in this checkout resumes with, written without starting one."""
-        return keep_on_resume(work, model, advisor, before, servers, base, effort, ttl)
+        return keep_on_resume(work, model, advisor, before, servers, base, effort, ttl, self.agent_token)
 
     def local_settings(self, work: Path) -> str | None:
         path = work / LOCAL_SETTINGS
@@ -563,8 +586,7 @@ class Tools:
     def restore_settings(self, work: Path, text: str) -> None:
         path = work / LOCAL_SETTINGS
         path.parent.mkdir(exist_ok=True)
-        path.unlink(missing_ok=True)  # never through a link an agent left there
-        path.write_text(text, encoding="utf-8")
+        write_private(path, text)  # never through a link an agent left there
 
     def launched_settings(self, pane: str) -> dict[str, Any]:
         """The --settings the agent in this pane is running with, from its process."""
@@ -597,7 +619,7 @@ class Tools:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', agent_settings())}")
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.agent_token))}")
 
     def prompt(self, name: str, text: str) -> None:
         # Waits only until the agent has started, so "idle" afterwards means it finished.
@@ -637,8 +659,10 @@ class Tools:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
+        # Through the environment, as settings given here go on the command line, where ps shows them.
+        env = os.environ | token_env(self.agent_token) if self.agent_token else None
         try:
-            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=CHAT_TIMEOUT)
+            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=CHAT_TIMEOUT, env=env)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         try:
@@ -687,7 +711,7 @@ class Tools:
     def commit_all(self, work: Path, message: str) -> list[str]:
         """Commits what the agents left, but for files that look like secrets. Returns their names."""
         self.stage(work)
-        held = [path for path in _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT") if looks_secret(path) and not _from_merge(work, path)]
+        held = [path for path in _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT") if self._secret(path) and not _from_merge(work, path)]
         if held:
             run("git", "reset", "-q", "--", *(f":(literal){path}" for path in held), cwd=work)
         if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=work).returncode != 0:
@@ -695,6 +719,10 @@ class Tools:
             if done.returncode != 0:
                 raise CommitRefused(f"git commit failed:\n{done.stdout.strip()}\n{done.stderr.strip()}".strip())
         return held
+
+    def _secret(self, path: str) -> bool:
+        """A file that looks like a secret, or the local settings while they hold the agent token, should an agent's .gitignore let them in."""
+        return looks_secret(path) or (bool(self.agent_token) and path == LOCAL_SETTINGS)
 
     def merging(self, work: Path) -> bool:
         return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0
@@ -707,7 +735,7 @@ class Tools:
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
         """Files that look like secrets, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
         found = _names(work, "log", "--format=", "--name-only", "--no-renames", "--diff-merges=combined", "--diff-filter=AMT", f"{since}..HEAD", f"^origin/{base}", "--")
-        return sorted({path for path in found if looks_secret(path)})
+        return sorted({path for path in found if self._secret(path)})
 
     def branch_secrets(self, work: Path, base: str) -> list[str]:
         """Files that look like secrets in any of the branch's own commits, as one removed later still ships in the history."""

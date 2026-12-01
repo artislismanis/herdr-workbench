@@ -70,8 +70,29 @@ def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]
     return found
 
 
+def agent_token(cfg: dict[str, Any]) -> str:
+    """The token agents get as GH_TOKEN, or "" with none set. One that's set and can't be read raises, as agents would quietly get your login instead."""
+    github = cfg.get("github", {})
+    if not isinstance(github, dict):
+        raise ValueError("github must be a table")
+    if "agent_token_file" not in github:
+        return ""
+    named = github["agent_token_file"]
+    if not isinstance(named, str) or not (path := Path(named).expanduser()).is_absolute():
+        raise ValueError("github.agent_token_file must be a full path, or one from ~")
+    try:
+        found = path.read_text(encoding="utf-8").split()
+    except UnicodeError:
+        raise ValueError(f"github.agent_token_file: {path} isn't text") from None
+    except OSError as failed:
+        raise ValueError(f"github.agent_token_file: can't read {path}: {failed.strerror}") from None
+    if len(found) != 1:
+        raise ValueError(f"github.agent_token_file: {path} must hold one token and nothing else")
+    return found[0]
+
+
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
-    return Chat(cfg["chat"], Store(state_root()), Tools().claude) if "chat" in cfg else None
+    return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg)).claude) if "chat" in cfg else None
 
 
 def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
@@ -748,7 +769,7 @@ def show_refresh(cfg: dict[str, Any], store: Store) -> None:
 
 
 def show_doctor(cfg: dict[str, Any], launch: bool) -> int:
-    results = doctor(cfg, launch, state_root() / "runs")
+    results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg))
     for r in results:
         said = r.note if r.ok else r.detail
         print(f"{'ok  ' if r.ok else 'FAIL'} {r.name}{': ' + said if said else ''}")
@@ -1009,12 +1030,13 @@ def main(argv: list[str]) -> int:
         return 1
     try:
         hours_of(cfg.get("throttle", {}))
+        token = agent_token(cfg)
     except ValueError as bad:
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg))
+    engine = Engine(Tools(token), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg))
     try:
         match command:
             case "tick":
