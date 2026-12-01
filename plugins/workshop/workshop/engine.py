@@ -16,7 +16,7 @@ from .cost import breakdown, summary, total
 from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_text, prompts_of, shipped
 from .review import decisions, load_notes, load_replies, place, risk_view, section
 from .rules import CI, FLAKY, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
-from .shell import ToolError
+from .shell import ToolError, write_private
 from .sources import Source
 from .store import FOCUS, SNAPSHOT, Run, Store
 from .throttle import Throttle
@@ -1353,7 +1353,7 @@ class Engine:
         copy = ""
         if found is not None:
             path = self.store.files(run) / "settings.local.changed.json"
-            path.write_text(found, encoding="utf-8")
+            write_private(path, found)
             copy = str(path)
         self.tools.restore_settings(work, kept["wrote"])
         self.store.event(run, "settings_restored", copy=copy)

@@ -1,6 +1,7 @@
 """Run external tools. Every tool workshop drives goes through run()."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,13 @@ from typing import Any
 
 class ToolError(RuntimeError):
     pass
+
+
+def write_private(path: Path, text: str) -> None:
+    """A file only you can read from the moment it exists, as it can hold the agent token."""
+    path.unlink(missing_ok=True)  # an old file would keep its mode, and a link would be written through
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
+        out.write(text)
 
 
 def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None) -> str:

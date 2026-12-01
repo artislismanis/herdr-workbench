@@ -362,6 +362,117 @@ class Prompts(unittest.TestCase):
             self.assertEqual(found.detail, "ticket: workshop has no step called securty, so define it with [step.securty]")
 
 
+TOKEN = "agent-token-for-tests"
+BOTH = {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}
+
+
+def mode(path):
+    return path.stat().st_mode & 0o777
+
+
+class AgentToken(unittest.TestCase):
+    def repo(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(work)], check=True)
+        return work
+
+    def start(self, tools, work, flag, **kwargs):
+        real = subprocess.run
+
+        def run(*args, **options):
+            return "" if args[0] == "herdr" else real(args, capture_output=True, text=True, check=True, **options).stdout
+
+        with mock.patch("workshop.tools.run", side_effect=run), mock.patch("workshop.tools.permission_mode", return_value="auto"):
+            tools.start_agent("a", "p1", Path("/runs/x"), work=work, flag=flag, **kwargs)
+        return json.loads(flag.read_text()), json.loads((work / ".claude" / "settings.local.json").read_text())
+
+    def test_an_agent_gets_it_at_start_and_on_resume_beside_the_env_already_there(self):
+        work, flag = self.repo(), flag_file()
+        before = json.dumps({"env": {"MINE": "1", "GH_TOKEN": "yours"}})
+        given_, kept = self.start(Tools(TOKEN), work, flag, before=before)
+        self.assertEqual(given_["env"], BOTH)
+        self.assertEqual(kept["env"], {"MINE": "1", **BOTH})
+        # The file a later step rewrites, from the same start.
+        with mock.patch("workshop.tools.permission_mode", return_value="auto"):
+            again = json.loads(Tools(TOKEN).keep_settings(work, before=before))
+        self.assertEqual(again["env"], {"MINE": "1", **BOTH})
+
+    def test_without_one_no_settings_name_it(self):
+        work, flag = self.repo(), flag_file()
+        given_, kept = self.start(Tools(), work, flag, before=json.dumps({"env": {"MINE": "1"}}))
+        self.assertNotIn("env", given_)
+        self.assertEqual(kept["env"], {"MINE": "1"})
+
+    def test_only_you_can_read_the_files_that_hold_it_even_ones_already_there(self):
+        work, flag = self.repo(), flag_file()
+        flag.parent.mkdir()
+        (work / ".claude").mkdir()
+        for path in (flag, work / ".claude" / "settings.local.json"):
+            path.write_text("{}")
+            path.chmod(0o644)
+        self.start(Tools(TOKEN), work, flag)
+        self.assertEqual((mode(flag), mode(work / ".claude" / "settings.local.json")), (0o600, 0o600))
+
+    def test_git_ignores_the_file_before_the_token_goes_in(self):
+        work = self.repo()
+        with mock.patch.object(Tools, "restore_settings", side_effect=lambda *_: self.assertEqual(subprocess.run(["git", "check-ignore", "-q", ".claude/settings.local.json"], cwd=work).returncode, 0)) as wrote:
+            keep_on_resume(work, "", "", token=TOKEN)
+        wrote.assert_called_once()
+
+    def test_a_settings_file_the_repo_tracks_or_unignores_is_refused_and_left_alone(self):
+        for unignored in (False, True):
+            with self.subTest(unignored=unignored):
+                work = self.repo()
+                local = work / ".claude" / "settings.local.json"
+                local.parent.mkdir()
+                if unignored:
+                    (work / ".gitignore").write_text("!.claude/settings.local.json\n")
+                else:
+                    local.write_text("{}")
+                    subprocess.run(["git", "add", "-f", str(local)], cwd=work, check=True)
+                with self.assertRaisesRegex(ToolError, "settings.local.json") as refused:
+                    keep_on_resume(work, "", "", token=TOKEN)
+                self.assertNotIn(TOKEN, str(refused.exception))
+                self.assertEqual(local.read_text() if local.exists() else "{}", "{}")
+                keep_on_resume(work, "", "")  # nothing to leak without one
+
+    def test_a_linked_claude_folder_is_refused(self):
+        work = self.repo()
+        (work / "shared").mkdir()
+        (work / ".claude").symlink_to("shared")
+        with self.assertRaises(ToolError):
+            keep_on_resume(work, "", "", token=TOKEN)
+        self.assertEqual(list((work / "shared").iterdir()), [])
+
+    def test_a_commit_holds_the_file_back_should_an_ignore_rule_change(self):
+        work = self.repo()
+        for name, value in (("user.name", "t"), ("user.email", "t@example.test"), ("core.hooksPath", "/dev/null")):
+            subprocess.run(["git", "config", name, value], cwd=work, check=True)
+        (work / ".claude").mkdir()
+        (work / ".claude" / "settings.local.json").write_text(TOKEN)
+        (work / ".gitignore").write_text("!.claude/settings.local.json\n")
+        self.assertEqual(Tools(TOKEN).commit_all(work, "fix"), [".claude/settings.local.json"])
+        names = subprocess.run(["git", "show", "--name-only", "--format=", "HEAD"], cwd=work, capture_output=True, text=True).stdout
+        self.assertEqual(names.split(), [".gitignore"])
+
+    def test_a_talk_gets_it_from_a_file_only_you_can_read(self):
+        with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
+            Tools(TOKEN).talk("p1", Path(files), "hello")
+            typed = called.call_args.args[-1]
+            path = Path(shlex.split(typed)[shlex.split(typed).index("--settings") + 1])
+            self.assertEqual((json.loads(path.read_text())["env"], mode(path)), (BOTH, 0o600))
+        self.assertNotIn(TOKEN, typed)
+
+    def test_a_single_call_gets_it_in_its_environment_and_never_on_the_command_line(self):
+        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        with mock.patch("workshop.tools.subprocess.run", return_value=done) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
+            Tools(TOKEN).claude("hi", "haiku", ["Read"])
+            self.assertEqual(os.environ["GH_TOKEN"], "yours")
+        env = called.call_args.kwargs["env"]
+        self.assertEqual({name: env[name] for name in BOTH}, BOTH)
+        self.assertNotIn(TOKEN, " ".join(called.call_args.args[0]))
+
+
 class BackToBoard(unittest.TestCase):
     def leave(self, focused):
         tools = Tools()

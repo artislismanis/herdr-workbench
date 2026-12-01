@@ -5055,6 +5055,9 @@ class LocalSettings(Case):
         self.assertIn("- Built it.", handover)
         self.assertIn("settings.local.changed.json", handover)
         self.assertEqual((self.engine.store.files(run) / "settings.local.changed.json").read_text(), '{"hooks": {}}')
+        # Either can hold the agent token.
+        for path in (self.engine.store.files(run) / "settings.local.changed.json", self.engine.store.root / "local-settings.json"):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600, path.name)
 
     def test_a_deleted_file_is_in_the_handover(self):
         run = self.to_implement()
