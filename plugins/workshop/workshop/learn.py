@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from importlib import resources
@@ -102,22 +103,39 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace").strip()
 
 
+def _unsaid(text: str, said: Counter[str]) -> str:
+    """The part of a reply's brief that the earlier ones didn't have, as each is fetched whole. Counted by paragraph, so the same words said again are new. Adds it to what's been said."""
+    here: Counter[str] = Counter()
+    heading, fresh = "", []
+    for part in re.split(r"\n{2,}", text.strip()):
+        if part.startswith(SAID):  # it changes as a thread grows, so it only comes with something new under it
+            heading = part
+            continue
+        here[part] += 1
+        if here[part] > said[part]:
+            fresh += [heading, part] if heading else [part]
+            heading = ""
+    said |= here
+    return "\n\n".join(fresh)
+
+
 def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[tuple[str, float, str, bool]]:
     """A run's rounds worth learning from: what each is, when it was, what it says and whether it's a failure rather than a comment."""
     reports = {path: _read(path) for path in sorted(folder.glob("*.md")) if not path.name.startswith("prompt-")}
-    for path, text in reports.items():
+    said: Counter[str] = Counter()
+    for path, text in sorted(reports.items(), key=lambda one: one[0].stat().st_mtime):  # oldest first, and by name brief-10 would come before brief-2
         found = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)
         comments = path.name.startswith("context") or (run.replying and path.name.startswith("brief"))
         mine = path.name.startswith(("feedback", "rework-plan"))
         # A review's COMMENT is a finding only once it's yours to have posted, which the caller sees to.
         failed = bool(found) and found[-1] in FAILING | ({"COMMENT"} if run.reviewing else set())
         if comments or mine or failed:
-            start = 0
-            if path.name.startswith("brief") and comments:
+            if comments and path.name.startswith("brief"):
                 # It opens with your own description, which isn't what people said, and alone there's nothing to learn from.
-                if (start := min((at for mark in SAID if (at := text.find(f"\n{mark}")) >= 0), default=-1)) < 0:
+                start = min((at for mark in SAID if (at := text.find(f"\n{mark}")) >= 0), default=-1)
+                if start < 0 or not (text := _unsaid(text[start:], said)):
                     continue
-            yield path.name, path.stat().st_mtime, text[start:][:REPORT_CUT].strip(), not comments
+            yield path.name, path.stat().st_mtime, text[:REPORT_CUT].strip(), not comments
     # qa writes no verdict, and its exit file holds only the last one, so the log says which outputs failed.
     outputs = sorted(((path.stat().st_mtime, path) for path in folder.glob("qa*.md")), reverse=True)
     for event in events:

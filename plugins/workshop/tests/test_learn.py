@@ -129,6 +129,28 @@ class Gathering(unittest.TestCase):
         self.assertIn("sam: tenant check again", new)
         self.assertNotIn("My description", new)
 
+    def test_a_later_reply_brings_only_what_the_earlier_ones_didnt_have(self):
+        first = "# reply-9: Title\n\n## On the PR, answered with comment null\n\nsam: where's the check?"
+        run = a_run(self.store, self.root, "reply-9", replying=True, files=[("brief-1.md", first, NOW - 3 * DAY), ("brief.md", first, NOW - 10)])
+        log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
+        log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
+        new, earlier, runs = self.gather()
+        self.assertEqual((new.count("where's the check?"), earlier.count("where's the check?"), runs["reply-9"]["new"]), (0, 1, False))
+        put(self.store, run, "brief.md", first + "\n\n## Thread on a.py:3, answered with comment 7\n\nkim: and here", NOW - 10)
+        new, earlier, runs = self.gather()
+        self.assertTrue(runs["reply-9"]["new"])
+        self.assertIn("## Thread on a.py:3, answered with comment 7\n\nkim: and here", new)
+        self.assertNotIn("where's the check?", new)
+        self.assertNotIn("## On the PR", new)
+
+    def test_the_same_words_said_again_are_new_and_briefs_are_read_oldest_first(self):
+        once = "# reply-9: Title\n\n## On the PR, answered with comment null\n\nsam: still failing"
+        a_run(self.store, self.root, "reply-9", replying=True, files=[("brief-2.md", once, NOW - 3 * DAY), ("brief-10.md", f"{once}\n\nsam: still failing", NOW - 10)])
+        log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
+        log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
+        new, earlier, _ = self.gather()
+        self.assertEqual((new.count("still failing"), earlier.count("still failing")), (1, 1))
+
     def test_a_reply_with_nobodys_comment_open_has_no_rounds(self):
         a_run(self.store, self.root, "reply-9", replying=True, files=[("brief.md", "# reply-9: Title\n\nMy description.", NOW - 40)])
         self.assertEqual(self.gather()[2], {})
