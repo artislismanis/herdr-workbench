@@ -39,6 +39,22 @@ def bare(line: str) -> str:
     return re.sub(r"^[-*](\s+|$)", "", line.strip())
 
 
+def _items(lines: list[str]) -> Iterator[tuple[range, str]]:
+    """Each decision's places among the section's lines, and what it says: a bullet, or a line that isn't indented, with the lines indented under it."""
+    indents = [len(one) - len(one.lstrip()) if one.strip() else None for one in lines]
+    for start, indent in enumerate(indents):
+        if indent is None or (indent and bare(lines[start]) == lines[start].strip()):
+            continue
+        end = start + 1
+        for place in range(end, len(lines)):
+            if (under := indents[place]) is None:
+                continue
+            if under <= indent:
+                break
+            end = place + 1
+        yield range(start, end), bare(" ".join(one.strip() for one in lines[start:end] if one.strip()))
+
+
 def add_decision(workflow: Path, line: str) -> None:
     head, mark, body, after = _section(workflow.read_text(encoding="utf-8"))
     if not mark:
@@ -48,11 +64,12 @@ def add_decision(workflow: Path, line: str) -> None:
 
 
 def remove_decision(workflow: Path, line: str) -> bool:
-    """Takes it out of the standing decisions, and nowhere else in the file. False where it isn't one of them."""
+    """Takes it out of the standing decisions, and nowhere else in the file. False where it isn't one of them, and a wrapped one counts only whole, so nothing goes that you weren't shown."""
     head, mark, body, after = _section(workflow.read_text(encoding="utf-8"))
     lines = body.splitlines(keepends=True)
-    kept = [one for one in lines if bare(one) != bare(line)]
-    if not mark or len(kept) == len(lines):
+    gone = {place for places, said in _items(lines) if said == bare(line) for place in places}
+    kept = [one for place, one in enumerate(lines) if place not in gone]
+    if not mark or not gone:
         return False
     workflow.write_text("".join([head, mark, *kept, after]), encoding="utf-8")
     return True
@@ -204,7 +221,9 @@ def cited(store: Store, run: Run, found: dict[str, Any]) -> str:
 def _in_place(run: Run, rule: str) -> bool:
     repo = Path(run.repo_path)
     texts = [path.read_text(encoding="utf-8", errors="replace") for name in RULE_FILES for path in repo.glob(name) if path.is_file()]
-    return any(rule in text for text in [*texts, decisions(workflow_source(repo, run.repo))])
+    standing = decisions(workflow_source(repo, run.repo))
+    joined = [said for _, said in _items(standing.splitlines())]  # a wrapped one is given as one line
+    return any(rule in text for text in [*texts, standing, *joined])
 
 
 def _why_not(found: dict[str, Any], index: dict[str, Any], run: Run, logged: bool) -> str:

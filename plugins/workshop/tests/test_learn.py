@@ -192,6 +192,23 @@ class Decisions(unittest.TestCase):
         learn.add_decision(self.path, "Ask first.")
         self.assertEqual(learn.decisions(self.path), "- Use dev.\n- Ask first.")
 
+    def test_a_wrapped_decision_goes_whole(self):
+        self.path.write_text("## Standing decisions\n\n- Use dev\n\n  for tests.\n- Ask first.\n")
+        self.assertTrue(learn.remove_decision(self.path, "Use dev for tests."))
+        self.assertEqual(self.path.read_text(), "## Standing decisions\n\n- Ask first.\n")
+
+    def test_part_of_a_wrapped_decision_isnt_removed(self):
+        text = "## Standing decisions\n\n- Use dev\n  for tests.\n"
+        self.path.write_text(text)
+        for part in ("Use dev", "for tests."):
+            self.assertFalse(learn.remove_decision(self.path, part))
+        self.assertEqual(self.path.read_text(), text)
+
+    def test_a_bullet_under_another_can_be_removed_alone(self):
+        self.path.write_text("## Standing decisions\n\n- Use dev.\n  - Ask first.\n")
+        self.assertTrue(learn.remove_decision(self.path, "Ask first."))
+        self.assertEqual(self.path.read_text(), "## Standing decisions\n\n- Use dev.\n")
+
     def test_a_line_outside_the_standing_decisions_stays(self):
         text = "- Use dev.\n\n## Reviews\n\n- Use dev.\n"
         self.path.write_text(text)

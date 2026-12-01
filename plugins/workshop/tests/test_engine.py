@@ -622,6 +622,12 @@ class Learning(unittest.TestCase):
         self.assertEqual(run.reason, "1 of 1: Remove the standing decision: Use dev.?")
         self.assertEqual(self.refused(), ["it cites no runs"])
 
+    def test_a_wrapped_decision_nothing_matched_can_be_removed(self):
+        path = self.workflow(text="## Standing decisions\n\n- Use dev\n  for tests.\n")
+        log(self.engine.store, "11", "claimed", self.now - 91 * DAY)
+        run = self.engine.approve(self.swept({"action": "decision", "line": "Use dev for tests.", "why": "Unused", "remove": True}))
+        self.assertEqual((run.left_alone, path.read_text()), ([], "## Standing decisions\n\n"))
+
     def test_with_no_workflow_file_a_decision_is_yours_to_add(self):
         run = self.swept(self.DECISION)
         self.assertIn("Into: no workflow.md", self.engine.proposal(run))
