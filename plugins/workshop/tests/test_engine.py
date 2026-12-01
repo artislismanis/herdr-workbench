@@ -598,6 +598,33 @@ class Deploy(unittest.TestCase):
         with self.assertRaises(Park):
             self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
 
+    def test_a_check_only_a_person_can_run_waits_on_their_list_without_a_checkout(self):
+        self.merged("dev", "## After merge\n\n- x")
+        run = replace(self.engine.land(self.delivered()), worktree=str(self.tools.work))
+        step = run.current
+        self.engine._follow(run, step, step["then"]["PERSON"], "PERSON", "")
+        self.assertEqual((run.current["id"], run.current["kind"], run.worktree, run.wake_at), ("after-merge-by-hand", "gate", "", 0.0))
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "waiting")
+        run = self.engine.approve(run)
+        self.assertEqual(run.status, "done")
+
+    def test_a_step_waiting_to_try_again_can_be_dropped_or_passed(self):
+        self.merged("dev", "## After merge\n\n- x")
+        run = self.engine.land(self.delivered())
+        step = run.current
+        self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
+        self.engine.save(run)
+        run = self.engine.accept(run)
+        self.assertEqual((run.status, run.wake_at), ("done", 0.0))
+        run = self.engine.land(self.delivered())
+        self.engine._follow(run, run.current, run.current["then"]["LATER"], "LATER", "")
+        with self.assertRaises(KeyError):
+            self.engine.retry(run)
+        moves = list(self.source.moves)
+        run = self.engine.drop(run)
+        self.assertEqual((run.status, run.landed, run.worktree, self.source.moves), ("done", "", "", moves))
+
     def test_a_merge_still_waiting_for_prod_is_logged_once_across_ticks(self):
         self.merged("dev")
         run = replace(self.delivered(), deployed="preprod", worktree="")  # reached preprod before workshop kept who merged
