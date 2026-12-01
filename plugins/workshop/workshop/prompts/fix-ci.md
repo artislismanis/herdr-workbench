@@ -1,6 +1,6 @@
 CI is failing on {pr}. Find out why before you change anything.
 
-1. Read `{run}/ci.md`, which lists the failing checks and their links. Read the full log of each one that failed: for GitHub Actions with `gh run view <id> --log-failed`, where the id follows `/actions/runs/` in its link, and for any other CI with that CI's own tool.
+1. Read `{run}/ci.md`, which lists checks with their states and links. Read the full log of each one that failed: for GitHub Actions with `gh run view <id> --log-failed`, where the id follows `/actions/runs/` in its link, and for any other CI with that CI's own tool.
 2. For each failure, find the cause, with the log lines that show it, and decide which kind it is:
    - Code: the change, a test or the build is wrong. Fix it, as small as the fix can be, and don't weaken or skip a test to get past it. Run the repo's own checks to show it's fixed.
    - Flaky: nothing in the change explains it, such as a timeout or a network blip. Only the failed checks need to run again. If you fixed code too, rerun nothing: the push runs every check again.
@@ -12,7 +12,7 @@ CI is failing on {pr}. Find out why before you change anything.
 
 Don't rerun GitHub Actions checks: end with `VERDICT: RERUN` and workshop reruns the failed ones. You may rerun failed checks of any other CI, with its own tool. Do not post, or change anything else outside this checkout.
 
-`{run}/ci.md`, if it exists, lists the failing checks as workshop last saw them, and `{run}/qa.md` has the output of the repo's own checks, if they ran. `{run}/feedback.md`, if it exists, says what the PR's author wants changed in your fix: do that first.
+`{run}/ci.md`, if it exists, lists the checks as workshop last saw them, and `{run}/qa.md` has the output of the repo's own checks, if they ran. `{run}/feedback.md`, if it exists, says what the PR's author wants changed in your fix: do that first.
 
 Write your report to `{out}`:
 

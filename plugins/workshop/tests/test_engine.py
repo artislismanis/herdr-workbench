@@ -1727,7 +1727,7 @@ class FixingCi(OnAPr):
         run = self.start()
         listed = (self.engine.store.files(run) / "ci.md").read_text()
         self.assertEqual(listed, f"- unit: FAILURE {self.ACTIONS['link']}\n- other: ERROR https://ci.test/9\n")
-        self.assertIn(f"{self.engine.store.files(run) / 'ci.md'}`, which lists the failing checks", self.tools.prompts[0][1])
+        self.assertIn(f"{self.engine.store.files(run) / 'ci.md'}`, which lists checks with their states and links", self.tools.prompts[0][1])
 
     def test_on_rerun_workshop_reruns_the_failed_actions_checks_only(self):
         self.tools.behind, self.tools.ci = 0, [self.ACTIONS, self.OTHER, self.PASSED]
