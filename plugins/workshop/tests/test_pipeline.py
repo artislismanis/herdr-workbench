@@ -36,13 +36,13 @@ class Validate(unittest.TestCase):
         validate({"name": "x", "steps": [agent(learns=True, proposes=True)]})
 
     def test_every_sweep_ends_at_a_go(self):
-        for name in ("deps", "docs", "backlog", "logs"):
+        for name in ("deps", "docs", "backlog", "logs", "learn"):
             steps = load(f"sweep-{name}")["steps"]
             self.assertTrue(steps[-1]["proposals"])
             self.assertTrue(steps[-2]["read_only"] and steps[-2]["proposes"])
 
     def test_every_shipped_gate_asks_a_plain_question(self):
-        for name in ("gated", "prepare", "sweep-deps", "sweep-docs", "sweep-backlog", "sweep-logs"):
+        for name in ("gated", "prepare", "sweep-deps", "sweep-docs", "sweep-backlog", "sweep-logs", "sweep-learn"):
             self.assertTrue(all(s.get("proposals") or (s.get("ask") and s.get("go")) for s in load(name)["steps"] if s["kind"] == "gate"), name)
 
     def test_prepare_is_two_talks_and_your_yes_is_the_go(self):

@@ -19,6 +19,8 @@ FAILING = {"CHANGES_NEEDED", "FAILED", "REQUEST_CHANGES", "COMMENTS", "FIXED", "
 REPORT_CUT = 8_000  # characters from the start of a file, where its findings are
 QA_CUT = 3_000  # characters from the end of a failed qa's output, where the failure is
 BUILD_CUT = 3_000  # enough of an implement report to show how it started and exercised the app
+# Where a repo's rules live, besides the standing decisions, so one that nothing matches can be deleted.
+RULE_FILES = ("CLAUDE.md", "REVIEW.md", ".workshop/prompts/*.md", ".claude/skills/verify/SKILL.md")
 
 
 def decisions(path: Path | None) -> str:
@@ -149,3 +151,56 @@ def gather(store: Store, run: Run, now: float) -> None:
     (files / DIGEST).write_text("\n\n".join([head, *(new or ["No rounds since then."])]) + "\n", encoding="utf-8")
     (files / EARLIER).write_text("\n\n".join([f"# Earlier rounds, from {_day(floor)} to {_day(since)}", *(earlier or ["None."])]) + "\n", encoding="utf-8")
     (files / ROUNDS).write_text(json.dumps(index, indent=2), encoding="utf-8")
+
+
+def _index(store: Store, run: Run) -> dict[str, Any]:
+    path = store.files(run) / ROUNDS
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _runs(found: dict[str, Any]) -> list[str]:
+    """An agent writes these by hand, so a number counts as a key and anything but a list as none."""
+    given = found.get("runs")
+    return list(dict.fromkeys(str(key) for key in given)) if isinstance(given, list) else []
+
+
+def cited(store: Store, run: Run, found: dict[str, Any]) -> str:
+    """The runs a proposal comes from, with how many PRs they are where that's fewer. Nothing for a sweep that gathered none."""
+    index, keys = _index(store, run), _runs(found)
+    if not index or not keys:
+        return ""
+    prs = len({index[key]["pr"] for key in keys if key in index})
+    return ", ".join(keys) + (f" ({prs} PRs)" if prs < len(keys) else "")
+
+
+def _in_place(run: Run, rule: str) -> bool:
+    repo = Path(run.repo_path)
+    texts = [path.read_text(encoding="utf-8", errors="replace") for name in RULE_FILES for path in repo.glob(name) if path.is_file()]
+    return any(rule in text for text in [*texts, decisions(workflow_source(repo, run.repo))])
+
+
+def _why_not(found: dict[str, Any], index: dict[str, Any], run: Run, logged: bool) -> str:
+    if found["action"] not in ("create", "skip"):
+        return "a learn sweep proposes only new tickets"
+    if found["action"] == "skip":
+        return ""
+    keys = _runs(found)
+    if not keys and (rule := str(found.get("removes") or "").strip()):  # a rule nothing has matched has no runs to show
+        if not _in_place(run, rule):
+            return "the rule it deletes isn't in the repo's rule files or standing decisions"
+        return "" if logged else "the log doesn't go back 90 days, so no rule has gone that long without a match"
+    if not keys:
+        return "it cites no runs"
+    if unknown := [key for key in keys if key not in index]:
+        return f"it cites runs that have no rounds: {', '.join(unknown)}"
+    if len({index[key]["pr"] for key in keys}) < 2:
+        return "a finding on one PR isn't a rule yet"
+    # Or one set of old rounds would be proposed every sweep for 90 days.
+    return "" if any(index[key]["new"] for key in keys) else "nothing it cites is new since the last sweep"
+
+
+def unbacked(proposals: list[dict[str, Any]], store: Store, run: Run, now: float) -> dict[int, str]:
+    """Why each proposal that can't be asked can't, by its place in the list: the rounds don't back it."""
+    index = _index(store, run)
+    logged = any(e["repo"] == run.repo and _seconds(e["at"]) <= now - WINDOW for e in store.history())
+    return {place: why for place, found in enumerate(proposals) if (why := _why_not(found, index, run, logged))}

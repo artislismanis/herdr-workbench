@@ -926,7 +926,8 @@ class Engine:
         """The one being asked about, in full."""
         found = self._proposals(run)[run.sent]
         overview = decisions(self._last_report(run).read_text(encoding="utf-8", errors="replace"))[0]
-        lines = ((label, found.get(name)) for label, name in (("Why", "why"), ("Background", "background"), ("Bottom line", "bottom_line")))
+        lines = [(label, found.get(name)) for label, name in (("Why", "why"), ("Background", "background"), ("Bottom line", "bottom_line"))]
+        lines.append(("From", learn.cited(self.store, run, found)))
         return "\n".join([*([f"Overview: {overview}"] if overview else []), *(f"{label}: {text}" for label, text in lines if text)])
 
     def _do(self, run: Run, found: dict[str, Any]) -> None:
@@ -934,7 +935,9 @@ class Engine:
         source = self.source_for(run)
         key = found.get("key", "")
         if found["action"] == "create":
-            self.store.event(run, "created", ticket=source.create(found["title"], found["body"]))
+            seen = learn.cited(self.store, run, found)  # added here, so a learn sweep's ticket can't leave it out
+            body = found["body"] + (f"\n\nSeen in: {seen}" if seen else "")
+            self.store.event(run, "created", ticket=source.create(found["title"], body), title=found["title"])
         elif found["action"] == "skip":
             pass
         elif why := self._blocked(run.repo, key) or source.out_of_reach(key):  # the run first, as a running ticket is claimed, so it's left the backlog
@@ -955,6 +958,8 @@ class Engine:
     def _settle(self, run: Run, step: dict[str, Any]) -> None:
         """Your answers are collected first. Guidance is a decision, not a draft, so the agent acts on it and nothing is asked again unless it has a real question."""
         proposals = self._proposals(run)
+        if run.pipeline["steps"][run.index_of(step["report"])].get("learns"):
+            proposals = self._backed(run, proposals)
         if run.sent < len(proposals):
             self._tidy(run)  # its agent has finished, so there's nothing in the workspace for you
             self._wait(run, self._question(run))
@@ -969,6 +974,22 @@ class Engine:
                 run.applied.append(number)  # so a retry after a failure doesn't repeat it
                 self.save(run)
         run.step, run.phase = run.step + 1, ""
+
+    def _backed(self, run: Run, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first, and turned into a skip after your guidance."""
+        if not run.revised and (run.sent or run.decided):
+            return proposals
+        why = {place: reason for place, reason in learn.unbacked(proposals, self.store, run, self.clock()).items() if run.decided.get(str(place + 1)) != "skip" and place + 1 not in run.applied}
+        if not why:
+            return proposals
+        for place, reason in why.items():
+            self.store.event(run, "not_asked", what=self._what(run, proposals[place]), why=reason)
+        if run.revised:
+            kept = [{"action": "skip"} if place in why else found for place, found in enumerate(proposals)]
+        else:
+            kept = [found for place, found in enumerate(proposals) if place not in why]
+        (self.store.files(run) / "proposals.json").write_text(json.dumps(kept, indent=2), encoding="utf-8")
+        return kept
 
     def _decided(self, run: Run, choice: str) -> Run:
         run.decided[str(run.sent + 1)] = choice

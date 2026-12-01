@@ -148,6 +148,7 @@ steps = ["tasks", "implement", "qa", "ai-review", "open-pr", "ci", "copilot"]
 | `fix-ci` | `fix-ci`, an agent finding why your PR's CI fails and fixing it, then `qa`, then `ci`, which pushes and watches the checks |
 | `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
 | `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
+| `sweep-learn` | The same, from the rounds that failed on the repo, which workshop gathers for it |
 | `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L |
 | `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M |
 
@@ -397,8 +398,11 @@ Sweeps are scheduled looks at a repo that keep the backlog full and tidy. Set th
 | `docs` | Where the docs and the code disagree |
 | `backlog` | Tickets done, duplicated, overtaken or too vague |
 | `logs` | Output of the repo's `logs` command under `[repos.<name>.commands]`, for repeating or growing failures. Without one it proposes nothing |
+| `learn` | What keeps failing: review findings, failed `qa`, your rejections and people's comments on PRs, to propose the rule that would stop it |
 
-Any `sweep-<name>` pipeline works, so a repo can add its own. What a sweep reaches is set by the repo's table: see [the workflow](../../docs/workflow.md).
+The `learn` sweep proposes only what two PRs or more show, at least one of them since its last finished run: a ticket for a line in `CLAUDE.md`, a rule in `REVIEW.md`, a verify skill or a prompt in the repo's `.workshop/prompts/`, or for deleting a rule nothing has matched in 90 days or you keep overruling. Workshop gathers the last 90 days of rounds into the run's folder, from what it kept: a PR you answered by hand, with no reply run, isn't in it. It counts a ticket's preparing, delivery, fixes and replies as one PR, and counts a review of someone else's PR only once you've posted it. It checks the runs each proposal cites, drops one they don't back without asking, logged as `not_asked`, and lists them on the card and in the ticket. A rule nothing matched has no runs to cite, so it's asked only once workshop's log goes back 90 days.
+
+Any `sweep-<name>` pipeline works, so a repo can add its own. `learns = true` on its proposing step gathers the rounds and checks what's cited, as for `learn`. What a sweep reaches is set by the repo's table: see [the workflow](../../docs/workflow.md).
 
 A sweep is a run in its own read-only checkout. It proposes tickets to create, close or comment on, then asks about them one at a time, unless there's nothing to say. Nothing changes until you've answered them all. Each one offers do it or skip it, or your own words as guidance. Then a fresh agent acts on your guidance and it all goes ahead, with no second ask unless the agent has a real question. What it writes from your guidance isn't shown to you first. Skipped ones are remembered, so the next sweep won't ask again. Sweeps never add the delivery label, and can't touch a queued ticket or one with a run that's still going. Nor can they touch one that's closed or claimed. The board says what a sweep left alone, and why. On Jira, `[jira]` needs `project` to create and `moves.dropped` to close.
 

@@ -182,7 +182,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # ── Per-repo extras ──────────────────────────────────────────────────────────────────────────────
 # These go in a repo's own [repos.<name>] table, above its sub-tables such as .commands.
 #
-# sweeps = { deps = "weekly", backlog = "weekly", docs = "monthly", logs = "manual" }
+# sweeps = { deps = "weekly", backlog = "weekly", docs = "monthly", logs = "manual", learn = "weekly" }
 #                             # default: none. Scheduled looks that propose tickets. Need the tick timer on.
 #                             # manual: only when you run it. On Jira, needs [jira] project and moves.dropped
 # environments = { main = "prod", dev = "preprod" }

@@ -92,6 +92,7 @@ A sweep's proposal you agreed to filed a ticket. Since 2026-11-01.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `ticket` | always |  | the ticket's key |
+| `title` | sometimes | 2026-12-01 | the ticket's title |
 
 ## `decision_kept`
 
@@ -237,6 +238,15 @@ The ticket couldn't be moved to match its run. Since 2026-10-31.
 | `move` | always |  | where it was to go |
 | `reason` | always |  | why, as text |
 | `stage` | older lines |  | where it was to go, before `move` |
+
+## `not_asked`
+
+A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `what` | always |  | what it would have done |
+| `why` | always |  | its reason |
 
 ## `noticed`
 
