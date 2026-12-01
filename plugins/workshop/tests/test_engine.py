@@ -2098,6 +2098,7 @@ class OnAPr(unittest.TestCase):
         self.tools, self.source = FakeTools(self.root), mock.Mock()
         self.source.get.return_value = Ticket("ci-7", "Mine", "Adds a thing", self.URL)
         self.source.guard.return_value = ""
+        self.source.queued_at.return_value = None
         self.tools.behind, self.tools.pr = 1, {"isDraft": True}
         self.now = 1000.0
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
