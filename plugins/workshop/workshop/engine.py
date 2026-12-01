@@ -1940,8 +1940,8 @@ class Engine:
         if step.get("interactive"):
             self._talk(run, step, agent, status)
             return
-        # A verdict in the report ends the step, even with a background task the transcript never closed, such as one it killed.
-        if status not in ("working", "blocked", "gone") and not (step.get("verdict") and self._agreed(run, step)) and self.tools.background(Path(run.worktree), run.started_at):
+        # The report ends the step, even with a background task the transcript never closed, such as one it killed.
+        if status not in ("working", "blocked", "gone") and not self._reported(run, step) and self.tools.background(Path(run.worktree), run.started_at):
             status = "working"  # it ended its turn to wait for its own background work, and wakes when that's done
         if status == "working":
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
@@ -2010,6 +2010,13 @@ class Engine:
         if run.told != step["id"]:
             run.told = step["id"]
             self._notify(run, "needs you", f"Your turn on {step['id']}: g on the board goes there.")
+
+    def _reported(self, run: Run, step: dict[str, Any]) -> bool:
+        """A verdict, or a report written during the step where it asks for none."""
+        if step.get("verdict"):
+            return self._agreed(run, step)
+        report = self._report(run, step)
+        return report.exists() and report.stat().st_mtime >= run.started_at
 
     def _agreed(self, run: Run, step: dict[str, Any]) -> bool:
         report = self._report(run, step)
