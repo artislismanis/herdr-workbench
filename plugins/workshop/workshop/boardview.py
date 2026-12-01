@@ -449,7 +449,8 @@ def ticket_view(ticket: str, item: dict[str, Any], skipped: dict[str, str], widt
     """A card on the Backlog, opened: enough to decide whether to prepare it now."""
     lines = [*wrapped(f"{ticket}  {item['title']}", width, "bold"), *wrapped(f"Ticket: {item['url']}", width), Line([Span(f" {item['column']} ", f"on-{COLUMN_COLOURS[item['column']]}")])]
     lines += wrapped(f"Skipped: {skipped[ticket]}", width, "yellow") if ticket in skipped else []
-    step = "It's queued, so delivery picks it up in turn. p asks again if you want to change it." if item["column"] == "queued" else "p starts the next Prepare talk on it, with the agent beside you."
+    steps = {"new": "p asks its size first, then starts any talk it needs, with the agent beside you.", "queued": "It's queued, so delivery picks it up in turn. p asks again if you want to change it."}
+    step = steps.get(item["column"], "p starts the next Prepare talk on it, with the agent beside you.")
     return [*lines, plain(), Line([Span("▌ Next", "yellow")]), *(plain("  " + part.text) for part in wrapped(step, width - 2))]
 
 

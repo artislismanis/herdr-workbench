@@ -20,7 +20,7 @@ from .lead import left, question, suggestion
 from .engine import CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .prs import FAILING
 from .review import decisions
-from .store import FOCUS, Run
+from .store import FOCUS, SIZING, Run
 from .system import Meter
 from .throttle import hours_of
 from .usage import samples
@@ -58,6 +58,7 @@ PREPARE = ord("p")
 FIND = ord("/")
 LEAD = ord("L")
 TALK = "talk"
+SIZE = "size"  # the command that reads a ticket's size before it's asked
 CHOOSE_REPO = "choose-repo"  # stays on the board: its answer leads to the next question
 RENEWED = ("re-review", "new commits")
 ENTERS = (10, 13, curses.KEY_ENTER)
@@ -82,6 +83,8 @@ class Ask(NamedTuple):
     within: str = ""  # the repo already chosen, which the command needs in front of your words
 
 
+# What each size means, and the flag that prepares a ticket that way.
+SIZE_CHOICES = {"S": ("S  No talk, straight to the queue", "--small"), "M": ("M  One talk", "--medium"), "L": ("L  Two talks", "--large")}
 ANSWER = ord("a")
 DROP = ord("d")
 
@@ -109,6 +112,7 @@ class Board:
         self.cursor = 0
         self.choice = 0  # which option the card has selected. Past the last is your own words
         self.follow = ""  # the run just answered, to carry on with once its command is done
+        self.sizing: list[str] = []  # what you've asked to prepare, until each one's size is asked
         self.offer: Ask | None = None  # asks whether the answer just sent is a standing decision
         self.series = False  # several decisions, answered one card at a time
         self.queue: list[Ask] = []
@@ -592,7 +596,14 @@ class Board:
 
     def carry_on(self) -> None:
         """An answer doesn't end the conversation: the same run's next question opens by itself. When it's done, you're told, and left on what needs you next, but never answering for another run on a stray enter."""
-        if not self.follow or self.refreshing:
+        if self.refreshing:
+            return
+        self.follow_up()
+        if self.sizing and not self.asking:  # never over a question you're answering
+            self.ask_size(self.sizing.pop(0))
+
+    def follow_up(self) -> None:
+        if not self.follow:
             return
         run = next((r for r in self.runs if r.key == self.follow), None)
         self.follow, offer, self.offer = "", self.offer, None
@@ -608,22 +619,38 @@ class Board:
         if waiting := next((r for r in self.runs if self.run_actions(r).get(ANSWER)), None):
             self.picked = (waiting.repo, waiting.key)
 
+    def ask_size(self, asked: str) -> None:
+        """What the size command found. A ticket past new has no size to ask, so it's prepared at once."""
+        entry = self.store.read(SIZING).get(asked)
+        if self.failed or not entry:  # the failure says why, and an older entry mustn't answer for it
+            return
+        if not entry["ask"]:
+            self.send("prepare", entry["ticket"])
+            return
+        first = entry["size"] or "M"
+        sizes = [first, *(size for size in SIZE_CHOICES if size != first)]
+        context: tuple[str, ...] = ()
+        if entry["size"]:
+            context = (f"It's labelled {first}." if entry["label"] else f"Suggested {first}: {entry['why']}",)
+        options = tuple((SIZE_CHOICES[size][0], "prepare", SIZE_CHOICES[size][1]) for size in sizes)
+        self.begin_note(Ask(entry["ticket"], "What size is it?", context, options, "", "prepare"))
+
     def ask_to_prepare(self, ref: tuple[str, str] | None) -> None:
         """The selected card is the likely answer, but an idea or another ticket can still be typed."""
         repos = list(self.cfg["repos"])
         item = self.ticket(ref)
         if item is None or ref is None:
             if len(repos) > 1:  # a ticket number means nothing without one
-                self.begin_note(Ask("", "Prepare in which repo?", (), tuple((name, CHOOSE_REPO, name) for name in repos), "Or write it as repo/ticket or repo/idea", "prepare"))
+                self.begin_note(Ask("", "Prepare in which repo?", (), tuple((name, CHOOSE_REPO, name) for name in repos), "Or write it as repo/ticket or repo/idea", SIZE))
             else:
                 self.ask_what_to_prepare()
             return
         within = repos[0] if len(repos) == 1 else ""
         typed = "Or another ticket number, or an idea to make into a ticket" if within else "Or write it as repo/ticket or repo/idea"
-        self.begin_note(Ask("", "What should be prepared?", (), ((f"{ref[1]}  {item['title']}", "prepare", ref[1].partition("/")[2] if within else ref[1]),), typed, "prepare", within))
+        self.begin_note(Ask("", "What should be prepared?", (), ((f"{ref[1]}  {item['title']}", SIZE, ref[1].partition("/")[2] if within else ref[1]),), typed, SIZE, within))
 
     def ask_what_to_prepare(self, repo: str = "") -> None:
-        self.begin_note(Ask("", f"What should be prepared in {repo}?" if repo else "What should be prepared?", (), (), "A ticket number, or an idea to make into a ticket", "prepare", repo))
+        self.begin_note(Ask("", f"What should be prepared in {repo}?" if repo else "What should be prepared?", (), (), "A ticket number, or an idea to make into a ticket", SIZE, repo))
 
     def begin_note(self, asking: Ask) -> None:
         self.asking, self.typed = asking, self.drafts.get(asking.key + asking.command, "")
@@ -675,7 +702,10 @@ class Board:
                 run = next((r for r in self.runs if r.key == asking.key), None)
                 if words and command != "keep" and run and question(run) and left(self.engine, run):
                     self.offer = Ask(asking.key, f"Keep that as a standing decision for {run.repo}?", (words,), (("Keep it", "keep", words),), "", "keep")
-                self.send(*filter(None, (command, asking.key, f"{asking.within}/{words}" if asking.within else words)))
+                words = f"{asking.within}/{words}" if asking.within else words
+                if command == SIZE:
+                    self.sizing.append(words)
+                self.send(*filter(None, (command, asking.key, words)))
         elif key in (curses.KEY_UP, curses.KEY_DOWN):
             self.choice = max(0, min(self.choice + (1 if key == curses.KEY_DOWN else -1), len(asking.options) - (not asking.typed)))
         elif key in BACKSPACES:
@@ -1051,7 +1081,7 @@ class Board:
         while True:
             self.reload()
             self.carry_on()
-            screen.timeout(100 if self.follow else 1000)  # the next question shouldn't wait for the redraw
+            screen.timeout(100 if self.follow or self.sizing and not self.asking else 1000)  # the next question shouldn't wait for the redraw
             self.draw(screen, styles)
             key, width = screen.getch(), self.size(screen)[1]
             if key == ESCAPE:

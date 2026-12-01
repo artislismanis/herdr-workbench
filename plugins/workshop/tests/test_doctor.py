@@ -7,13 +7,14 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import Result, _repo, doctor, launch_test, models, pipelines, preflight, prompts, repo_settings, run_folder, settings_check, source_check, workflow, worktree_files  # noqa: E402
+from workshop.doctor import Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pipelines, preflight, prompts, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
 
 
@@ -42,7 +43,7 @@ class Launch(unittest.TestCase):
         kwargs = tools.start_agent.call_args.kwargs
         self.assertEqual((kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), (Path("/w"), "main", "medium", "1h"))
 
-    def launch(self, process=None, local=None, offered=(), unread=(([], []),), status=()):
+    def launch(self, process=None, local=None, offered=(), unread=(([], []),), status=(), token=""):
         full = agent_settings(Path("/w"), base="main")
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
@@ -54,8 +55,8 @@ class Launch(unittest.TestCase):
         if status:
             tools.agent_status.side_effect = list(status)
         clock = itertools.count(step=10)
-        with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
-            found = launch_test(Path("/r"), "r", "main")
+        with mock.patch("workshop.doctor.Tools", return_value=tools) as self.started_with, mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
+            found = launch_test(Path("/r"), "r", "main", token)
         self.looked = tools.unread_fields.call_count
         return found
 
@@ -101,6 +102,18 @@ class Launch(unittest.TestCase):
                 self.assertFalse(found.ok)
                 self.assertIn(where, found.detail)
             self.assertIn(gone, self.launch(local=short).detail)
+
+    def test_with_a_token_fails_where_the_agent_didnt_get_it(self):
+        full = agent_settings(Path("/w"), base="main")
+        holding = full | {"env": {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}}
+        self.assertTrue(self.launch(process=holding, local=holding, token=TOKEN).ok)
+        self.assertEqual(self.started_with.call_args_list.count(mock.call(TOKEN)), 1)
+        for process, local, where in ((full, holding, "its process"), (holding, full | {"env": {"GH_TOKEN": "yours"}}, "settings.local.json")):
+            found = self.launch(process=process, local=local, token=TOKEN)
+            self.assertFalse(found.ok)
+            self.assertIn("the agent token is missing from", found.detail)
+            self.assertIn(where, found.detail)
+            self.assertNotIn(TOKEN, found.detail)
 
     def test_fails_when_the_first_turn_carried_a_connector(self):
         found = self.launch(offered=["WebFetch", "mcp__claude_ai_Slack__slack_send_message"])
@@ -342,6 +355,13 @@ class Prompts(unittest.TestCase):
         self.assertIn("mine", named.call_args.args[2])
         self.assertIn("fix-ci", named.call_args.args[2])
 
+    def test_the_medium_prepare_pipeline_is_checked_with_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+                _repo("r", {"path": tmp}, {}, False, [])
+        self.assertIn("prepare-medium", named.call_args.args[2])
+
     def test_says_where_each_pipeline_comes_from_and_which_are_broken(self):
         tmp = Path(tempfile.mkdtemp())
         mine = tmp / "repos" / "r" / "pipelines"
@@ -353,6 +373,242 @@ class Prompts(unittest.TestCase):
             found, loaded = pipelines("r", tmp / "r", ["ticket", "review"])
             self.assertEqual((found.ok, found.note, len(loaded)), (False, "ticket from yours for this repo", 1))
             self.assertEqual(found.detail, "ticket: workshop has no step called securty, so define it with [step.securty]")
+
+
+TOKEN = "agent-token-for-tests"
+BOTH = {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}
+
+
+def mode(path):
+    return path.stat().st_mode & 0o777
+
+
+class AgentToken(unittest.TestCase):
+    def repo(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(work)], check=True)
+        return work
+
+    def start(self, tools, work, flag, **kwargs):
+        real = subprocess.run
+
+        def run(*args, **options):
+            return "" if args[0] == "herdr" else real(args, capture_output=True, text=True, check=True, **options).stdout
+
+        with mock.patch("workshop.tools.run", side_effect=run), mock.patch("workshop.tools.permission_mode", return_value="auto"):
+            tools.start_agent("a", "p1", Path("/runs/x"), work=work, flag=flag, **kwargs)
+        return json.loads(flag.read_text()), json.loads((work / ".claude" / "settings.local.json").read_text())
+
+    def test_an_agent_gets_it_at_start_and_on_resume_beside_the_env_already_there(self):
+        work, flag = self.repo(), flag_file()
+        before = json.dumps({"env": {"MINE": "1", "GH_TOKEN": "yours"}})
+        given_, kept = self.start(Tools(TOKEN), work, flag, before=before)
+        self.assertEqual(given_["env"], BOTH)
+        self.assertEqual(kept["env"], {"MINE": "1", **BOTH})
+        # The file a later step rewrites, from the same start.
+        with mock.patch("workshop.tools.permission_mode", return_value="auto"):
+            again = json.loads(Tools(TOKEN).keep_settings(work, before=before))
+        self.assertEqual(again["env"], {"MINE": "1", **BOTH})
+
+    def test_without_one_no_settings_name_it(self):
+        work, flag = self.repo(), flag_file()
+        given_, kept = self.start(Tools(), work, flag, before=json.dumps({"env": {"MINE": "1"}}))
+        self.assertNotIn("env", given_)
+        self.assertEqual(kept["env"], {"MINE": "1"})
+
+    def test_only_you_can_read_the_files_that_hold_it_even_ones_already_there(self):
+        work, flag = self.repo(), flag_file()
+        flag.parent.mkdir()
+        (work / ".claude").mkdir()
+        for path in (flag, work / ".claude" / "settings.local.json"):
+            path.write_text("{}")
+            path.chmod(0o644)
+        self.start(Tools(TOKEN), work, flag)
+        self.assertEqual((mode(flag), mode(work / ".claude" / "settings.local.json")), (0o600, 0o600))
+
+    def test_git_ignores_the_file_before_the_token_goes_in(self):
+        work = self.repo()
+        with mock.patch.object(Tools, "restore_settings", side_effect=lambda *_: self.assertEqual(subprocess.run(["git", "check-ignore", "-q", ".claude/settings.local.json"], cwd=work).returncode, 0)) as wrote:
+            keep_on_resume(work, "", "", token=TOKEN)
+        wrote.assert_called_once()
+
+    def test_a_settings_file_the_repo_tracks_or_unignores_is_refused_and_left_alone(self):
+        for unignored in (False, True):
+            with self.subTest(unignored=unignored):
+                work = self.repo()
+                local = work / ".claude" / "settings.local.json"
+                local.parent.mkdir()
+                if unignored:
+                    (work / ".gitignore").write_text("!.claude/settings.local.json\n")
+                else:
+                    local.write_text("{}")
+                    subprocess.run(["git", "add", "-f", str(local)], cwd=work, check=True)
+                with self.assertRaisesRegex(ToolError, "settings.local.json") as refused:
+                    keep_on_resume(work, "", "", token=TOKEN)
+                self.assertNotIn(TOKEN, str(refused.exception))
+                self.assertEqual(local.read_text() if local.exists() else "{}", "{}")
+                keep_on_resume(work, "", "")  # nothing to leak without one
+
+    def test_a_linked_claude_folder_is_refused(self):
+        work = self.repo()
+        (work / "shared").mkdir()
+        (work / ".claude").symlink_to("shared")
+        with self.assertRaises(ToolError):
+            keep_on_resume(work, "", "", token=TOKEN)
+        self.assertEqual(list((work / "shared").iterdir()), [])
+
+    def test_a_commit_holds_the_file_back_should_an_ignore_rule_change(self):
+        work = self.repo()
+        for name, value in (("user.name", "t"), ("user.email", "t@example.test"), ("core.hooksPath", "/dev/null")):
+            subprocess.run(["git", "config", name, value], cwd=work, check=True)
+        (work / ".claude").mkdir()
+        (work / ".claude" / "settings.local.json").write_text(TOKEN)
+        (work / ".gitignore").write_text("!.claude/settings.local.json\n")
+        self.assertEqual(Tools(TOKEN).commit_all(work, "fix"), [".claude/settings.local.json"])
+        names = subprocess.run(["git", "show", "--name-only", "--format=", "HEAD"], cwd=work, capture_output=True, text=True).stdout
+        self.assertEqual(names.split(), [".gitignore"])
+
+    def test_a_talk_gets_it_from_a_file_only_you_can_read(self):
+        with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
+            Tools(TOKEN).talk("p1", Path(files), "hello")
+            typed = called.call_args.args[-1]
+            path = Path(shlex.split(typed)[shlex.split(typed).index("--settings") + 1])
+            self.assertEqual((json.loads(path.read_text())["env"], mode(path)), (BOTH, 0o600))
+        self.assertNotIn(TOKEN, typed)
+
+    def test_a_single_call_gets_it_in_its_environment_and_never_on_the_command_line(self):
+        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        with mock.patch("workshop.tools.subprocess.run", return_value=done) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
+            Tools(TOKEN).claude("hi", "haiku", ["Read"])
+            self.assertEqual(os.environ["GH_TOKEN"], "yours")
+        env = called.call_args.kwargs["env"]
+        self.assertEqual({name: env[name] for name in BOTH}, BOTH)
+        self.assertNotIn(TOKEN, " ".join(called.call_args.args[0]))
+
+
+def answer(status, headers="", code=None):
+    """What gh api -i gives back."""
+    ok = 200 <= status < 300
+    return subprocess.CompletedProcess([], (0 if ok else 1) if code is None else code, f"HTTP/2.0 {status} Said\n{headers}\n{{}}", "" if ok else f"gh: Said (HTTP {status})")
+
+
+def done(code=0, out="", err=""):
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+class TokenChecks(unittest.TestCase):
+    def asked(self, check, *answers):
+        with mock.patch("workshop.doctor.subprocess.run", side_effect=list(answers)) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
+            found = check()
+        return found, called.call_args_list
+
+    def test_reads_with_the_token_and_names_a_repo_it_cant(self):
+        found, calls = self.asked(lambda: token_reads("r", "o/r", TOKEN), answer(200))
+        self.assertEqual((found.ok, found.note, calls[0].kwargs["env"]["GH_TOKEN"], calls[0].kwargs["env"]["GIT_TERMINAL_PROMPT"]), (True, "the token's expiry is unknown", TOKEN, "0"))
+        found, _ = self.asked(lambda: token_reads("r", "o/r", TOKEN), answer(404))
+        self.assertFalse(found.ok)
+        self.assertIn("can't read o/r", found.detail)
+
+    def test_warns_from_14_days_before_the_token_expires(self):
+        now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+        for value, said in (("2026-12-15 12:00:00 UTC", "warning: the token expires 2026-12-15, in 14 days"), ("2026-12-15 12:00:01 UTC", "the token expires 2026-12-15"),
+                            ("2026-12-15 13:00:00 +0100", "warning: the token expires 2026-12-15, in 14 days"), ("2026-12-15 13:00:00 -0100", "the token expires 2026-12-15"),
+                            ("2026-12-03 12:00:00", "warning: the token expires 2026-12-03, in 2 days"), ("2026-13-45 12:00:00 UTC", "the token's expiry is unknown"), ("soon", "the token's expiry is unknown")):
+            with self.subTest(value=value):
+                self.assertEqual(expiry(f"HTTP/2.0 200 OK\r\nGithub-Authentication-Token-Expiration: {value}\r\n\r\n{{}}", now), said)
+
+    def test_a_push_is_only_a_dry_run_and_names_a_repo_it_cant_push_to(self):
+        found, calls = self.asked(lambda: token_pushes("r", Path("/r"), "o/r", TOKEN), done())
+        self.assertTrue(found.ok)
+        self.assertEqual(calls[0].args[0], ["git", "push", "--dry-run", "--no-verify", "origin", "HEAD:refs/heads/workshop-doctor-probe"])
+        self.assertEqual(calls[0].kwargs["env"]["GH_TOKEN"], TOKEN)
+        found, _ = self.asked(lambda: token_pushes("r", Path("/r"), "o/r", TOKEN), done(128, err="fatal: 403"))
+        self.assertEqual((found.ok, found.detail), (False, "the agent token can't push to o/r: fatal: 403"))
+
+    def test_git_has_to_push_with_the_token(self):
+        https = done(out="https://github.com/o/r.git\n")
+        check = lambda: git_uses_token("r", Path("/r"), TOKEN)  # noqa: E731
+        found, calls = self.asked(check, https, done(out=f"username=x\npassword={TOKEN}\n"))
+        self.assertEqual((found.ok, found.note, calls[1].kwargs["input"]), (True, "", "url=https://github.com/o/r.git\n\n"))
+        for filled in (done(out="password=yours\n"), done(128, err="fatal: could not read Username")):
+            found, _ = self.asked(check, https, filled)
+            self.assertFalse(found.ok)
+            self.assertIn("gh auth setup-git", found.detail)
+        for url in ("git@github.com:o/r.git", "ssh://git@github.com/o/r.git"):
+            found, calls = self.asked(check, done(out=url))
+            self.assertEqual((found.ok, len(calls)), (True, 1))
+            self.assertIn("warning: origin pushes over SSH", found.note)
+        found, _ = self.asked(check, done(out="http://me:secret@example.test/o/r"))
+        self.assertFalse(found.ok)
+        self.assertNotIn("secret", found.detail)
+
+    def test_only_a_refusal_shows_the_token_cant_write(self):
+        check = lambda: token_writes("r", "o/r", TOKEN)  # noqa: E731
+        found, calls = self.asked(check, answer(403), answer(410), answer(403))
+        self.assertEqual((found.ok, found.note), (True, ""))
+        self.assertEqual([(c.args[0][5], c.kwargs["input"], c.kwargs["env"]["GH_TOKEN"]) for c in calls], [(f"repos/o/r/{what}", "{}", TOKEN) for what in ("issues", "pulls", "keys")])
+        found, _ = self.asked(check, answer(422), answer(201), answer(403))
+        self.assertFalse(found.ok)
+        self.assertIn("can write issues, pulls in o/r", found.detail)
+        found, _ = self.asked(check, answer(404), done(1, err="dial tcp: no route"), answer(403))
+        self.assertTrue(found.ok)
+        self.assertIn("warning: can't tell whether the token can write issues (404), pulls (dial tcp: no route)", found.note)
+
+    def test_an_unprotected_base_warns_and_is_asked_with_your_login(self):
+        check = lambda: base_protected("r", "o/r", "release/1")  # noqa: E731
+        both = done(out=json.dumps([{"type": "pull_request"}, {"type": "non_fast_forward"}]))
+        found, calls = self.asked(check, both)
+        self.assertEqual((found.ok, calls[0].kwargs["env"]["GH_TOKEN"]), (True, "yours"))
+        self.assertNotIn("warning", found.note)
+        self.assertIn("bypass actors aren't checked", found.note)
+        self.assertIn("rules/branches/release%2F1", calls[0].args[0][2])
+        some = done(out=json.dumps([{"type": "deletion"}, {"type": "non_fast_forward"}]))
+        full = {"required_pull_request_reviews": {}, "allow_force_pushes": {"enabled": False}, "enforce_admins": {"enabled": True}}  # classic protection
+        found, _ = self.asked(check, some, done(0, json.dumps(full)))
+        self.assertEqual(found.note, "")
+        open_ = {"allow_force_pushes": {"enabled": True}, "enforce_admins": {"enabled": False}}
+        for body, said in ((open_, "doesn't require a pull request, or block force pushes, or apply to admins"), (full | {"enforce_admins": {"enabled": False}}, "doesn't apply to admins, so")):
+            found, _ = self.asked(check, some, done(0, json.dumps(body)))
+            self.assertTrue(found.ok)
+            self.assertIn(said, found.note)
+        for body in ("{}", "not json", "[]"):
+            found, _ = self.asked(check, some, done(0, body))
+            self.assertIn("warning: can't tell", found.note)
+        found, _ = self.asked(check, some, done(1, err="gh: Branch not protected (HTTP 404)"))
+        self.assertTrue(found.ok)
+        self.assertIn("isn't protected", found.note)
+        refused = done(1, err="gh: Upgrade to GitHub Pro (HTTP 403)")
+        found, _ = self.asked(check, refused, refused)
+        self.assertIn("warning: can't tell", found.note)
+
+    def test_the_token_file_warns_where_others_can_read_it(self):
+        path = Path(tempfile.mkdtemp()) / "token"
+        path.write_text(TOKEN)
+        for bits, warns in ((0o600, False), (0o640, True), (0o604, True)):
+            path.chmod(bits)
+            self.assertEqual(token_file(path).note.startswith("warning:"), warns)
+
+    def repo_names(self, token):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            passed = Result("p", True)
+            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run", return_value=done()):
+                return [r.name for r in _repo("r", {"path": tmp}, {}, False, [], token)]
+
+    def test_a_repo_is_checked_only_with_a_token(self):
+        wanted = {f"r {what}" for what in ("token reads", "token pushes", "git uses the token", "token writes", "base protection")}
+        self.assertLessEqual(wanted, set(self.repo_names(TOKEN)))
+        self.assertFalse(wanted & set(self.repo_names("")))
+
+    def test_no_result_holds_the_token(self):
+        path = Path(tempfile.mkdtemp()) / "token"
+        path.write_text(TOKEN)
+        shown = [Result("r launch", False, f"agent is blocked: {TOKEN}", f"saw {TOKEN}")]
+        with mock.patch("workshop.doctor._repo", return_value=shown), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
+            found = doctor({"github": {"agent_token_file": str(path)}, "repos": {"r": {}}}, token=TOKEN)
+        self.assertIn("agent token file", [r.name for r in found])
+        self.assertNotIn(TOKEN, repr(found))
+        self.assertIn("<agent token>", repr(found))
 
 
 class BackToBoard(unittest.TestCase):

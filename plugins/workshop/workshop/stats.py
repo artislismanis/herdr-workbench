@@ -2,10 +2,13 @@
 
 import re
 from collections import Counter, defaultdict
+from datetime import UTC, datetime
 from statistics import median
 from typing import Any
 
 from .boardview import WORK, Work, working
+from .outcomes import Merged, merged_prs
+from .pipeline import SIZES
 from .shadow import claims
 from .usage import spent_at
 
@@ -21,7 +24,7 @@ STOPPED = (
     ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
     ("time limit", r"\S+ ran past its time limit"),
     ("agent gone", r"Agent \S+ has gone, so"),
-    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying"),
+    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying|The AI review needs your call"),
     ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
     ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
 )
@@ -39,6 +42,28 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
 
 def _kind(reason: str) -> str:
     return next((kind for kind, words in STOPPED if re.match(words, reason)), "other")
+
+
+def _by_size(events: list[dict[str, Any]]) -> list[str]:
+    """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
+    sizes: dict[tuple[str, str], str] = {}
+    rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    blocked = set()
+    for e in events:
+        ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        if e["type"] == "sized":
+            sizes[ticket] = e["size"]  # the last one, as you can choose again
+        elif e["type"] == "spent" and e["key"].startswith("prep-"):
+            rounds[ticket].append(e)
+        elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
+            blocked.add(ticket)
+    lines = []
+    for size in (*SIZES, "unsized"):
+        if tickets := [t for t in sizes.keys() | rounds.keys() if sizes.get(t, "unsized") == size]:
+            spent = [e for t in tickets for e in rounds.get(t, [])]
+            unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
+            lines.append(f"  {size}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
+    return ["Prepare cost by size:", *lines] if lines else []
 
 
 def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
@@ -183,6 +208,82 @@ def _shadow(events: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _merges(events: list[dict[str, Any]]) -> list[Merged]:
+    """Each merged PR with its cost: its ticket's delivery and preparing, and the runs on the PR."""
+    found = merged_prs(events)
+    by_ticket, by_pr = defaultdict(list), {}
+    for m in found:
+        by_ticket[m.repo, m.key].append(m)
+        by_pr[m.repo, m.pr.rstrip("/").rsplit("/", 1)[-1]] = m
+    for e in events:
+        if e["type"] != "spent":
+            continue
+        if fix := re.fullmatch(r"(?:ci|conflict|reply)-(\d+)", e["key"]):  # a run on the PR, keyed by its number
+            if m := by_pr.get((e["repo"], fix[1])):
+                m.spent.append(e)
+        elif rounds := by_ticket.get((e["repo"], e["key"].removeprefix("prep-"))):
+            # A ticket that merged twice: a round counts for the next merge after it, or else the last.
+            (rounds[0] if len(rounds) == 1 else next((m for m in rounds if m.at >= spent_at(e)), rounds[-1])).spent.append(e)
+    return found
+
+
+def _unchanged(merges: list[Merged]) -> str:
+    measured = [m.event["changed"] for m in merges if m.event.get("changed") is not None]
+    parts = []
+    if measured:
+        parts.append(f"{measured.count(0)} of {len(measured)}")
+        if changed := [lines for lines in measured if lines]:
+            parts.append(f"the rest by a median of {median(changed):.0f} lines")
+    if len(measured) < len(merges):
+        parts.append(f"{len(merges) - len(measured)} not measured")
+    return f"    Merged unchanged: {', '.join(parts)}"
+
+
+def _long(seconds: float) -> str:
+    return f"{seconds / 3600:.1f} h" if seconds >= 3600 else f"{seconds / 60:.0f} min"
+
+
+def _lead_time(merges: list[Merged]) -> list[str]:
+    """Wall clock, as it's how long a ticket takes end to end. A leg missing either end is left out of its median."""
+    legs: dict[str, list[float]] = {"queued to draft": [], "draft to ready": [], "ready to merged": [], "in all": []}
+    for m in merges:
+        claim = next((e for e in m.attempt if e["type"] == "claimed"), None)
+        start = claim and (claim.get("queued_at") or spent_at(claim))
+        draft = next((spent_at(e) for e in m.attempt if e["type"] == "step" and e.get("pr")), None)
+        ready = m.event.get("ready_at") or next((spent_at(e) for e in reversed(m.attempt) if e["type"] == "ready"), None)
+        for name, since, until in (("queued to draft", start, draft), ("draft to ready", draft, ready), ("ready to merged", ready, m.at), ("in all", start, m.at)):
+            if since and until:
+                legs[name].append(until - since)
+    found = [f"{name} {_long(median(times))}" for name, times in legs.items() if times]
+    return [f"    Lead time, medians: {', '.join(found)}"] if found else []
+
+
+def _after_merge(merges: list[Merged], later: dict[str, set[tuple[str, str]]]) -> str:
+    checked = [m for m in merges if any(e["type"] == "after_merge" for e in m.attempt)]
+    # A later pass doesn't undo it: the merge still went out failing.
+    failed = sum(any(e["type"] == "step" and e["step"] == "after-merge" and e.get("verdict") == "FAILED" for e in m.attempt) for m in checked)
+    reopened, followed, reverted = (sum((m.repo, m.pr) in later[kind] for m in merges) for kind in ("reopened", "followed_up", "reverted"))
+    return f"    After merge: {failed} of {len(checked)} failed their checks, {reopened} tickets reopened, {followed} followed by a fix, {reverted} reverted"
+
+
+def _outcomes(events: list[dict[str, Any]]) -> list[str]:
+    """Cost and quality over the same PRs, by the month they merged, so cheaper never hides worse."""
+    months: dict[str, list[Merged]] = defaultdict(list)
+    # By PR, as one found after a restart is logged among the new claim's events.
+    later: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for e in events:
+        if e["type"] in ("reopened", "followed_up", "reverted"):
+            later[e["type"]].add((e["repo"], e["pr"]))
+    for m in _merges(events):
+        months[datetime.fromtimestamp(m.at, UTC).strftime("%Y-%m")].append(m)
+    lines = []
+    for month, merges in sorted(months.items()):
+        spent = [e for m in merges for e in m.spent]
+        cost = f"${sum(e['usd'] or 0 for e in spent) / len(merges):.2f} each" + (" plus unpriced" if any(e["usd"] is None for e in spent) else "")
+        lines += [f"  {month}: {len(merges)} PRs merged, {cost}", _unchanged(merges), *_lead_time(merges), _after_merge(merges, later)]
+    return ["Outcomes by month merged:", *lines] if lines else []
+
+
 def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     spent = [e for e in events if e["type"] == "spent"]
     if not spent:
@@ -215,10 +316,11 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if +senders:
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in (+senders).most_common())]
-    lines += _interventions(events, work) + _ruled(events) + _shadow(events)
+    lines += _interventions(events, work) + _ruled(events) + _shadow(events) + _outcomes(events)
     lines += _table("By step:", by_step) + _table("By model:", by_model) + _table("By repo:", by_repo) + _table("By ticket:", by_ticket)
     if alone := Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in sorted(alone.items()))]
+    lines += _by_size(events)
     if done:
         lines += _split(ticket_rounds, len(done))
     lines += _cache_writes(spent) + _setup(spent)

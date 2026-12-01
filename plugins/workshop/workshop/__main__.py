@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | claim <[repo/]key> | review <[repo/]key> | sample | prepare <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | claim <[repo/]key> | review <[repo/]key> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -11,11 +11,12 @@ import time
 import tomllib
 import tty
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .backlog import SNAPSHOT, github_repo, poll
-from . import lead
+from . import lead, outcomes, sizing
 from .board import show
 from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
@@ -26,9 +27,9 @@ from .pipeline import PipelineError, load
 from .remind import remind
 from .schedule import schedule
 from .shell import ToolError, run, run_json
-from .sources import CLAIMS, CiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
+from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .stats import stats
-from .store import Run, Store
+from .store import SIZING, Run, Store
 from .throttle import Throttle, hours_of, usage_path
 from .system import Meter, agents_open
 from .tools import Tools, temp_folder
@@ -40,8 +41,9 @@ DECIDED = {"APPROVED": "Approved.", "CHANGES_REQUESTED": "Changes requested, see
 TICKET_KEY = re.compile(r"\d+|[A-Z][A-Z0-9]*-\d+")
 TITLE = 72
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
+SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "claim": 1, "review": 1, "prepare": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "claim": 1, "review": 1, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
 
 
 SHOWN_SECONDS = 1  # long enough to see it worked, with nothing to dismiss
@@ -69,8 +71,29 @@ def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]
     return found
 
 
+def agent_token(cfg: dict[str, Any]) -> str:
+    """The token agents get as GH_TOKEN, or "" with none set. One that's set and can't be read raises, as agents would quietly get your login instead."""
+    github = cfg.get("github", {})
+    if not isinstance(github, dict):
+        raise ValueError("github must be a table")
+    if "agent_token_file" not in github:
+        return ""
+    named = github["agent_token_file"]
+    if not isinstance(named, str) or not (path := Path(named).expanduser()).is_absolute():
+        raise ValueError("github.agent_token_file must be a full path, or one from ~")
+    try:
+        found = path.read_text(encoding="utf-8").split()
+    except UnicodeError:
+        raise ValueError(f"github.agent_token_file: {path} isn't text") from None
+    except OSError as failed:
+        raise ValueError(f"github.agent_token_file: can't read {path}: {failed.strerror}") from None
+    if len(found) != 1:
+        raise ValueError(f"github.agent_token_file: {path} must hold one token and nothing else")
+    return found[0]
+
+
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
-    return Chat(cfg["chat"], Store(state_root()), Tools().claude) if "chat" in cfg else None
+    return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg)).claude) if "chat" in cfg else None
 
 
 def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
@@ -262,8 +285,8 @@ def take_me_to(engine: Engine, run: Run) -> None:
         pass  # g on the board still goes there
 
 
-def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str) -> Run:
-    """A ticket key, or words, which you've just typed, so they become the ticket being prepared."""
+def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, str]:
+    """The repo and key. A ticket's key, or words, which you've just typed, so they become the ticket being prepared."""
     first, slash, rest = ticket.partition("/")
     name, key = (first, rest.strip()) if slash and first in cfg["repos"] else ("", ticket.strip())
     if not name:
@@ -271,22 +294,92 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str) -> Run:
             raise KeyError(f"say which repo, as repo/key: {', '.join(cfg['repos'])}")
         name = next(iter(cfg["repos"]))
     if not TICKET_KEY.fullmatch(key):
-        title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
-        key = make_source(name, cfg["repos"][name], cfg.get("jira", {})).create(title, key)
+        tickets = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
+        # An intent file's key is its name, and creating it again would write over it.
+        if not (isinstance(tickets, MarkdownSource) and tickets.has(key)):
+            title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
+            key = tickets.create(title, key)
     if engine.store.exists(name, key):
         raise KeyError(f"{key} is already in delivery, so preparing it would change what's being built")
+    return name, key
+
+
+def prepare_source(cfg: dict[str, Any], name: str) -> PrepareSource:
+    return PrepareSource(make_source(name, cfg["repos"][name], cfg.get("jira", {})), cfg.get("backlog", {}))
+
+
+def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> None:
+    """Saves what the board needs to ask a ticket's size, under the words it asked with. The model is only read from where no label says."""
+    name, key = find_ticket(engine, cfg, asked)
+    source, prep = prepare_source(cfg, name), f"prep-{key}"
+    new = not source.stages(prep) and not source.in_queue(prep)  # past new, there's no size to ask
+    entry = {"ticket": f"{name}/{key}", "size": "", "why": "", "label": False, "ask": new}
+    if new:
+        if being_prepared(engine, name, key):
+            raise Park(f"{key} is already being prepared.")
+        if held := source.size(prep):
+            entry |= {"size": held, "label": True}
+        else:
+            try:
+                answer = engine.tools.claude(sizing.prompt(source.get(prep)), sizing.MODEL, [])
+                engine.store.note(name, prep, "spent", step="size", **{k: v for k, v in answer.items() if k != "result"})
+                entry["size"], entry["why"] = sizing.parse(answer["result"])
+            except STOPS as failed:  # you can still choose without a suggestion
+                print(f"size: {failed}")
+    waited(root, lambda: engine.store.write(SIZING, engine.store.read(SIZING) | {asked: entry}))
+
+
+def take_suggestion(engine: Engine, ticket: str) -> str:
+    """The size suggested for a ticket, removing what was saved to ask about it."""
+    saved = engine.store.read(SIZING)
+    used = [asked for asked, entry in saved.items() if entry["ticket"] == ticket]
+    if not used:
+        return ""
+    found = [saved.pop(asked)["size"] for asked in used]
+    engine.store.write(SIZING, saved)
+    return found[-1]
+
+
+def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "") -> Run | None:
+    """A new ticket gets as much preparing as its size says: L, or none given, is every talk, M is one, and S goes straight to the queue with no run."""
+    name, key = find_ticket(engine, cfg, ticket)
     repo = cfg["repos"][name]
-    source = PrepareSource(make_source(name, repo, cfg.get("jira", {})), cfg.get("backlog", {}))
-    pipeline = load(repo.get("prepare_pipeline", "prepare"), Path(repo["path"]).expanduser(), name)
-    prep = f"prep-{key}"
+    path = Path(repo["path"]).expanduser()
+    source, prep = prepare_source(cfg, name), f"prep-{key}"
+    suggested = take_suggestion(engine, f"{name}/{key}")
     stages = source.stages(prep)
+    new = not stages and not source.in_queue(prep)
+    chosen, by = "", ""
+    if new:
+        # Both before any label changes, so a refusal writes nothing.
+        if being_prepared(engine, name, key):
+            raise Park(f"{key} is already being prepared.")
+        if reason := source.guard(prep):
+            raise Park(f"{key} can't be prepared: {reason}")
+        held = "" if size else source.size(prep)
+        chosen, by = size or held or "L", "you" if size else "label" if held else "default"
+    which = ("medium_pipeline", "prepare-medium") if chosen == "M" else ("prepare_pipeline", "prepare")
+    pipeline = None if chosen == "S" else load(repo.get(*which), path, name)  # before the label, as a broken file stops here
+    if chosen:
+        source.set_size(prep, chosen)
+        engine.store.note(name, prep, "sized", size=chosen, by=by, suggested=suggested)
+    if pipeline is None:
+        source.move(prep, "designed")
+        try:
+            source.enqueue(prep)
+        except Exception:
+            source.dequeue(prep)  # it labels before it moves, and a queued ticket isn't asked its size
+            raise
+        source.sign(prep, "designed")  # last, so a move that fails leaves a ticket you can size again
+        print(f"{name}/{key} is small, so it's queued with no talk. Delivery's tasks step plans it.")
+        return None
     # One stage at a time, whichever the ticket has reached, so each talk can wait for its moment. Past the last, you want to go again.
     gates = [i for i, step in enumerate(pipeline["steps"]) if step.get("label") in stages]
     at = gates[-1] + 1 if gates else 0
     at = 0 if at == len(pipeline["steps"]) else at
     until = max(i for i, step in enumerate(pipeline["steps"]) if step.get("stage") == pipeline["steps"][at].get("stage")) + 1
     again = engine.store.exists(name, prep) and bool(engine.store.load(name, prep).landed)
-    return engine.start(name, prep, Path(repo["path"]).expanduser(), repo.get("base", "main"), pipeline, source, restart=again, preparing=True, at=at, until=until)
+    return engine.start(name, prep, path, repo.get("base", "main"), pipeline, source, restart=again, preparing=True, at=at, until=until)
 
 
 def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> Run:
@@ -379,6 +472,8 @@ def warm_tickets(engine: Engine) -> None:
             continue
         try:
             pr = engine.tools.warm("pr_state", run.pr)
+            if pr["state"] == "MERGED" and not run.merged_by:
+                engine.tools.warm("timeline", run.pr)  # for the merge's own record, made once
             if pr["state"] == "MERGED" and (run.environments or ENVIRONMENTS).get(pr.get("baseRefName", run.base)) == "preprod":
                 engine.tools.warm("reached", Path(run.repo_path), run.pr, pr["mergeCommit"]["oid"], engine.prod_branches(run))
         except STOPS:
@@ -437,6 +532,93 @@ def end_watches(engine: Engine, cfg: dict[str, Any]) -> None:
             changed = True
     if changed:
         engine.store.write(WATCH, entries)
+
+
+@dataclass
+class Look:
+    """What one look found about a merged PR. closed is None where the ticket couldn't be read."""
+
+    merged: outcomes.Merged
+    at: float
+    failed: list[str] = field(default_factory=list)
+    reverted: str = ""
+    fixes: list[str] = field(default_factory=list)
+    closed: bool | None = None
+
+
+def look_outcomes(engine: Engine, cfg: dict[str, Any]) -> list[Look]:
+    """The reads check_outcomes needs, at most every 6 hours. They change nothing, so a tick makes them before the lock."""
+    now, state = engine.clock(), engine.store.read(outcomes.STATE)
+    if now - state.get("looked", 0) < outcomes.EVERY:
+        return []
+    waiting = [m for m in outcomes.due(engine.store.history(), now) if m.repo in cfg.get("repos", {})]
+    if not waiting:
+        return []
+    engine.store.write(outcomes.STATE, state | {"looked": now})  # first, so a failure isn't tried again every tick
+    logs: dict[str, list[tuple[str, float, str]] | Exception] = {}
+    found = []
+    for merged in waiting:
+        look, repo = Look(merged, now), cfg["repos"][merged.repo]
+        owner_repo, number = "/".join(merged.pr.split("/")[-4:-2]), merged.pr.rsplit("/", 1)[-1]
+        commit, reverted = merged.event.get("commit", ""), []
+        if merged.repo not in logs:
+            try:
+                since = min(m.at for m in waiting if m.repo == merged.repo)
+                logs[merged.repo] = engine.tools.base_log(Path(repo["path"]).expanduser(), repo.get("base", "main"), since)
+            except STOPS as failed:
+                logs[merged.repo] = failed
+        commits = logs[merged.repo]
+        if isinstance(commits, Exception):
+            look.failed.append(f"reverts of {merged.pr}: {commits}")
+        else:
+            reverted = outcomes.reverts(commits, owner_repo, number, commit, merged.at)
+            look.reverted = reverted[0][0] if reverted else ""
+        try:
+            source = make_source(merged.repo, repo, cfg.get("jira", {}))
+            timeline = engine.tools.timeline(merged.pr) + (source.timeline(merged.key) if hasattr(source, "timeline") else [])
+            look.fixes = list(dict.fromkeys(outcomes.fixes(timeline, owner_repo, number, commit, merged.at, reverted)))
+        except STOPS as failed:
+            look.failed.append(f"fixes after {merged.pr}: {failed}")
+        try:
+            look.closed = make_source(merged.repo, repo, cfg.get("jira", {})).closed(merged.key)
+        except STOPS as failed:
+            look.failed.append(f"ticket of {merged.pr}: {failed}")
+        found.append(look)
+    return found
+
+
+def check_outcomes(engine: Engine, cfg: dict[str, Any], looked: list[Look] | None = None) -> None:
+    """Logs what became of merged PRs, each thing once, as the log says what's already noted."""
+    looked = look_outcomes(engine, cfg) if looked is None else looked
+    if not looked:
+        return
+    noted = {(e["type"], e["repo"], e["pr"], e.get("fix", "")) for e in engine.store.history() if e["type"] in ("reverted", "followed_up", "reopened")}
+    state = engine.store.read(outcomes.STATE)
+    closed: dict[str, float] = state.get("closed", {})  # each PR whose ticket it saw closed, and when it last did
+    for look in looked:
+        repo, key, pr = look.merged.repo, look.merged.key, look.merged.pr
+        for reason in look.failed:
+            engine.store.note(repo, key, "check_failed", reason=reason)
+        if look.reverted and ("reverted", repo, pr, "") not in noted:
+            engine.store.note(repo, key, "reverted", pr=pr, commit=look.reverted)
+        for fix in look.fixes:
+            if ("followed_up", repo, pr, fix) not in noted:
+                engine.store.note(repo, key, "followed_up", pr=pr, fix=fix)
+        # Only after it was seen closed: a Markdown source never says closed, and some Jira setups don't close on a merge.
+        # That sighting has to be inside the window, not this one, so a last look can find what was reopened just before the end.
+        if look.closed:
+            closed[pr] = look.at
+        elif look.closed is False and pr in closed and closed[pr] <= look.merged.at + outcomes.WINDOW and ("reopened", repo, pr, "") not in noted:
+            engine.store.note(repo, key, "reopened", pr=pr)
+    seen = {look.merged.pr for look in looked}
+    engine.store.write(outcomes.STATE, state | {"closed": {pr: at for pr, at in closed.items() if pr in seen}})
+
+
+def look_again(engine: Engine, before: float, looked: list[Look]) -> None:
+    """For a look no tick could log, so the next one makes it again rather than in 6 hours."""
+    state = engine.store.read(outcomes.STATE)
+    if looked and state.get("looked") == looked[0].at:  # not where another has looked since
+        engine.store.write(outcomes.STATE, state | {"looked": before})
 
 
 def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Facts:
@@ -583,21 +765,26 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     read_limits(engine)
     warm_tickets(engine)
     warm_watched(engine, cfg)
+    looked_before = engine.store.read(outcomes.STATE).get("looked", 0)
+    looked = look_outcomes(engine, cfg)
     consulted = consult_lead(engine, cfg)
     check_chat(engine, cfg, root)
     started = time.monotonic()
-    if locked(root, lambda: tick(engine, cfg, consulted)):
+    if locked(root, lambda: tick(engine, cfg, consulted, looked)):
         print(f"Held the lock for {time.monotonic() - started:.1f}s")
+    else:
+        look_again(engine, looked_before, looked)
     poll(cfg, engine.store)
 
 
-def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None) -> None:
+def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None) -> None:
     """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""
     advance_all(engine)
     ask_lead(engine, cfg, consulted)
     check_tickets(engine)
     restack_all(engine)
     watch_prs(engine, cfg)
+    check_outcomes(engine, cfg, looked)
     if consulted is None:
         check_chat(engine, cfg)
     start_ready(engine, cfg)
@@ -677,7 +864,7 @@ def show_refresh(cfg: dict[str, Any], store: Store) -> None:
 
 
 def show_doctor(cfg: dict[str, Any], launch: bool) -> int:
-    results = doctor(cfg, launch, state_root() / "runs")
+    results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg))
     for r in results:
         said = r.note if r.ok else r.detail
         print(f"{'ok  ' if r.ok else 'FAIL'} {r.name}{': ' + said if said else ''}")
@@ -938,12 +1125,13 @@ def main(argv: list[str]) -> int:
         return 1
     try:
         hours_of(cfg.get("throttle", {}))
+        token = agent_token(cfg)
     except ValueError as bad:
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    engine = Engine(Tools(), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg))
+    engine = Engine(Tools(token), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg))
     try:
         match command:
             case "tick":
@@ -979,7 +1167,10 @@ def main(argv: list[str]) -> int:
             case "claim":
                 waited(root, lambda: print(engine.explain(engine.claim(engine.store.find(argv[1])))))
             case "prepare":
-                waited(root, lambda: take_me_to(engine, begin_prepare(engine, cfg, argv[1])))
+                size = next((size for flag, size in SIZE_FLAGS.items() if flag in argv[2:]), "")
+                waited(root, lambda: (run := begin_prepare(engine, cfg, argv[1], size)) and take_me_to(engine, run))
+            case "size":
+                size_ticket(engine, cfg, argv[1], root)
             case "sample":
                 read_limits(engine)
                 sample(root, engine.throttle.snapshot(), agents_open(), Meter())
@@ -1027,7 +1218,7 @@ def main(argv: list[str]) -> int:
             case "open-board":
                 engine.tools.open_board()
             case "lead":
-                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []))
+                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []))
         return 0
     except (Park, PipelineError, ToolError, KeyError) as stop:
         print(f"workshop: {stop.args[0] if isinstance(stop, KeyError) and stop.args else stop}", file=sys.stderr)  # a KeyError quotes its message

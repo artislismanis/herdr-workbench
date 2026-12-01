@@ -117,6 +117,14 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 
 # ══ 3. Enhancements ══════════════════════════════════════════════════════════════════════════════
 
+# ── A GitHub token for agents ────────────────────────────────────────────────────────────────────
+# Agents get your gh login unless you name a token here. Make a fine-grained one for these repos with
+# Contents read and write; Pull requests, Issues, Actions, Commit statuses and Dependabot alerts
+# read-only; nothing else. Save it in a file and chmod 600 it. Workshop's own steps keep your login.
+# README: A token that can't act as you
+# [github]
+# agent_token_file = "~/.config/workshop/agent-token"   # a path, never the token itself
+
 # ── Chat ─────────────────────────────────────────────────────────────────────────────────────────
 # Slack, or any chat with an MCP server set up in Claude Code. Leave it out for no chat at all.
 # Picks up PR links from channels as review asks. Tool names depend on your server: `claude mcp list`, or
@@ -168,12 +176,16 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # model = "claude-opus-5-5"
 # daily_usd = 5.0             # no more looks today once its spend reaches this
 # mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
+# allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
 
 # ── Backlog labels ───────────────────────────────────────────────────────────────────────────────
 # The labels for how far `workshop prepare` has got a ticket. No label is New; the delivery label is Queued.
 # [backlog]
 # planned = "planned"
 # designed = "designed"
+# small = "size-s"            # the size labels, which set how much preparing a new ticket gets
+# medium = "size-m"
+# large = "size-l"
 
 # ── Per-repo extras ──────────────────────────────────────────────────────────────────────────────
 # These go in a repo's own [repos.<name>] table, above its sub-tables such as .commands.
@@ -202,6 +214,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # ci_pipeline = "fix-ci"      # fixing your PR's failing CI
 # conflict_pipeline = "fix-conflict"   # merging the base into your conflicting PR
 # prepare_pipeline = "prepare"   # grilling you on a ticket before it's queued
+# medium_pipeline = "prepare-medium"   # the one talk for a ticket sized M
 #
 # [repos.my-app.review]       # this repo's own [review] settings, same keys as above
 # claim = "github-reviewer"

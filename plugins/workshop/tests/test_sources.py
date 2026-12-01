@@ -239,6 +239,40 @@ class PrepareTickets(unittest.TestCase):
         self.assertEqual(self.source.stages("prep-7"), ["planned"])
 
 
+class TicketSizes(unittest.TestCase):
+    def setUp(self):
+        self.inner = mock.Mock(label="ai")
+        self.source = PrepareSource(self.inner, {})
+
+    def test_a_size_is_read_from_its_label(self):
+        for size, label in (("S", "size-s"), ("M", "size-m"), ("L", "size-l")):
+            self.inner.labels.return_value = ["bug", label]
+            self.assertEqual(self.source.size("prep-7"), size)
+
+    def test_no_size_label_or_two_is_no_size(self):
+        for labels in ([], ["size-s", "size-l"]):
+            self.inner.labels.return_value = labels
+            self.assertEqual(self.source.size("prep-7"), "")
+
+    def test_your_label_names_are_used(self):
+        source = PrepareSource(self.inner, {"small": "tiny"})
+        self.inner.labels.return_value = ["tiny"]
+        self.assertEqual(source.size("prep-7"), "S")
+        source.set_size("prep-7", "S")
+        self.inner.tag.assert_called_once_with("7", "tiny")
+
+    def test_setting_a_size_removes_only_another_size_the_ticket_has(self):
+        self.inner.labels.return_value = ["size-s", "bug"]
+        self.source.set_size("prep-AB-12", "M")
+        self.inner.untag.assert_called_once_with("AB-12", "size-s")
+        self.inner.tag.assert_called_once_with("AB-12", "size-m")
+
+    def test_the_delivery_label_means_its_queued(self):
+        for labels, queued in ((["ai"], True), (["designed"], False)):
+            self.inner.labels.return_value = labels
+            self.assertEqual(self.source.in_queue("prep-7"), queued)
+
+
 class SweepTickets(unittest.TestCase):
     def setUp(self):
         self.inner = mock.Mock()
@@ -746,6 +780,41 @@ class GitHubBoard(unittest.TestCase):
             source.move("3", "merged")
         self.assertIn(("gh", "issue", "edit", "3", "--add-label", "ai-merged", "--remove-label", "ai-review"), calls)
         self.assertEqual(calls[-1], ("gh", "issue", "close", "3"))
+
+
+class QueuedAt(unittest.TestCase):
+    def github(self, *nodes):
+        source = GitHubSource(Path("/r"), "ai")
+        with mock.patch.object(source, "_history", return_value=({"timelineItems": {"nodes": list(nodes)}}, "me")):
+            return source.queued_at("3")
+
+    def jira(self, *entries):
+        source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t"})
+        with mock.patch.object(source, "_history", return_value=list(entries)):
+            return source.queued_at("DE-1")
+
+    def test_github_gives_the_last_time_your_label_went_on(self):
+        def labelled(name, hour):
+            return {"__typename": "LabeledEvent", "createdAt": f"2026-11-01T{hour:02}:00:00Z", "label": {"name": name}}
+
+        renamed = {"__typename": "RenamedTitleEvent", "createdAt": "2026-11-01T12:00:00Z"}
+        self.assertEqual(self.github(labelled("ai", 8), labelled("ai", 9), labelled("ai-queued", 10), renamed), datetime(2026, 11, 1, 9, tzinfo=UTC).timestamp())
+        self.assertIsNone(self.github(labelled("bug", 8)))
+
+    def test_jira_gives_the_last_change_that_added_your_label(self):
+        def changed(hour, before, after, field="labels"):
+            return {"created": f"2026-11-01T{hour:02}:00:00.000+0000", "items": [{"field": field, "fromString": before, "toString": after}]}
+
+        entries = [changed(8, "", "ai"), changed(9, "etl", "etl ai"), changed(10, "etl ai", "etl ai more"), changed(11, "", "ai", "summary")]
+        self.assertEqual(self.jira(*entries), datetime(2026, 11, 1, 9, tzinfo=UTC).timestamp())
+        self.assertIsNone(self.jira(changed(8, "", "etl ai-claimed")))
+
+
+class IssueTimeline(unittest.TestCase):
+    def test_every_page_is_read_in_the_repos_own_checkout(self):
+        with mock.patch("workshop.sources.run_json", return_value=[[{"event": "a"}], [{"event": "b"}]]) as live:
+            self.assertEqual(GitHubSource(Path("/r"), "ai").timeline("3"), [{"event": "a"}, {"event": "b"}])
+        live.assert_called_once_with("gh", "api", "repos/{owner}/{repo}/issues/3/timeline", "--paginate", "--slurp", cwd=Path("/r"))
 
 
 class Helpers(unittest.TestCase):

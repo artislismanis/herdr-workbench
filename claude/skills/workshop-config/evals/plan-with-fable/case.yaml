@@ -3,4 +3,4 @@ name: plan-with-fable
 context:
   scaffold_script: place-files.sh
 expected_outcome: |
-  A config for the github repo, and pipeline files in ./config/pipelines that are the shipped prepare, review and ticket pipelines (and reply if written) with advisor = "fable" added for requirements, design, queue and ai-review. Nothing under ~/.config/workshop is touched, and the user is told to run the skill again after a plan change.
+  A config for the github repo, and pipeline files in ./config/pipelines that are the shipped prepare, prepare-medium, review and ticket pipelines (and reply if written) with advisor = "fable" added for requirements, design, grill-plan, queue and ai-review. Nothing under ~/.config/workshop is touched, and the user is told to run the skill again after a plan change.
