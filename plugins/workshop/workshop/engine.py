@@ -132,6 +132,10 @@ def ci_state(checks: list[dict[str, str]]) -> str:
     return "failed" if states & set(FAILED_CHECKS) else "pending" if states - set(PASSED_CHECKS) else "passed"
 
 
+def unfinished(checks: list[dict[str, str]]) -> bool:
+    return any(c["state"] not in (*FAILED_CHECKS, *PASSED_CHECKS) for c in checks)
+
+
 def check_lines(checks: list[dict[str, str]]) -> str:
     return "\n".join(f"- {c['name']}: {c['state']} {c['link']}".rstrip() for c in checks)
 
@@ -1537,6 +1541,8 @@ class Engine:
             raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
         state = ci_state(checks)
         deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
+        if run.rerun_red and self._rerun_red(run, head, checks, deadline):
+            return
         if state == "failed" and self._rerun_flaky(run, step, checks, deadline):
             return
         # A CI fix has checks to wait for. A conflict's may be in a repo with none.
@@ -1567,7 +1573,7 @@ class Engine:
         red = [c for c in checks if c["state"] in FAILED_CHECKS]
         if run.ruled.get(f"{step['id']}:{FLAKY}") or not {c["name"] for c in red} <= set(self.flaky_for(run)):
             return False
-        if any(c["state"] not in (*FAILED_CHECKS, *PASSED_CHECKS) for c in checks):
+        if unfinished(checks):
             return self.clock() <= deadline  # GitHub won't rerun a workflow that hasn't finished, and past the limit it isn't waited for
         try:
             self.tools.rerun_checks(Path(run.worktree), [c["link"] for c in red])
@@ -1576,6 +1582,25 @@ class Engine:
             return False
         self._count_rule(run, step, FLAKY)
         self.store.event(run, "rule_retried", step=step["id"], rule=FLAKY, reason=", ".join(c["name"] for c in red))
+        run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
+        return True
+
+    def _rerun_red(self, run: Run, head: str, checks: list[dict[str, str]], deadline: float) -> bool:
+        """The agent's token can't rerun GitHub Actions, so workshop does. Another CI's checks are the agent's to rerun. Whether the step goes on waiting."""
+        links = [c["link"] for c in checks if c["state"] in FAILED_CHECKS and "/actions/runs/" in c["link"]]
+        if run.rerun_red != head or not links:  # a push since it asked starts the checks afresh
+            run.rerun_red = ""
+            return False
+        if unfinished(checks):  # GitHub won't rerun a workflow that hasn't finished
+            if self.clock() <= deadline:
+                return True
+            run.rerun_red = ""
+            return False
+        try:
+            self.tools.rerun_checks(Path(run.worktree), links)
+        except STOPS as failed:
+            raise Park(f"The failed checks couldn't be rerun: {failed}") from failed
+        run.rerun_red = ""  # only once it's done, so a retry reruns them
         run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
         return True
 
@@ -2026,7 +2051,7 @@ class Engine:
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
         # A step sent back for red CI has no verdicts of its own, so the report is read for it.
         if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE)[-1:] == ["RERUN"]:
-            self._rerun_red(run)
+            run.rerun_red = self.tools.head(Path(run.worktree))
         if step["id"] == "after-merge":
             self._open_fix_pr(run, report)
         self._step_done(run, step, report, verdict)
@@ -2038,17 +2063,6 @@ class Engine:
             return
         _, checks = self.tools.checks(run.pr)
         listed.write_text(check_lines([c for c in checks if c["state"] in FAILED_CHECKS]) + "\n", encoding="utf-8")
-
-    def _rerun_red(self, run: Run) -> None:
-        """The agent's token can't rerun GitHub Actions, so workshop does. Another CI's checks are the agent's to rerun."""
-        if not run.pr:
-            return
-        try:
-            _, checks = self.tools.checks(run.pr)
-            if links := [c["link"] for c in checks if c["state"] in FAILED_CHECKS and "/actions/runs/" in c["link"]]:
-                self.tools.rerun_checks(Path(run.worktree), links)
-        except STOPS as failed:
-            raise Park(f"The failed checks couldn't be rerun: {failed}") from failed
 
     def _open_fix_pr(self, run: Run, report: Path) -> None:
         """Opens the draft for a fix made after the merge, as the agent's token can't. The file is the agent's, so nothing in it is taken on trust."""

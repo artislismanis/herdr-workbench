@@ -92,6 +92,7 @@ class Run:
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
+    rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
 
     @property

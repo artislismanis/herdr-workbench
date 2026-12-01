@@ -1732,15 +1732,49 @@ class FixingCi(OnAPr):
     def test_on_rerun_workshop_reruns_the_failed_actions_checks_only(self):
         self.tools.behind, self.tools.ci = 0, [self.ACTIONS, self.OTHER, self.PASSED]
         run = self.agent_says(self.start(), "RERUN")
-        self.assertEqual((self.tools.reruns, run.current["id"]), ([[self.ACTIONS["link"]]], "ci"))
+        self.assertEqual((self.tools.reruns, run.current["id"]), ([], "ci"))
+        run = self.later(run)
+        self.assertEqual((self.tools.reruns, run.status, run.current["id"]), ([[self.ACTIONS["link"]]], "running", "ci"))
+        self.assertEqual(self.engine.advance(run).current["id"], "ci")  # the old result is still showing
+        self.tools.ci = [self.PASSED]
+        self.assertEqual((self.later(run).status, len(self.tools.reruns)), ("done", 1))
+
+    def test_a_rerun_waits_for_the_rest_of_the_workflow(self):
+        running = {"name": "e2e", "state": "IN_PROGRESS", "link": "https://github.com/o/r/actions/runs/5/job/8"}
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS, running]
+        reran = []
+
+        def rerun(work, links):  # as GitHub refuses
+            if any(c["state"] == "IN_PROGRESS" for c in self.tools.ci):
+                raise ToolError("gh run failed: this workflow is already running")
+            reran.append(links)
+
+        self.tools.rerun_checks = rerun
+        run = self.later(self.agent_says(self.start(), "RERUN"))
+        self.assertEqual((run.status, run.current["id"], reran), ("running", "ci", []))
+        self.tools.ci = [self.ACTIONS, running | {"state": "SUCCESS"}]
+        run = self.later(run)
+        self.assertEqual((run.status, run.current["id"], reran), ("running", "ci", [[self.ACTIONS["link"]]]))
+
+    def test_a_workflow_still_running_at_the_limit_leaves_the_failure_to_the_agent(self):
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS, self.ACTIONS | {"state": "IN_PROGRESS"}]
+        run = self.later(self.agent_says(self.start(), "RERUN"), 61 * 60)
+        self.assertEqual((run.current["id"], self.tools.reruns, run.rerun_red), ("fix-ci", [], ""))
+
+    def test_a_push_since_the_agent_asked_drops_the_rerun(self):
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS]
+        run = self.agent_says(self.start(), "RERUN")
+        run.rerun_red = "an older head"
+        run = self.later(run)
+        self.assertEqual((self.tools.reruns, run.current["id"]), ([], "fix-ci"))
 
     def test_with_no_failed_actions_check_it_calls_nothing(self):
         for checks in ([self.OTHER, self.PASSED], [self.ACTIONS | {"state": "IN_PROGRESS"}]):
             with self.subTest(checks=checks):
                 self.setUp()
                 self.tools.behind, self.tools.ci = 0, checks
-                run = self.agent_says(self.start(), "RERUN")
-                self.assertEqual((self.tools.reruns, run.current["id"]), ([], "ci"))
+                run = self.later(self.agent_says(self.start(), "RERUN"))
+                self.assertEqual((self.tools.reruns, run.status), ([], "running"))
 
     def test_a_fix_reruns_nothing(self):
         self.tools.ci = [self.ACTIONS]
@@ -1750,12 +1784,15 @@ class FixingCi(OnAPr):
     def test_a_rerun_that_fails_stops_the_run(self):
         self.tools.behind, self.tools.ci = 0, [self.ACTIONS]
         self.tools.rerun_checks = mock.Mock(side_effect=ToolError("gh run failed: can't be rerun"))
-        run = self.agent_says(self.start(), "RERUN")
-        self.assertEqual((run.status, run.current["id"]), ("parked", "fix-ci"))
+        run = self.later(self.agent_says(self.start(), "RERUN"))
+        self.assertEqual((run.status, run.current["id"]), ("parked", "ci"))
         self.assertIn("couldn't be rerun: gh run failed", run.reason)
+        self.tools.rerun_checks = mock.Mock()
+        self.later(self.engine.retry(run))
+        self.tools.rerun_checks.assert_called_once()
 
     def test_a_builder_sent_back_for_red_ci_gets_its_rerun_too(self):
-        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, {"id": "next", "kind": "agent", "prompt": "implement.md"}]
+        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, {"id": "next", "kind": "agent", "prompt": "implement.md"}, {"id": "ci", "kind": "ci"}]
         for told, reran in (("fix-ci.md", [[self.ACTIONS["link"]]]), ("", [])):
             with self.subTest(told=told):
                 self.setUp()
@@ -1766,7 +1803,12 @@ class FixingCi(OnAPr):
                 self.engine._prompt_agent(run, run.current)
                 (self.engine.store.files(run) / "implement.md").write_text("Flaky.\n\nVERDICT: RERUN\n")
                 self.tools.statuses[run.agent] = "idle"
-                self.engine.advance(run)
+                run = self.engine.advance(run)
+                (self.engine.store.files(run) / "next.md").write_text("Done.\n")
+                self.tools.statuses[run.agent] = "idle"
+                run = self.engine.advance(run)
+                self.assertEqual((run.current["id"], self.tools.reruns), ("ci", []))
+                self.later(run)
                 self.assertEqual(self.tools.reruns, reran)
 
     def test_ci_that_never_finishes_or_never_starts_stops(self):
