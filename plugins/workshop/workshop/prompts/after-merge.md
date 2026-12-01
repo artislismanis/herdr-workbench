@@ -19,4 +19,4 @@ Write your report to `{out}`:
 - A `## Needs you` section with what only a person can do, or nothing under it.
 - A `## Handover` section: two to four short bullets.
 
-End it with a last line that is exactly `VERDICT: PASS` if every check holds, `VERDICT: LATER` if any is not yet due and none fails, or `VERDICT: FAILED` if any fails.
+End it with a last line that is exactly `VERDICT: PASS` if every check holds, `VERDICT: LATER` if any is not yet due and none fails, or `VERDICT: FAILED` if any fails. Where none fails and every check that doesn't hold is one only a person can run, as no agent can reach the place it looks, end with `VERDICT: PERSON` instead, even if it isn't due yet. Say in `## Needs you` what to check and when.

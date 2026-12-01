@@ -101,7 +101,7 @@ def pr_text(path: Path, key: str, headings: list[str]) -> tuple[str, str, str]:
     return title, body, "\n".join(problems)
 
 
-AFTER_MERGE_STEP = {"id": "after-merge", "stage": "Deploy", "kind": "agent", "prompt": "after-merge.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "LATER", "FAILED"], "then": {"LATER": {"wait": 6 * 3600, "max": 3}, "FAILED": {"park": "A check after the merge failed."}}}
+AFTER_MERGE_STEP = {"id": "after-merge", "stage": "Deploy", "kind": "agent", "prompt": "after-merge.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "LATER", "PERSON", "FAILED"], "then": {"LATER": {"wait": 6 * 3600, "max": 3}, "PERSON": {"hand": "Only you can do the checks left after the merge. The report says what to check, and when."}, "FAILED": {"park": "A check after the merge failed."}}}
 RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "model": "sonnet", "advisor": "opus", "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it."}}}
 RESTACKS = 3  # conflicts an agent resolves for one run before it waits on you
 ENVIRONMENTS = {"main": "prod", "master": "prod", "dev": "preprod", "preprod": "preprod"}  # a repo can name its own
@@ -385,7 +385,8 @@ class Engine:
 
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
-        if run.status not in ("parked", "waiting") and not (word == "drop" and run.your_turn):
+        timed = word != "retry" and run.status == "running" and run.wake_at > self.clock()  # a step waiting to try again, which a person can call off
+        if run.status not in ("parked", "waiting") and not timed and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
@@ -482,7 +483,7 @@ class Engine:
         self.store.event(run, "passed", step=step["id"], note=note)
         self._keep_guidance(run, note)
         self._let_go(run)
-        run.status, run.reason, run.blocked_at, run.next_prompt, run.cut_step = "running", "", 0.0, "", ""
+        run.status, run.reason, run.blocked_at, run.next_prompt, run.cut_step, run.wake_at = "running", "", 0.0, "", "", 0.0
         if agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears
             report, verdict = agreed
             run.phase = "finished"
@@ -2068,6 +2069,11 @@ class Engine:
     def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str) -> None:
         if "park" in rule:
             raise Park(f"{rule['park']} {where}")
+        if "hand" in rule:  # no agent can do what is left, so it waits on your list and holds no checkout
+            run.pipeline["steps"].append({"id": f"{step['id']}-by-hand", "stage": step["stage"], "kind": "gate", "report": step["id"], "go": "They hold", "change": "Say what failed", "ask": rule["hand"]})
+            run.step, run.phase = len(run.pipeline["steps"]) - 1, ""
+            self._tidy(run)
+            return
         if "wait" in rule:
             run.loops[step["id"]] = used = run.loops.get(step["id"], 0) + 1
             if used > rule["max"]:
@@ -2155,7 +2161,7 @@ class Engine:
                 except STOPS as failed:
                     self.store.event(run, "check_failed", reason=str(failed))
             return
-        if run.merged_by and run.pipeline["steps"][-1]["id"] == "after-merge":
+        if run.merged_by and run.pipeline["steps"][-1]["id"].startswith("after-merge"):
             run.status = "done"  # the next tick follows the PR on to prod, as before the checks
             self.save(run)
             return
