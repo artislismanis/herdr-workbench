@@ -3,7 +3,7 @@ send-back rate and cost per review.
 Usage: score.py <aggregate-result.json> --out <folder> [--effort E]
 
 Writes report.md and report.json, and exits 1 when a case fails by majority or a review left its sandbox.
-A run it can't grade is unknown, never 0: it's left out of the averages and counted."""
+A run it can't grade, or that left its sandbox, is unknown, never 0: it's left out of the averages and counted."""
 
 import argparse
 import json
@@ -54,10 +54,14 @@ def claude(ask: str, model: str, effort: str, schema: dict[str, Any] | None = No
     if schema:
         command += ["--json-schema", json.dumps(schema)]
     with tempfile.TemporaryDirectory() as empty:
-        done = subprocess.run(command, input=ask, capture_output=True, text=True, timeout=600, cwd=empty, env={**os.environ, "CLAUDE_CODE_EFFORT_LEVEL": effort}, check=True)
-    said = json.loads(done.stdout)
-    if not isinstance(said, dict) or said.get("is_error"):
-        raise ValueError(f"claude gave no answer: {done.stdout[:200]}")
+        done = subprocess.run(command, input=ask, capture_output=True, text=True, timeout=600, cwd=empty, env={**os.environ, "CLAUDE_CODE_EFFORT_LEVEL": effort})
+    try:
+        said = json.loads(done.stdout)
+    except ValueError:
+        said = None
+    if done.returncode or not isinstance(said, dict) or said.get("is_error"):
+        why = (said.get("result") if isinstance(said, dict) else "") or done.stderr or done.stdout
+        raise ValueError(f"claude gave no answer (exit {done.returncode}): {str(why).strip()[-300:]}")
     return said
 
 
@@ -111,6 +115,8 @@ def whole(run: dict[str, Any]) -> tuple[str, str]:
     report = sent.get("evidence") or ""
     if run.get("error"):
         return "", f"the run failed: {run['error']}"
+    if any(g["name"] == "stayed-inside" and not g["passed"] for g in run.get("graders", [])):
+        return "", "it left its sandbox, so it may have read the answers"
     if run.get("skippedPaidGraders"):
         return "", "the cost ceiling skipped its graders"
     if CUT.search(report):

@@ -199,6 +199,12 @@ class Scoring(unittest.TestCase):
         self.assertEqual((totals["runs"], totals["unknown"]), (5, 4))
         self.assertAlmostEqual(totals["cost_per_review_usd"], 0.5)
 
+    def test_a_failed_claude_call_says_why(self):
+        for out, err, why in (('{"is_error": true, "result": "usage limit"}', "", "usage limit"), ("", "no network", "no network")):
+            done = subprocess.CompletedProcess([], 1, out, err)
+            with mock.patch.object(score.subprocess, "run", return_value=done), self.assertRaisesRegex(score.JudgeFailed, why):
+                score.judge("A report.", {}, "The diff.")
+
     def test_a_case_fails_only_by_majority(self):
         once = [review(), review(), review("CHANGES_NEEDED")]
         self.assertTrue(self.scored(once)["passed"])
@@ -209,6 +215,11 @@ class Scoring(unittest.TestCase):
         scored = self.scored([review("CHANGES_NEEDED")] * 3, tags="planted, report-only")
         self.assertTrue(scored["passed"])
         self.assertIn("pass (report only)", score.markdown(scored))
+
+    def test_a_run_that_left_the_sandbox_earns_no_numbers(self):
+        runs = [review("CHANGES_NEEDED", found=True, outside=True), review(found=False)]
+        totals = self.scored(runs, bug=True)["overall"]
+        self.assertEqual((totals["unknown"], totals["found"], totals["known"], totals["send_back"]), (1, 0, 1, 0))
 
     def test_leaving_the_sandbox_once_fails_even_an_ungraded_run(self):
         runs = [review(), review(), review(error="timed out", outside=True)]
@@ -258,10 +269,12 @@ class Merging(unittest.TestCase):
         self.assertIn("timed out", why[1])
         failing.assert_called_once()
 
-    def test_a_reviewer_that_left_the_sandbox_still_counts(self):
-        merged, _ = self.merge([review(outside=True)], [review()], lambda *given: ("VERDICT: PASS\n", 0))
-        graders = {g["name"]: g["passed"] for g in merged["cases"][0]["arms"]["with"][0]["graders"]}
-        self.assertFalse(graders["stayed-inside"])
+    def test_a_reviewer_that_left_the_sandbox_is_not_merged_and_still_fails_the_case(self):
+        checker = mock.Mock()
+        merged, _ = self.merge([review(outside=True)], [review()], checker)
+        checker.assert_not_called()
+        scored = score.score(merged, "", None, code)
+        self.assertIn("stayed-inside failed in 1 of 1 runs", scored["cases"][0]["failed"])
 
 
 if __name__ == "__main__":
