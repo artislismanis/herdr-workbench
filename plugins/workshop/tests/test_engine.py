@@ -117,6 +117,18 @@ class Briefs(unittest.TestCase):
         (self.engine.store.files(run) / "tasks.md").write_text("Tasks.\n\nVERDICT: READY\n")
         self.assertEqual(self.engine.advance(run).step, 1)
 
+    def test_a_report_written_during_a_step_with_no_verdict_ends_it_whatever_background_task_it_left(self):
+        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, {"id": "next", "kind": "agent", "prompt": "implement.md"}]
+        run = self.engine.start("r", "7", self.root, "main", {"name": "x", "steps": steps}, self.source)
+        self.tools.statuses[run.agent] = "idle"
+        self.tools.pending = {"b90af64"}
+        report = self.engine.store.files(run) / "implement.md"
+        report.write_text("Done.\n")
+        os.utime(report, (0, 0))
+        self.assertEqual(self.engine.advance(run).step, 0)
+        report.write_text("Done again.\n")
+        self.assertEqual(self.engine.advance(run).step, 1)
+
     def test_the_sidebar_follows_the_run(self):
         run = self.finish("Tasks.\n\nVERDICT: READY\n")
         self.assertEqual(self.tools.marked[run.pane], "working $0.25")
