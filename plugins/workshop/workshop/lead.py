@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .engine import CHANGED, STOPS, Engine
-from .learn import DECISIONS, decisions
+from .learn import add_decision, decisions
 from .pipeline import workflow_source
 from .store import Run
 
@@ -220,11 +220,7 @@ def remember(run: Run, asked: str, text: str) -> None:
     ask = found[1].strip() if found else ""
     if workflow is None or not ask or not text.strip():
         return
-    current = workflow.read_text(encoding="utf-8")
-    line = f"- {ask} {text.strip()}"
-    if DECISIONS not in current:
-        current = current.rstrip() + f"\n\n{DECISIONS}\n"
-    workflow.write_text(current.rstrip() + "\n" + line + "\n", encoding="utf-8")
+    add_decision(workflow, f"{ask} {text.strip()}")
 
 
 def unsettled(engine: Engine, run: Run) -> str:

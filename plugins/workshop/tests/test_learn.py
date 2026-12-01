@@ -183,5 +183,21 @@ class Gathering(unittest.TestCase):
         self.assertNotIn("My method", new)
 
 
+class Decisions(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / "workflow.md"
+
+    def test_a_line_joins_the_standing_decisions(self):
+        self.path.write_text("# Mine\n\n## Standing decisions\n\n- Use dev.\n")
+        learn.add_decision(self.path, "Ask first.")
+        self.assertEqual(learn.decisions(self.path), "- Use dev.\n- Ask first.")
+
+    def test_a_line_outside_the_standing_decisions_stays(self):
+        text = "- Use dev.\n\n## Reviews\n\n- Use dev.\n"
+        self.path.write_text(text)
+        self.assertFalse(learn.remove_decision(self.path, "Use dev."))
+        self.assertEqual(self.path.read_text(), text)
+
+
 if __name__ == "__main__":
     unittest.main()

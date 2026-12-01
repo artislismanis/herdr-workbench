@@ -30,6 +30,30 @@ def decisions(path: Path | None) -> str:
     return text.partition(DECISIONS)[2].strip() if DECISIONS in text else ""
 
 
+def bare(line: str) -> str:
+    """A decision without its bullet, so one reads the same as an agent gives it and as the file holds it."""
+    return re.sub(r"^[-*](\s+|$)", "", line.strip())
+
+
+def add_decision(workflow: Path, line: str) -> None:
+    current = workflow.read_text(encoding="utf-8")
+    if DECISIONS not in current:
+        current = current.rstrip() + f"\n\n{DECISIONS}\n"
+    workflow.write_text(current.rstrip() + f"\n- {line}\n", encoding="utf-8")
+
+
+def remove_decision(workflow: Path, line: str) -> bool:
+    """Takes it out of the standing decisions, and nowhere else in the file. False where it isn't one of them."""
+    head, mark, rest = workflow.read_text(encoding="utf-8").partition(DECISIONS)
+    section, *after = re.split(r"^(?=##? )", rest, maxsplit=1, flags=re.MULTILINE)
+    lines = section.splitlines(keepends=True)
+    kept = [one for one in lines if bare(one) != bare(line)]
+    if not mark or len(kept) == len(lines):
+        return False
+    workflow.write_text("".join([head, mark, *kept, *after]), encoding="utf-8")
+    return True
+
+
 def _seconds(at: str) -> float:
     return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
 
@@ -180,12 +204,13 @@ def _in_place(run: Run, rule: str) -> bool:
 
 
 def _why_not(found: dict[str, Any], index: dict[str, Any], run: Run, logged: bool) -> str:
-    if found["action"] not in ("create", "skip"):
-        return "a learn sweep proposes only new tickets"
+    if found["action"] not in ("create", "decision", "skip"):
+        return "a learn sweep proposes only new tickets and standing decisions"
     if found["action"] == "skip":
         return ""
     keys = _runs(found)
-    if not keys and (rule := str(found.get("removes") or "").strip()):  # a rule nothing has matched has no runs to show
+    deleted = found.get("removes") if found["action"] == "create" else found["line"] if found.get("remove") else ""
+    if not keys and (rule := bare(str(deleted or ""))):  # a rule nothing has matched has no runs to show
         if not _in_place(run, rule):
             return "the rule it deletes isn't in the repo's rule files or standing decisions"
         return "" if logged else "the log doesn't go back 90 days, so no rule has gone that long without a match"

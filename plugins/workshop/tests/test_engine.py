@@ -504,7 +504,7 @@ class Learning(unittest.TestCase):
 
     def test_a_run_without_rounds_isnt_asked(self):
         run = self.swept({**self.SAME, "runs": ["11", "99"]}, {**self.SAME, "runs": []}, {"action": "close", "key": "1", "why": "Done"})
-        self.assertEqual(self.refused(), ["it cites runs that have no rounds: 99", "it cites no runs", "a learn sweep proposes only new tickets"])
+        self.assertEqual(self.refused(), ["it cites runs that have no rounds: 99", "it cites no runs", "a learn sweep proposes only new tickets and standing decisions"])
         self.assertEqual((run.status, run.landed), ("done", "swept"))
         self.ticket.create.assert_not_called()
 
@@ -563,6 +563,94 @@ class Learning(unittest.TestCase):
         self.assertIn("isn't in the repo's rule files", self.refused()[0])
         self.engine.approve(run)
         self.assertNotIn("Seen in", self.ticket.create.call_args.args[1])
+
+
+    DECISION = {"action": "decision", "line": "Scope every query to the tenant.", "why": "Keeps failing", "runs": ["11", "12", "13"]}
+    CHOICES = "# Mine\n\n## Standing decisions\n\n- Use dev.\n\n## Reviews\n\n- Use dev.\n"
+
+    def workflow(self, where="repos/r", text=CHOICES):
+        path = self.mine / where / "workflow.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_a_standing_decision_shows_its_file_and_is_written_on_your_go(self):
+        path = self.workflow(text="# Mine\n")
+        run = self.swept(self.DECISION)
+        self.assertEqual(run.reason, "1 of 1: Add the standing decision: Scope every query to the tenant.?")
+        self.assertEqual(self.engine.proposal(run).splitlines()[-2:], ["From: 11, 12, 13", f"Into: {path}"])
+        self.assertEqual(self.engine.choices(run)[0][0][0], "Write it")
+        self.assertEqual(path.read_text(), "# Mine\n")
+        run = self.engine.approve(run)
+        self.assertEqual(path.read_text(), "# Mine\n\n## Standing decisions\n- Scope every query to the tenant.\n")
+        self.assertEqual((run.landed, run.left_alone, len(self.logged("decision_kept"))), ("swept", [], 1))
+        self.ticket.create.assert_not_called()
+
+    def test_it_says_when_every_repo_reads_the_file(self):
+        path = self.workflow(".")
+        self.assertIn(f"Into: {path}, which every repo reads", self.engine.proposal(self.swept(self.DECISION)))
+        self.assertFalse((self.mine / "repos" / "r" / "workflow.md").exists())
+
+    def test_a_standing_decision_is_removed_from_the_decisions_alone(self):
+        path = self.workflow()
+        run = self.swept({**self.DECISION, "line": "Use dev.", "remove": True})
+        self.assertEqual((run.reason, self.engine.choices(run)[0][0][0]), ("1 of 1: Remove the standing decision: Use dev.?", "Remove it"))
+        self.engine.approve(run)
+        self.assertEqual(path.read_text(), "# Mine\n\n## Standing decisions\n\n\n## Reviews\n\n- Use dev.\n")
+
+    def test_a_line_to_remove_that_isnt_a_decision_is_left_alone(self):
+        path = self.workflow()
+        run = self.engine.approve(self.swept({**self.DECISION, "line": "Use prod.", "remove": True}))
+        self.assertIn("isn't one of the standing decisions", run.left_alone[0])
+        self.assertEqual(path.read_text(), self.CHOICES)
+
+    def test_a_decision_nothing_matched_can_be_removed_without_runs_after_90_days(self):
+        self.workflow()
+        log(self.engine.store, "11", "claimed", self.now - 91 * DAY)
+        gone = {"action": "decision", "line": "Use dev.", "why": "Unused", "remove": True}
+        run = self.swept(gone, {**gone, "remove": False})
+        self.assertEqual(run.reason, "1 of 1: Remove the standing decision: Use dev.?")
+        self.assertEqual(self.refused(), ["it cites no runs"])
+
+    def test_with_no_workflow_file_a_decision_is_yours_to_add(self):
+        run = self.swept(self.DECISION)
+        self.assertIn("Into: no workflow.md", self.engine.proposal(run))
+        run = self.engine.approve(run)
+        self.assertIn("add `- Scope every query to the tenant.` under ## Standing decisions", run.left_alone[0])
+        self.assertEqual((run.landed, self.logged("left_alone")[0]["ticket"], list(self.mine.rglob("workflow.md"))), ("swept", "", []))
+
+    def test_a_decision_reworded_after_your_guidance_isnt_written(self):
+        path = self.workflow()
+        run = self.engine.reject(self.swept(self.DECISION), "Say it shorter")
+        run = self.agent_writes(run, [{**self.DECISION, "line": "Check the tenant."}])
+        self.assertIn("you haven't said yes to this line, so if you want it, add `- Check the tenant.`", run.left_alone[0])
+        self.assertEqual(path.read_text(), self.CHOICES)
+
+    def test_a_yes_to_adding_a_line_doesnt_cover_removing_it(self):
+        path = self.workflow()
+        other = {**self.SAME, "title": "Other"}
+        run = self.engine.reject(self.engine.approve(self.swept({**self.DECISION, "line": "Use dev."}, other)), "Reword")
+        run = self.agent_writes(run, [{**self.DECISION, "line": "Use dev.", "remove": True}, other])
+        self.assertIn("you haven't said yes", run.left_alone[0])
+        self.assertEqual(path.read_text(), self.CHOICES)
+
+    def test_a_line_you_agreed_is_still_written_after_guidance_on_another(self):
+        path = self.workflow(text="# Mine\n")
+        run = self.engine.reject(self.engine.approve(self.swept(self.DECISION, self.SAME)), "Reword the ticket")
+        self.agent_writes(run, [self.DECISION, self.SAME])
+        self.assertIn("- Scope every query", path.read_text())
+
+    def test_a_declined_decision_is_remembered_by_its_line(self):
+        self.engine.reject(self.swept(self.DECISION), "n")
+        self.assertEqual(self.engine.store.read("sweeps.json")["r/learn"]["declined"], ["Scope every query to the tenant."])
+
+    def test_a_decision_of_more_than_one_line_is_a_stop(self):
+        for line in ("One.\n## Standing decisions", "One.\n", ["One."], "- "):
+            with self.subTest(line):
+                self.setUp()
+                run = self.swept({**self.DECISION, "line": line})
+                self.assertEqual(run.status, "parked")
+                self.assertIn("line isn't one line", run.reason)
 
 
 class Deploy(unittest.TestCase):
