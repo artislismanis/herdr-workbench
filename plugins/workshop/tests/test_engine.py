@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_learn import DAY, a_run, failed_rounds, log  # noqa: E402
-from workshop import lead, rules  # noqa: E402
+from workshop import lead, learn, rules  # noqa: E402
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
 from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, WATCH, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
@@ -597,6 +597,16 @@ class Learning(unittest.TestCase):
         self.assertEqual((run.reason, self.engine.choices(run)[0][0][0]), ("1 of 1: Remove the standing decision: Use dev.?", "Remove it"))
         self.engine.approve(run)
         self.assertEqual(path.read_text(), "# Mine\n\n## Standing decisions\n\n\n## Reviews\n\n- Use dev.\n")
+
+    def test_a_line_a_sweep_added_can_be_removed_where_another_section_follows(self):
+        path = self.workflow()
+        self.engine.approve(self.swept(self.DECISION))
+        self.assertEqual(path.read_text(), "# Mine\n\n## Standing decisions\n\n- Use dev.\n- Scope every query to the tenant.\n\n## Reviews\n\n- Use dev.\n")
+        self.assertEqual(learn.decisions(path), "- Use dev.\n- Scope every query to the tenant.")
+        self.setUp()
+        path = self.workflow(text=path.read_text())
+        run = self.engine.approve(self.swept({**self.DECISION, "remove": True}))
+        self.assertEqual((run.left_alone, path.read_text()), ([], self.CHOICES))
 
     def test_a_line_to_remove_that_isnt_a_decision_is_left_alone(self):
         path = self.workflow()

@@ -23,11 +23,15 @@ BUILD_CUT = 3_000  # enough of an implement report to show how it started and ex
 RULE_FILES = ("CLAUDE.md", "REVIEW.md", ".workshop/prompts/*.md", ".claude/skills/verify/SKILL.md")
 
 
+def _section(text: str) -> tuple[str, str, str, str]:
+    """A workflow.md around its standing decisions: what's before the heading, the heading or nothing, the decisions, and from the next heading on."""
+    head, mark, rest = text.partition(DECISIONS)
+    body, *after = re.split(r"^(?=##? )", rest, maxsplit=1, flags=re.MULTILINE)
+    return head, mark, body, "".join(after)
+
+
 def decisions(path: Path | None) -> str:
-    if path is None:
-        return ""
-    text = path.read_text(encoding="utf-8")
-    return text.partition(DECISIONS)[2].strip() if DECISIONS in text else ""
+    return "" if path is None else _section(path.read_text(encoding="utf-8"))[2].strip()
 
 
 def bare(line: str) -> str:
@@ -36,21 +40,21 @@ def bare(line: str) -> str:
 
 
 def add_decision(workflow: Path, line: str) -> None:
-    current = workflow.read_text(encoding="utf-8")
-    if DECISIONS not in current:
-        current = current.rstrip() + f"\n\n{DECISIONS}\n"
-    workflow.write_text(current.rstrip() + f"\n- {line}\n", encoding="utf-8")
+    head, mark, body, after = _section(workflow.read_text(encoding="utf-8"))
+    if not mark:
+        head, mark = head.rstrip() + "\n\n", DECISIONS
+    gap = "\n" if after else ""
+    workflow.write_text(f"{head}{mark}{body.rstrip()}\n- {line}\n{gap}{after}", encoding="utf-8")
 
 
 def remove_decision(workflow: Path, line: str) -> bool:
     """Takes it out of the standing decisions, and nowhere else in the file. False where it isn't one of them."""
-    head, mark, rest = workflow.read_text(encoding="utf-8").partition(DECISIONS)
-    section, *after = re.split(r"^(?=##? )", rest, maxsplit=1, flags=re.MULTILINE)
-    lines = section.splitlines(keepends=True)
+    head, mark, body, after = _section(workflow.read_text(encoding="utf-8"))
+    lines = body.splitlines(keepends=True)
     kept = [one for one in lines if bare(one) != bare(line)]
     if not mark or len(kept) == len(lines):
         return False
-    workflow.write_text("".join([head, mark, *kept, *after]), encoding="utf-8")
+    workflow.write_text("".join([head, mark, *kept, after]), encoding="utf-8")
     return True
 
 
