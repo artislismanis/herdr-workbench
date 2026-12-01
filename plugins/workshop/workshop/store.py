@@ -94,6 +94,7 @@ class Run:
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
     rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
+    agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
 
     @property
     def current(self) -> dict[str, Any] | None:

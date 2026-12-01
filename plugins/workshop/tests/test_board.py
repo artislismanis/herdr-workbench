@@ -2122,6 +2122,14 @@ class Keys(unittest.TestCase):
         self.board.press(curses.KEY_DOWN)
         self.assertEqual(self.sent(), ("reject", "1", "n"))
 
+    def test_a_learned_proposals_card_shows_the_runs_it_comes_from(self):
+        self.question()
+        self.board.engine.proposal.return_value = "Why: It keeps failing.\nFrom: 11, 12, 13"
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+        self.assertIn("From: 11, 12, 13", joined(self.board.note(100)))
+
     def question(self, reason="1 of 2: Close 3?"):
         steps = [{"id": "sweep", "kind": "agent"}, {"id": "decide", "kind": "gate", "report": "sweep", "proposals": True}]
         found = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason=reason)

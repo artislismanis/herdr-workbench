@@ -11,10 +11,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import shadow
+from . import learn, shadow
 from .cost import breakdown, summary, total
 from .outcomes import merged_prs
-from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_text, prompts_of, shipped
+from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_dirs, prompt_text, prompts_of, shipped, workflow_source
 from .review import decisions, load_notes, load_replies, place, review_report, risk_view, section, with_needs_you
 from .rules import CI, FLAKY, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
 from .shell import Offline, ToolError, write_private
@@ -32,7 +32,7 @@ AGENT_NAME = 32  # herdr's limit
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
 CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
 WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
-PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "skip": ()}
+PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "decision": ("line", "why"), "skip": ()}
 REVIEW_CALL = "The AI review needs your call"  # how steps.toml words that stop
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
@@ -98,6 +98,11 @@ def _same_json(found: str | None, wrote: str) -> bool:
 def _effort_and_ttl(step: dict[str, Any], reviewing: bool) -> tuple[str, str]:
     """A step's effort and prompt cache. The hour is for agents that wait on a person: talks, a PR's reviewer beside hunk, and the shared one that answers self-review."""
     return step.get("effort", EFFORT), "5m" if step.get("fresh") and not step.get("interactive") and not reviewing else "1h"
+
+
+def _agreed_as(found: dict[str, Any]) -> str:
+    """What a yes to a standing decision covers: that line, added or removed."""
+    return f"{'remove' if found.get('remove') else 'add'}: {learn.bare(found['line'])}"
 
 
 def pr_text(path: Path, key: str, headings: list[str]) -> tuple[str, str, str]:
@@ -197,6 +202,7 @@ class Engine:
                     self._keep_earlier(self.store.files(run) / name)
             if run.replying:
                 self.save(run)
+                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
                 self._write_brief(run)  # the comments have moved on
             if run.reviewing:
                 if run.worktree:
@@ -844,6 +850,8 @@ class Engine:
             self._sign_off(run, step)
         self._intervened(run, "approve")
         if step.get("proposals"):
+            if (found := self._proposals(run)[run.sent])["action"] == "decision":
+                run.agreed.append(_agreed_as(found))
             return self._decided(run, "do")
         self._post(run, "Approved.")
         run.status, run.reason = "running", ""
@@ -987,9 +995,15 @@ class Engine:
         for number, found in enumerate(proposals, 1):
             needs = PROPOSAL_FIELDS.get(found.get("action")) if isinstance(found, dict) else None
             if needs is None:
-                raise ValueError(f"proposal {number} isn't create, close, comment or skip")
+                raise ValueError(f"proposal {number} isn't create, close, comment, decision or skip")
             if missing := [name for name in needs if not found.get(name)]:
                 raise ValueError(f"proposal {number} has no {', '.join(missing)}")
+            if found["action"] == "decision":
+                # It goes into a file as one line, and a second could add anything unseen.
+                if not isinstance(found["line"], str) or found["line"].splitlines() != [found["line"]] or not learn.bare(found["line"]):
+                    raise ValueError(f"proposal {number}'s line isn't one line of text")
+                if not isinstance(found.get("remove", False), bool):
+                    raise ValueError(f"proposal {number}'s remove isn't true or false")
         return proposals
 
     def _question(self, run: Run) -> str:
@@ -1000,7 +1014,8 @@ class Engine:
 
     def _what(self, run: Run, found: dict[str, Any]) -> str:
         name = self._ticket_name(run, found.get("key", ""))
-        return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "skip": "Skip this"}[found["action"]]
+        decision = f"{'Remove' if found.get('remove') else 'Add'} the standing decision: {found.get('line', '')}"  # in full, as it's what your yes writes
+        return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
 
     def _ticket_name(self, run: Run, key: str) -> str:
         """A number alone means nothing to decide on, and the brief lists each ticket's title."""
@@ -1011,15 +1026,49 @@ class Engine:
         """The one being asked about, in full."""
         found = self._proposals(run)[run.sent]
         overview = decisions(self._last_report(run).read_text(encoding="utf-8", errors="replace"))[0]
-        lines = ((label, found.get(name)) for label, name in (("Why", "why"), ("Background", "background"), ("Bottom line", "bottom_line")))
+        lines = [(label, found.get(name)) for label, name in (("Why", "why"), ("Background", "background"), ("Bottom line", "bottom_line"))]
+        lines.append(("From", learn.cited(self.store, run, found)))
+        lines.append(("Into", self._into(run) if found["action"] == "decision" else ""))
         return "\n".join([*([f"Overview: {overview}"] if overview else []), *(f"{label}: {text}" for label, text in lines if text)])
+
+    def _into(self, run: Run) -> str:
+        """The file a standing decision goes into, which your yes covers."""
+        repo = Path(run.repo_path)
+        workflow = workflow_source(repo, run.repo)
+        if workflow is None:
+            return "no workflow.md, so you'd add it by hand"
+        shared = dict(prompt_dirs(repo, run.repo))["yours"].parent / "workflow.md"
+        return f"{workflow}{', which every repo reads' if workflow == shared else ''}"
+
+    def _decide(self, run: Run, found: dict[str, Any]) -> None:
+        """Written to the workflow.md in use, and only a line you've said yes to: after your guidance the agent rewrites items you aren't shown. No file is made for the repo, as it would hide the shared one."""
+        workflow = workflow_source(Path(run.repo_path), run.repo)
+        line, remove = learn.bare(found["line"]), bool(found.get("remove"))
+        by_hand = f"{'delete' if remove else 'add'} `- {line}` under {learn.DECISIONS} in {workflow or 'a workflow.md'} by hand"
+        if workflow is None:
+            why = f"there's no workflow.md, so {by_hand}"
+        elif _agreed_as(found) not in run.agreed:
+            why = f"you haven't said yes to this line, so if you want it, {by_hand}"
+        elif remove and not learn.remove_decision(workflow, line):
+            why = f"it isn't one of the standing decisions in {workflow}"
+        else:
+            if not remove:
+                learn.add_decision(workflow, line)
+            self.store.event(run, "decision_kept")
+            return
+        run.left_alone.append(f"{self._what(run, found)}: {why}.")
+        self.store.event(run, "left_alone", ticket="", why=why)
 
     def _do(self, run: Run, found: dict[str, Any]) -> None:
         """A ticket with a run that's still going, or that's out of the sweep's reach, is left alone, and the sweep says so."""
         source = self.source_for(run)
         key = found.get("key", "")
-        if found["action"] == "create":
-            self.store.event(run, "created", ticket=source.create(found["title"], found["body"]))
+        if found["action"] == "decision":  # before the checks on its ticket, as it has none
+            self._decide(run, found)
+        elif found["action"] == "create":
+            seen = learn.cited(self.store, run, found)  # added here, so a learn sweep's ticket can't leave it out
+            body = found["body"] + (f"\n\nSeen in: {seen}" if seen else "")
+            self.store.event(run, "created", ticket=source.create(found["title"], body), title=found["title"])
         elif found["action"] == "skip":
             pass
         elif why := self._blocked(run.repo, key) or source.out_of_reach(key):  # the run first, as a running ticket is claimed, so it's left the backlog
@@ -1040,6 +1089,8 @@ class Engine:
     def _settle(self, run: Run, step: dict[str, Any]) -> None:
         """Your answers are collected first. Guidance is a decision, not a draft, so the agent acts on it and nothing is asked again unless it has a real question."""
         proposals = self._proposals(run)
+        if run.pipeline["steps"][run.index_of(step["report"])].get("learns"):
+            proposals = self._backed(run, proposals)
         if run.sent < len(proposals):
             self._tidy(run)  # its agent has finished, so there's nothing in the workspace for you
             self._wait(run, self._question(run))
@@ -1054,6 +1105,22 @@ class Engine:
                 run.applied.append(number)  # so a retry after a failure doesn't repeat it
                 self.save(run)
         run.step, run.phase = run.step + 1, ""
+
+    def _backed(self, run: Run, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first, and turned into a skip after your guidance."""
+        if not run.revised and (run.sent or run.decided):
+            return proposals
+        why = {place: reason for place, reason in learn.unbacked(proposals, self.store, run, self.clock()).items() if run.decided.get(str(place + 1)) != "skip" and place + 1 not in run.applied}
+        if not why:
+            return proposals
+        for place, reason in why.items():
+            self.store.event(run, "not_asked", what=self._what(run, proposals[place]), why=reason)
+        if run.revised:
+            kept = [{"action": "skip"} if place in why else found for place, found in enumerate(proposals)]
+        else:
+            kept = [found for place, found in enumerate(proposals) if place not in why]
+        (self.store.files(run) / "proposals.json").write_text(json.dumps(kept, indent=2), encoding="utf-8")
+        return kept
 
     def _decided(self, run: Run, choice: str) -> Run:
         run.decided[str(run.sent + 1)] = choice
@@ -1075,7 +1142,8 @@ class Engine:
         found = self._proposals(run)[run.sent]
         seen = self.store.read(SWEEPS)
         entry = seen.setdefault(f"{run.repo}/{run.sweeping}", {})
-        entry["declined"] = list(dict.fromkeys([*entry.get("declined", []), found.get("title") or found.get("why", "")]))
+        line = f"{'Removing: ' if found.get('remove') else ''}{found['line']}" if found["action"] == "decision" else ""
+        entry["declined"] = list(dict.fromkeys([*entry.get("declined", []), found.get("title") or line or found.get("why", "")]))
         self.store.write(SWEEPS, seen)
         self.store.event(run, "skipped", proposal=run.sent + 1)
         return self._decided(run, "skip")
@@ -1476,7 +1544,8 @@ class Engine:
             return [(f"Carry on{more}", "pass", ""), ("Run the step again", "retry", "")], "Say what to change first", "retry"
         if run.status == "waiting" and step.get("kind") == "gate":
             if step.get("proposals"):
-                go = {"create": "Create it", "close": "Close it", "comment": "Post the comment", "skip": "Fine"}[self._proposals(run)[run.sent]["action"]]
+                found = self._proposals(run)[run.sent]
+                go = {"create": "Create it", "close": "Close it", "comment": "Post the comment", "decision": "Remove it" if found.get("remove") else "Write it", "skip": "Fine"}[found["action"]]
                 return [(go, "approve", ""), ("Skip it", "reject", "n")], step.get("change", "Say what to change"), "reject"
             return [(step.get("go", "Accept it"), "approve", "")], step.get("change", "Say what to change"), "reject"
         if run.status == "waiting" and step.get("kind") == "ci":
@@ -2065,6 +2134,8 @@ class Engine:
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
         last = self._keep_earlier(self._report(run, step))
+        if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
+            learn.gather(self.store, run, self.clock())
         if run.on_a_pr or step.get("again"):  # a later round writes over the notes, and a re-review starts from them
             self._keep_earlier(self.store.files(run) / "notes.json")
         if run.on_a_pr and run.step == 0:  # the first step drafts the replies, and the steps after it build on them

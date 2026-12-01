@@ -94,7 +94,7 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 | `max_waiting` | Off | The pile on you grows faster than you clear it |
 | `max_usd`, top level or per repo | Off: a run spends whatever it takes | A run nobody watches shouldn't spend without limit. It stops for you at this many API-equivalent dollars, with a notice at 80%. A repo's 0 turns a top-level one off |
 | `[throttle]` | Your hours are weekdays 8-18: new tickets pause at 80% of the 5h limit in them, steps at 90% at any hour, and 10% is kept of any window reaching them | Different hours, per day in `[throttle.hours]`, or tolerances |
-| `sweeps` per repo | None | Want scheduled looks at deps, docs, backlog, logs. On Jira needs `[jira] project` to create tickets and `moves.dropped` to close them |
+| `sweeps` per repo | None | Want scheduled looks at deps, docs, backlog, logs, or `learn`, which proposes rules from what keeps failing. On Jira needs `[jira] project` to create tickets and `moves.dropped` to close them |
 | `[jira] project` | Can't create tickets | Sweeps, or `workshop prepare` from an idea |
 | `environments` per repo | `main`/`master` prod, `dev`/`preprod` preprod | Other branch names |
 | `commands.logs` | `logs` sweep proposes nothing | Using the logs sweep |

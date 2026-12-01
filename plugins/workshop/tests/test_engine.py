@@ -16,7 +16,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead, rules  # noqa: E402
+from test_learn import DAY, a_run, failed_rounds, log  # noqa: E402
+from workshop import lead, learn, rules  # noqa: E402
 from workshop.__main__ import advance_all, finish_reply  # noqa: E402
 from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, WATCH, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
@@ -437,6 +438,257 @@ class Sweeps(unittest.TestCase):
         self.assertEqual(run.landed, "swept")
         self.ticket.create.assert_called_once()
         self.assertEqual(self.ticket.close.call_count, 2)
+
+
+class Learning(unittest.TestCase):
+    """The learn sweep, on three runs with the same finding and one with a one-off."""
+
+    SAME = {"action": "create", "title": "Check the tenant", "body": "Add this line to CLAUDE.md.", "why": "Keeps failing", "runs": ["11", "12", "13"]}
+    ONCE = {"action": "create", "title": "Mind the typos", "body": "Body", "why": "A typo", "runs": ["14"]}
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.mine = self.root / "mine"
+        patched = mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(self.mine / "prompts"), "WORKSHOP_REPOS": str(self.mine / "repos")})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.tools, self.ticket = FakeTools(self.root), mock.Mock()
+        self.ticket.backlog.return_value = []
+        self.ticket.create.return_value = "9"
+        self.source = SweepSource(self.ticket, "learn", [])
+        self.now = time.time()  # the store stamps its events with the real time
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
+        failed_rounds(self.engine.store, self.root, self.now)
+
+    def start(self):
+        return self.engine.start("r", "sweep-learn-2", self.root, "main", load("sweep-learn"), self.source, sweeping="learn")
+
+    def agent_writes(self, run, proposals):
+        files = self.engine.store.files(run)
+        (files / "sweep.md").write_text("Looked around.\n\nVERDICT: DONE\n")
+        (files / "proposals.json").write_text(json.dumps(proposals))
+        self.tools.statuses[run.step_agent] = "idle"
+        return self.engine.advance(run)
+
+    def swept(self, *proposals):
+        return self.agent_writes(self.start(), list(proposals))
+
+    def logged(self, kind):
+        return [e for e in self.engine.store.history() if e["type"] == kind and e["key"] == "sweep-learn-2"]
+
+    def refused(self):
+        return [e["why"] for e in self.logged("not_asked")]
+
+    def test_the_rounds_are_in_its_folder_before_its_agent_is_asked(self):
+        files = self.engine.store.files(self.start())
+        self.assertIn("no tenant check", (files / "rounds.md").read_text())
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn(f"{files}/rounds-earlier.md", prompt)
+        self.assertIn('"runs"', prompt)
+
+    def test_the_finding_in_three_runs_is_asked_with_all_three_and_the_one_off_is_not(self):
+        run = self.swept(self.ONCE, self.SAME)
+        self.assertEqual(run.reason, "1 of 1: Create a ticket: Check the tenant?")
+        self.assertIn("From: 11, 12, 13", self.engine.proposal(run))
+        self.assertEqual(self.refused(), ["a finding on one PR isn't a rule yet"])
+        self.assertEqual(self.engine.approve(run).landed, "swept")
+        self.ticket.create.assert_called_once()
+        self.assertIn("Add this line to CLAUDE.md.\n\nSeen in: 11, 12, 13", self.ticket.create.call_args.args[1])
+        self.assertEqual(self.logged("created")[0]["title"], "Check the tenant")
+
+    def test_runs_on_the_same_pr_are_one(self):
+        a_run(self.engine.store, self.root, "fix-11", pr="https://x/pull/11", files=[("ai-review.md", "Again.\n\nVERDICT: CHANGES_NEEDED\n", self.now - 60)])
+        run = self.swept({**self.SAME, "runs": ["11", "fix-11"]}, {**self.SAME, "runs": ["11", "12", "fix-11"]})
+        self.assertIn("From: 11, 12, fix-11 (2 PRs)", self.engine.proposal(run))
+        self.assertEqual(len(self.refused()), 1)
+
+    def test_a_run_without_rounds_isnt_asked(self):
+        run = self.swept({**self.SAME, "runs": ["11", "99"]}, {**self.SAME, "runs": []}, {"action": "close", "key": "1", "why": "Done"})
+        self.assertEqual(self.refused(), ["it cites runs that have no rounds: 99", "it cites no runs", "a learn sweep proposes only new tickets and standing decisions"])
+        self.assertEqual((run.status, run.landed), ("done", "swept"))
+        self.ticket.create.assert_not_called()
+
+    def test_old_rounds_alone_arent_proposed_again(self):
+        log(self.engine.store, "sweep-learn-1", "claimed", self.now - 1.5 * DAY)
+        log(self.engine.store, "sweep-learn-1", "swept", self.now - 1.4 * DAY)
+        run = self.swept({**self.SAME, "runs": ["12", "13"]}, self.SAME)
+        self.assertEqual(self.refused(), ["nothing it cites is new since the last sweep"])
+        self.assertEqual(run.reason, "1 of 1: Create a ticket: Check the tenant?")
+
+    def test_nothing_left_to_ask_ends_quietly(self):
+        run = self.swept(self.ONCE)
+        self.assertEqual((run.status, run.landed, run.left_alone, self.tools.notes), ("done", "swept", [], []))
+
+    def test_what_was_dropped_is_logged_once(self):
+        run = self.swept(self.ONCE, self.SAME)
+        run.status = "running"  # as a resume at the gate would
+        self.engine.advance(run)
+        self.assertEqual(len(self.refused()), 1)
+
+    def guided(self):
+        run = self.engine.reject(self.swept(self.SAME), "Say it shorter")
+        self.assertEqual(run.current["id"], "sweep")
+        return run
+
+    def test_guidance_keeps_the_runs_and_checks_against_the_same_rounds(self):
+        run = self.swept(self.SAME)
+        before = (self.engine.store.files(run) / "rounds.json").read_text()
+        a_run(self.engine.store, self.root, "18", files=[("ai-review.md", "New.\n\nVERDICT: CHANGES_NEEDED\n", self.now)])
+        run = self.engine.reject(run, "Say it shorter")
+        self.assertEqual((self.engine.store.files(run) / "rounds.json").read_text(), before)
+        self.assertIn("keys from `rounds.json`", (self.engine.store.files(run) / "prompt-sweep-1.md").read_text())
+        run = self.agent_writes(run, [{**self.SAME, "body": "Shorter."}])
+        self.assertEqual(run.landed, "swept")
+        self.assertIn("Shorter.\n\nSeen in: 11, 12, 13", self.ticket.create.call_args.args[1])
+
+    def test_a_rewrite_the_rounds_dont_back_is_skipped_not_done(self):
+        run = self.agent_writes(self.guided(), [{**self.SAME, "runs": ["14"]}])
+        self.assertEqual((run.landed, len(self.refused())), ("swept", 1))
+        self.ticket.create.assert_not_called()
+
+    def forget(self, run, key):
+        path = self.engine.store.files(run) / "rounds.json"
+        path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != key}))
+
+    def test_nothing_is_taken_out_once_youve_answered(self):
+        run = self.engine.approve(self.swept({**self.SAME, "runs": ["11", "12"]}, {**self.SAME, "title": "Other", "runs": ["12", "13"]}))
+        self.forget(run, "13")
+        self.engine.approve(run)
+        self.assertEqual(self.refused(), [])
+        self.assertEqual([call.args[0] for call in self.ticket.create.call_args_list], ["Check the tenant", "Other"])
+
+    def test_a_retry_doesnt_take_out_what_was_already_done(self):
+        both = [{**self.SAME, "runs": ["11", "12"]}, {**self.SAME, "title": "Other", "runs": ["12", "13"]}]
+        run = self.engine.approve(self.engine.reject(self.swept(*both), "Say it shorter"))
+        self.ticket.create.side_effect = ["50", ToolError("no network"), "51"]
+        run = self.agent_writes(run, both)
+        self.assertEqual((run.status, run.applied), ("parked", [1]))
+        self.forget(run, "11")
+        run.status = "running"  # as a resume would
+        run = self.engine.advance(run)
+        self.assertEqual((run.landed, self.refused(), self.ticket.create.call_count), ("swept", [], 3))
+
+    DELETION = {"action": "create", "title": "Drop the tabs rule", "body": "Delete it.", "why": "Unused", "removes": "Use tabs."}
+
+    def test_a_deletion_waits_for_90_days_of_log(self):
+        (self.root / "CLAUDE.md").write_text("# Rules\n\n- Use tabs.\n")
+        self.swept(self.DELETION)
+        self.assertIn("90 days", self.refused()[0])
+
+    def test_a_rule_nothing_matched_in_90_days_can_be_deleted(self):
+        (self.root / ".workshop" / "prompts").mkdir(parents=True)
+        (self.root / ".workshop" / "prompts" / "ai-review.md").write_text("Use tabs.\n")
+        log(self.engine.store, "11", "claimed", self.now - 91 * DAY)
+        run = self.swept(self.DELETION, {**self.DELETION, "removes": "No such rule."})
+        self.assertEqual(run.reason, "1 of 1: Create a ticket: Drop the tabs rule?")
+        self.assertNotIn("From:", self.engine.proposal(run))
+        self.assertIn("isn't in the repo's rule files", self.refused()[0])
+        self.engine.approve(run)
+        self.assertNotIn("Seen in", self.ticket.create.call_args.args[1])
+
+
+    DECISION = {"action": "decision", "line": "Scope every query to the tenant.", "why": "Keeps failing", "runs": ["11", "12", "13"]}
+    CHOICES = "# Mine\n\n## Standing decisions\n\n- Use dev.\n\n## Reviews\n\n- Use dev.\n"
+
+    def workflow(self, where="repos/r", text=CHOICES):
+        path = self.mine / where / "workflow.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_a_standing_decision_shows_its_file_and_is_written_on_your_go(self):
+        path = self.workflow(text="# Mine\n")
+        run = self.swept(self.DECISION)
+        self.assertEqual(run.reason, "1 of 1: Add the standing decision: Scope every query to the tenant.?")
+        self.assertEqual(self.engine.proposal(run).splitlines()[-2:], ["From: 11, 12, 13", f"Into: {path}"])
+        self.assertEqual(self.engine.choices(run)[0][0][0], "Write it")
+        self.assertEqual(path.read_text(), "# Mine\n")
+        run = self.engine.approve(run)
+        self.assertEqual(path.read_text(), "# Mine\n\n## Standing decisions\n- Scope every query to the tenant.\n")
+        self.assertEqual((run.landed, run.left_alone, len(self.logged("decision_kept"))), ("swept", [], 1))
+        self.ticket.create.assert_not_called()
+
+    def test_it_says_when_every_repo_reads_the_file(self):
+        path = self.workflow(".")
+        self.assertIn(f"Into: {path}, which every repo reads", self.engine.proposal(self.swept(self.DECISION)))
+        self.assertFalse((self.mine / "repos" / "r" / "workflow.md").exists())
+
+    def test_a_standing_decision_is_removed_from_the_decisions_alone(self):
+        path = self.workflow()
+        run = self.swept({**self.DECISION, "line": "Use dev.", "remove": True})
+        self.assertEqual((run.reason, self.engine.choices(run)[0][0][0]), ("1 of 1: Remove the standing decision: Use dev.?", "Remove it"))
+        self.engine.approve(run)
+        self.assertEqual(path.read_text(), "# Mine\n\n## Standing decisions\n\n\n## Reviews\n\n- Use dev.\n")
+
+    def test_a_line_a_sweep_added_can_be_removed_where_another_section_follows(self):
+        path = self.workflow()
+        self.engine.approve(self.swept(self.DECISION))
+        self.assertEqual(path.read_text(), "# Mine\n\n## Standing decisions\n\n- Use dev.\n- Scope every query to the tenant.\n\n## Reviews\n\n- Use dev.\n")
+        self.assertEqual(learn.decisions(path), "- Use dev.\n- Scope every query to the tenant.")
+        self.setUp()
+        path = self.workflow(text=path.read_text())
+        run = self.engine.approve(self.swept({**self.DECISION, "remove": True}))
+        self.assertEqual((run.left_alone, path.read_text()), ([], self.CHOICES))
+
+    def test_a_line_to_remove_that_isnt_a_decision_is_left_alone(self):
+        path = self.workflow()
+        run = self.engine.approve(self.swept({**self.DECISION, "line": "Use prod.", "remove": True}))
+        self.assertIn("isn't one of the standing decisions", run.left_alone[0])
+        self.assertEqual(path.read_text(), self.CHOICES)
+
+    def test_a_decision_nothing_matched_can_be_removed_without_runs_after_90_days(self):
+        self.workflow()
+        log(self.engine.store, "11", "claimed", self.now - 91 * DAY)
+        gone = {"action": "decision", "line": "Use dev.", "why": "Unused", "remove": True}
+        run = self.swept(gone, {**gone, "remove": False})
+        self.assertEqual(run.reason, "1 of 1: Remove the standing decision: Use dev.?")
+        self.assertEqual(self.refused(), ["it cites no runs"])
+
+    def test_a_wrapped_decision_nothing_matched_can_be_removed(self):
+        path = self.workflow(text="## Standing decisions\n\n- Use dev\n  for tests.\n")
+        log(self.engine.store, "11", "claimed", self.now - 91 * DAY)
+        run = self.engine.approve(self.swept({"action": "decision", "line": "Use dev for tests.", "why": "Unused", "remove": True}))
+        self.assertEqual((run.left_alone, path.read_text()), ([], "## Standing decisions\n\n"))
+
+    def test_with_no_workflow_file_a_decision_is_yours_to_add(self):
+        run = self.swept(self.DECISION)
+        self.assertIn("Into: no workflow.md", self.engine.proposal(run))
+        run = self.engine.approve(run)
+        self.assertIn("add `- Scope every query to the tenant.` under ## Standing decisions", run.left_alone[0])
+        self.assertEqual((run.landed, self.logged("left_alone")[0]["ticket"], list(self.mine.rglob("workflow.md"))), ("swept", "", []))
+
+    def test_a_decision_reworded_after_your_guidance_isnt_written(self):
+        path = self.workflow()
+        run = self.engine.reject(self.swept(self.DECISION), "Say it shorter")
+        run = self.agent_writes(run, [{**self.DECISION, "line": "Check the tenant."}])
+        self.assertIn("you haven't said yes to this line, so if you want it, add `- Check the tenant.`", run.left_alone[0])
+        self.assertEqual(path.read_text(), self.CHOICES)
+
+    def test_a_yes_to_adding_a_line_doesnt_cover_removing_it(self):
+        path = self.workflow()
+        other = {**self.SAME, "title": "Other"}
+        run = self.engine.reject(self.engine.approve(self.swept({**self.DECISION, "line": "Use dev."}, other)), "Reword")
+        run = self.agent_writes(run, [{**self.DECISION, "line": "Use dev.", "remove": True}, other])
+        self.assertIn("you haven't said yes", run.left_alone[0])
+        self.assertEqual(path.read_text(), self.CHOICES)
+
+    def test_a_line_you_agreed_is_still_written_after_guidance_on_another(self):
+        path = self.workflow(text="# Mine\n")
+        run = self.engine.reject(self.engine.approve(self.swept(self.DECISION, self.SAME)), "Reword the ticket")
+        self.agent_writes(run, [self.DECISION, self.SAME])
+        self.assertIn("- Scope every query", path.read_text())
+
+    def test_a_declined_decision_is_remembered_by_its_line(self):
+        self.engine.reject(self.swept(self.DECISION), "n")
+        self.assertEqual(self.engine.store.read("sweeps.json")["r/learn"]["declined"], ["Scope every query to the tenant."])
+
+    def test_a_decision_of_more_than_one_line_is_a_stop(self):
+        for line in ("One.\n## Standing decisions", "One.\n", ["One."], "- "):
+            with self.subTest(line):
+                self.setUp()
+                run = self.swept({**self.DECISION, "line": line})
+                self.assertEqual(run.status, "parked")
+                self.assertIn("line isn't one line", run.reason)
 
 
 class Deploy(unittest.TestCase):
@@ -1700,6 +1952,13 @@ class Replies(unittest.TestCase):
     def start(self, restart=False, commands=None):
         return self.engine.start("r", "reply-7", self.root, "main", load("reply"), self.source, restart=restart, commands=commands, pr=self.URL, replying=True)
 
+    def test_a_second_reply_keeps_what_people_said_the_first_time(self):
+        self.finished()
+        self.source.get.return_value = Ticket("reply-7", "Mine", "sam: one more", self.URL)
+        files = self.engine.store.files(self.start(restart=True))
+        self.assertIn("please fix", (files / "brief-1.md").read_text())
+        self.assertIn("one more", (files / "brief.md").read_text())
+
     def test_workshops_own_restart_isnt_yours(self):
         self.finished()
         self.start(restart=True)
@@ -1884,6 +2143,7 @@ class OnAPr(unittest.TestCase):
         self.tools, self.source = FakeTools(self.root), mock.Mock()
         self.source.get.return_value = Ticket("ci-7", "Mine", "Adds a thing", self.URL)
         self.source.guard.return_value = ""
+        self.source.queued_at.return_value = None
         self.tools.behind, self.tools.pr = 1, {"isDraft": True}
         self.now = 1000.0
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)

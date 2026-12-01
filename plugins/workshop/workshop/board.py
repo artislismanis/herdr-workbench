@@ -39,6 +39,7 @@ PASTE_START, PASTE_END = b"[200~", b"\033[201~"
 PASTE_LIMIT = 100_000
 NOTE_ROWS = 6
 BRIEF = ("What", "Why", "Background", "Bottom line")
+PROPOSAL_LINES = ("From:", "Into:")  # what workshop adds to a proposal's brief, which its card shows too
 BRIEF_ROWS = 2  # a line that runs longer is cut, as the report above has it in full
 CURSOR = "▌"
 CTRL_U, CTRL_W = 21, 23
@@ -574,13 +575,14 @@ class Board:
         if not said:
             return [Ask(run.key, run.reason.splitlines()[0], (*fits, *self.plain_lines(report)), tuple(options), typed, command)]
         if len(said) == 1:
-            return [Ask(run.key, said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0])), tuple(options), typed, command)]
+            added = [line for line in report.splitlines() if line.startswith(PROPOSAL_LINES)] if (run.current or {}).get("proposals") else []
+            return [Ask(run.key, said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
         agree = (("Agree", *options[0][1:]),) if options else ()
         return [Ask(run.key, f"{n} of {len(said)}: {item.get('Ask', '')}", (*fits, *(f"{label}: {item[label]}" for label in BRIEF if label in item)), agree, "Say what to do instead", command) for n, item in enumerate(said, 1)]
 
     def plain_lines(self, report: str) -> tuple[str, ...]:
         """A proposal's own lines are a brief already, and anything else stays in the panel above."""
-        lines = tuple(line for line in report.splitlines() if line.startswith(("Why:", "Background:", "Bottom line:", "Overview:")))
+        lines = tuple(line for line in report.splitlines() if line.startswith(("Why:", "Background:", "Bottom line:", "Overview:", *PROPOSAL_LINES)))
         return lines or (("The full report is above.",) if report else ())
 
     def begin_series(self, run: Run) -> None:

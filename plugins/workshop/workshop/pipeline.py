@@ -14,7 +14,7 @@ EFFORT = "medium"  # for a step that sets none, so custom steps and ones worksho
 SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in the order they read
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "proposals", "ask", "go", "change", "mcp"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -149,6 +149,8 @@ def validate(raw: Any) -> dict[str, Any]:
                     raise PipelineError(f"{where}: mcp is a list of server names or URLs")
                 if not step.get("fresh") and step["id"] != lead:
                     raise PipelineError(f"{where}: mcp goes on {lead}, or this step needs fresh = true, as the run's own agent keeps the servers {lead} started it with")
+            if step.get("learns") and not step.get("proposes"):
+                raise PipelineError(f"{where}: learns needs proposes, as what it learns reaches you as proposals")
             if step.get("interactive") and not step.get("verdict"):
                 raise PipelineError(f"{where}: an interactive step needs a verdict, the only sign you've agreed")
         elif step["kind"] == "gate":

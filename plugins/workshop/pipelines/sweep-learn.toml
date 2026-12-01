@@ -1,0 +1,6 @@
+# A scheduled look at what keeps going wrong. Nothing changes until your go on what it proposes.
+steps = ["sweep", "decide"]
+
+[step.sweep]
+prompt = "sweep-learn.md"
+learns = true

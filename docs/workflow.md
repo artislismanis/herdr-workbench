@@ -16,7 +16,7 @@ The board is where you work. Open it with `prefix+shift+b`. You don't need to ke
 | Self-review | A draft PR opens in hunk, with the reviewer's notes on the diff. The run's own agent, the one that planned the tasks, waits beside it to talk your comments through | `g` to go there. Comment, send with `prefix+shift+s`, and talk it over. When you agree a plan, the agent writes it, and workshop builds, checks and reviews it again before the draft comes back. Finish with `prefix+shift+u` |
 | Team review | The PR is marked ready for reviewers | Ask for review, and answer comments with `a` on the Review tab |
 | Deploy | A merge to `dev` or `preprod` shows as `preprod`. A merge to `main` or `master` shows as `in prod` and closes the ticket | Do any listed release steps, then answer |
-| Maintain | Scheduled sweeps look at dependencies, docs, the backlog and logs | Approve or skip what they propose |
+| Maintain | Scheduled sweeps look at dependencies, docs, the backlog, logs and what keeps failing | Approve or skip what they propose |
 
 Workshop also logs what an [automatic approval](../plugins/workshop/README.md#shadow-verdict) would have decided at each gate and handover, which `workshop stats` sets beside what you did, and nothing acts on it yet.
 
@@ -92,6 +92,7 @@ Nothing is searched for. A sweep only sees what its `[repos.<name>]` table in th
 | `docs` | That repo's docs against its code, and its last 30 days of commits | The repo's `path` |
 | `backlog` | That repo's open tickets. On GitHub, its issues. On Jira, tickets with the repo's label that aren't done | The repo's `source` and `label` |
 | `logs` | Whatever the repo's `logs` command prints, such as a Databricks or `az` query. Without one it proposes nothing | `[repos.<name>.commands]` |
+| `learn` | The rounds that failed on that repo in the last 90 days, and what people said on its PRs, as workshop kept them. It proposes tickets, and standing decisions for `workflow.md` | The repo's runs on this machine |
 
 Every sweep also gets the repo's open tickets, so it doesn't propose what's already there. Tickets in the delivery queue or being worked on are left out, and can't be touched.
 

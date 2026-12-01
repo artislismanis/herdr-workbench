@@ -93,10 +93,11 @@ A sweep's proposal you agreed to filed a ticket. Since 2026-11-01.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `ticket` | always |  | the ticket's key |
+| `title` | sometimes | 2026-12-01 | the ticket's title |
 
 ## `decision_kept`
 
-You kept an answer as a standing decision for the repo. Since 2026-11-22.
+You kept an answer as a standing decision for the repo, or a sweep wrote or removed one you agreed. Since 2026-11-22.
 
 ## `deployed`
 
@@ -232,11 +233,11 @@ The lead agent retried a stopped step. Since 2026-11-24.
 
 ## `left_alone`
 
-A sweep's proposal named a ticket that has a run or isn't open to it, so nothing was done. Since 2026-11-01.
+A sweep's proposal named a ticket that has a run or isn't open to it, or was a standing decision it couldn't write, so nothing was done. Since 2026-11-01.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `ticket` | always |  | the ticket's key |
+| `ticket` | always |  | the ticket's key, empty for a standing decision |
 | `why` | always | 2026-11-29 | its reason |
 
 ## `merged`
@@ -262,6 +263,15 @@ The ticket couldn't be moved to match its run. Since 2026-10-31.
 | `move` | always |  | where it was to go |
 | `reason` | always |  | why, as text |
 | `stage` | older lines |  | where it was to go, before `move` |
+
+## `not_asked`
+
+A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `what` | always |  | what it would have done |
+| `why` | always |  | its reason |
 
 ## `noticed`
 
