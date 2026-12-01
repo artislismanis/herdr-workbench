@@ -1040,7 +1040,10 @@ class Engine:
         # A PR shows what GitHub shows: against where it branched, not against wherever its base has got to.
         files = self.tools.open_review(run.pane, work, self.tools.fork_point(work, run.base), fresh)
         self.tools.point_review(work, run.step_pane or run.pane)  # your comments go to whoever answers for the change
-        placed, outside = place(load_notes(kept / "notes.json"), files)
+        notes = kept / "notes.json"
+        if not notes.exists() and not run.on_a_pr:  # a re-review that stopped leaves only the earlier rounds'. A PR's could be posted again.
+            notes = max(self._numbered(notes).items(), default=(0, notes))[1]
+        placed, outside = place(load_notes(notes), files)
         self.tools.replace_notes(work, placed)
         if run.on_a_pr:
             self.tools.load_threads(work)
@@ -1818,6 +1821,10 @@ class Engine:
         earlier = len(list(report.parent.glob(f"{report.stem}-*{report.suffix}")))
         return report.rename(report.with_stem(f"{report.stem}-{earlier + 1}"))
 
+    def _numbered(self, report: Path) -> dict[int, Path]:
+        """The earlier rounds' copies of a file, by round."""
+        return {int(m[1]): path for path in report.parent.glob(f"{report.stem}-*{report.suffix}") if (m := re.fullmatch(rf"{re.escape(report.stem)}-(\d+)", path.stem))}
+
     def _command(self, run: Run, step: dict[str, Any]) -> None:
         """Runs the repo's command for this step. A repo without one skips it, and the timeline says so."""
         report = self._report(run, step)
@@ -2017,7 +2024,7 @@ class Engine:
             return
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
+            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line` under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
@@ -2077,7 +2084,7 @@ class Engine:
             return
         text = report.read_text(encoding="utf-8", errors="replace")
         still = [f for f in review_report(text)["findings"] or [] if f["kind"] == "blocking"]
-        numbered = {int(m[1]): path for path in report.parent.glob(f"{report.stem}-*{report.suffix}") if (m := re.fullmatch(rf"{re.escape(report.stem)}-(\d+)", path.stem))}
+        numbered = self._numbered(report)
         earlier = [review_report(numbered[n].read_text(encoding="utf-8", errors="replace"))["findings"] for n in sorted(numbered, reverse=True)]
         listed, any_tried = [], False
         for finding in still:

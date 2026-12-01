@@ -1319,7 +1319,7 @@ class ReviewKinds(unittest.TestCase):
                 self.assertEqual(self.run.current["id"], "ai-review")
                 self.assertIn(note, (self.files() / "answers.md").read_text())
                 self.assertIn("git diff tree1 tree2", self.tools.prompts[-1][1])
-                self.assertIn(f"under `## Decision` in the highest numbered `{self.files()}/ai-review-*.md`", self.tools.prompts[-1][1])
+                self.assertIn(f"under `## Decision` in the highest numbered `{self.files()}/ai-review-*.md` that has one", self.tools.prompts[-1][1])
                 self.assertIn("needs you", (self.files() / "ai-review-1.md").read_text())
                 self.reviewed("CHANGES_NEEDED", self.BLOCKING)
                 self.assertEqual(self.run.current["id"], "implement")
@@ -1353,6 +1353,43 @@ class ReviewKinds(unittest.TestCase):
                 self.built()
                 self.reviewed("CHANGES_NEEDED", body)
                 self.assertEqual(self.run.current["id"], "implement")
+
+    def test_a_finding_marked_up_wrong_never_changes_the_verdict(self):
+        for verdict, body, goes_to in (
+            ("CHANGES_NEEDED", "## Findings\n\n- F1 blocking: deletes every row\n", "implement"),
+            ("CHANGES_NEEDED", "## Findings\n\n#### F1 blocking: deletes every row\n", "implement"),
+            ("CHANGES_NEEDED", "## Findings\n\n**F1 blocking: deletes every row**\n", "implement"),
+            ("NEEDS_YOU", "## Findings\n\n- F1 needs you: redesign\n", "ai-review"),
+            ("NEEDS_YOU", self.BLOCKING + "# run it\n### F2 needs you: redesign\n", "ai-review"),
+            ("NEEDS_YOU", self.BLOCKING + "## run it\n### F2 needs you: redesign\n", "ai-review"),
+        ):
+            with self.subTest(body):
+                self.setUp()
+                self.built()
+                self.reviewed(verdict, body)
+                self.assertEqual(self.run.current["id"], goes_to)
+                self.assertNotIn("call for `VERDICT", "".join(text for _, text in self.tools.prompts))
+
+    def test_the_send_back_says_a_heading_may_be_wrong(self):
+        self.built()
+        self.reviewed("CHANGES_NEEDED", "## Findings\n\nA bug in a.py\n")
+        self.assertIn("fix its heading and keep your verdict", self.tools.prompts[-1][1])
+
+    def test_a_re_review_that_stopped_still_shows_the_earlier_notes(self):
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING, notes='[{"file": "a.py", "line": 1, "note": "first"}]')
+        self.built()
+        for number in range(2, 11):
+            (self.files() / f"notes-{number}.json").write_text(f'[{{"file": "a.py", "line": 1, "note": "round {number}"}}]')
+        run = replace(self.run, pr="https://github.com/o/r/pull/1")
+        self.engine.review(run)
+        self.assertEqual([n["summary"] for n in self.tools.review_notes], ["round 10"])
+        (self.files() / "notes.json").write_text("[]\n")
+        self.engine.review(run)
+        self.assertEqual(self.tools.review_notes, [])
+        (self.files() / "notes.json").unlink()
+        self.engine.review(replace(run, reviewing=True))  # a PR's earlier notes could be posted again
+        self.assertEqual(self.tools.review_notes, [])
 
     def test_a_run_begun_before_the_kinds_is_left_alone(self):
         self.pipeline["steps"][1] = self.pipeline["steps"][1] | {"verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "implement", "max": 0}}}

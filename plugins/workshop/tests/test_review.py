@@ -154,6 +154,35 @@ VERDICT: PASS
         ):
             self.assertIsNone(findings(text), text)
 
+    def test_a_finding_marked_up_some_other_way_means_none_are_known(self):
+        for line in (
+            "- F1 blocking: x",
+            "#### F1 blocking: x",
+            "###F1 blocking: x",
+            "**F1 blocking: x**",
+            "**F1** blocking: x",
+            "**F1 blocking**: x",
+            "1. F1 (blocking): x",
+            "F1: needs you - x",
+            "| F1 | blocking | x |",
+            "- F1 needs you: x",
+        ):
+            for text in (f"## Findings\n{line}\n", f"## Findings\n### F2 note: y\n{line}\n"):
+                self.assertIsNone(findings(text), text)
+
+    def test_a_stray_hash_line_loses_no_finding(self):
+        text = "## Findings\n### F1 blocking: x\n# run it\n### F2 needs you: y\n"
+        self.assertEqual([f["id"] for f in findings(text)], ["F1", "F2"])
+        self.assertIsNone(findings(text.replace("# run it", "## run it")))
+
+    def test_a_finding_heading_outside_the_section_means_none_are_known(self):
+        for text in ("### F1 blocking: x\n## Findings\n", "## Findings\n## Addressed\n### F1 blocking: x\n"):
+            self.assertIsNone(findings(text), text)
+
+    def test_talk_about_a_finding_isnt_one(self):
+        text = "## Findings\n### F1 blocking: x\nF2 noted this too.\nF1 blocking the queue is the cause.\n```\n- F3 blocking: quoted\n```\n## Needs you\n- F1: x\n- F1 blocking: x\n"
+        self.assertEqual([f["id"] for f in findings(text)], ["F1"])
+
     def test_tried_counts_only_under_a_finding(self):
         text = "## Findings\nTried: nobody's\n### F1 blocking: x\n- **Tried:** a lock\n## Needs you\nTried: not its\n"
         self.assertEqual([f["tried"] for f in findings(text)], ["a lock"])
