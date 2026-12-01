@@ -4857,6 +4857,19 @@ class RealCommit(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual(Tools().branch_secrets(self.work, "main"), [])
 
+    def test_local_settings_an_agent_commits_itself_count_as_a_secret_with_a_token(self):
+        self.branch()
+        since = self.head()
+        (self.work / ".claude").mkdir()
+        self.write(".claude/settings.local.json", "tok")
+        self.write(".gitignore", "!.claude/settings.local.json\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "the agent's own")
+        for tools, found in ((Tools("tok"), [".claude/settings.local.json"]), (Tools(), [])):
+            with self.subTest(found=found):
+                self.assertEqual(tools.secrets_committed(self.work, since, "main"), found)
+                self.assertEqual(tools.branch_secrets(self.work, "main"), found)
+
     def test_a_tip_made_here_is_told_from_someone_elses(self):
         self.branch()
         self.assertEqual(Tools().remote_tip(self.work, "work"), "")

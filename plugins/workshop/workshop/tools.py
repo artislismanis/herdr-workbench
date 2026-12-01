@@ -711,9 +711,7 @@ class Tools:
     def commit_all(self, work: Path, message: str) -> list[str]:
         """Commits what the agents left, but for files that look like secrets. Returns their names."""
         self.stage(work)
-        # The local settings hold the agent token, so they're held back too, should an agent's .gitignore let them in.
-        secret = lambda path: looks_secret(path) or (bool(self.agent_token) and path == LOCAL_SETTINGS)  # noqa: E731
-        held = [path for path in _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT") if secret(path) and not _from_merge(work, path)]
+        held = [path for path in _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT") if self._secret(path) and not _from_merge(work, path)]
         if held:
             run("git", "reset", "-q", "--", *(f":(literal){path}" for path in held), cwd=work)
         if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=work).returncode != 0:
@@ -721,6 +719,10 @@ class Tools:
             if done.returncode != 0:
                 raise CommitRefused(f"git commit failed:\n{done.stdout.strip()}\n{done.stderr.strip()}".strip())
         return held
+
+    def _secret(self, path: str) -> bool:
+        """A file that looks like a secret, or the local settings while they hold the agent token, should an agent's .gitignore let them in."""
+        return looks_secret(path) or (bool(self.agent_token) and path == LOCAL_SETTINGS)
 
     def merging(self, work: Path) -> bool:
         return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0
@@ -733,7 +735,7 @@ class Tools:
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
         """Files that look like secrets, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
         found = _names(work, "log", "--format=", "--name-only", "--no-renames", "--diff-merges=combined", "--diff-filter=AMT", f"{since}..HEAD", f"^origin/{base}", "--")
-        return sorted({path for path in found if looks_secret(path)})
+        return sorted({path for path in found if self._secret(path)})
 
     def branch_secrets(self, work: Path, base: str) -> list[str]:
         """Files that look like secrets in any of the branch's own commits, as one removed later still ships in the history."""
