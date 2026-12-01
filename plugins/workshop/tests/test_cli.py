@@ -921,6 +921,16 @@ class Watching(unittest.TestCase):
         engine.tools.warm.assert_called_once_with("health", self.URL)
 
 
+class WarmTickets(unittest.TestCase):
+    def test_a_merges_own_record_is_read_before_the_lock_only_until_its_logged(self):
+        runs = [cli.Run("r", key, "/r", "main", {"steps": []}, status="done", pr=key, merged_by=by) for key, by in (("new", ""), ("logged", "me"))]
+        engine = mock.Mock(prod_due=lambda run: True)
+        engine.store.all.return_value = runs
+        engine.tools.warm.return_value = {"state": "MERGED", "baseRefName": "main"}
+        cli.warm_tickets(engine)
+        self.assertEqual([c.args for c in engine.tools.warm.call_args_list], [("pr_state", "new"), ("timeline", "new"), ("pr_state", "logged")])
+
+
 class ReviewSettings(unittest.TestCase):
     def test_the_defaults_assume_no_team(self):
         self.assertEqual(review_settings({}, {}), {"mode": "silent", "claim": "none", "after_post": "none", "block_failing_ci": False, "copilot": False})

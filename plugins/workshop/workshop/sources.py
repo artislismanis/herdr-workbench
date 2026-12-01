@@ -290,6 +290,12 @@ class GitHubSource:
         me = run("gh", "api", "user", "--jq", ".login", cwd=self.repo).strip()
         return issue["data"]["repository"]["issue"], me
 
+    def queued_at(self, key: str) -> float | None:
+        """When the ticket last got your label, as labelling by hand is also a way into the queue."""
+        issue, _ = self._history(key)
+        added = [_stamp(item["createdAt"]) for item in issue["timelineItems"]["nodes"] if item["__typename"] == "LabeledEvent" and item["label"]["name"] == self.label]
+        return max(added, default=None)
+
     def guard(self, key: str, below: str = "") -> str:
         """Below is the blocker whose open PR the ticket starts on top of, so it doesn't hold the ticket back."""
         issue, me = self._history(key)
@@ -597,6 +603,16 @@ class JiraSource:
             start += len(page["values"])
             if page.get("isLast", True) or not page["values"]:
                 return entries
+
+    def queued_at(self, key: str) -> float | None:
+        """When the ticket last got your label, as labelling by hand is also a way into the queue."""
+        added = [
+            _stamp(entry["created"])
+            for entry in self._history(key)
+            for item in entry["items"]
+            if item["field"] == "labels" and self.label in (item.get("toString") or "").split() and self.label not in (item.get("fromString") or "").split()
+        ]
+        return max(added, default=None)
 
     def guard(self, key: str, below: str = "") -> str:
         """Below is the blocker whose open PR the ticket starts on top of, so it doesn't hold the ticket back."""

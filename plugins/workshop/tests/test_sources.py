@@ -782,6 +782,34 @@ class GitHubBoard(unittest.TestCase):
         self.assertEqual(calls[-1], ("gh", "issue", "close", "3"))
 
 
+class QueuedAt(unittest.TestCase):
+    def github(self, *nodes):
+        source = GitHubSource(Path("/r"), "ai")
+        with mock.patch.object(source, "_history", return_value=({"timelineItems": {"nodes": list(nodes)}}, "me")):
+            return source.queued_at("3")
+
+    def jira(self, *entries):
+        source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t"})
+        with mock.patch.object(source, "_history", return_value=list(entries)):
+            return source.queued_at("DE-1")
+
+    def test_github_gives_the_last_time_your_label_went_on(self):
+        def labelled(name, hour):
+            return {"__typename": "LabeledEvent", "createdAt": f"2026-11-01T{hour:02}:00:00Z", "label": {"name": name}}
+
+        renamed = {"__typename": "RenamedTitleEvent", "createdAt": "2026-11-01T12:00:00Z"}
+        self.assertEqual(self.github(labelled("ai", 8), labelled("ai", 9), labelled("ai-queued", 10), renamed), datetime(2026, 11, 1, 9, tzinfo=UTC).timestamp())
+        self.assertIsNone(self.github(labelled("bug", 8)))
+
+    def test_jira_gives_the_last_change_that_added_your_label(self):
+        def changed(hour, before, after, field="labels"):
+            return {"created": f"2026-11-01T{hour:02}:00:00.000+0000", "items": [{"field": field, "fromString": before, "toString": after}]}
+
+        entries = [changed(8, "", "ai"), changed(9, "etl", "etl ai"), changed(10, "etl ai", "etl ai more"), changed(11, "", "ai", "summary")]
+        self.assertEqual(self.jira(*entries), datetime(2026, 11, 1, 9, tzinfo=UTC).timestamp())
+        self.assertIsNone(self.jira(changed(8, "", "etl ai-claimed")))
+
+
 class Helpers(unittest.TestCase):
     def test_slug_makes_a_valid_agent_name(self):
         self.assertEqual(slug("DE-42"), "de-42")

@@ -36,6 +36,16 @@ class WarmedReads(unittest.TestCase):
             self.assertEqual([tools.pr_state("u")["n"], tools.pr_state("u")["n"]], [1, 2])
         self.assertEqual(live.call_count, 2)
 
+
+class Timeline(unittest.TestCase):
+    def test_every_page_is_read_by_the_prs_own_url_and_a_warmed_read_used_once(self):
+        tools = Tools()
+        with mock.patch("workshop.tools.run_json", return_value=[[{"event": "a"}], [{"event": "b"}]]) as live:
+            tools.warm("timeline", "https://github.com/o/r/pull/9")
+            self.assertEqual(tools.timeline("https://github.com/o/r/pull/9"), [{"event": "a"}, {"event": "b"}])
+        live.assert_called_once_with("gh", "api", "repos/o/r/issues/9/timeline", "--paginate", "--slurp")
+
+
 class Health(unittest.TestCase):
     def test_one_read_gives_the_state_the_head_and_every_check(self):
         reply = {"state": "OPEN", "isDraft": False, "mergeable": "CONFLICTING", "headRefOid": "abc", "statusCheckRollup": [{"__typename": "CheckRun", "name": "test", "conclusion": "FAILURE", "detailsUrl": "d"}, {"__typename": "StatusContext", "context": "ci", "state": "PENDING"}]}

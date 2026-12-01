@@ -450,6 +450,8 @@ def warm_tickets(engine: Engine) -> None:
             continue
         try:
             pr = engine.tools.warm("pr_state", run.pr)
+            if pr["state"] == "MERGED" and not run.merged_by:
+                engine.tools.warm("timeline", run.pr)  # for the merge's own record, made once
             if pr["state"] == "MERGED" and (run.environments or ENVIRONMENTS).get(pr.get("baseRefName", run.base)) == "preprod":
                 engine.tools.warm("reached", Path(run.repo_path), run.pr, pr["mergeCommit"]["oid"], engine.prod_branches(run))
         except STOPS:

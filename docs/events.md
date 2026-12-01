@@ -62,6 +62,7 @@ A run started, and took its ticket or PR. Since 2026-10-31.
 |---|---|---|---|
 | `override` | always |  | whether `--override` skipped the checks on taking it |
 | `restart` | always |  | whether it replaced an earlier run |
+| `queued_at` | sometimes | 2026-12-01 | when the ticket joined the queue, in epoch seconds, null where the source can't say or it isn't a ticket run |
 
 ## `claimed_review`
 
@@ -120,6 +121,8 @@ A run delivered its PR. Since 2026-10-31.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `pr` | always |  | the PR's URL |
+| `head` | sometimes | 2026-12-01 | the commit handed over, empty on a run on a PR |
+| `fork` | sometimes | 2026-12-01 | the commit it branched from, empty on a run on a PR |
 
 ## `green`
 
@@ -227,6 +230,10 @@ A delivery's PR was first seen merged. Since 2026-11-23.
 | `by` | always |  | who merged it, or `someone` |
 | `approved` | always |  | whether it had an approval |
 | `head` | sometimes | 2026-11-30 | the PR's last commit, empty if GitHub didn't say |
+| `merged_at` | sometimes | 2026-12-01 | when GitHub says it merged, in epoch seconds, null if unknown |
+| `ready_at` | sometimes | 2026-12-01 | when it was last marked ready, in epoch seconds, null if unknown |
+| `commit` | sometimes | 2026-12-01 | the merge commit, empty if GitHub didn't say |
+| `changed` | sometimes | 2026-12-01 | lines changed since the first handover, 0 for none, null if it couldn't be measured |
 
 ## `move_failed`
 

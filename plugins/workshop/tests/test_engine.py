@@ -1627,7 +1627,7 @@ class FixingCi(OnAPr):
         self.assertIn("Workshop: ci-7 green", self.tools.notes)
 
     def test_a_fix_in_the_deliverys_checkout_keeps_the_tickets_name_on_its_workspace(self):
-        self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "implement.md"}]}, self.source)
+        self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "implement.md"}]}, FakeSource())
         self.start()
         self.assertEqual(self.tools.labels, ["DE-7", "DE-7"])
 
@@ -2378,6 +2378,69 @@ class Shadow(unittest.TestCase):
         self.assertEqual(self.logged("merged")[0]["head"], "abc")
 
 
+class Measured(unittest.TestCase):
+    """What's logged for the outcome lines of the stats."""
+
+    setUp, finish, logged = Shadow.setUp, Shadow.finish, Shadow.logged
+
+    def merged(self):
+        self.tools.pr = {"state": "MERGED", "isDraft": False, "mergedBy": {"login": "me"}, "headRefOid": "abc", "baseRefName": "main", "mergeCommit": {"oid": "def"}, "mergedAt": "2026-11-02T10:00:00Z", "body": "", "reviewDecision": ""}
+
+    def test_the_handover_logs_the_commit_and_where_it_forked(self):
+        self.finish()
+        self.assertEqual([(e["head"], e["fork"]) for e in self.logged("finished")], [("one", "abc123")])
+
+    def test_a_run_on_a_pr_hands_over_no_commit(self):
+        agent = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS"]}]}
+        self.finish(pipeline=agent, pr="https://example.test/o/r/pull/8", replying=True)
+        self.assertEqual([(e["head"], e["fork"]) for e in self.logged("finished")], [("", "")])
+
+    def test_the_merge_is_compared_with_the_first_handover_of_the_claim_and_logged_once(self):
+        run = self.finish()
+        self.engine.store.event(run, "finished", pr=run.pr, head="reworked", fork="abc123")
+        self.merged()
+        self.tools.since = 12
+        self.tools.timeline_events = [{"event": "ready_for_review", "created_at": at} for at in ("2026-11-02T09:00:00Z", "2026-11-01T09:00:00Z")] + [{"event": "labeled", "created_at": "2026-11-02T09:30:00Z"}]
+        self.engine.land(self.engine.land(run))
+        [found] = self.logged("merged")
+        self.assertEqual((found["changed"], found["commit"], found["merged_at"], found["ready_at"]), (12, "def", 1793613600.0, 1793610000.0))
+        self.assertEqual(self.tools.measured, [(run.pr, "main", "abc123", "one", "def", "abc")])
+
+    def test_a_measurement_that_fails_still_logs_the_merge_and_lands_the_run(self):
+        run = self.finish()
+        self.merged()
+        self.tools.since, self.tools.timeline_events = ToolError("git fetch failed"), ToolError("gh failed")
+        run = self.engine.land(run)
+        [found] = self.logged("merged")
+        self.assertEqual((run.landed, found["changed"], found["ready_at"], found["commit"]), ("merged", None, None, "def"))
+        self.assertEqual([e["reason"] for e in self.logged("check_failed")], ["ready time: gh failed", "changes since handover: git fetch failed"])
+
+    def test_a_handover_from_before_it_was_recorded_isnt_measured(self):
+        run = self.finish()
+        self.engine.store.event(run, "claimed", override=False, restart=True)
+        self.engine.store.event(run, "finished", pr=run.pr)
+        self.merged()
+        self.engine.land(run)
+        self.assertIsNone(self.logged("merged")[0]["changed"])
+
+    def test_the_queued_time_is_asked_before_the_claim_takes_the_label_off(self):
+        self.source.queued_at = lambda key: None if key in self.source.claimed else 500.0
+        self.finish()
+        self.assertEqual(self.logged("claimed")[0]["queued_at"], 500.0)
+
+    def test_a_run_on_a_pr_or_a_talk_was_never_queued(self):
+        self.source.queued_at = mock.Mock()
+        pipeline = {"name": "x", "steps": [{"id": "release", "kind": "gate", "report": "release"}]}
+        self.finish(pipeline=pipeline, pr="https://example.test/o/r/pull/8")
+        self.finish(pipeline=pipeline, key="8", preparing=True)
+        self.source.queued_at.assert_not_called()
+
+    def test_a_queued_time_that_cant_be_read_never_stops_the_start(self):
+        self.source.queued_at = mock.Mock(side_effect=ToolError("gh failed"))
+        self.assertEqual(self.finish().status, "done")
+        self.assertIsNone(self.logged("claimed")[0]["queued_at"])
+
+
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
 
@@ -2457,6 +2520,20 @@ class FakeTools:
 
     def fork_point(self, work, base):
         return "abc123"
+
+    since: int | Exception | None = 0  # lines changed since the handover
+    timeline_events: list | Exception = []
+
+    def changed_since(self, repo, url, base, fork, handed, merge_commit, head):
+        self.measured = [*getattr(self, "measured", []), (url, base, fork, handed, merge_commit, head)]
+        if isinstance(self.since, Exception):
+            raise self.since
+        return self.since
+
+    def timeline(self, url):
+        if isinstance(self.timeline_events, Exception):
+            raise self.timeline_events
+        return self.timeline_events
 
     def remove_worktree(self, repo, work):
         if self.remove_fails:
@@ -4868,6 +4945,93 @@ class RealCommit(unittest.TestCase):
 
 HOOKS = '{"hooks": {"Stop": ["x"]}}'
 
+
+class RealChangedSince(unittest.TestCase):
+    """What a merged PR changed since its handover, on real git with a bare remote."""
+
+    URL = "https://example.test/o/r/pull/9"
+    git, write = RealCommit.git, RealCommit.write
+
+    def setUp(self):
+        RealCommit.setUp(self)
+        self.write("app.py", "".join(f"{n}\n" for n in range(20)))
+        self.commit("lines")
+        self.git("push", "-q", "origin", "main")
+        self.fork = self.rev()
+        self.git("switch", "-qc", "feature")
+        self.edit(0, "mine")
+        self.handed = self.commit("mine")
+
+    def rev(self, name="HEAD"):
+        return self.git("rev-parse", name).strip()
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+        return self.rev()
+
+    def edit(self, line, text, path="app.py"):
+        lines = (self.work / path).read_text().splitlines()
+        lines[line] = text
+        self.write(path, "\n".join(lines) + "\n")
+
+    def base_moves(self, line=19, text="theirs"):
+        self.git("switch", "-q", "main")
+        self.edit(line, text)
+        self.commit("theirs")
+        self.git("switch", "-q", "feature")
+
+    def since(self, method="--squash", fork=""):
+        head = self.rev()
+        self.git("push", "-qf", "origin", "HEAD:refs/pull/9/head")
+        self.git("switch", "-q", "main")
+        if method == "--squash":
+            self.git("merge", "-q", "--squash", "feature")
+            merged = self.commit("squashed")
+        else:
+            self.git("merge", "-q", "--no-ff", "-m", "merged", "feature")
+            merged = self.rev()
+        self.git("push", "-q", "origin", "main")
+        return Tools().changed_since(self.work, self.URL, "main", fork or self.fork, self.handed, merged, head)
+
+    def test_a_head_merged_as_handed_over_is_unchanged_however_it_merged(self):
+        self.assertEqual(self.since(), 0)
+        self.setUp()
+        self.assertEqual(self.since("--no-ff"), 0)
+
+    def test_a_later_commit_counts_its_lines_added_and_deleted(self):
+        self.edit(1, "fixed")
+        self.write("new.py", "a\nb\n")
+        self.commit("later")
+        self.assertEqual(self.since(), 4)
+
+    def test_a_rebase_onto_a_moved_base_changes_nothing(self):
+        self.base_moves()
+        self.git("rebase", "-q", "main")
+        self.assertEqual(self.since(), 0)
+
+    def test_a_merge_of_the_base_changes_nothing(self):
+        self.base_moves()
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.since("--no-ff"), 0)
+
+    def test_a_handover_that_conflicts_with_the_moved_base_isnt_measured(self):
+        self.base_moves(0)
+        self.git("merge", "-q", "-X", "ours", "--no-edit", "main")
+        self.assertIsNone(self.since())
+
+    def test_a_layer_merged_with_the_one_below_it_counts_only_what_came_after(self):
+        below = self.handed
+        self.write("top.py", "top\n")
+        self.handed = self.commit("top")
+        self.write("top.py", "top\nmore\n")
+        self.commit("later")
+        self.assertEqual(self.since(fork=below), 1)
+
+    def test_a_binary_file_counts_as_one_line(self):
+        (self.work / "a.bin").write_bytes(b"\0\1")
+        self.commit("binary")
+        self.assertEqual(self.since(), 1)
 
 class HooksGuard(Case):
     def parked(self):
