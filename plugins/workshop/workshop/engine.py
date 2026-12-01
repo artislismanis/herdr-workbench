@@ -17,7 +17,7 @@ from .outcomes import merged_prs
 from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_text, prompts_of, shipped
 from .review import decisions, load_notes, load_replies, place, review_report, risk_view, section, with_needs_you
 from .rules import CI, FLAKY, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
-from .shell import ToolError, write_private
+from .shell import Offline, ToolError, write_private
 from .sources import Source
 from .store import FOCUS, SNAPSHOT, Run, Store
 from .throttle import Throttle
@@ -31,6 +31,7 @@ PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count a
 AGENT_NAME = 32  # herdr's limit
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
 CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
+WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
 PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "skip": ()}
 REVIEW_CALL = "The AI review needs your call"  # how steps.toml words that stop
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
@@ -303,6 +304,11 @@ class Engine:
                     self._draft_pr(run)
             except Park as stop:
                 self._stopped(run, step, str(stop))
+            except Offline as stop:
+                if self._repeats_nothing(run, step):
+                    self.store.event(run, "offline", step=step["id"], reason=str(stop))  # the next tick tries again
+                else:
+                    self._stopped(run, step, f"{step['id']} failed: {stop}")
             except STOPS as stop:
                 self._stopped(run, step, f"{step['id']} failed: {stop}")
             self.save(run)
@@ -334,10 +340,13 @@ class Engine:
         # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it.
         if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or self._report(run, step).exists()):
             return None
-        # Only where doing it again repeats nothing: Copilot's replies are set aside before they post, so a second go would drop the rest.
-        if rule == GITHUB and not (step["kind"] in ("draft_pr", "ci") or step["kind"] == "copilot" and run.phase == "asked"):
+        if rule == GITHUB and not self._repeats_nothing(run, step):
             return None
         return rule
+
+    def _repeats_nothing(self, run: Run, step: dict[str, Any]) -> bool:
+        # Copilot's replies are set aside before they post, so a second go would drop the rest.
+        return step["kind"] in ("draft_pr", "ci") or step["kind"] == "copilot" and run.phase == "asked"
 
     def _apply_rule(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
         if step["kind"] == "agent" and run.phase == "prompted":
@@ -379,6 +388,14 @@ class Engine:
         self._move(run, "working")
         self.save(run)
         return run
+
+    def answered_prompt(self, run: Run) -> Run:
+        """A permission prompt parks the run, and is then answered or blocked in the pane. Once the agent has finished its step, the run goes on by itself."""
+        agent = run.step_agent or run.agent
+        if run.status != "parked" or run.phase != "prompted" or not run.reason.startswith(f"Agent {agent} {WAITING}") or self.tools.agent_status(agent) in ("working", "blocked", "gone"):
+            return run
+        self.store.event(run, "unparked", step=run.current["id"] if run.current else "", reason=run.reason)
+        return self.resume(run)
 
     def unblock(self, run: Run) -> Run:
         """Carry on once the owner comments on the ticket. Only a blocker: a gate needs the command line."""
@@ -1154,7 +1171,7 @@ class Engine:
             raise KeyError(f"{run.key} has no open PR to push to")
         work = Path(run.worktree)
         self._commit(run, work, f"{run.key}: Address review comments")
-        self.tools.push(work, run.branch)
+        self._push(run, work)
         self.store.event(run, "pushed")
         self.self_review(run)
 
@@ -1540,6 +1557,8 @@ class Engine:
 
     def _prepare(self, run: Run) -> None:
         # Each part records what it made, so a resume skips what already exists.
+        if run.worktree and not Path(run.worktree).is_dir() and not self._shares_checkout(run):
+            self._regrow(run)
         if not run.worktree:
             if run.on_a_pr:
                 path, run.branch = self._pr_checkout(run)
@@ -1564,6 +1583,19 @@ class Engine:
                 run.pane = self.tools.split(run.pane, Path(run.worktree))
         if not run.agent:
             run.agent = f"ws-{slug(run.key)}"[:AGENT_NAME]
+
+    def _regrow(self, run: Run) -> None:
+        """Someone removed the checkout under the run, so it's made again as it was first made. Not where its branch went too, taking commits nobody pushed."""
+        writes = not (run.reviewing or run.preparing or run.operating or run.merged_by) and any(s["kind"] == "agent" and not s.get("read_only") for s in run.pipeline["steps"][: run.step + 1])
+        if writes and not self.tools.has_branch(Path(run.repo_path), run.branch):
+            raise Park(f"{run.worktree} has gone, and {run.branch} with it, so its commits are lost. Drop the run, or start it again with --restart.")
+        self.store.event(run, "worktree_gone", path=run.worktree)
+        self._let_go_of_step(run, keep=False)
+        if run.pane:
+            self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
+        run.worktree, run.pane = "", ""
+        if run.phase == "prompted":  # what its agent did went with the folder
+            run.phase = ""
 
     def _pr_checkout(self, run: Run) -> tuple[Path, str]:
         """A PR workshop delivered keeps its checkout until it lands, so a fix works there. Your own checkout is never taken over."""
@@ -1784,7 +1816,7 @@ class Engine:
             if (state := self.tools.pr_state(run.pr)["state"]) != "OPEN":
                 raise Park(f"The PR is {state.lower()}, so workshop won't push to it.")
             if not run.fixing:
-                self.tools.push(work, run.branch)
+                self._push(run, work)
                 self.store.event(run, "pushed")
             else:
                 self._push_fix(run, work)
@@ -1800,7 +1832,7 @@ class Engine:
         if entry and len(tries := entry["pushes"].get(issue, [])) >= PUSHES:
             raise Park(self._three_pushes(run, tries, ", so workshop won't push a fourth"))
         old = self.tools.remote_tip(work, run.branch)
-        self.tools.push(work, run.branch)
+        self._push(run, work)
         commit = self.tools.head(work)
         if entry:
             agent = next((self._report(run, s) for s in run.pipeline["steps"] if s["kind"] == "agent"), None)
@@ -1852,7 +1884,7 @@ class Engine:
         if status == "blocked":
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
             shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
-            raise Park(f"Agent {agent} is waiting for an answer in its pane" + (f": {shown}" if shown else "."))
+            raise Park(f"Agent {agent} {WAITING}" + (f": {shown}" if shown else "."))
         if status == "gone":
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if not self._waits_for_limit(run, step, agent):
@@ -2102,7 +2134,7 @@ class Engine:
         report = self._report(run, step)
         if not step.get("read_only"):
             self._check_secrets(run, step)
-        elif self.tools.changes(Path(run.worktree)) != run.baseline or (run.read_head and self.tools.head(Path(run.worktree)) != run.read_head):
+        elif self._kept_edits(run, step):
             raise Park(f"{step['id']} is read-only but changed files.")
         if not report.exists():
             raise Park(f"{step['id']} finished without writing {report.name}.")
@@ -2124,6 +2156,22 @@ class Engine:
         if step["id"] == "after-merge":
             self._open_fix_pr(run, report)
         self._step_done(run, step, report, verdict)
+
+    def _kept_edits(self, run: Run, step: dict[str, Any]) -> bool:
+        """Whether a read-only step left changes behind. Files it changed that were clean before it go back as HEAD has them, so its report still counts."""
+        work = Path(run.worktree)
+        if run.read_head and self.tools.head(work) != run.read_head:
+            return True
+        now = self.tools.changes(work)
+        if now == run.baseline:
+            return False
+        before = {line[3:] for line in run.baseline}
+        stray = [line[3:] for line in now if line not in run.baseline]
+        if not self._owned(run) or set(run.baseline) - set(now) or before & set(stray):  # a PR's checkout, or a change already there, may be yours
+            return True
+        self.tools.discard(work, stray)
+        self.store.event(run, "discarded", step=step["id"], paths=stray)
+        return self.tools.changes(work) != run.baseline
 
     def _list_red(self, run: Run) -> None:
         """The failing checks and their links, for the first fix of a PR's CI. After a push, the ci step's report has them."""
@@ -2319,8 +2367,8 @@ class Engine:
         run.step, run.phase = run.step + 1, ""
 
     def _push(self, run: Run, work: Path) -> None:
-        """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it holds a push of workshop's or of an agent here."""
-        tip = self.tools.remote_tip(work, run.branch)  # an agent can push before there's a PR
+        """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""
+        tip = self.tools.remote_tip(work, run.branch) if self._owned(run) else ""  # an agent can push before there's a PR
         if tip and not self.tools.contains(work, tip):
             if tip != run.pushed and not self.tools.made_here(work, tip):
                 raise Park(f"Someone else pushed to {run.branch}, so workshop won't replace it. Look before going on.")
@@ -2328,6 +2376,9 @@ class Engine:
         else:
             self.tools.push(work, run.branch)
         run.pushed = self.tools.head(work)
+
+    def _owned(self, run: Run) -> bool:
+        return not run.on_a_pr or run.branch.startswith("workshop/")
 
     def _finish(self, run: Run) -> None:
         if run.pr and run.pipeline["steps"][-1]["id"] == "restack":
