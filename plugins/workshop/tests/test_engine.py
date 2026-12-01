@@ -534,6 +534,57 @@ class Deploy(unittest.TestCase):
         self.assertEqual((run.landed, run.deployed), ("merged", "prod"))
         self.assertEqual([e["environment"] for e in self.engine.store.history() if e["type"] == "deployed"], ["preprod", "prod"])
 
+    def checked(self, asked, verdict="FAILED"):
+        """An after-merge step that ran, and left this in fix-pr.json."""
+        self.merged("dev", "## After merge\n\n- x")
+        run = self.engine.advance(self.engine.land(self.delivered()))
+        files = self.engine.store.files(run)
+        (files / "after-merge.md").write_text(f"A check fails.\n\nVERDICT: {verdict}\n")
+        if asked is not None:
+            (files / "fix-pr.json").write_text(asked if isinstance(asked, str) else json.dumps(asked))
+        self.tools.pr, self.tools.created = "", 0
+        self.tools.statuses[run.step_agent] = "idle"
+        return run, files
+
+    FIX = {"branch": "fix/pins", "title": "Fix the pins", "body": "Fixes a check."}
+
+    def test_workshop_opens_the_draft_for_a_fix_after_the_merge(self):
+        run, files = self.checked(self.FIX)
+        with mock.patch.object(self.tools, "create_pr", return_value="https://example.test/o/r/pull/8") as created, mock.patch.object(self.tools, "find_pr", return_value=""):
+            run = self.engine.advance(run)
+        created.assert_called_once_with(mock.ANY, "fix/pins", "dev", "Fix the pins", "Fixes a check.")
+        report = (files / "after-merge.md").read_text()
+        self.assertTrue(report.endswith("Draft PR for the fix: https://example.test/o/r/pull/8\n\nVERDICT: FAILED\n"), report)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("A check after the merge failed", run.reason)
+
+    def test_one_already_open_isnt_opened_twice(self):
+        run, files = self.checked(self.FIX)
+        with mock.patch.object(self.tools, "create_pr") as created, mock.patch.object(self.tools, "find_pr", return_value="https://example.test/o/r/pull/8"):
+            self.engine.advance(run)
+        created.assert_not_called()
+        self.assertIn("pull/8", (files / "after-merge.md").read_text())
+
+    def test_a_file_that_cant_be_trusted_stops_the_run_and_opens_nothing(self):
+        bad = ("not json", "[]", {"branch": "fix"}, self.FIX | {"title": 3}, self.FIX | {"title": " "}, self.FIX | {"branch": ""}, self.FIX | {"branch": "dev"},
+               self.FIX | {"branch": "refs/heads/dev"}, self.FIX | {"branch": "someone:fix"}, self.FIX | {"branch": "--web"})
+        for asked in bad:
+            with self.subTest(asked=asked):
+                self.setUp()
+                run, _ = self.checked(asked, "PASS")
+                with mock.patch.object(self.tools, "create_pr") as created:
+                    run = self.engine.advance(run)
+                created.assert_not_called()
+                self.assertEqual((run.status, run.current["id"]), ("parked", "after-merge"))
+                self.assertIn("no PR was opened", run.reason)
+
+    def test_a_new_round_starts_without_the_last_ones_file(self):
+        run, files = self.checked(None, "LATER")
+        (files / "fix-pr.json").write_text(json.dumps(self.FIX))
+        run.phase = ""
+        self.engine._prompt_agent(run, run.current)
+        self.assertFalse((files / "fix-pr.json").exists())
+
     def test_later_waits_then_runs_the_step_again_and_gives_up_after_three(self):
         self.merged("dev", "## After merge\n\n- x")
         run = self.engine.land(self.delivered())
@@ -1615,8 +1666,8 @@ class FixingCi(OnAPr):
 
     def test_a_drafts_fix_is_pushed_and_watched_until_it_passes(self):
         run = self.start()
-        self.assertIn("gh pr checks https://example.test/o/r/pull/7", self.tools.prompts[0][1])
-        self.assertIn("You may rerun failed checks. Do not post", self.tools.prompts[0][1])
+        self.assertIn("CI is failing on https://example.test/o/r/pull/7", self.tools.prompts[0][1])
+        self.assertIn("Don't rerun GitHub Actions checks", self.tools.prompts[0][1])
         run = self.agent_says(run, "FIXED")
         self.assertEqual((self.tools.commits, self.tools.pushes, run.current["id"], run.phase), (["Fix CI on 7"], 1, "ci", "pushed"))
         self.tools.ci = self.RED
@@ -1666,6 +1717,57 @@ class FixingCi(OnAPr):
         self.assertEqual((run.current["id"], run.phase, self.tools.pushes, self.tools.commands), ("ci", "pushed", 0, []))
         self.tools.ci = [{"name": "test", "state": "IN_PROGRESS", "link": ""}]
         self.assertEqual(self.later(run).status, "running")
+
+    ACTIONS = {"name": "unit", "state": "FAILURE", "link": "https://github.com/o/r/actions/runs/5/job/6"}
+    OTHER = {"name": "other", "state": "ERROR", "link": "https://ci.test/9"}
+    PASSED = {"name": "lint", "state": "SUCCESS", "link": "https://github.com/o/r/actions/runs/7"}
+
+    def test_the_failing_checks_are_listed_before_the_first_fix(self):
+        self.tools.ci = [self.ACTIONS, self.OTHER, self.PASSED]
+        run = self.start()
+        listed = (self.engine.store.files(run) / "ci.md").read_text()
+        self.assertEqual(listed, f"- unit: FAILURE {self.ACTIONS['link']}\n- other: ERROR https://ci.test/9\n")
+        self.assertIn(f"{self.engine.store.files(run) / 'ci.md'}`, which lists the failing checks", self.tools.prompts[0][1])
+
+    def test_on_rerun_workshop_reruns_the_failed_actions_checks_only(self):
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS, self.OTHER, self.PASSED]
+        run = self.agent_says(self.start(), "RERUN")
+        self.assertEqual((self.tools.reruns, run.current["id"]), ([[self.ACTIONS["link"]]], "ci"))
+
+    def test_with_no_failed_actions_check_it_calls_nothing(self):
+        for checks in ([self.OTHER, self.PASSED], [self.ACTIONS | {"state": "IN_PROGRESS"}]):
+            with self.subTest(checks=checks):
+                self.setUp()
+                self.tools.behind, self.tools.ci = 0, checks
+                run = self.agent_says(self.start(), "RERUN")
+                self.assertEqual((self.tools.reruns, run.current["id"]), ([], "ci"))
+
+    def test_a_fix_reruns_nothing(self):
+        self.tools.ci = [self.ACTIONS]
+        self.agent_says(self.start(), "FIXED")
+        self.assertEqual(self.tools.reruns, [])
+
+    def test_a_rerun_that_fails_stops_the_run(self):
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS]
+        self.tools.rerun_checks = mock.Mock(side_effect=ToolError("gh run failed: can't be rerun"))
+        run = self.agent_says(self.start(), "RERUN")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "fix-ci"))
+        self.assertIn("couldn't be rerun: gh run failed", run.reason)
+
+    def test_a_builder_sent_back_for_red_ci_gets_its_rerun_too(self):
+        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, {"id": "next", "kind": "agent", "prompt": "implement.md"}]
+        for told, reran in (("fix-ci.md", [[self.ACTIONS["link"]]]), ("", [])):
+            with self.subTest(told=told):
+                self.setUp()
+                self.tools.ci = [self.ACTIONS]
+                run = self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": steps}, self.source)
+                run.pr, run.phase, run.next_prompt = self.URL, "", told
+                self.tools.statuses[run.agent] = "idle"
+                self.engine._prompt_agent(run, run.current)
+                (self.engine.store.files(run) / "implement.md").write_text("Flaky.\n\nVERDICT: RERUN\n")
+                self.tools.statuses[run.agent] = "idle"
+                self.engine.advance(run)
+                self.assertEqual(self.tools.reruns, reran)
 
     def test_ci_that_never_finishes_or_never_starts_stops(self):
         for checks, why in (([{"name": "test", "state": "QUEUED", "link": ""}], "hasn't finished after 91 minutes"), ([], "No checks ran")):

@@ -40,6 +40,8 @@ SWEEP_EVERY = {"weekly": 7 * 86400, "monthly": 30 * 86400}
 MANUAL = "manual"  # a sweep only you start, from Operate
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
+FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
+RED_CI = "fix-ci.md"  # the prompt for failing checks, whichever step it goes to
 PR_TEXT = "pr.md"  # the title on its first line, then the description
 TEMPLATES = (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", "pull_request_template.md", "docs/pull_request_template.md")
 
@@ -128,6 +130,10 @@ def ci_state(checks: list[dict[str, str]]) -> str:
         return "none"
     states = {c["state"] for c in checks}
     return "failed" if states & set(FAILED_CHECKS) else "pending" if states - set(PASSED_CHECKS) else "passed"
+
+
+def check_lines(checks: list[dict[str, str]]) -> str:
+    return "\n".join(f"- {c['name']}: {c['state']} {c['link']}".rstrip() for c in checks)
 
 
 def _risk_line(rated: dict[str, Any]) -> str:
@@ -1545,7 +1551,7 @@ class Engine:
             return
         verdict = "PASS" if state == "passed" else "FAILED"
         report = self._report(run, step)
-        report.write_text("\n".join(f"- {c['name']}: {c['state']} {c['link']}".rstrip() for c in checks) + f"\n\nVERDICT: {verdict}\n", encoding="utf-8")
+        report.write_text(f"{check_lines(checks)}\n\nVERDICT: {verdict}\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
             run.step, run.phase = run.step + 1, ""
@@ -1960,6 +1966,10 @@ class Engine:
             run.checking = self.tools.snapshot(work)
         revising = step.get("proposes") and run.revised
         prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and step.get("again")) or step["prompt"]
+        if prompt == RED_CI:
+            self._list_red(run)
+        if step["id"] == "after-merge":
+            self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
         # In a talk you're there, so it asks you. What the others write becomes the PR.
         extra = "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
         try:
@@ -2014,7 +2024,50 @@ class Engine:
             run.phase = "finished"  # a failed write resumes here, not with a fresh agent
             self._sign_off(run, step)
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
+        # A step sent back for red CI has no verdicts of its own, so the report is read for it.
+        if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE)[-1:] == ["RERUN"]:
+            self._rerun_red(run)
+        if step["id"] == "after-merge":
+            self._open_fix_pr(run, report)
         self._step_done(run, step, report, verdict)
+
+    def _list_red(self, run: Run) -> None:
+        """The failing checks and their links, for the first fix of a PR's CI. After a push, the ci step's report has them."""
+        listed = self.store.files(run) / "ci.md"
+        if listed.exists() or not run.pr:
+            return
+        _, checks = self.tools.checks(run.pr)
+        listed.write_text(check_lines([c for c in checks if c["state"] in FAILED_CHECKS]) + "\n", encoding="utf-8")
+
+    def _rerun_red(self, run: Run) -> None:
+        """The agent's token can't rerun GitHub Actions, so workshop does. Another CI's checks are the agent's to rerun."""
+        if not run.pr:
+            return
+        try:
+            _, checks = self.tools.checks(run.pr)
+            if links := [c["link"] for c in checks if c["state"] in FAILED_CHECKS and "/actions/runs/" in c["link"]]:
+                self.tools.rerun_checks(Path(run.worktree), links)
+        except STOPS as failed:
+            raise Park(f"The failed checks couldn't be rerun: {failed}") from failed
+
+    def _open_fix_pr(self, run: Run, report: Path) -> None:
+        """Opens the draft for a fix made after the merge, as the agent's token can't. The file is the agent's, so nothing in it is taken on trust."""
+        asked = self.store.files(run) / FIX_PR
+        if not asked.exists():
+            return
+        try:
+            found = json.loads(asked.read_text(encoding="utf-8"))
+            branch, title, body = (found[name].strip() for name in ("branch", "title", "body"))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as bad:
+            raise Park(f"{asked} needs branch, title and body, each as text, so no PR was opened.") from bad
+        if not branch or not title or branch.removeprefix("refs/heads/") == run.base or branch.startswith("-") or ":" in branch:
+            raise Park(f"{asked} needs a title and a branch of the fix's own, not {run.base}, so no PR was opened.")
+        work = Path(run.worktree)
+        url = self.tools.find_pr(work, branch) or self.tools.create_pr(work, branch, run.base, title, body)
+        text = report.read_text(encoding="utf-8")
+        if url not in text:
+            at = list(re.finditer(r"^VERDICT: [A-Z_]+\s*$", text, re.MULTILINE))[-1].start()  # the verdict stays last
+            report.write_text(f"{text[:at]}Draft PR for the fix: {url}\n\n{text[at:]}", encoding="utf-8")
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
         self._log_spent(run, step)
