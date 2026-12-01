@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import shadow
+from . import learn, shadow
 from .cost import breakdown, summary, total
 from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_text, prompts_of, shipped
 from .review import decisions, load_notes, load_replies, place, risk_view, section
@@ -177,6 +177,7 @@ class Engine:
                     self._keep_earlier(self.store.files(run) / name)
             if run.replying:
                 self.save(run)
+                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
                 self._write_brief(run)  # the comments have moved on
             if run.reviewing:
                 if run.worktree:
@@ -1934,6 +1935,8 @@ class Engine:
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
         last = self._keep_earlier(self._report(run, step))
+        if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
+            learn.gather(self.store, run, self.clock())
         if run.on_a_pr:
             self._keep_earlier(self.store.files(run) / "notes.json")
             if run.step == 0:  # the first step drafts the replies, and the steps after it build on them

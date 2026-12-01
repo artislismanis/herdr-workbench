@@ -31,6 +31,10 @@ class Validate(unittest.TestCase):
                     self.assertEqual(pipeline_source(name), "workshop")
                     self.assertTrue(all(shipped(p) for p in prompts_of(load(name))))
 
+    def test_only_a_step_that_proposes_can_learn(self):
+        self.rejects({"name": "x", "steps": [agent(learns=True)]}, "learns needs proposes")
+        validate({"name": "x", "steps": [agent(learns=True, proposes=True)]})
+
     def test_every_sweep_ends_at_a_go(self):
         for name in ("deps", "docs", "backlog", "logs"):
             steps = load(f"sweep-{name}")["steps"]

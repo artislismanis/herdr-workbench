@@ -1411,6 +1411,13 @@ class Replies(unittest.TestCase):
     def start(self, restart=False, commands=None):
         return self.engine.start("r", "reply-7", self.root, "main", load("reply"), self.source, restart=restart, commands=commands, pr=self.URL, replying=True)
 
+    def test_a_second_reply_keeps_what_people_said_the_first_time(self):
+        self.finished()
+        self.source.get.return_value = Ticket("reply-7", "Mine", "sam: one more", self.URL)
+        files = self.engine.store.files(self.start(restart=True))
+        self.assertIn("please fix", (files / "brief-1.md").read_text())
+        self.assertIn("one more", (files / "brief.md").read_text())
+
     def test_workshops_own_restart_isnt_yours(self):
         self.finished()
         self.start(restart=True)

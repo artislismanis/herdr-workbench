@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from .engine import CHANGED, STOPS, Engine
+from .learn import DECISIONS, decisions
 from .pipeline import workflow_source
 from .store import Run
 
 LEAD = "lead.json"  # the question the lead agent looked at, and what it said
-DECISIONS = "## Standing decisions"
 MODEL = "claude-opus-5-5"
 DAILY_USD = 5.0
 CLAUDE_MD = 20_000  # characters of the repo's CLAUDE.md, enough for its rules
@@ -89,13 +89,6 @@ def stopped(run: Run) -> str:
 def spent_today(engine: Engine) -> float:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     return sum(e.get("usd") or 0.0 for e in engine.store.history() if e["type"] == "spent" and e.get("step") == "lead" and e["at"].startswith(today))
-
-
-def decisions(path: Path | None) -> str:
-    if path is None:
-        return ""
-    text = path.read_text(encoding="utf-8")
-    return text.partition(DECISIONS)[2].strip() if DECISIONS in text else ""
 
 
 def read(path: Path, limit: int = 0) -> str:
