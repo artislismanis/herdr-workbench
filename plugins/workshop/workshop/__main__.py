@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | claim <[repo/]key> | review <[repo/]key> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .backlog import SNAPSHOT, github_repo, poll
-from . import lead, outcomes, sizing
+from . import lead, outcomes, sizing, tools
 from .board import show
 from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
@@ -43,7 +43,7 @@ TITLE = 72
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "claim": 1, "review": 1, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
 
 
 SHOWN_SECONDS = 1  # long enough to see it worked, with nothing to dismiss
@@ -153,9 +153,10 @@ def bad_commands(cfg: dict[str, Any]) -> str:
         if not isinstance(commands, dict):
             return f"repos.{name}.commands must be a table"
         for step, command in commands.items():
-            steps = command if isinstance(command, list) and step != "ci" else [command]
+            single = step in ("ci", "ci_by_hand", "ci_status")
+            steps = command if isinstance(command, list) and not single else [command]
             if not steps or not all(isinstance(one, str) and one.strip() for one in steps):
-                return f"repos.{name}.commands.{step} must be a command" + ("" if step == "ci" else " or a list of commands") + ", none of them empty"
+                return f"repos.{name}.commands.{step} must be a command" + ("" if single else " or a list of commands") + ", none of them empty"
     return ""
 
 
@@ -722,6 +723,11 @@ def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     return len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or your_pile(engine, cfg))
 
 
+def repo_commands(cfg: dict[str, Any], run: Run) -> dict[str, Any]:
+    """Read from the config now, so a command added after the run started still counts."""
+    return cfg.get("repos", {}).get(run.repo, {}).get("commands", {})
+
+
 def self_review(engine: Engine, run: Run) -> str:
     said = engine.review(run)
     engine.self_review(run)
@@ -1131,6 +1137,7 @@ def main(argv: list[str]) -> int:
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
+    tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     engine = Engine(Tools(token), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg))
     try:
         match command:
@@ -1181,6 +1188,13 @@ def main(argv: list[str]) -> int:
                 waited(root, lambda: print(engine.explain(begin_sweep(engine, cfg, argv[1], argv[2]))))
             case "review":
                 waited(root, lambda: print(self_review(engine, engine.store.find(argv[1]))))
+            case "pr-context":
+                run = engine.store.find(argv[1])
+                print(engine.pr_context(run, repo_commands(cfg, run).get("ci_status", "")))
+            case "ci":
+                run = engine.store.find(argv[1])
+                commands = repo_commands(cfg, run)
+                waited(root, lambda: print(engine.run_ci(run, commands.get("ci_by_hand") or commands.get("ci", ""))))
             case "finish":
                 return finish(engine, root, cfg)
             case "approve":

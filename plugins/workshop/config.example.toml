@@ -48,6 +48,8 @@ label = "ai"
 # preflight = "gh auth status"   # runs before qa. A failure, or 2 minutes, stops the run as an expired login
 # logs = "kubectl logs ..."   # only for the logs sweep (section 3). Without it that sweep proposes nothing
 # ci = "az pipelines run --id 12 --branch \"$BRANCH\""   # only where CI skips drafts: starts it, so a draft reaches you with green checks
+# ci_by_hand = "az pipelines run --id 12 --branch \"$BRANCH\""   # the same, but only when you run `workshop ci`, so a draft stays quiet until then
+# ci_status = "az pipelines runs list --branch \"refs/heads/$BRANCH\" --top 3 -o table"   # CI started by hand that GitHub doesn't show, for `workshop pr-context`
 
 [repos.my-service]
 path = "~/src/my-service"
@@ -177,6 +179,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # daily_usd = 5.0             # no more looks today once its spend reaches this
 # mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
 # allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
+
+# [agents]
+# allow = ["gh api"]   # deny rules every run's agents may skip, by phrase. Restart an agent to pick it up
 
 # ── Backlog labels ───────────────────────────────────────────────────────────────────────────────
 # The labels for how far `workshop prepare` has got a ticket. No label is New; the delivery label is Queued.
