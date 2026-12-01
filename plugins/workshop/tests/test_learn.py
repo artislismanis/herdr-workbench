@@ -129,6 +129,10 @@ class Gathering(unittest.TestCase):
         self.assertIn("sam: tenant check again", new)
         self.assertNotIn("My description", new)
 
+    def test_a_reply_with_nobodys_comment_open_has_no_rounds(self):
+        a_run(self.store, self.root, "reply-9", replying=True, files=[("brief.md", "# reply-9: Title\n\nMy description.", NOW - 40)])
+        self.assertEqual(self.gather()[2], {})
+
     def test_a_review_of_someones_pr_counts_only_once_you_posted_it(self):
         found = "Blocking.\n\nVERDICT: COMMENT\n"
         a_run(self.store, self.root, "pr-1", reviewing=True, files=[("ai-review.md", found, NOW - 50)])

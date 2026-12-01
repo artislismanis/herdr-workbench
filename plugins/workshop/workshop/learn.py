@@ -19,6 +19,7 @@ FAILING = {"CHANGES_NEEDED", "FAILED", "REQUEST_CHANGES", "COMMENTS", "FIXED", "
 REPORT_CUT = 8_000  # characters from the start of a file, where its findings are
 QA_CUT = 3_000  # characters from the end of a failed qa's output, where the failure is
 BUILD_CUT = 3_000  # enough of an implement report to show how it started and exercised the app
+SAID = ("## On the PR", "## Thread on")  # the headings of what people said, in a reply's brief
 # Where a repo's rules live, besides the standing decisions, so one that nothing matches can be deleted.
 RULE_FILES = ("CLAUDE.md", "REVIEW.md", ".workshop/prompts/*.md", ".claude/skills/verify/SKILL.md")
 
@@ -111,8 +112,11 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[tu
         # A review's COMMENT is a finding only once it's yours to have posted, which the caller sees to.
         failed = bool(found) and found[-1] in FAILING | ({"COMMENT"} if run.reviewing else set())
         if comments or mine or failed:
-            # A reply's brief opens with your own description, which mustn't crowd out what people said.
-            start = min((at for mark in ("\n## On the PR", "\n## Thread on") if (at := text.find(mark)) >= 0), default=0) if comments else 0
+            start = 0
+            if path.name.startswith("brief") and comments:
+                # It opens with your own description, which isn't what people said, and alone there's nothing to learn from.
+                if (start := min((at for mark in SAID if (at := text.find(f"\n{mark}")) >= 0), default=-1)) < 0:
+                    continue
             yield path.name, path.stat().st_mtime, text[start:][:REPORT_CUT].strip(), not comments
     # qa writes no verdict, and its exit file holds only the last one, so the log says which outputs failed.
     outputs = sorted(((path.stat().st_mtime, path) for path in folder.glob("qa*.md")), reverse=True)
