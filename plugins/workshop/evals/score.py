@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-VERDICT = re.compile(r"^VERDICT: (PASS|CHANGES_NEEDED)\s*$", re.MULTILINE)
+VERDICT = re.compile(r"^VERDICT: (PASS|CHANGES_NEEDED|NEEDS_YOU)\s*$", re.MULTILINE)
 CUT = re.compile("\\[\u2026\\d+ chars elided\u2026\\]")  # the runner cuts the middle out of a long file
 HERE = Path(__file__).resolve().parent
 SEVERITIES = ("critical", "moderate", "low")
@@ -144,7 +144,7 @@ def grade(run: dict[str, Any], bugs: dict[str, str], rated: dict[str, str], code
         done["unknown"] = f"the judge failed: {error}"
         return done
     for finding in findings:
-        finding["blocking"] = finding["blocking"] and done["verdict"] == "CHANGES_NEEDED"  # only then does anything block
+        finding["blocking"] = finding["blocking"] and done["verdict"] != "PASS"  # a pass blocks nothing; the other two verdicts send it back
         if finding["bug"] in bugs:  # a known bug is real, and as bad as the case says
             finding.update(real=True, severity=rated[finding["bug"]])
     done["findings"] = findings
@@ -183,7 +183,7 @@ def totals(runs: list[dict[str, Any]]) -> dict[str, Any]:
         "real_by_severity": {s: sum(f["real"] and f["severity"] == s for f in findings) for s in SEVERITIES},
         "blocking_by_severity": {s: sum(f["severity"] == s for f in blocking) for s in SEVERITIES},
         "noise": sum(f["bug"] == "none" for f in blocking) / count if count else None,
-        "send_back": share(sum(r["verdict"] == "CHANGES_NEEDED" for r in usable), count),
+        "send_back": share(sum(r["verdict"] != "PASS" for r in usable), count),
         "cost_per_review_usd": sum(r["cost_usd"] for r in usable) / count if count else None,
     }
 

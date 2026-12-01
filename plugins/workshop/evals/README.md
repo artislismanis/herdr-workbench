@@ -33,7 +33,7 @@ A judge (Opus at medium effort, no tools) reads each report with the change and 
 - **Precision**: findings the judge rates real, out of all findings.
 - **Blocking (crit/mod/low)**: findings that must be fixed before merge, by severity.
 - **Noise**: blocking findings that match no known bug, per review. A passing report has none.
-- **Sent back**: the share of reviews ending `CHANGES_NEEDED`.
+- **Sent back**: the share of reviews not ending `PASS`: `CHANGES_NEEDED` or `NEEDS_YOU`.
 - **Cost per review**: at API prices, without the graders.
 - **Unknown**: a run that failed, wrote no whole report, couldn't be judged, or left its sandbox. It's left out of the averages, never counted as 0.
 

@@ -211,6 +211,12 @@ class Scoring(unittest.TestCase):
         twice = [review(), review("CHANGES_NEEDED"), review("CHANGES_NEEDED")]
         self.assertEqual(self.scored(twice)["cases"][0]["failed"], ["verdict failed in 2 of 3 runs"])
 
+    def test_needs_you_is_a_verdict_and_never_a_pass(self):
+        runs = [review(), review("NEEDS_YOU"), review("NEEDS_YOU")]
+        scored = self.scored(runs)
+        self.assertEqual((scored["overall"]["unknown"], scored["overall"]["send_back"]), (0, 2 / 3))
+        self.assertEqual(scored["cases"][0]["failed"], ["verdict failed in 2 of 3 runs"])
+
     def test_report_only_never_fails_on_its_verdict(self):
         scored = self.scored([review("CHANGES_NEEDED")] * 3, tags="planted, report-only")
         self.assertTrue(scored["passed"])
