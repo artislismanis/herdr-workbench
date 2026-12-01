@@ -2057,6 +2057,17 @@ class Keys(unittest.TestCase):
         self.assertIn("› Agree", joined(self.board.note(100)))
         self.assertEqual(self.sent(), ("retry", "1", "Agreed, go with your recommendation"))
 
+    def test_the_reviews_call_offers_its_recommendation_or_a_pass(self):
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "ai-review", "kind": "agent"}]}, status="parked", reason="The AI review needs your call. See /ai-review.md."))
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+        card = joined(self.board.note(100))
+        self.assertIn("› Go with its recommendation", card)
+        self.assertIn("Pass it as it is", card)
+        self.assertNotIn("Run it again", card)
+        self.assertEqual(self.sent(), ("retry", "1", "Agreed, go with your recommendation"))
+
     def test_several_questions_go_back_numbered(self):
         self.asked("plan asks: Overview: Two\nWhat: A\nBottom line: X\nAsk: One?\nWhat: B\nBottom line: Y\nAsk: Two?")
         self.board.press(10)
@@ -2505,6 +2516,18 @@ class OpenLead(unittest.TestCase):
             self.assertFalse([rule for rule in deny if "gh pr merge" in rule or "restore" in rule])
             self.assertIn("Bash(gh pr close *)", deny)
             self.assertIn("Bash(git push --force*)", deny)
+
+    def test_the_tab_keeps_your_login_whatever_agents_get(self):
+        tabs = {"result": {"tabs": []}}
+        made = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
+        with tempfile.TemporaryDirectory() as folder:
+            lead = Path(folder) / "lead"
+            with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
+                Tools("agent-token-for-tests").open_lead(lead)
+            written = [(lead / ".claude" / "settings.local.json").read_text(), Path(shlex.split(called.call_args.args[4])[2]).read_text()]
+        for text in written:
+            self.assertNotIn("env", json.loads(text))
+            self.assertNotIn("agent-token-for-tests", text)
 
     def test_a_first_talk_starts_fresh(self):
         tabs = {"result": {"tabs": []}}

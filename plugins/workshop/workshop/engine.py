@@ -13,10 +13,11 @@ from typing import Any
 
 from . import learn, shadow
 from .cost import breakdown, summary, total
+from .outcomes import merged_prs
 from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_dirs, prompt_text, prompts_of, shipped, workflow_source
-from .review import decisions, load_notes, load_replies, place, risk_view, section
+from .review import decisions, load_notes, load_replies, place, review_report, risk_view, section, with_needs_you
 from .rules import CI, FLAKY, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
-from .shell import ToolError
+from .shell import ToolError, write_private
 from .sources import Source
 from .store import FOCUS, SNAPSHOT, Run, Store
 from .throttle import Throttle
@@ -31,6 +32,7 @@ AGENT_NAME = 32  # herdr's limit
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
 CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
 PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "decision": ("line", "why"), "skip": ()}
+REVIEW_CALL = "The AI review needs your call"  # how steps.toml words that stop
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
 QUEUE = "queue.json"  # the delivery queue's order by repo, as tickets have no order of their own that every source shares
@@ -40,6 +42,8 @@ SWEEP_EVERY = {"weekly": 7 * 86400, "monthly": 30 * 86400}
 MANUAL = "manual"  # a sweep only you start, from Operate
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
+FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
+RED_CI = "fix-ci.md"  # the prompt for failing checks, whichever step it goes to
 PR_TEXT = "pr.md"  # the title on its first line, then the description
 TEMPLATES = (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", "pull_request_template.md", "docs/pull_request_template.md")
 
@@ -76,6 +80,11 @@ def hooks_of(text: str) -> str:
 def template_headings(work: Path) -> list[str]:
     found = next((work / path for path in TEMPLATES if (work / path).is_file()), None)
     return re.findall(r"^##\s+(.+?)\s*$", found.read_text(encoding="utf-8"), re.MULTILINE) if found else []
+
+
+def _sorts_findings(step: dict[str, Any]) -> bool:
+    """A delivery's review, which marks each finding by kind. A PR review has its own labels, and a run begun before the kinds has no NEEDS_YOU."""
+    return step.get("prompt") == "ai-review.md" and "NEEDS_YOU" in step.get("verdict", [])
 
 
 def _same_json(found: str | None, wrote: str) -> bool:
@@ -135,6 +144,14 @@ def ci_state(checks: list[dict[str, str]]) -> str:
     return "failed" if states & set(FAILED_CHECKS) else "pending" if states - set(PASSED_CHECKS) else "passed"
 
 
+def unfinished(checks: list[dict[str, str]]) -> bool:
+    return any(c["state"] not in (*FAILED_CHECKS, *PASSED_CHECKS) for c in checks)
+
+
+def check_lines(checks: list[dict[str, str]]) -> str:
+    return "\n".join(f"- {c['name']}: {c['state']} {c['link']}".rstrip() for c in checks)
+
+
 def _risk_line(rated: dict[str, Any]) -> str:
     nth = math.ceil(rated["percentile"])  # rounded up, so it never reads lower than it is
     suffix = "th" if 10 <= nth % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(nth % 10, "th")
@@ -169,6 +186,8 @@ class Engine:
                 raise Park(str(missing)) from missing
         # Read now, as origin's base moving on while the fix is checked mustn't stop it.
         base_tip = self.tools.tip(repo_path, base) if resolving else ""
+        # Asked before the claim, which takes the label off.
+        queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip)
         if restart and self.store.exists(repo, key):
@@ -191,7 +210,7 @@ class Engine:
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
-        self.store.event(run, "claimed", override=override, restart=restart)
+        self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
         if override:
             self._intervened(run, "override", "")
         if restart and not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
@@ -199,6 +218,20 @@ class Engine:
         self._move(run, "working")
         self._post(run, f"Started, on branch workshop/{slug(key)}" + (f", on top of the PR for {below}." if below else "."))
         return self.advance(run)
+
+    def _queued_at(self, repo: str, key: str, source: Source) -> float | None:
+        """When the ticket joined the queue, where its source can say. Only a measure, so a failure never stops the start."""
+        ask = getattr(source, "queued_at", None)
+        try:
+            queued = ask(key) if ask else None
+        except STOPS as failed:
+            self.store.note(repo, key, "check_failed", reason=f"queued time: {failed}")
+            return None
+        if queued is None:
+            return None
+        # A label from before the ticket's last merge queued that delivery, not this one.
+        last = max((m.at for m in merged_prs(self.store.history()) if (m.repo, m.key) == (repo, key)), default=0)
+        return queued if queued > last else None
 
     def _catch_up(self, run: Run, reviewed: str) -> None:
         """Moves the review checkout to the PR's head. Only what the last review left there, so nothing of yours goes."""
@@ -600,7 +633,11 @@ class Engine:
         """A branch is an environment. Only prod ends a run, so a ticket stays open while its work is in preprod."""
         if not run.merged_by:
             run.merged_by = (pr.get("mergedBy") or {}).get("login", "") or "someone"
-            self.store.event(run, "merged", by=run.merged_by, approved=pr.get("reviewDecision") == "APPROVED", head=pr.get("headRefOid", ""))
+            self.store.event(
+                run, "merged", by=run.merged_by, approved=pr.get("reviewDecision") == "APPROVED", head=pr.get("headRefOid", ""),
+                merged_at=datetime.fromisoformat(pr["mergedAt"]).timestamp() if pr.get("mergedAt") else None,
+                ready_at=self._ready_at(run), commit=(pr.get("mergeCommit") or {}).get("oid", ""), changed=self._changed(run, pr),
+            )
             self.save(run)
         kinds = run.environments or ENVIRONMENTS
         place = kinds.get(pr.get("baseRefName", run.base), "")
@@ -629,6 +666,28 @@ class Engine:
             self.save(run)
             return
         self._landed(run)
+
+    def _ready_at(self, run: Run) -> float | None:
+        """From GitHub, as a PR marked ready there and merged straight away is never seen by a tick. A measurement never holds up a landing."""
+        try:
+            return max((datetime.fromisoformat(e["created_at"]).timestamp() for e in self.tools.timeline(run.pr) if e.get("event") == "ready_for_review"), default=None)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"ready time: {failed}")
+            return None
+
+    def _changed(self, run: Run, pr: dict[str, Any]) -> int | None:
+        """Lines changed between this claim's first handover and the merge, or None where that can't be told."""
+        events = self.store.events(run)
+        claimed = max((n for n, e in enumerate(events) if e["type"] == "claimed"), default=0)
+        first = next((e for e in events[claimed:] if e["type"] == "finished"), {})
+        commit, head = (pr.get("mergeCommit") or {}).get("oid"), pr.get("headRefOid")
+        if not (first.get("head") and first.get("fork") and commit and head):
+            return None
+        try:
+            return self.tools.changed_since(Path(run.repo_path), run.pr, pr.get("baseRefName", run.base), first["fork"], first["head"], commit, head)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"changes since handover: {failed}")
+            return None
 
     def _check_after_merge(self, run: Run, pr: dict[str, Any]) -> bool:
         """Checks the PR lists for after the merge run on its first merge, as the base is where they take effect."""
@@ -1119,7 +1178,10 @@ class Engine:
         # A PR shows what GitHub shows: against where it branched, not against wherever its base has got to.
         files = self.tools.open_review(run.pane, work, self.tools.fork_point(work, run.base), fresh)
         self.tools.point_review(work, run.step_pane or run.pane)  # your comments go to whoever answers for the change
-        placed, outside = place(load_notes(kept / "notes.json"), files)
+        notes = kept / "notes.json"
+        if not notes.exists() and not run.on_a_pr:  # a re-review that stopped leaves only the earlier rounds'. A PR's could be posted again.
+            notes = max(self._numbered(notes).items(), default=(0, notes))[1]
+        placed, outside = place(load_notes(notes), files)
         self.tools.replace_notes(work, placed)
         if run.on_a_pr:
             self.tools.load_threads(work)
@@ -1421,7 +1483,7 @@ class Engine:
         copy = ""
         if found is not None:
             path = self.store.files(run) / "settings.local.changed.json"
-            path.write_text(found, encoding="utf-8")
+            write_private(path, found)
             copy = str(path)
         self.tools.restore_settings(work, kept["wrote"])
         self.store.event(run, "settings_restored", copy=copy)
@@ -1463,6 +1525,8 @@ class Engine:
             return [("Push it", "approve", "")], "Say what to change", "reject"
         if run.status == "waiting":
             return [], "Your answer", "retry"
+        if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
+            return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
         return [("Run it again", "retry", "")], "Say what to change first", "retry"
 
     def next_action(self, run: Run) -> str:
@@ -1600,6 +1664,8 @@ class Engine:
             raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
         state = ci_state(checks)
         deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
+        if run.rerun_red and self._rerun_red(run, head, checks, deadline):
+            return
         if state == "failed" and self._rerun_flaky(run, step, checks, deadline):
             return
         # A CI fix has checks to wait for. A conflict's may be in a repo with none.
@@ -1614,7 +1680,7 @@ class Engine:
             return
         verdict = "PASS" if state == "passed" else "FAILED"
         report = self._report(run, step)
-        report.write_text("\n".join(f"- {c['name']}: {c['state']} {c['link']}".rstrip() for c in checks) + f"\n\nVERDICT: {verdict}\n", encoding="utf-8")
+        report.write_text(f"{check_lines(checks)}\n\nVERDICT: {verdict}\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
             run.step, run.phase = run.step + 1, ""
@@ -1630,7 +1696,7 @@ class Engine:
         red = [c for c in checks if c["state"] in FAILED_CHECKS]
         if run.ruled.get(f"{step['id']}:{FLAKY}") or not {c["name"] for c in red} <= set(self.flaky_for(run)):
             return False
-        if any(c["state"] not in (*FAILED_CHECKS, *PASSED_CHECKS) for c in checks):
+        if unfinished(checks):
             return self.clock() <= deadline  # GitHub won't rerun a workflow that hasn't finished, and past the limit it isn't waited for
         try:
             self.tools.rerun_checks(Path(run.worktree), [c["link"] for c in red])
@@ -1639,6 +1705,25 @@ class Engine:
             return False
         self._count_rule(run, step, FLAKY)
         self.store.event(run, "rule_retried", step=step["id"], rule=FLAKY, reason=", ".join(c["name"] for c in red))
+        run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
+        return True
+
+    def _rerun_red(self, run: Run, head: str, checks: list[dict[str, str]], deadline: float) -> bool:
+        """The agent's token can't rerun GitHub Actions, so workshop does. Another CI's checks are the agent's to rerun. Whether the step goes on waiting."""
+        links = [c["link"] for c in checks if c["state"] in FAILED_CHECKS and "/actions/runs/" in c["link"]]
+        if run.rerun_red != head or not links:  # a push since it asked starts the checks afresh
+            run.rerun_red = ""
+            return False
+        if unfinished(checks):  # GitHub won't rerun a workflow that hasn't finished
+            if self.clock() <= deadline:
+                return True
+            run.rerun_red = ""
+            return False
+        try:
+            self.tools.rerun_checks(Path(run.worktree), links)
+        except STOPS as failed:
+            raise Park(f"The failed checks couldn't be rerun: {failed}") from failed
+        run.rerun_red = ""  # only once it's done, so a retry reruns them
         run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
         return True
 
@@ -1902,6 +1987,10 @@ class Engine:
         earlier = len(list(report.parent.glob(f"{report.stem}-*{report.suffix}")))
         return report.rename(report.with_stem(f"{report.stem}-{earlier + 1}"))
 
+    def _numbered(self, report: Path) -> dict[int, Path]:
+        """The earlier rounds' copies of a file, by round."""
+        return {int(m[1]): path for path in report.parent.glob(f"{report.stem}-*{report.suffix}") if (m := re.fullmatch(rf"{re.escape(report.stem)}-(\d+)", path.stem))}
+
     def _command(self, run: Run, step: dict[str, Any]) -> None:
         """Runs the repo's command for this step. A repo without one skips it, and the timeline says so."""
         report = self._report(run, step)
@@ -2005,10 +2094,11 @@ class Engine:
         last = self._keep_earlier(self._report(run, step))
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             learn.gather(self.store, run, self.clock())
-        if run.on_a_pr:
+        if run.on_a_pr or step.get("again"):  # a later round writes over the notes, and a re-review starts from them
             self._keep_earlier(self.store.files(run) / "notes.json")
-            if run.step == 0:  # the first step drafts the replies, and the steps after it build on them
-                self._keep_earlier(self.store.files(run) / "replies.json")
+        if run.on_a_pr and run.step == 0:  # the first step drafts the replies, and the steps after it build on them
+            self._keep_earlier(self.store.files(run) / "replies.json")
+        run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
         if not step.get("read_only"):
@@ -2031,6 +2121,10 @@ class Engine:
             run.checking = self.tools.snapshot(work)
         revising = step.get("proposes") and run.revised
         prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and step.get("again")) or step["prompt"]
+        if prompt == RED_CI:
+            self._list_red(run)
+        if step["id"] == "after-merge":
+            self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
         # In a talk you're there, so it asks you. What the others write becomes the PR.
         extra = "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
         try:
@@ -2085,7 +2179,39 @@ class Engine:
             run.phase = "finished"  # a failed write resumes here, not with a fresh agent
             self._sign_off(run, step)
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
+        # A step sent back for red CI has no verdicts of its own, so the report is read for it.
+        if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE)[-1:] == ["RERUN"]:
+            run.rerun_red = self.tools.head(Path(run.worktree))
+        if step["id"] == "after-merge":
+            self._open_fix_pr(run, report)
         self._step_done(run, step, report, verdict)
+
+    def _list_red(self, run: Run) -> None:
+        """The failing checks and their links, for the first fix of a PR's CI. After a push, the ci step's report has them."""
+        listed = self.store.files(run) / "ci.md"
+        if listed.exists() or not run.pr:
+            return
+        _, checks = self.tools.checks(run.pr)
+        listed.write_text(check_lines([c for c in checks if c["state"] in FAILED_CHECKS]) + "\n", encoding="utf-8")
+
+    def _open_fix_pr(self, run: Run, report: Path) -> None:
+        """Opens the draft for a fix made after the merge, as the agent's token can't. The file is the agent's, so nothing in it is taken on trust."""
+        asked = self.store.files(run) / FIX_PR
+        if not asked.exists():
+            return
+        try:
+            found = json.loads(asked.read_text(encoding="utf-8"))
+            branch, title, body = (found[name].strip() for name in ("branch", "title", "body"))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as bad:
+            raise Park(f"{asked} needs branch, title and body, each as text, so no PR was opened.") from bad
+        if not branch or not title or branch.removeprefix("refs/heads/") == run.base or branch.startswith("-") or ":" in branch:
+            raise Park(f"{asked} needs a title and a branch of the fix's own, not {run.base}, so no PR was opened.")
+        work = Path(run.worktree)
+        url = self.tools.find_pr(work, branch) or self.tools.create_pr(work, branch, run.base, title, body)
+        text = report.read_text(encoding="utf-8")
+        if url not in text:
+            at = list(re.finditer(r"^VERDICT: [A-Z_]+\s*$", text, re.MULTILINE))[-1].start()  # the verdict stays last
+            report.write_text(f"{text[:at]}Draft PR for the fix: {url}\n\n{text[at:]}", encoding="utf-8")
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
         self._log_spent(run, step)
@@ -2099,6 +2225,10 @@ class Engine:
         if self._brief_missing(run, step):
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, f"A person decides from a brief, not your report, and yours has none. Add it to the top of `{self._report(run, step)}`, and keep the rest as it is.{contract_text('decision.md').replace('{run}', str(self.store.files(run)))}")
+            return
+        if wanted := self._verdict_disagrees(run, step):
+            run.started_at = self.clock()
+            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line` under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
@@ -2136,6 +2266,44 @@ class Engine:
         run.loops[asked] = 1
         return True
 
+    def _verdict_disagrees(self, run: Run, step: dict[str, Any]) -> str:
+        """The verdict a review's findings call for, where it gave another. The agent is told once a round, and after that its verdict stands."""
+        asked, report = f"{step['id']}?", self._report(run, step)
+        if not _sorts_findings(step) or run.loops.get(asked) or not report.exists():
+            return ""
+        said = review_report(report.read_text(encoding="utf-8", errors="replace"))
+        if said["findings"] is None or said["verdict"] not in step["verdict"]:
+            return ""
+        kinds = {f["kind"] for f in said["findings"]}
+        wanted = "NEEDS_YOU" if "needs you" in kinds else "CHANGES_NEEDED" if "blocking" in kinds else "PASS"
+        if wanted == said["verdict"]:
+            return ""
+        run.loops[asked] = 1
+        return wanted
+
+    def _say_tried(self, run: Run, step: dict[str, Any]) -> None:
+        """Adds what each round tried on every blocking finding still open to the report you're shown, as rounds failing the same way usually mean the approach is wrong."""
+        report = self._report(run, step)
+        if not _sorts_findings(step) or not report.exists():
+            return
+        text = report.read_text(encoding="utf-8", errors="replace")
+        still = [f for f in review_report(text)["findings"] or [] if f["kind"] == "blocking"]
+        numbered = self._numbered(report)
+        earlier = [review_report(numbered[n].read_text(encoding="utf-8", errors="replace"))["findings"] for n in sorted(numbered, reverse=True)]
+        listed, any_tried = [], False
+        for finding in still:
+            tries = [finding["tried"]] if finding["tried"] else []
+            for found in earlier if tries else []:
+                if found is None:  # a round that stopped, or wrote it some other way
+                    continue
+                if not (tried := next((f["tried"] for f in found if f["id"] == finding["id"]), "")):
+                    break  # where it was raised
+                tries.insert(0, tried)
+            any_tried = any_tried or bool(tries)
+            listed += [f"- {finding['id']}: {finding['summary']}", *(f"  - Tried: {tried}" for tried in tries or ["nothing yet"])]
+        if any_tried:
+            report.write_text(with_needs_you(text, listed), encoding="utf-8")
+
     def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str) -> None:
         if "park" in rule:
             raise Park(f"{rule['park']} {where}")
@@ -2155,6 +2323,7 @@ class Engine:
         if target <= run.step:  # going on regardless isn't another round
             run.loops[step["id"]] = used = run.loops.get(step["id"], 0) + 1
             if used > rule["max"]:
+                self._say_tried(run, step)
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} rounds. {where}")
         run.step, run.phase = target, ""
         back = target < run.index_of(step["id"])
@@ -2267,7 +2436,13 @@ class Engine:
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
         run.status, run.self_reviewed = "done", False
-        self.store.event(run, "finished", pr=run.pr)
+        head = fork = ""
+        if not run.on_a_pr:
+            try:
+                head, fork = self.tools.head(Path(run.worktree)), self.tools.fork_point(Path(run.worktree), run.base)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"handover commit: {failed}")
+        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork)
         self.save(run)
         try:
             if run.reviewing:
@@ -2319,6 +2494,9 @@ class Engine:
         kept = self.store.files(run) / "rework-plan.md"
         self._keep_earlier(kept)
         plan.rename(kept)
+        notes = self.store.files(run) / "notes.json"
+        self._keep_earlier(notes)
+        notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
         self._fresh_rounds(run)
         run.loops["rework#"] = run.loops.get("rework#", 0) + 1
         run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.review import decisions, load_notes, place, risk_view  # noqa: E402
+from workshop.review import decisions, findings, load_notes, place, review_report, risk_view, with_needs_you  # noqa: E402
 
 FILES = [{"path": "a.py", "hunks": [{"newRange": [3, 5]}, {"newRange": [10, 10]}]}]
 
@@ -95,6 +95,109 @@ class Risk(unittest.TestCase):
 
     def test_only_a_passed_change_is_rated(self):
         self.assertIsNone(risk_view(self.report(verdict="CHANGES_NEEDED")))
+
+
+class Findings(unittest.TestCase):
+    REPORT = """## Findings
+
+### F1 blocking: The total is wrong
+At `a.py:4`.
+
+```sh
+# not a heading
+## nor this
+### F9 blocking: nor a finding
+```
+
+Tried: Rounded it, which still drops a cent.
+
+### F2 note: A name could be clearer
+#### Where
+At `b.py:1`.
+
+### F3 needs you: This wants a redesign
+
+## Risk
+- `Risk: low`
+- `Safe: docs`
+- `Confidence: 9`
+
+VERDICT: PASS
+"""
+
+    def test_each_kind_with_its_id_summary_and_what_was_tried(self):
+        self.assertEqual(findings(self.REPORT), [
+            {"id": "F1", "kind": "blocking", "summary": "The total is wrong", "tried": "Rounded it, which still drops a cent."},
+            {"id": "F2", "kind": "note", "summary": "A name could be clearer", "tried": ""},
+            {"id": "F3", "kind": "needs you", "summary": "This wants a redesign", "tried": ""},
+        ])
+
+    def test_one_report_gives_its_verdict_findings_and_risk(self):
+        read = review_report(self.REPORT)
+        self.assertEqual((read["verdict"], len(read["findings"]), read["risk"]), ("PASS", 3, {"risk": "low", "safe": ["docs"], "confidence": 9}))
+        self.assertEqual(review_report("Looked."), {"verdict": "", "findings": None, "risk": None})
+
+    def test_an_empty_section_means_none(self):
+        for text in ("## Findings\n\nVERDICT: PASS\n", "## Findings\n\nNothing is wrong.\n## Needs you\n"):
+            self.assertEqual(findings(text), [], text)
+
+    def test_missing_or_odd_means_none_are_known(self):
+        for text in (
+            "What I checked.\nVERDICT: PASS\n",
+            "```\n## Findings\n```\n",
+            "## Findings\n### F1 blocker: x\n",
+            "## Findings\n### F1: x\n",
+            "## Findings\n### What I checked\n",
+            "## Findings\n### F1 blocking: x\n### F1 note: y\n",
+            "## Findings\n### F1 blocking: x\n```\nleft open\n",
+            "## Findings\n## Findings\n",
+        ):
+            self.assertIsNone(findings(text), text)
+
+    def test_a_finding_marked_up_some_other_way_means_none_are_known(self):
+        for line in (
+            "- F1 blocking: x",
+            "#### F1 blocking: x",
+            "###F1 blocking: x",
+            "**F1 blocking: x**",
+            "**F1** blocking: x",
+            "**F1 blocking**: x",
+            "1. F1 (blocking): x",
+            "F1: needs you - x",
+            "| F1 | blocking | x |",
+            "- F1 needs you: x",
+        ):
+            for text in (f"## Findings\n{line}\n", f"## Findings\n### F2 note: y\n{line}\n"):
+                self.assertIsNone(findings(text), text)
+
+    def test_a_stray_hash_line_loses_no_finding(self):
+        text = "## Findings\n### F1 blocking: x\n# run it\n### F2 needs you: y\n"
+        self.assertEqual([f["id"] for f in findings(text)], ["F1", "F2"])
+        self.assertIsNone(findings(text.replace("# run it", "## run it")))
+
+    def test_a_finding_heading_outside_the_section_means_none_are_known(self):
+        for text in ("### F1 blocking: x\n## Findings\n", "## Findings\n## Addressed\n### F1 blocking: x\n"):
+            self.assertIsNone(findings(text), text)
+
+    def test_talk_about_a_finding_isnt_one(self):
+        text = "## Findings\n### F1 blocking: x\nF2 noted this too.\nF1 blocking the queue is the cause.\n```\n- F3 blocking: quoted\n```\n## Needs you\n- F1: x\n- F1 blocking: x\n"
+        self.assertEqual([f["id"] for f in findings(text)], ["F1"])
+
+    def test_tried_counts_only_under_a_finding(self):
+        text = "## Findings\nTried: nobody's\n### F1 blocking: x\n- **Tried:** a lock\n## Needs you\nTried: not its\n"
+        self.assertEqual([f["tried"] for f in findings(text)], ["a lock"])
+
+
+class NeedsYou(unittest.TestCase):
+    def test_lines_join_the_end_of_the_section_and_the_verdict_stays_last(self):
+        text = "## Needs you\n\nPick a name.\n\n## Handover\n- x\n\nVERDICT: CHANGES_NEEDED\n"
+        self.assertEqual(with_needs_you(text, ["- F1: x"]), "## Needs you\n\nPick a name.\n\n- F1: x\n\n## Handover\n- x\n\nVERDICT: CHANGES_NEEDED\n")
+
+    def test_a_section_that_ends_the_report(self):
+        self.assertEqual(with_needs_you("## Needs you\n\nVERDICT: CHANGES_NEEDED\n", ["- F1: x"]), "## Needs you\n\n- F1: x\n\nVERDICT: CHANGES_NEEDED\n")
+
+    def test_a_report_without_the_section_gains_it(self):
+        self.assertEqual(with_needs_you("Looked.\n\nVERDICT: CHANGES_NEEDED\n", ["- F1: x"]), "Looked.\n\n## Needs you\n\n- F1: x\n\nVERDICT: CHANGES_NEEDED\n")
 
 
 if __name__ == "__main__":

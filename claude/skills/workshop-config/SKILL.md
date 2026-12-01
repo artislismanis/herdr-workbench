@@ -86,6 +86,7 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 
 | Setting | Default without it | Worth it when |
 |---|---|---|
+| `[github] agent_token_file` | Agents use your `gh` login | Workshop runs on team repos, or on text others wrote. The user makes a fine-grained token (Contents read and write; Pull requests, Issues, Actions, Commit statuses and Dependabot alerts read-only) and saves it to a `chmod 600` file themselves. Take only the file's path: never ask for the token, or read the file. Point them to the README's limits and its base branch ruleset |
 | `[chat]` | No chat at all | Review asks arrive in Slack. Then also `[prs] intake = "chat"`, so GitHub requests alone don't reach Needs you |
 | `max_active` | 2 runs at once | Machine or limits want more or fewer |
 | `stack = true` per repo | A blocked ticket waits for its blocker to merge | Designs split into chains of PRs, and runs should overlap rather than queue |
