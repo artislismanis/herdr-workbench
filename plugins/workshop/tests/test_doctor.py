@@ -529,3 +529,14 @@ class KeptOnResume(unittest.TestCase):
         self.assertEqual(kept | {"permissions": kept["permissions"]["defaultMode"]}, {"model": "opus", "env": {"A": "1"}, "advisorModel": "fable", "permissions": "auto", "allowedMcpServers": []})
         status = subprocess.run(["git", "status", "--porcelain"], cwd=work, capture_output=True, text=True).stdout
         self.assertEqual(status, "")
+
+
+class AgentAllow(unittest.TestCase):
+    def test_a_phrase_lifts_every_deny_rule_that_holds_it_and_nothing_else(self):
+        from workshop import tools
+        before = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
+        with mock.patch.object(tools, "AGENT_ALLOW", ["gh api"]):
+            after = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
+        self.assertEqual(after, [rule for rule in before if "gh api" not in rule])
+        self.assertIn("Bash(gh api graphql *)", before)
+        self.assertIn("Bash(gh pr merge *)", after)

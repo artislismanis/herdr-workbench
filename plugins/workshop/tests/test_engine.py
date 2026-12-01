@@ -547,6 +547,23 @@ class Deploy(unittest.TestCase):
         with self.assertRaises(Park):
             self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
 
+    def test_pr_context_lists_checks_hand_ci_and_every_thread(self):
+        run = replace(self.delivered(), branch="workshop/7")
+        text = self.engine.pr_context(run, "az runs").read_text(encoding="utf-8")
+        for part in ("- build: SUCCESS", "run for workshop/7", "1 open of 2", "### resolved: `a.py:3`", "### OPEN: `a.py:3`", "- copilot: still open", "- ?: /azp run"):
+            self.assertIn(part, text)
+        self.assertNotIn("CI started by hand", self.engine.pr_context(run).read_text(encoding="utf-8"))
+
+    def test_ci_by_hand_starts_on_the_pushed_head_only(self):
+        run = replace(self.delivered(), branch="workshop/7")
+        self.engine.run_ci(run, "start it")
+        self.assertEqual(self.tools.ci_started, [("start it", "workshop/7")])
+        self.tools.behind = 1
+        with self.assertRaises(KeyError):
+            self.engine.run_ci(run, "start it")
+        with self.assertRaises(KeyError):
+            self.engine.run_ci(run, "")
+
     def test_a_merge_still_waiting_for_prod_is_logged_once_across_ticks(self):
         self.merged("dev")
         run = replace(self.delivered(), deployed="preprod", worktree="")  # reached preprod before workshop kept who merged
@@ -2422,6 +2439,15 @@ class FakeTools:
 
     def start_ci(self, command, work, branch):
         self.ci_started.append((command, branch))
+
+    def pr_context(self, url, work):
+        thread = lambda resolved, body: {"isResolved": resolved, "isOutdated": False, "path": "a.py", "line": 3, "comments": {"nodes": [{"body": body, "author": {"login": "copilot"}}]}}  # noqa: E731
+        return {"state": "OPEN", "isDraft": True, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "", "headRefOid": "abcdef12", "baseRefName": "dev",
+                "checks": [{"name": "build", "state": "SUCCESS", "link": ""}], "reviewThreads": {"nodes": [thread(True, "fixed"), thread(False, "still\nopen")]},
+                "reviews": {"nodes": []}, "comments": {"nodes": [{"body": "/azp run", "author": None}]}}
+
+    def ci_status(self, command, work, branch):
+        return f"run for {branch}"
 
     def rerun_checks(self, work, links):
         self.reruns.append(links)

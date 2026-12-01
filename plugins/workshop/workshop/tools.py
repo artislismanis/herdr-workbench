@@ -35,6 +35,10 @@ CHAT_TIMEOUT = 120
 COPILOT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
   reviews(last: 50) { nodes { author { login } submittedAt } }
   reviewThreads(first: 100) { nodes { id isResolved path line comments(first: 1) { nodes { databaseId author { login } body } } } } } } }"""
+PR_CONTEXT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+  reviews(last: 30) { nodes { state body author { login } } }
+  comments(last: 30) { nodes { body author { login } } }
+  reviewThreads(first: 100) { nodes { isResolved isOutdated path line comments(first: 20) { nodes { body author { login } } } } } } } }"""
 GENERATED = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv", "node_modules")
 # Agents are kept from what git history can't undo, and what speaks for you. Claude Code matches the command's text, so this stops the usual wordings, not every one.
 GIT_OPTIONS = ("", "-C * ", "-c * ")
@@ -66,6 +70,7 @@ DENY = (
     *(f"Bash(gh api {before}{flag}*)" for flag in GH_WRITES for before in ("", "* ")),
     "Bash(gh api graphql *)",
 )
+AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 LOCAL_SETTINGS = ".claude/settings.local.json"
 SHARED_SETTINGS = ".claude/settings.json"
 ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
@@ -161,7 +166,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [*DENY, *pushes, *edits, *([] if servers else ["mcp__*"])]
+    deny = [rule for rule in [*DENY, *pushes, *edits] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -791,6 +796,16 @@ class Tools:
         """Replies on the thread, then resolves it. Only ever used on a bot's thread."""
         run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={body}", cwd=work)
         run("gh", "api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }", "-F", f"id={thread}", cwd=work)
+
+    def pr_context(self, url: str, work: Path) -> dict[str, Any]:
+        """The PR, its checks and every review thread, resolved or not."""
+        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefOid,baseRefName,statusCheckRollup", cwd=work)
+        found = run_json("gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", f"number={url.rstrip('/').rsplit('/', 1)[-1]}", "-f", f"query={PR_CONTEXT}", cwd=work)
+        return pr | found["data"]["repository"]["pullRequest"] | {"checks": _checks(pr)}
+
+    def ci_status(self, command: str, work: Path, branch: str) -> str:
+        done = subprocess.run(["sh", "-c", command], cwd=work, env=os.environ | {"BRANCH": branch}, capture_output=True, text=True)
+        return (done.stdout + done.stderr).strip()
 
     def start_ci(self, command: str, work: Path, branch: str) -> None:
         run("sh", "-c", command, cwd=work, env=os.environ | {"BRANCH": branch})

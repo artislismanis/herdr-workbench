@@ -2232,9 +2232,42 @@ class Engine:
             self._keep_lead(run)
         told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
         sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"
-        text = prompt_text("self-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr)
+        text = prompt_text("self-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr).replace("{key}", f"{run.repo}/{run.key}")
         sent.write_text(text + "\n", encoding="utf-8")
         self.tools.prompt(run.agent, f"Read `{sent}` and follow it.")
+
+    def pr_context(self, run: Run, ci_status: str = "") -> Path:
+        """What a self-review needs from GitHub and CI, in one file. Workshop reads it, as its agents can't query GitHub's threads themselves."""
+        if not run.pr:
+            raise KeyError(f"{run.key} has no PR")
+        work = Path(run.worktree) if run.worktree and Path(run.worktree).is_dir() else Path(run.repo_path)
+        pr = self.tools.pr_context(run.pr, work)
+        says = lambda node: f"{(node.get('author') or {}).get('login', '?')}: {' '.join(node['body'].split())[:600]}"  # noqa: E731
+        lines = [f"# {run.pr}", "", f"Head `{pr['headRefOid'][:7]}` onto `{pr['baseRefName']}`. {pr['state'].lower()}{', draft' if pr['isDraft'] else ''}, mergeable {pr['mergeable'].lower()}, merge state {pr['mergeStateStatus'].lower()}, review {(pr['reviewDecision'] or 'none').lower()}.", "", "## Checks on GitHub", ""]
+        lines += [f"- {c['name']}: {c['state'] or 'pending'} {c['link']}".rstrip() for c in pr["checks"]] or ["None reported."]
+        if ci_status:
+            lines += ["", "## CI started by hand", "", "```", self.tools.ci_status(ci_status, work, run.branch) or "No output.", "```"]
+        threads = pr["reviewThreads"]["nodes"]
+        lines += ["", f"## Review threads: {sum(not t['isResolved'] for t in threads)} open of {len(threads)}", ""]
+        for t in threads:
+            lines += [f"### {'resolved' if t['isResolved'] else 'OPEN'}{', outdated' if t['isOutdated'] else ''}: `{t['path']}:{t['line'] or '?'}`", "", *(f"- {says(c)}" for c in t["comments"]["nodes"]), ""]
+        lines += ["## Reviews", "", *([f"- {r['state'].lower()}, {says(r)}" for r in pr["reviews"]["nodes"] if r["body"].strip()] or ["None."]), "", "## Comments", "", *([f"- {says(c)}" for c in pr["comments"]["nodes"]] or ["None."]), ""]
+        path = self.store.files(run) / "pr-context.md"
+        path.write_text("\n".join(lines), encoding="utf-8")
+        return path
+
+    def run_ci(self, run: Run, command: str) -> str:
+        """Starts the repo's CI on the pushed head, for a repo whose CI skips drafts until you say."""
+        if not command:
+            raise KeyError(f"{run.repo} has no ci or ci_by_hand command")
+        if not (run.worktree and Path(run.worktree).is_dir()):
+            raise KeyError(f"{run.key} has no checkout")
+        work = Path(run.worktree)
+        if self.tools.unpushed(work, run.branch):
+            raise KeyError(f"{run.key} has commits that aren't pushed, so CI would check an old head")
+        self.tools.start_ci(command, work, run.branch)
+        self.store.event(run, "ci_started")
+        return f"Started CI on {run.branch}."
 
     def rework(self, run: Run) -> Run:
         """The plan you agreed in self-review is built, checked and reviewed again before the draft comes back to you."""
