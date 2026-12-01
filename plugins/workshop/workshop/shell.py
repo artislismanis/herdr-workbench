@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 
-OFFLINE = re.compile(r"error connecting to|connection (timed out|reset|refused)|i/o timeout|TLS handshake timeout|no such host")
+OFFLINE = re.compile(r"error connecting to|no such host|connection refused|TLS handshake timeout|dial tcp.*(i/o timeout|connection timed out)")  # before the request leaves, so a retry can't post twice
 GH_TRIES = 3  # a few seconds in all, as a tick holds the lock while it waits
 
 

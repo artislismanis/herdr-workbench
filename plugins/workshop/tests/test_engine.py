@@ -3987,6 +3987,14 @@ class Recovers(Case):
         self.assertEqual((run.status, run.phase, self.tools.worktrees, Path(run.worktree).is_dir()), ("running", "prompted", 2, True))
         self.assertEqual([e["path"] for e in self.events("worktree_gone")], [str(self.tools.work)])
 
+    def test_a_worktree_removed_mid_talk_is_made_again_and_the_talk_starts_afresh(self):
+        engine = Engine(self.tools, self.engine.store, lambda run: PrepareSource(FakeTickets(), {}), self.throttle, lambda: self.now)
+        run = engine.start("repo", "prep-1", self.root, "main", load("prepare"), PrepareSource(FakeTickets(), {}), preparing=True)
+        shutil.rmtree(self.tools.work)
+        self.tools.branch_kept = False
+        run = engine.advance(run)
+        self.assertEqual((run.status, run.phase, self.tools.worktrees, len(self.events("worktree_gone"))), ("running", "prompted", 2, 1))
+
     def test_a_worktree_gone_with_its_branch_and_commits_parks(self):
         run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
         shutil.rmtree(self.tools.work)
@@ -4029,7 +4037,7 @@ class Recovers(Case):
 
     def test_gh_retries_a_connection_error_but_not_an_answer_from_github(self):
         failed = lambda words: subprocess.CompletedProcess([], 1, "", words)  # noqa: E731
-        for words, kind, calls in (("error connecting to api.github.com", Offline, 3), ("HTTP 404: Not Found", ToolError, 1)):
+        for words, kind, calls in (("error connecting to api.github.com", Offline, 3), ("HTTP 404: Not Found", ToolError, 1), ("read: connection reset by peer", ToolError, 1)):
             with self.subTest(words), mock.patch("workshop.shell.subprocess.run", return_value=failed(words)) as ran, mock.patch("workshop.shell.time.sleep") as slept:
                 with self.assertRaises(ToolError) as raised:
                     Tools().find_pr(self.root, "workshop/de-1")

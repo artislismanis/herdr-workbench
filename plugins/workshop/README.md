@@ -394,7 +394,7 @@ Four more stops clear themselves, with no rule count and an event in the log:
 - A checkout removed under a run is made again from its branch, and logs `worktree_gone`. A branch that went with it parks the run, as its commits are lost.
 - A read-only step that changed clean files gets them put back, and logs `discarded`. A commit, or a change to a file already changed, still parks.
 - A run parked on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unparked`.
-- A `gh` call that can't reach GitHub is tried three times. Where the GitHub rule allows, the step then waits for the next tick, and logs `offline`.
+- A `gh` call that can't connect to GitHub is tried three times. Where the GitHub rule allows, the step then waits for the next tick, and logs `offline`. A connection dropped after the request left still goes to the GitHub rule.
 
 Gates and talks with you are never taken, nor is an agent that's gone or out of time with a question for you. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
 

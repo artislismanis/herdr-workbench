@@ -1547,7 +1547,7 @@ class Engine:
 
     def _prepare(self, run: Run) -> None:
         # Each part records what it made, so a resume skips what already exists.
-        if run.worktree and run.phase == "" and not Path(run.worktree).is_dir() and not self._shares_checkout(run):
+        if run.worktree and not Path(run.worktree).is_dir() and not self._shares_checkout(run):
             self._regrow(run)
         if not run.worktree:
             if run.on_a_pr:
@@ -1576,7 +1576,7 @@ class Engine:
 
     def _regrow(self, run: Run) -> None:
         """Someone removed the checkout under the run, so it's made again as it was first made. Not where its branch went too, taking commits nobody pushed."""
-        writes = not (run.reviewing or run.preparing or run.sweeping) and any(s["kind"] == "agent" and not s.get("read_only") for s in run.pipeline["steps"][: run.step + 1])
+        writes = not (run.reviewing or run.preparing or run.operating or run.merged_by) and any(s["kind"] == "agent" and not s.get("read_only") for s in run.pipeline["steps"][: run.step + 1])
         if writes and not self.tools.has_branch(Path(run.repo_path), run.branch):
             raise Park(f"{run.worktree} has gone, and {run.branch} with it, so its commits are lost. Drop the run, or start it again with --restart.")
         self.store.event(run, "worktree_gone", path=run.worktree)
@@ -1584,6 +1584,8 @@ class Engine:
         if run.pane:
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
+        if run.phase == "prompted":  # what its agent did went with the folder
+            run.phase = ""
 
     def _pr_checkout(self, run: Run) -> tuple[Path, str]:
         """A PR workshop delivered keeps its checkout until it lands, so a fix works there. Your own checkout is never taken over."""
@@ -2155,7 +2157,7 @@ class Engine:
             return False
         before = {line[3:] for line in run.baseline}
         stray = [line[3:] for line in now if line not in run.baseline]
-        if set(run.baseline) - set(now) or before & set(stray):  # a change that was there before may be yours
+        if not self._owned(run) or set(run.baseline) - set(now) or before & set(stray):  # a PR's checkout, or a change already there, may be yours
             return True
         self.tools.discard(work, stray)
         self.store.event(run, "discarded", step=step["id"], paths=stray)
@@ -2351,8 +2353,7 @@ class Engine:
 
     def _push(self, run: Run, work: Path) -> None:
         """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""
-        owned = not run.on_a_pr or run.branch.startswith("workshop/")
-        tip = self.tools.remote_tip(work, run.branch) if owned else ""  # an agent can push before there's a PR
+        tip = self.tools.remote_tip(work, run.branch) if self._owned(run) else ""  # an agent can push before there's a PR
         if tip and not self.tools.contains(work, tip):
             if tip != run.pushed and not self.tools.made_here(work, tip):
                 raise Park(f"Someone else pushed to {run.branch}, so workshop won't replace it. Look before going on.")
@@ -2360,6 +2361,9 @@ class Engine:
         else:
             self.tools.push(work, run.branch)
         run.pushed = self.tools.head(work)
+
+    def _owned(self, run: Run) -> bool:
+        return not run.on_a_pr or run.branch.startswith("workshop/")
 
     def _finish(self, run: Run) -> None:
         if run.pr and run.pipeline["steps"][-1]["id"] == "restack":
