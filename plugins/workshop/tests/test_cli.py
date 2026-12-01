@@ -1002,6 +1002,53 @@ class CheckOutcomes(unittest.TestCase):
             self.look()
         self.assertEqual(self.logged("reopened"), [("reopened", "7", self.URL, "")])
 
+    def reopened_between(self, closed_day, open_day):
+        for day, closed in ((closed_day, True), (open_day, False)):
+            self.now, self.source.closed.return_value = self.AT + day * 86400, closed
+            self.look(later=False)
+        return len(self.logged("reopened"))
+
+    def test_a_ticket_last_seen_closed_inside_the_window_counts_though_seen_open_after_it(self):
+        self.assertEqual(self.reopened_between(13.75, 14.1), 1)
+
+    def test_a_ticket_last_seen_closed_after_the_window_was_reopened_too_late(self):
+        self.now = self.AT + 13 * 86400
+        self.look(later=False)  # closed then too, but the later sighting is the one that counts
+        self.assertEqual(self.reopened_between(14.5, 14.9), 0)
+
+    def tick(self):
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        with mock.patch.multiple(cli, **{name: mock.DEFAULT for name in quiet}), mock.patch.object(cli, "make_source", return_value=self.source):
+            cli.timed_tick(self.engine, self.cfg, self.root)
+
+    def test_a_tick_reads_with_the_lock_free_and_logs_what_it_read(self):
+        commits, free = self.tools.base_log.return_value, []
+
+        def read(*args):
+            free.append(cli.locked(self.root, lambda: None))
+            return commits
+
+        self.tools.base_log.side_effect = read
+        self.tick()
+        self.assertEqual(free, [True])  # once, so what was read isn't read again under the lock
+        self.assertEqual([kind for kind, *_ in self.logged("reverted")], ["reverted"])
+
+    def test_a_look_a_busy_lock_dropped_is_made_again_by_the_next_tick(self):
+        with mock.patch.object(cli, "locked", return_value=False):
+            self.tick()
+        self.assertEqual(self.logged(), [])
+        self.now += 60
+        self.tick()
+        self.assertEqual((self.tools.base_log.call_count, len(self.logged("reverted"))), (2, 1))
+
+    def test_giving_a_look_back_leaves_a_later_one_alone(self):
+        with mock.patch.object(cli, "make_source", return_value=self.source):
+            first = cli.look_outcomes(self.engine, self.cfg)
+            self.now += 6 * 3600
+            cli.look_outcomes(self.engine, self.cfg)
+        cli.look_again(self.engine, 0, first)
+        self.assertEqual(self.engine.store.read("outcomes.json")["looked"], self.now)
+
     def test_a_markdown_ticket_never_reads_as_reopened(self):
         self.source = MarkdownSource(self.root)
         self.look()

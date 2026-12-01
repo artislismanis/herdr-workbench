@@ -62,7 +62,7 @@ A run started, and took its ticket or PR. Since 2026-10-31.
 |---|---|---|---|
 | `override` | always |  | whether `--override` skipped the checks on taking it |
 | `restart` | always |  | whether it replaced an earlier run |
-| `queued_at` | sometimes | 2026-12-01 | when the ticket joined the queue, in epoch seconds, null where the source can't say or it isn't a ticket run |
+| `queued_at` | sometimes | 2026-12-01 | when the ticket joined the queue, in epoch seconds, null where the source can't say, it's from before the ticket's last merge, or it isn't a ticket run |
 
 ## `claimed_review`
 

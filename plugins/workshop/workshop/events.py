@@ -57,7 +57,7 @@ EVENTS = {
         "2026-10-31",
         "A run started, and took its ticket or PR.",
         {"override": Field("whether `--override` skipped the checks on taking it"), "restart": Field("whether it replaced an earlier run")},
-        {"queued_at": Field("when the ticket joined the queue, in epoch seconds, null where the source can't say or it isn't a ticket run", "2026-12-01")},
+        {"queued_at": Field("when the ticket joined the queue, in epoch seconds, null where the source can't say, it's from before the ticket's last merge, or it isn't a ticket run", "2026-12-01")},
     ),
     "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
     "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets"), "secrets": Field("files in the branch's commits that look like secrets")}),

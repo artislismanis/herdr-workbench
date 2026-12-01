@@ -13,6 +13,7 @@ from typing import Any
 
 from . import shadow
 from .cost import breakdown, summary, total
+from .outcomes import merged_prs
 from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_text, prompts_of, shipped
 from .review import decisions, load_notes, load_replies, place, risk_view, section
 from .rules import CI, FLAKY, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
@@ -200,10 +201,15 @@ class Engine:
         """When the ticket joined the queue, where its source can say. Only a measure, so a failure never stops the start."""
         ask = getattr(source, "queued_at", None)
         try:
-            return ask(key) if ask else None
+            queued = ask(key) if ask else None
         except STOPS as failed:
             self.store.note(repo, key, "check_failed", reason=f"queued time: {failed}")
             return None
+        if queued is None:
+            return None
+        # A label from before the ticket's last merge queued that delivery, not this one.
+        last = max((m.at for m in merged_prs(self.store.history()) if (m.repo, m.key) == (repo, key)), default=0)
+        return queued if queued > last else None
 
     def _catch_up(self, run: Run, reviewed: str) -> None:
         """Moves the review checkout to the PR's head. Only what the last review left there, so nothing of yours goes."""

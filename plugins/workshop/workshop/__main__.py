@@ -518,6 +518,7 @@ class Look:
     """What one look found about a merged PR. closed is None where the ticket couldn't be read."""
 
     merged: outcomes.Merged
+    at: float
     failed: list[str] = field(default_factory=list)
     reverted: str = ""
     fixes: list[str] = field(default_factory=list)
@@ -536,7 +537,7 @@ def look_outcomes(engine: Engine, cfg: dict[str, Any]) -> list[Look]:
     logs: dict[str, list[tuple[str, float, str]] | Exception] = {}
     found = []
     for merged in waiting:
-        look, repo = Look(merged), cfg["repos"][merged.repo]
+        look, repo = Look(merged, now), cfg["repos"][merged.repo]
         owner_repo, number = "/".join(merged.pr.split("/")[-4:-2]), merged.pr.rsplit("/", 1)[-1]
         commit, reverted = merged.event.get("commit", ""), []
         if merged.repo not in logs:
@@ -572,7 +573,7 @@ def check_outcomes(engine: Engine, cfg: dict[str, Any], looked: list[Look] | Non
         return
     noted = {(e["type"], e["repo"], e["pr"], e.get("fix", "")) for e in engine.store.history() if e["type"] in ("reverted", "followed_up", "reopened")}
     state = engine.store.read(outcomes.STATE)
-    closed = set(state.get("closed", []))
+    closed: dict[str, float] = state.get("closed", {})  # each PR whose ticket it saw closed, and when it last did
     for look in looked:
         repo, key, pr = look.merged.repo, look.merged.key, look.merged.pr
         for reason in look.failed:
@@ -583,11 +584,20 @@ def check_outcomes(engine: Engine, cfg: dict[str, Any], looked: list[Look] | Non
             if ("followed_up", repo, pr, fix) not in noted:
                 engine.store.note(repo, key, "followed_up", pr=pr, fix=fix)
         # Only after it was seen closed: a Markdown source never says closed, and some Jira setups don't close on a merge.
+        # That sighting has to be inside the window, not this one, so a last look can find what was reopened just before the end.
         if look.closed:
-            closed.add(pr)
-        elif look.closed is False and pr in closed and ("reopened", repo, pr, "") not in noted:
+            closed[pr] = look.at
+        elif look.closed is False and pr in closed and closed[pr] <= look.merged.at + outcomes.WINDOW and ("reopened", repo, pr, "") not in noted:
             engine.store.note(repo, key, "reopened", pr=pr)
-    engine.store.write(outcomes.STATE, state | {"closed": sorted(closed & {look.merged.pr for look in looked})})
+    seen = {look.merged.pr for look in looked}
+    engine.store.write(outcomes.STATE, state | {"closed": {pr: at for pr, at in closed.items() if pr in seen}})
+
+
+def look_again(engine: Engine, before: float, looked: list[Look]) -> None:
+    """For a look no tick could log, so the next one makes it again rather than in 6 hours."""
+    state = engine.store.read(outcomes.STATE)
+    if looked and state.get("looked") == looked[0].at:  # not where another has looked since
+        engine.store.write(outcomes.STATE, state | {"looked": before})
 
 
 def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Facts:
@@ -734,12 +744,15 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     read_limits(engine)
     warm_tickets(engine)
     warm_watched(engine, cfg)
+    looked_before = engine.store.read(outcomes.STATE).get("looked", 0)
     looked = look_outcomes(engine, cfg)
     consulted = consult_lead(engine, cfg)
     check_chat(engine, cfg, root)
     started = time.monotonic()
     if locked(root, lambda: tick(engine, cfg, consulted, looked)):
         print(f"Held the lock for {time.monotonic() - started:.1f}s")
+    else:
+        look_again(engine, looked_before, looked)
     poll(cfg, engine.store)
 
 

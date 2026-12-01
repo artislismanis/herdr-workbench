@@ -2433,7 +2433,18 @@ class Measured(unittest.TestCase):
         pipeline = {"name": "x", "steps": [{"id": "release", "kind": "gate", "report": "release"}]}
         self.finish(pipeline=pipeline, pr="https://example.test/o/r/pull/8")
         self.finish(pipeline=pipeline, key="8", preparing=True)
+        self.finish(pipeline=pipeline, key="sweep-docs-19700101", sweeping="docs")
         self.source.queued_at.assert_not_called()
+
+    def test_a_label_from_before_the_tickets_last_merge_isnt_when_it_was_queued(self):
+        self.engine.store.note("r", "7", "claimed", override=False, restart=False)
+        self.engine.store.note("r", "7", "merged", by="me", approved=True, merged_at=600.0)
+        self.engine.store.note("r", "8", "claimed", override=False, restart=False)
+        self.engine.store.note("r", "8", "merged", by="me", approved=True, merged_at=900.0)  # another ticket's
+        for queued in (500.0, 700.0):
+            self.source.queued_at = lambda key: queued
+            self.finish(restart=True)
+        self.assertEqual([e["queued_at"] for e in self.logged("claimed")[1:]], [None, 700.0])
 
     def test_a_queued_time_that_cant_be_read_never_stops_the_start(self):
         self.source.queued_at = mock.Mock(side_effect=ToolError("gh failed"))
@@ -4981,9 +4992,11 @@ class RealChangedSince(unittest.TestCase):
         self.commit("theirs")
         self.git("switch", "-q", "feature")
 
-    def since(self, method="--squash", fork=""):
-        head = self.rev()
-        self.git("push", "-qf", "origin", "HEAD:refs/pull/9/head")
+    def since(self, method="--squash", fork="", pusher=None):
+        """Merges the feature branch and measures from the work clone. A pusher is another clone the head and the merge come from."""
+        head = self.git("rev-parse", "HEAD", cwd=pusher).strip()
+        self.git("push", "-qf", "origin", "HEAD:refs/pull/9/head", cwd=pusher)
+        measured, self.work = self.work, pusher or self.work
         self.git("switch", "-q", "main")
         if method == "--squash":
             self.git("merge", "-q", "--squash", "feature")
@@ -4992,6 +5005,7 @@ class RealChangedSince(unittest.TestCase):
             self.git("merge", "-q", "--no-ff", "-m", "merged", "feature")
             merged = self.rev()
         self.git("push", "-q", "origin", "main")
+        self.work = measured
         return Tools().changed_since(self.work, self.URL, "main", fork or self.fork, self.handed, merged, head)
 
     def test_a_head_merged_as_handed_over_is_unchanged_however_it_merged(self):
@@ -5004,6 +5018,22 @@ class RealChangedSince(unittest.TestCase):
         self.write("new.py", "a\nb\n")
         self.commit("later")
         self.assertEqual(self.since(), 4)
+
+    def test_a_later_commit_still_counts_after_a_true_merge(self):
+        self.write("new.py", "a\nb\nc\nd\ne\n")
+        self.commit("later")
+        self.assertEqual(self.since("--no-ff"), 5)
+
+    def test_a_head_pushed_from_another_clone_is_fetched(self):
+        self.git("push", "-q", "origin", "feature")
+        other = self.work.parent / "other"
+        self.git("clone", "-q", "-b", "feature", str(self.work.parent / "remote.git"), str(other))
+        for name, value in (("user.name", "t"), ("user.email", "t@example.test"), ("core.hooksPath", "/dev/null")):
+            self.git("config", name, value, cwd=other)
+        (other / "new.py").write_text("a\nb\n")
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-qm", "later", cwd=other)
+        self.assertEqual(self.since(pusher=other), 2)
 
     def test_a_rebase_onto_a_moved_base_changes_nothing(self):
         self.base_moves()
@@ -5044,6 +5074,7 @@ class RealChangedSince(unittest.TestCase):
         (self.work / "a.bin").write_bytes(b"\0\1")
         self.commit("binary")
         self.assertEqual(self.since(), 1)
+
 
 class HooksGuard(Case):
     def parked(self):
