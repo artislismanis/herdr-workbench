@@ -546,6 +546,28 @@ class Learning(unittest.TestCase):
         self.assertEqual((run.landed, len(self.refused())), ("swept", 1))
         self.ticket.create.assert_not_called()
 
+    def forget(self, run, key):
+        path = self.engine.store.files(run) / "rounds.json"
+        path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != key}))
+
+    def test_nothing_is_taken_out_once_youve_answered(self):
+        run = self.engine.approve(self.swept({**self.SAME, "runs": ["11", "12"]}, {**self.SAME, "title": "Other", "runs": ["12", "13"]}))
+        self.forget(run, "13")
+        self.engine.approve(run)
+        self.assertEqual(self.refused(), [])
+        self.assertEqual([call.args[0] for call in self.ticket.create.call_args_list], ["Check the tenant", "Other"])
+
+    def test_a_retry_doesnt_take_out_what_was_already_done(self):
+        both = [{**self.SAME, "runs": ["11", "12"]}, {**self.SAME, "title": "Other", "runs": ["12", "13"]}]
+        run = self.engine.approve(self.engine.reject(self.swept(*both), "Say it shorter"))
+        self.ticket.create.side_effect = ["50", ToolError("no network"), "51"]
+        run = self.agent_writes(run, both)
+        self.assertEqual((run.status, run.applied), ("parked", [1]))
+        self.forget(run, "11")
+        run.status = "running"  # as a resume would
+        run = self.engine.advance(run)
+        self.assertEqual((run.landed, self.refused(), self.ticket.create.call_count), ("swept", [], 3))
+
     DELETION = {"action": "create", "title": "Drop the tabs rule", "body": "Delete it.", "why": "Unused", "removes": "Use tabs."}
 
     def test_a_deletion_waits_for_90_days_of_log(self):
