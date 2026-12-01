@@ -1990,7 +1990,7 @@ class FixingCi(OnAPr):
         for told, reran in (("fix-ci.md", [[self.ACTIONS["link"]]]), ("", [])):
             with self.subTest(told=told):
                 self.setUp()
-                self.tools.ci = [self.ACTIONS]
+                self.tools.ci, self.source.queued_at.return_value = [self.ACTIONS], None
                 run = self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": steps}, self.source)
                 run.pr, run.phase, run.next_prompt = self.URL, "", told
                 self.tools.statuses[run.agent] = "idle"
