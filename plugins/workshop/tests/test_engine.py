@@ -568,9 +568,11 @@ class Deploy(unittest.TestCase):
         self.assertEqual((run.status, run.wake_at), ("done", 0.0))
         run = self.engine.land(self.delivered())
         self.engine._follow(run, run.current, run.current["then"]["LATER"], "LATER", "")
-        self.assertEqual(self.engine.drop(run).landed, "dropped")
         with self.assertRaises(KeyError):
             self.engine.retry(run)
+        moves = list(self.source.moves)
+        run = self.engine.drop(run)
+        self.assertEqual((run.status, run.landed, run.worktree, self.source.moves), ("done", "", "", moves))
 
     def test_a_merge_still_waiting_for_prod_is_logged_once_across_ticks(self):
         self.merged("dev")
