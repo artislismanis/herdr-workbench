@@ -328,13 +328,28 @@ def base_protected(name: str, found: str, base: str) -> Result:
     except (ValueError, TypeError, KeyError):
         kinds = set()
     if {"pull_request", "non_fast_forward"} <= kinds:
-        return Result(title, True)
+        return Result(title, True, note="a ruleset covers it. Its bypass actors aren't checked, so give it none")
     classic = _call(["gh", "api", f"repos/{found}/branches/{branch}/protection"])
     if classic.returncode == 0:
-        return Result(title, True)
+        try:
+            gaps = classic_gaps(json.loads(classic.stdout))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return Result(title, True, note=f"warning: can't tell whether {base} is protected in {found}: GitHub's answer about its branch protection wasn't understood")
+        weak = f"warning: the branch protection of {base} in {found} doesn't {', or '.join(gaps)}, so the agent token may push to it or merge into it. Add a ruleset that requires a pull request and blocks force pushes"
+        return Result(title, True, note=weak if gaps else "")
     if rules.returncode != 0 or "HTTP 403" in classic.stderr:
         return Result(title, True, note=f"warning: can't tell whether {base} is protected in {found}: {_said(rules if rules.returncode else classic)}")
     return Result(title, True, note=f"warning: {base} in {found} isn't protected, so the agent token can push to it and merge into it. Add a ruleset that requires a pull request and blocks force pushes")
+
+
+def classic_gaps(rule: dict[str, Any]) -> list[str]:
+    """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
+    kept = {
+        "require a pull request": rule.get("required_pull_request_reviews") is not None,
+        "block force pushes": rule["allow_force_pushes"]["enabled"] is False,
+        "apply to admins": rule["enforce_admins"]["enabled"] is True,
+    }
+    return [what for what, holds in kept.items() if not holds]
 
 
 def token_checks(name: str, path: Path, base: str, token: str) -> list[Result]:

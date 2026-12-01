@@ -558,11 +558,22 @@ class TokenChecks(unittest.TestCase):
         check = lambda: base_protected("r", "o/r", "release/1")  # noqa: E731
         both = done(out=json.dumps([{"type": "pull_request"}, {"type": "non_fast_forward"}]))
         found, calls = self.asked(check, both)
-        self.assertEqual((found.ok, found.note, calls[0].kwargs["env"]["GH_TOKEN"]), (True, "", "yours"))
+        self.assertEqual((found.ok, calls[0].kwargs["env"]["GH_TOKEN"]), (True, "yours"))
+        self.assertNotIn("warning", found.note)
+        self.assertIn("bypass actors aren't checked", found.note)
         self.assertIn("rules/branches/release%2F1", calls[0].args[0][2])
         some = done(out=json.dumps([{"type": "deletion"}, {"type": "non_fast_forward"}]))
-        found, _ = self.asked(check, some, done(0, "{}"))  # classic protection
+        full = {"required_pull_request_reviews": {}, "allow_force_pushes": {"enabled": False}, "enforce_admins": {"enabled": True}}  # classic protection
+        found, _ = self.asked(check, some, done(0, json.dumps(full)))
         self.assertEqual(found.note, "")
+        open_ = {"allow_force_pushes": {"enabled": True}, "enforce_admins": {"enabled": False}}
+        for body, said in ((open_, "doesn't require a pull request, or block force pushes, or apply to admins"), (full | {"enforce_admins": {"enabled": False}}, "doesn't apply to admins, so")):
+            found, _ = self.asked(check, some, done(0, json.dumps(body)))
+            self.assertTrue(found.ok)
+            self.assertIn(said, found.note)
+        for body in ("{}", "not json", "[]"):
+            found, _ = self.asked(check, some, done(0, body))
+            self.assertIn("warning: can't tell", found.note)
         found, _ = self.asked(check, some, done(1, err="gh: Branch not protected (HTTP 404)"))
         self.assertTrue(found.ok)
         self.assertIn("isn't protected", found.note)

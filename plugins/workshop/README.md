@@ -298,7 +298,7 @@ Each agent then gets it as `GH_TOKEN` and `GITHUB_TOKEN`: a run's agents, a talk
 
 An agent's push uses the token only where `origin` is an https URL and git asks `gh` for the login (`gh auth setup-git`). Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
 
-`workshop doctor` checks that the token reads each repo and can push to it, that git pushes with it, and that GitHub refuses it a new issue, PR or deploy key. It warns 14 days before the token expires, where a base branch isn't protected, and where others can read the file.
+`workshop doctor` checks that the token reads each repo and can push to it, that git pushes with it, and that GitHub refuses it a new issue, PR or deploy key. It warns 14 days before the token expires, where a base branch isn't protected, and where others can read the file. Classic branch protection counts only if it requires a pull request, blocks force pushes and applies to admins. A ruleset's bypass actors aren't checked.
 
 The limits:
 
