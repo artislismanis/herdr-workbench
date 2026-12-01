@@ -534,6 +534,57 @@ class Deploy(unittest.TestCase):
         self.assertEqual((run.landed, run.deployed), ("merged", "prod"))
         self.assertEqual([e["environment"] for e in self.engine.store.history() if e["type"] == "deployed"], ["preprod", "prod"])
 
+    def checked(self, asked, verdict="FAILED"):
+        """An after-merge step that ran, and left this in fix-pr.json."""
+        self.merged("dev", "## After merge\n\n- x")
+        run = self.engine.advance(self.engine.land(self.delivered()))
+        files = self.engine.store.files(run)
+        (files / "after-merge.md").write_text(f"A check fails.\n\nVERDICT: {verdict}\n")
+        if asked is not None:
+            (files / "fix-pr.json").write_text(asked if isinstance(asked, str) else json.dumps(asked))
+        self.tools.pr, self.tools.created = "", 0
+        self.tools.statuses[run.step_agent] = "idle"
+        return run, files
+
+    FIX = {"branch": "fix/pins", "title": "Fix the pins", "body": "Fixes a check."}
+
+    def test_workshop_opens_the_draft_for_a_fix_after_the_merge(self):
+        run, files = self.checked(self.FIX)
+        with mock.patch.object(self.tools, "create_pr", return_value="https://example.test/o/r/pull/8") as created, mock.patch.object(self.tools, "find_pr", return_value=""):
+            run = self.engine.advance(run)
+        created.assert_called_once_with(mock.ANY, "fix/pins", "dev", "Fix the pins", "Fixes a check.")
+        report = (files / "after-merge.md").read_text()
+        self.assertTrue(report.endswith("Draft PR for the fix: https://example.test/o/r/pull/8\n\nVERDICT: FAILED\n"), report)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("A check after the merge failed", run.reason)
+
+    def test_one_already_open_isnt_opened_twice(self):
+        run, files = self.checked(self.FIX)
+        with mock.patch.object(self.tools, "create_pr") as created, mock.patch.object(self.tools, "find_pr", return_value="https://example.test/o/r/pull/8"):
+            self.engine.advance(run)
+        created.assert_not_called()
+        self.assertIn("pull/8", (files / "after-merge.md").read_text())
+
+    def test_a_file_that_cant_be_trusted_stops_the_run_and_opens_nothing(self):
+        bad = ("not json", "[]", {"branch": "fix"}, self.FIX | {"title": 3}, self.FIX | {"title": " "}, self.FIX | {"branch": ""}, self.FIX | {"branch": "dev"},
+               self.FIX | {"branch": "refs/heads/dev"}, self.FIX | {"branch": "someone:fix"}, self.FIX | {"branch": "--web"})
+        for asked in bad:
+            with self.subTest(asked=asked):
+                self.setUp()
+                run, _ = self.checked(asked, "PASS")
+                with mock.patch.object(self.tools, "create_pr") as created:
+                    run = self.engine.advance(run)
+                created.assert_not_called()
+                self.assertEqual((run.status, run.current["id"]), ("parked", "after-merge"))
+                self.assertIn("no PR was opened", run.reason)
+
+    def test_a_new_round_starts_without_the_last_ones_file(self):
+        run, files = self.checked(None, "LATER")
+        (files / "fix-pr.json").write_text(json.dumps(self.FIX))
+        run.phase = ""
+        self.engine._prompt_agent(run, run.current)
+        self.assertFalse((files / "fix-pr.json").exists())
+
     def test_later_waits_then_runs_the_step_again_and_gives_up_after_three(self):
         self.merged("dev", "## After merge\n\n- x")
         run = self.engine.land(self.delivered())
@@ -563,6 +614,33 @@ class Deploy(unittest.TestCase):
             self.engine.run_ci(run, "start it")
         with self.assertRaises(KeyError):
             self.engine.run_ci(run, "")
+
+    def test_a_check_only_a_person_can_run_waits_on_their_list_without_a_checkout(self):
+        self.merged("dev", "## After merge\n\n- x")
+        run = replace(self.engine.land(self.delivered()), worktree=str(self.tools.work))
+        step = run.current
+        self.engine._follow(run, step, step["then"]["PERSON"], "PERSON", "")
+        self.assertEqual((run.current["id"], run.current["kind"], run.worktree, run.wake_at), ("after-merge-by-hand", "gate", "", 0.0))
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "waiting")
+        run = self.engine.approve(run)
+        self.assertEqual(run.status, "done")
+
+    def test_a_step_waiting_to_try_again_can_be_dropped_or_passed(self):
+        self.merged("dev", "## After merge\n\n- x")
+        run = self.engine.land(self.delivered())
+        step = run.current
+        self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
+        self.engine.save(run)
+        run = self.engine.accept(run)
+        self.assertEqual((run.status, run.wake_at), ("done", 0.0))
+        run = self.engine.land(self.delivered())
+        self.engine._follow(run, run.current, run.current["then"]["LATER"], "LATER", "")
+        with self.assertRaises(KeyError):
+            self.engine.retry(run)
+        moves = list(self.source.moves)
+        run = self.engine.drop(run)
+        self.assertEqual((run.status, run.landed, run.worktree, self.source.moves), ("done", "", "", moves))
 
     def test_a_merge_still_waiting_for_prod_is_logged_once_across_ticks(self):
         self.merged("dev")
@@ -1319,6 +1397,199 @@ class DeliveryRounds(unittest.TestCase):
 
 
 
+class ReviewKinds(unittest.TestCase):
+    """The shipped ai-review, which marks each finding by kind."""
+
+    BLOCKING = "## Findings\n\n### F1 blocking: The total is wrong\n"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+        review = next(s for s in load("ticket")["steps"] if s["id"] == "ai-review")
+        self.pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, review]}
+        self.run = self.engine.start("r", "1", self.root, "main", self.pipeline, self.source)
+
+    def files(self):
+        return self.engine.store.files(self.run)
+
+    def built(self):
+        (self.files() / "implement.md").write_text("Done\n")
+        self.tools.statuses[self.run.agent] = "idle"
+        self.run = self.engine.advance(self.run)
+
+    def reviewed(self, verdict, body="", notes=None):
+        (self.files() / "ai-review.md").write_text(f"{body}\nVERDICT: {verdict}\n")
+        if notes is not None:
+            (self.files() / "notes.json").write_text(notes)
+        self.tools.statuses[self.run.step_agent] = "idle"
+        self.run = self.engine.advance(self.run)
+
+    def capped(self, *bodies):
+        for body in bodies:
+            self.built()
+            self.reviewed("CHANGES_NEEDED", body)
+        self.assertEqual(self.run.status, "parked")
+        self.assertIn("ai-review still says CHANGES_NEEDED after 2 rounds", self.run.reason)
+        return (self.files() / "ai-review.md").read_text()
+
+    def needs_you(self):
+        self.built()
+        self.reviewed("NEEDS_YOU", "## Findings\n\n### F1 needs you: This wants a redesign\n")
+        self.assertEqual((self.run.status, self.run.current["id"]), ("parked", "ai-review"))
+        self.assertTrue(self.run.reason.startswith("The AI review needs your call. See "))
+        self.assertEqual([e for e in self.engine.store.events(self.run) if e["type"] == "sent_back"], [])
+
+    def test_your_call_parks_with_its_recommendation_first_and_the_lead_leaves_it(self):
+        self.needs_you()
+        self.assertEqual(self.engine.choices(self.run), ([("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"))
+        self.assertEqual(lead.stopped(self.run), "")
+
+    def test_your_answer_reruns_the_review_which_can_then_send_it_back(self):
+        for note in ("Agreed, go with your recommendation", "Split the class instead"):
+            with self.subTest(note):
+                self.setUp()
+                self.needs_you()
+                self.run = self.engine.retry(self.run, note)
+                self.assertEqual(self.run.current["id"], "ai-review")
+                self.assertIn(note, (self.files() / "answers.md").read_text())
+                self.assertIn("git diff tree1 tree2", self.tools.prompts[-1][1])
+                self.assertIn(f"under `## Decision` in the highest numbered `{self.files()}/ai-review-*.md` that has one", self.tools.prompts[-1][1])
+                self.assertIn("needs you", (self.files() / "ai-review-1.md").read_text())
+                self.reviewed("CHANGES_NEEDED", self.BLOCKING)
+                self.assertEqual(self.run.current["id"], "implement")
+                self.assertIn("asked for changes", self.tools.prompts[-1][1])
+
+    def test_passing_it_goes_on(self):
+        self.needs_you()
+        self.run = self.engine.accept(self.run)
+        self.assertEqual(self.run.status, "done")
+
+    def test_a_verdict_its_findings_dont_call_for_goes_back_once_a_round_then_stands(self):
+        self.built()
+        for verdict, body, wanted in (("PASS", self.BLOCKING, "CHANGES_NEEDED"), ("CHANGES_NEEDED", "## Findings\n\n### F2 note: A name\n", "PASS")):
+            reviewer = self.run.step_agent
+            self.reviewed(verdict, body)
+            self.assertEqual((self.run.current["id"], self.run.step_agent), ("ai-review", reviewer))
+            self.assertIn(f"call for `VERDICT: {wanted}`", self.tools.prompts[-1][1])
+            self.reviewed("CHANGES_NEEDED", body)
+            self.assertEqual(self.run.current["id"], "implement")
+            self.built()
+
+    def test_a_needed_call_beats_a_blocking_finding(self):
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING + "### F2 needs you: Redesign\n")
+        self.assertIn("call for `VERDICT: NEEDS_YOU`", self.tools.prompts[-1][1])
+
+    def test_findings_that_dont_parse_never_stop_it(self):
+        for body in ("A bug in a.py", "## Findings\n\n### The total is wrong\n"):
+            with self.subTest(body):
+                self.setUp()
+                self.built()
+                self.reviewed("CHANGES_NEEDED", body)
+                self.assertEqual(self.run.current["id"], "implement")
+
+    def test_a_finding_marked_up_wrong_never_changes_the_verdict(self):
+        for verdict, body, goes_to in (
+            ("CHANGES_NEEDED", "## Findings\n\n- F1 blocking: deletes every row\n", "implement"),
+            ("CHANGES_NEEDED", "## Findings\n\n#### F1 blocking: deletes every row\n", "implement"),
+            ("CHANGES_NEEDED", "## Findings\n\n**F1 blocking: deletes every row**\n", "implement"),
+            ("NEEDS_YOU", "## Findings\n\n- F1 needs you: redesign\n", "ai-review"),
+            ("NEEDS_YOU", self.BLOCKING + "# run it\n### F2 needs you: redesign\n", "ai-review"),
+            ("NEEDS_YOU", self.BLOCKING + "## run it\n### F2 needs you: redesign\n", "ai-review"),
+        ):
+            with self.subTest(body):
+                self.setUp()
+                self.built()
+                self.reviewed(verdict, body)
+                self.assertEqual(self.run.current["id"], goes_to)
+                self.assertNotIn("call for `VERDICT", "".join(text for _, text in self.tools.prompts))
+
+    def test_the_send_back_says_a_heading_may_be_wrong(self):
+        self.built()
+        self.reviewed("CHANGES_NEEDED", "## Findings\n\nA bug in a.py\n")
+        self.assertIn("fix its heading and keep your verdict", self.tools.prompts[-1][1])
+
+    def test_a_re_review_that_stopped_still_shows_the_earlier_notes(self):
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING, notes='[{"file": "a.py", "line": 1, "note": "first"}]')
+        self.built()
+        for number in range(2, 11):
+            (self.files() / f"notes-{number}.json").write_text(f'[{{"file": "a.py", "line": 1, "note": "round {number}"}}]')
+        run = replace(self.run, pr="https://github.com/o/r/pull/1")
+        self.engine.review(run)
+        self.assertEqual([n["summary"] for n in self.tools.review_notes], ["round 10"])
+        (self.files() / "notes.json").write_text("[]\n")
+        self.engine.review(run)
+        self.assertEqual(self.tools.review_notes, [])
+        (self.files() / "notes.json").unlink()
+        self.engine.review(replace(run, reviewing=True))  # a PR's earlier notes could be posted again
+        self.assertEqual(self.tools.review_notes, [])
+
+    def test_a_run_begun_before_the_kinds_is_left_alone(self):
+        self.pipeline["steps"][1] = self.pipeline["steps"][1] | {"verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "implement", "max": 0}}}
+        self.run = self.engine.start("r", "2", self.root, "main", self.pipeline, self.source)
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING + "Tried: a lock\n")
+        self.assertIn("still says CHANGES_NEEDED", self.run.reason)
+        self.assertNotIn("## Needs you", (self.engine.store.files(self.run) / "ai-review.md").read_text())
+        self.setUp()
+        self.pipeline["steps"][1]["verdict"] = ["PASS", "CHANGES_NEEDED"]
+        self.run = self.engine.start("r", "3", self.root, "main", self.pipeline, self.source)
+        self.built()
+        self.reviewed("PASS", self.BLOCKING)
+        self.assertEqual(self.run.status, "done")
+
+    def test_the_round_cap_says_what_each_round_tried_on_the_findings_still_open(self):
+        two = "### F2 blocking: It leaks a handle\n"
+        report = self.capped(
+            self.BLOCKING + two,
+            self.BLOCKING + "Tried: rounded it\n" + two + "Tried: closed it late\n",
+            "## Findings\n\n### F1 blocking: The total is wrong\nTried: used decimals\n### F3 blocking: A new one\n### F4 note: A name\n\n## Addressed\n- F2\n\n## Needs you\n\nPick a currency.\n",
+        )
+        self.assertIn("Pick a currency.\n\n- F1: The total is wrong\n  - Tried: rounded it\n  - Tried: used decimals\n- F3: A new one\n  - Tried: nothing yet\n", report)
+        for gone in ("- F2: It leaks", "closed it late", "- F4: A name"):
+            self.assertNotIn(gone, report)
+        self.assertTrue(report.endswith("VERDICT: CHANGES_NEEDED\n"))
+
+    def test_tries_are_read_newest_first_by_number_not_name(self):
+        self.built()
+        for number in range(1, 11):
+            (self.files() / f"ai-review-{number}.md").write_text(self.BLOCKING + (f"Tried: try {number}\n" if number > 1 else ""))
+        step = self.pipeline["steps"][1]
+        (self.files() / "ai-review.md").write_text(self.BLOCKING + "Tried: last\n\nVERDICT: CHANGES_NEEDED\n")
+        self.engine._say_tried(self.run, step)
+        listed = re.findall(r"  - Tried: (.+)", (self.files() / "ai-review.md").read_text())
+        self.assertEqual(listed, [*(f"try {n}" for n in range(2, 11)), "last"])
+
+    def test_tries_stop_where_a_finding_was_raised_and_skip_a_round_that_lists_none(self):
+        rounds = [self.BLOCKING + "Tried: before it was raised\n", self.BLOCKING, self.BLOCKING + "Tried: a lock\n", "The agent stopped here.\n", self.BLOCKING + "Tried: a queue\n"]
+        for number, text in enumerate(rounds, 1):
+            (self.files() / f"ai-review-{number}.md").write_text(text)
+        (self.files() / "ai-review.md").write_text(self.BLOCKING + "Tried: last\n\nVERDICT: CHANGES_NEEDED\n")
+        self.engine._say_tried(self.run, self.pipeline["steps"][1])
+        self.assertEqual(re.findall(r"  - Tried: (.+)", (self.files() / "ai-review.md").read_text()), ["a lock", "a queue", "last"])
+
+    def test_with_nothing_tried_it_parks_as_before(self):
+        report = self.capped(self.BLOCKING, self.BLOCKING, self.BLOCKING)
+        self.assertEqual(report, self.BLOCKING + "\nVERDICT: CHANGES_NEEDED\n")
+
+    def test_each_round_keeps_its_notes_and_a_rework_starts_from_none(self):
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING, notes='[{"file": "a.py", "line": 1, "note": "first"}]')
+        self.built()
+        self.assertIn("first", (self.files() / "notes-1.json").read_text())
+        self.assertFalse((self.files() / "notes.json").exists())
+        self.reviewed("PASS", notes='[{"file": "a.py", "line": 1, "note": "second"}]')
+        self.run = replace(self.run, pr="https://github.com/o/r/pull/1")
+        (self.files() / "rework.md").write_text("Change it.\n")
+        self.run = self.engine.rework(self.run)
+        self.assertIn("second", (self.files() / "notes-2.json").read_text())
+        self.assertEqual((self.files() / "notes.json").read_text(), "[]\n")
+        self.built()
+        self.assertEqual((self.files() / "notes-3.json").read_text(), "[]\n")
+
+
 class CustomSteps(unittest.TestCase):
     STEPS = {"name": "x", "steps": [
         {"id": "build", "kind": "agent", "prompt": "implement.md"},
@@ -1632,8 +1903,8 @@ class FixingCi(OnAPr):
 
     def test_a_drafts_fix_is_pushed_and_watched_until_it_passes(self):
         run = self.start()
-        self.assertIn("gh pr checks https://example.test/o/r/pull/7", self.tools.prompts[0][1])
-        self.assertIn("You may rerun failed checks. Do not post", self.tools.prompts[0][1])
+        self.assertIn("CI is failing on https://example.test/o/r/pull/7", self.tools.prompts[0][1])
+        self.assertIn("Don't rerun GitHub Actions checks", self.tools.prompts[0][1])
         run = self.agent_says(run, "FIXED")
         self.assertEqual((self.tools.commits, self.tools.pushes, run.current["id"], run.phase), (["Fix CI on 7"], 1, "ci", "pushed"))
         self.tools.ci = self.RED
@@ -1644,7 +1915,7 @@ class FixingCi(OnAPr):
         self.assertIn("Workshop: ci-7 green", self.tools.notes)
 
     def test_a_fix_in_the_deliverys_checkout_keeps_the_tickets_name_on_its_workspace(self):
-        self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "implement.md"}]}, self.source)
+        self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "implement.md"}]}, FakeSource())
         self.start()
         self.assertEqual(self.tools.labels, ["DE-7", "DE-7"])
 
@@ -1683,6 +1954,99 @@ class FixingCi(OnAPr):
         self.assertEqual((run.current["id"], run.phase, self.tools.pushes, self.tools.commands), ("ci", "pushed", 0, []))
         self.tools.ci = [{"name": "test", "state": "IN_PROGRESS", "link": ""}]
         self.assertEqual(self.later(run).status, "running")
+
+    ACTIONS = {"name": "unit", "state": "FAILURE", "link": "https://github.com/o/r/actions/runs/5/job/6"}
+    OTHER = {"name": "other", "state": "ERROR", "link": "https://ci.test/9"}
+    PASSED = {"name": "lint", "state": "SUCCESS", "link": "https://github.com/o/r/actions/runs/7"}
+
+    def test_the_failing_checks_are_listed_before_the_first_fix(self):
+        self.tools.ci = [self.ACTIONS, self.OTHER, self.PASSED]
+        run = self.start()
+        listed = (self.engine.store.files(run) / "ci.md").read_text()
+        self.assertEqual(listed, f"- unit: FAILURE {self.ACTIONS['link']}\n- other: ERROR https://ci.test/9\n")
+        self.assertIn(f"{self.engine.store.files(run) / 'ci.md'}`, which lists checks with their states and links", self.tools.prompts[0][1])
+
+    def test_on_rerun_workshop_reruns_the_failed_actions_checks_only(self):
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS, self.OTHER, self.PASSED]
+        run = self.agent_says(self.start(), "RERUN")
+        self.assertEqual((self.tools.reruns, run.current["id"]), ([], "ci"))
+        run = self.later(run)
+        self.assertEqual((self.tools.reruns, run.status, run.current["id"]), ([[self.ACTIONS["link"]]], "running", "ci"))
+        self.assertEqual(self.engine.advance(run).current["id"], "ci")  # the old result is still showing
+        self.tools.ci = [self.PASSED]
+        self.assertEqual((self.later(run).status, len(self.tools.reruns)), ("done", 1))
+
+    def test_a_rerun_waits_for_the_rest_of_the_workflow(self):
+        running = {"name": "e2e", "state": "IN_PROGRESS", "link": "https://github.com/o/r/actions/runs/5/job/8"}
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS, running]
+        reran = []
+
+        def rerun(work, links):  # as GitHub refuses
+            if any(c["state"] == "IN_PROGRESS" for c in self.tools.ci):
+                raise ToolError("gh run failed: this workflow is already running")
+            reran.append(links)
+
+        self.tools.rerun_checks = rerun
+        run = self.later(self.agent_says(self.start(), "RERUN"))
+        self.assertEqual((run.status, run.current["id"], reran), ("running", "ci", []))
+        self.tools.ci = [self.ACTIONS, running | {"state": "SUCCESS"}]
+        run = self.later(run)
+        self.assertEqual((run.status, run.current["id"], reran), ("running", "ci", [[self.ACTIONS["link"]]]))
+
+    def test_a_workflow_still_running_at_the_limit_leaves_the_failure_to_the_agent(self):
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS, self.ACTIONS | {"state": "IN_PROGRESS"}]
+        run = self.later(self.agent_says(self.start(), "RERUN"), 61 * 60)
+        self.assertEqual((run.current["id"], self.tools.reruns, run.rerun_red), ("fix-ci", [], ""))
+
+    def test_a_push_since_the_agent_asked_drops_the_rerun(self):
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS]
+        run = self.agent_says(self.start(), "RERUN")
+        run.rerun_red = "an older head"
+        run = self.later(run)
+        self.assertEqual((self.tools.reruns, run.current["id"]), ([], "fix-ci"))
+
+    def test_with_no_failed_actions_check_it_calls_nothing(self):
+        for checks in ([self.OTHER, self.PASSED], [self.ACTIONS | {"state": "IN_PROGRESS"}]):
+            with self.subTest(checks=checks):
+                self.setUp()
+                self.tools.behind, self.tools.ci = 0, checks
+                run = self.later(self.agent_says(self.start(), "RERUN"))
+                self.assertEqual((self.tools.reruns, run.status), ([], "running"))
+
+    def test_a_fix_reruns_nothing(self):
+        self.tools.ci = [self.ACTIONS]
+        self.agent_says(self.start(), "FIXED")
+        self.assertEqual(self.tools.reruns, [])
+
+    def test_a_rerun_that_fails_stops_the_run(self):
+        self.tools.behind, self.tools.ci = 0, [self.ACTIONS]
+        self.tools.rerun_checks = mock.Mock(side_effect=ToolError("gh run failed: can't be rerun"))
+        run = self.later(self.agent_says(self.start(), "RERUN"))
+        self.assertEqual((run.status, run.current["id"]), ("parked", "ci"))
+        self.assertIn("couldn't be rerun: gh run failed", run.reason)
+        self.tools.rerun_checks = mock.Mock()
+        self.later(self.engine.retry(run))
+        self.tools.rerun_checks.assert_called_once()
+
+    def test_a_builder_sent_back_for_red_ci_gets_its_rerun_too(self):
+        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, {"id": "next", "kind": "agent", "prompt": "implement.md"}, {"id": "ci", "kind": "ci"}]
+        for told, reran in (("fix-ci.md", [[self.ACTIONS["link"]]]), ("", [])):
+            with self.subTest(told=told):
+                self.setUp()
+                self.tools.ci = [self.ACTIONS]
+                run = self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": steps}, self.source)
+                run.pr, run.phase, run.next_prompt = self.URL, "", told
+                self.tools.statuses[run.agent] = "idle"
+                self.engine._prompt_agent(run, run.current)
+                (self.engine.store.files(run) / "implement.md").write_text("Flaky.\n\nVERDICT: RERUN\n")
+                self.tools.statuses[run.agent] = "idle"
+                run = self.engine.advance(run)
+                (self.engine.store.files(run) / "next.md").write_text("Done.\n")
+                self.tools.statuses[run.agent] = "idle"
+                run = self.engine.advance(run)
+                self.assertEqual((run.current["id"], self.tools.reruns), ("ci", []))
+                self.later(run)
+                self.assertEqual(self.tools.reruns, reran)
 
     def test_ci_that_never_finishes_or_never_starts_stops(self):
         for checks, why in (([{"name": "test", "state": "QUEUED", "link": ""}], "hasn't finished after 91 minutes"), ([], "No checks ran")):
@@ -2395,6 +2759,80 @@ class Shadow(unittest.TestCase):
         self.assertEqual(self.logged("merged")[0]["head"], "abc")
 
 
+class Measured(unittest.TestCase):
+    """What's logged for the outcome lines of the stats."""
+
+    setUp, finish, logged = Shadow.setUp, Shadow.finish, Shadow.logged
+
+    def merged(self):
+        self.tools.pr = {"state": "MERGED", "isDraft": False, "mergedBy": {"login": "me"}, "headRefOid": "abc", "baseRefName": "main", "mergeCommit": {"oid": "def"}, "mergedAt": "2026-11-02T10:00:00Z", "body": "", "reviewDecision": ""}
+
+    def test_the_handover_logs_the_commit_and_where_it_forked(self):
+        self.finish()
+        self.assertEqual([(e["head"], e["fork"]) for e in self.logged("finished")], [("one", "abc123")])
+
+    def test_a_run_on_a_pr_hands_over_no_commit(self):
+        agent = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS"]}]}
+        self.finish(pipeline=agent, pr="https://example.test/o/r/pull/8", replying=True)
+        self.assertEqual([(e["head"], e["fork"]) for e in self.logged("finished")], [("", "")])
+
+    def test_the_merge_is_compared_with_the_first_handover_of_the_claim_and_logged_once(self):
+        run = self.finish()
+        self.engine.store.event(run, "finished", pr=run.pr, head="reworked", fork="abc123")
+        self.merged()
+        self.tools.since = 12
+        self.tools.timeline_events = [{"event": "ready_for_review", "created_at": at} for at in ("2026-11-02T09:00:00Z", "2026-11-01T09:00:00Z")] + [{"event": "labeled", "created_at": "2026-11-02T09:30:00Z"}]
+        self.engine.land(self.engine.land(run))
+        [found] = self.logged("merged")
+        self.assertEqual((found["changed"], found["commit"], found["merged_at"], found["ready_at"]), (12, "def", 1793613600.0, 1793610000.0))
+        self.assertEqual(self.tools.measured, [(run.pr, "main", "abc123", "one", "def", "abc")])
+
+    def test_a_measurement_that_fails_still_logs_the_merge_and_lands_the_run(self):
+        run = self.finish()
+        self.merged()
+        self.tools.since, self.tools.timeline_events = ToolError("git fetch failed"), ToolError("gh failed")
+        run = self.engine.land(run)
+        [found] = self.logged("merged")
+        self.assertEqual((run.landed, found["changed"], found["ready_at"], found["commit"]), ("merged", None, None, "def"))
+        self.assertEqual([e["reason"] for e in self.logged("check_failed")], ["ready time: gh failed", "changes since handover: git fetch failed"])
+
+    def test_a_handover_from_before_it_was_recorded_isnt_measured(self):
+        run = self.finish()
+        self.engine.store.event(run, "claimed", override=False, restart=True)
+        self.engine.store.event(run, "finished", pr=run.pr)
+        self.merged()
+        self.engine.land(run)
+        self.assertIsNone(self.logged("merged")[0]["changed"])
+
+    def test_the_queued_time_is_asked_before_the_claim_takes_the_label_off(self):
+        self.source.queued_at = lambda key: None if key in self.source.claimed else 500.0
+        self.finish()
+        self.assertEqual(self.logged("claimed")[0]["queued_at"], 500.0)
+
+    def test_a_run_on_a_pr_or_a_talk_was_never_queued(self):
+        self.source.queued_at = mock.Mock()
+        pipeline = {"name": "x", "steps": [{"id": "release", "kind": "gate", "report": "release"}]}
+        self.finish(pipeline=pipeline, pr="https://example.test/o/r/pull/8")
+        self.finish(pipeline=pipeline, key="8", preparing=True)
+        self.finish(pipeline=pipeline, key="sweep-docs-19700101", sweeping="docs")
+        self.source.queued_at.assert_not_called()
+
+    def test_a_label_from_before_the_tickets_last_merge_isnt_when_it_was_queued(self):
+        self.engine.store.note("r", "7", "claimed", override=False, restart=False)
+        self.engine.store.note("r", "7", "merged", by="me", approved=True, merged_at=600.0)
+        self.engine.store.note("r", "8", "claimed", override=False, restart=False)
+        self.engine.store.note("r", "8", "merged", by="me", approved=True, merged_at=900.0)  # another ticket's
+        for queued in (500.0, 700.0):
+            self.source.queued_at = lambda key: queued
+            self.finish(restart=True)
+        self.assertEqual([e["queued_at"] for e in self.logged("claimed")[1:]], [None, 700.0])
+
+    def test_a_queued_time_that_cant_be_read_never_stops_the_start(self):
+        self.source.queued_at = mock.Mock(side_effect=ToolError("gh failed"))
+        self.assertEqual(self.finish().status, "done")
+        self.assertIsNone(self.logged("claimed")[0]["queued_at"])
+
+
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
 
@@ -2483,6 +2921,20 @@ class FakeTools:
 
     def fork_point(self, work, base):
         return "abc123"
+
+    since: int | Exception | None = 0  # lines changed since the handover
+    timeline_events: list | Exception = []
+
+    def changed_since(self, repo, url, base, fork, handed, merge_commit, head):
+        self.measured = [*getattr(self, "measured", []), (url, base, fork, handed, merge_commit, head)]
+        if isinstance(self.since, Exception):
+            raise self.since
+        return self.since
+
+    def timeline(self, url):
+        if isinstance(self.timeline_events, Exception):
+            raise self.timeline_events
+        return self.timeline_events
 
     def remove_worktree(self, repo, work):
         if self.remove_fails:
@@ -4781,6 +5233,19 @@ class RealCommit(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual(Tools().branch_secrets(self.work, "main"), [])
 
+    def test_local_settings_an_agent_commits_itself_count_as_a_secret_with_a_token(self):
+        self.branch()
+        since = self.head()
+        (self.work / ".claude").mkdir()
+        self.write(".claude/settings.local.json", "tok")
+        self.write(".gitignore", "!.claude/settings.local.json\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "the agent's own")
+        for tools, found in ((Tools("tok"), [".claude/settings.local.json"]), (Tools(), [])):
+            with self.subTest(found=found):
+                self.assertEqual(tools.secrets_committed(self.work, since, "main"), found)
+                self.assertEqual(tools.branch_secrets(self.work, "main"), found)
+
     def test_a_tip_made_here_is_told_from_someone_elses(self):
         self.branch()
         self.assertEqual(Tools().remote_tip(self.work, "work"), "")
@@ -4893,6 +5358,125 @@ class RealCommit(unittest.TestCase):
 
 
 HOOKS = '{"hooks": {"Stop": ["x"]}}'
+
+
+class RealChangedSince(unittest.TestCase):
+    """What a merged PR changed since its handover, on real git with a bare remote."""
+
+    URL = "https://example.test/o/r/pull/9"
+    git, write = RealCommit.git, RealCommit.write
+
+    def setUp(self):
+        RealCommit.setUp(self)
+        self.write("app.py", "".join(f"{n}\n" for n in range(20)))
+        self.commit("lines")
+        self.git("push", "-q", "origin", "main")
+        self.fork = self.rev()
+        self.git("switch", "-qc", "feature")
+        self.edit(0, "mine")
+        self.handed = self.commit("mine")
+
+    def rev(self, name="HEAD"):
+        return self.git("rev-parse", name).strip()
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+        return self.rev()
+
+    def edit(self, line, text, path="app.py"):
+        lines = (self.work / path).read_text().splitlines()
+        lines[line] = text
+        self.write(path, "\n".join(lines) + "\n")
+
+    def base_moves(self, line=19, text="theirs"):
+        self.git("switch", "-q", "main")
+        self.edit(line, text)
+        self.commit("theirs")
+        self.git("switch", "-q", "feature")
+
+    def since(self, method="--squash", fork="", pusher=None):
+        """Merges the feature branch and measures from the work clone. A pusher is another clone the head and the merge come from."""
+        head = self.git("rev-parse", "HEAD", cwd=pusher).strip()
+        self.git("push", "-qf", "origin", "HEAD:refs/pull/9/head", cwd=pusher)
+        measured, self.work = self.work, pusher or self.work
+        self.git("switch", "-q", "main")
+        if method == "--squash":
+            self.git("merge", "-q", "--squash", "feature")
+            merged = self.commit("squashed")
+        else:
+            self.git("merge", "-q", "--no-ff", "-m", "merged", "feature")
+            merged = self.rev()
+        self.git("push", "-q", "origin", "main")
+        self.work = measured
+        return Tools().changed_since(self.work, self.URL, "main", fork or self.fork, self.handed, merged, head)
+
+    def test_a_head_merged_as_handed_over_is_unchanged_however_it_merged(self):
+        self.assertEqual(self.since(), 0)
+        self.setUp()
+        self.assertEqual(self.since("--no-ff"), 0)
+
+    def test_a_later_commit_counts_its_lines_added_and_deleted(self):
+        self.edit(1, "fixed")
+        self.write("new.py", "a\nb\n")
+        self.commit("later")
+        self.assertEqual(self.since(), 4)
+
+    def test_a_later_commit_still_counts_after_a_true_merge(self):
+        self.write("new.py", "a\nb\nc\nd\ne\n")
+        self.commit("later")
+        self.assertEqual(self.since("--no-ff"), 5)
+
+    def test_a_head_pushed_from_another_clone_is_fetched(self):
+        self.git("push", "-q", "origin", "feature")
+        other = self.work.parent / "other"
+        self.git("clone", "-q", "-b", "feature", str(self.work.parent / "remote.git"), str(other))
+        for name, value in (("user.name", "t"), ("user.email", "t@example.test"), ("core.hooksPath", "/dev/null")):
+            self.git("config", name, value, cwd=other)
+        (other / "new.py").write_text("a\nb\n")
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-qm", "later", cwd=other)
+        self.assertEqual(self.since(pusher=other), 2)
+
+    def test_a_rebase_onto_a_moved_base_changes_nothing(self):
+        self.base_moves()
+        self.git("rebase", "-q", "main")
+        self.assertEqual(self.since(), 0)
+
+    def test_a_merge_of_the_base_changes_nothing(self):
+        self.base_moves()
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.since("--no-ff"), 0)
+
+    def test_a_handover_that_conflicts_with_the_moved_base_isnt_measured(self):
+        self.base_moves(0)
+        self.git("merge", "-q", "-X", "ours", "--no-edit", "main")
+        self.assertIsNone(self.since())
+
+    def test_a_layer_merged_with_the_one_below_it_counts_only_what_came_after(self):
+        below = self.handed
+        self.write("top.py", "top\n")
+        self.handed = self.commit("top")
+        self.write("top.py", "top\nmore\n")
+        self.commit("later")
+        self.assertEqual(self.since(fork=below), 1)
+
+    def test_the_bases_log_has_each_commit_since_with_its_whole_message(self):
+        self.git("switch", "-q", "main")
+        self.write("new.py", "a")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "Revert it", "-m", "This reverts commit x.\nAnd more.")
+        self.git("push", "-q", "origin", "main")
+        since = int(self.git("log", "-1", "--format=%ct"))
+        [first, *_] = found = Tools().base_log(self.work, "main", since)
+        self.assertEqual((first[0], first[1], first[2].strip()), (self.rev(), since, "Revert it\n\nThis reverts commit x.\nAnd more."))
+        self.assertEqual(Tools().base_log(self.work, "main", since + 3600), [])
+        self.assertTrue(all(at >= since for _, at, _ in found))
+
+    def test_a_binary_file_counts_as_one_line(self):
+        (self.work / "a.bin").write_bytes(b"\0\1")
+        self.commit("binary")
+        self.assertEqual(self.since(), 1)
 
 
 class HooksGuard(Case):
@@ -5081,6 +5665,9 @@ class LocalSettings(Case):
         self.assertIn("- Built it.", handover)
         self.assertIn("settings.local.changed.json", handover)
         self.assertEqual((self.engine.store.files(run) / "settings.local.changed.json").read_text(), '{"hooks": {}}')
+        # Either can hold the agent token.
+        for path in (self.engine.store.files(run) / "settings.local.changed.json", self.engine.store.root / "local-settings.json"):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600, path.name)
 
     def test_a_deleted_file_is_in_the_handover(self):
         run = self.to_implement()

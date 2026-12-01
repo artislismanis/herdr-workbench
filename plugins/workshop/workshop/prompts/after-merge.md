@@ -6,17 +6,17 @@
    - Holds: the output matches what the check says it must.
    - Not yet: GitHub or another service has not done its part since the merge, such as a scheduled run that has not started.
    - Fails: the output is wrong, and the check says what to change, or the cause is plain.
-4. Where a check fails and the fix is a change to files in the repo, make it on a new branch from `origin/{base}` in this checkout. Commit it, push the branch and open a draft PR with `gh pr create --draft`. Its description links {pr} and says which check it fixes, with the output that shows it.
+4. Where a check fails and the fix is a change to files in the repo, make it on a new branch from `origin/{base}` in this checkout. Commit it and push the branch, with every such fix on the one branch.
 
 <!-- workshop -->
 
-You may run read-only `gh` and `git` commands, push your fix branch and open its draft PR. Do not merge, deploy, post a comment or change any setting on GitHub.
+You may run read-only `gh` and `git` commands and push your fix branch. Don't open its PR: write `{run}/fix-pr.json`, a JSON object with `branch`, `title` and `body` as text, and workshop opens the draft when you finish. The body links {pr} and says which check it fixes, with the output that shows it. Do not merge, deploy, post a comment or change any setting on GitHub.
 
 Write your report to `{out}`:
 
 - For each check: the check, the command you ran, the output that decides it, and which of the three it is.
-- The link to any draft PR you opened.
+- The branch of any fix you pushed. Workshop adds its draft PR's link.
 - A `## Needs you` section with what only a person can do, or nothing under it.
 - A `## Handover` section: two to four short bullets.
 
-End it with a last line that is exactly `VERDICT: PASS` if every check holds, `VERDICT: LATER` if any is not yet due and none fails, or `VERDICT: FAILED` if any fails.
+End it with a last line that is exactly `VERDICT: PASS` if every check holds, `VERDICT: LATER` if any is not yet due and none fails, or `VERDICT: FAILED` if any fails. Where none fails and every check that doesn't hold is one only a person can run, as no agent can reach the place it looks, end with `VERDICT: PERSON` instead, even if it isn't due yet. Say in `## Needs you` what to check and when.
