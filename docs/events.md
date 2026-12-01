@@ -401,7 +401,7 @@ An agent changed the checkout's local Claude settings, and workshop put them bac
 
 ## `shadow`
 
-What an automatic approval would have decided at a gate or at handover. Nothing acts on it. A gate has only the first four fields. Since 2026-11-30.
+What an automatic approval would have decided at a gate or at handover. Nothing acts on it. A gate has only the first four fields and `size`. Since 2026-11-30.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -417,6 +417,7 @@ What an automatic approval would have decided at a gate or at handover. Nothing 
 | `never_auto` | sometimes |  | the changed files that always ask |
 | `reviewer` | sometimes |  | the AI reviewer's `risk`, `safe` categories and `confidence`, null without them |
 | `head` | sometimes |  | the commit it judged |
+| `size` | sometimes | 2026-11-30 | `S`, `M` or `L` as chosen at prepare, empty if none was |
 
 ## `signed_off`
 
@@ -426,6 +427,16 @@ A section you agreed was written on the ticket. Since 2026-11-01.
 |---|---|---|---|
 | `step` | always |  | the step's id |
 | `section` | always |  | the section's heading |
+
+## `sized`
+
+A new ticket was given a size as its preparing began. Since 2026-11-30.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `size` | always |  | `S`, `M` or `L` |
+| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither |
+| `suggested` | always |  | the size suggested to you, empty if none |
 
 ## `skipped`
 

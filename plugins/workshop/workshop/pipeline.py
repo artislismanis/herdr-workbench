@@ -13,6 +13,7 @@ EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume rel
 EFFORT = "medium"  # for a step that sets none, so custom steps and ones workshop slots in get it too
 SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in the order they read
 STAGES = ("planned", "designed")
+SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
 STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "proposals", "ask", "go", "change", "mcp"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}

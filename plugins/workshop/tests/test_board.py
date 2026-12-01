@@ -17,7 +17,7 @@ from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, REVIEW, WHEEL,
 from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.store import FOCUS, Run, Store  # noqa: E402
+from workshop.store import FOCUS, SIZING, Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 PIPELINE = {"name": "x", "steps": [{"id": "plan", "kind": "agent", "prompt": "tasks.md"}, {"id": "verify", "kind": "agent", "prompt": "ai-review.md"}, {"id": "pr", "kind": "draft_pr"}]}
@@ -1747,7 +1747,7 @@ class Keys(unittest.TestCase):
         self.board.press(ord("p"))
         self.assertIn("idea", joined(self.board.note(100)))
         self.type_in("7")
-        self.assertEqual(self.sent(), ("prepare", "7"))
+        self.assertEqual(self.sent(), ("size", "7"))
 
     def test_with_several_repos_p_asks_which_one_first(self):
         self.board.cfg = {"repos": {"one": {}, "two": {}}}
@@ -1759,7 +1759,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.board.typed, "")
         self.assertIn("in two?", joined(self.board.note(100)))
         self.type_in("7")
-        self.assertEqual(self.sent(), ("prepare", "two/7"))
+        self.assertEqual(self.sent(), ("size", "two/7"))
 
     def on_backlog(self):
         self.store.write(SNAPSHOT, {"repos": {"b": Backlog.snapshot["repos"]["r"]}})  # r has runs 1 and 2, so its cards would be started
@@ -1790,13 +1790,97 @@ class Keys(unittest.TestCase):
         self.assertIn("p starts the next Prepare talk", joined(self.board.lines(WIDE)))
         self.board.press(ord("p"), WIDE)
         self.assertEqual(self.board.asking.options[0][0], "b/2  Ready")
-        self.assertEqual(self.sent(), ("prepare", "b/2"))
+        self.assertEqual(self.sent(), ("size", "b/2"))
+
+    def test_a_new_card_says_p_asks_its_size_first(self):
+        self.on_backlog()
+        self.board.press(10, WIDE)
+        self.assertIn("p asks its size first", joined(self.board.lines(WIDE)))
+
+    def asked_for_size(self, **entry):
+        """You chose a ticket to prepare, and the size command has finished."""
+        self.board.tab = BACKLOG
+        self.board.press(ord("p"))
+        self.type_in("7")
+        self.sent()
+        self.board.refreshing = False  # the thread was stubbed, so nothing else clears it
+        self.board.pending.clear()
+        if entry:
+            self.store.write(SIZING, {"7": {"ticket": "r/7", "size": "", "why": "", "label": False, "ask": True} | entry})
+
+    def sizes(self):
+        return [label.split()[0] for label, _, _ in self.board.asking.options]
+
+    def test_the_size_is_asked_with_the_suggestion_first_and_why(self):
+        self.asked_for_size(size="L", why="Several parts.")
+        self.board.carry_on()
+        self.assertEqual(self.sizes(), ["L", "S", "M"])
+        self.assertIn("Suggested L: Several parts.", joined(self.board.note(100)))
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--large"))
+
+    def test_a_labelled_size_is_first_and_says_so(self):
+        self.asked_for_size(size="S", label=True)
+        self.board.carry_on()
+        self.assertIn("It's labelled S.", joined(self.board.note(100)))
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--small"))
+
+    def test_with_no_suggestion_medium_is_first(self):
+        self.asked_for_size(size="")
+        self.board.carry_on()
+        self.assertEqual(self.sizes(), ["M", "S", "L"])
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--medium"))
+
+    def test_the_size_question_takes_no_words_of_your_own(self):
+        self.asked_for_size(size="")
+        self.board.carry_on()
+        self.type_in("huge")
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(curses.KEY_DOWN)
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--large"))
+
+    def test_a_ticket_past_new_is_prepared_at_once(self):
+        self.asked_for_size(ask=False)
+        with mock.patch("workshop.board.threading.Thread"):
+            self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+        self.assertEqual(self.board.pending, [("prepare", "r/7")])
+
+    def test_the_size_waits_for_the_command(self):
+        self.asked_for_size(size="S")
+        self.board.refreshing = True
+        self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+        self.board.refreshing = False
+        self.board.carry_on()
+        self.assertEqual(self.board.asking.key, "r/7")
+
+    def test_the_size_never_replaces_a_question_youre_answering(self):
+        self.asked_for_size(size="S")
+        self.board.press(ord("p"))
+        asking = self.board.asking
+        self.board.carry_on()
+        self.assertIs(self.board.asking, asking)
+        self.board.press(27)
+        self.board.carry_on()
+        self.assertEqual(self.board.asking.key, "r/7")
+
+    def test_a_size_command_that_failed_asks_nothing(self):
+        self.asked_for_size(size="S")
+        self.board.failed = True
+        self.board.carry_on()
+        self.assertEqual((self.board.asking, self.board.sizing), (None, []))
+
+    def test_with_nothing_saved_the_board_stops_waiting(self):
+        self.asked_for_size()
+        self.board.carry_on()
+        self.assertEqual((self.board.asking, self.board.sizing), (None, []))
 
     def test_p_on_a_card_still_takes_an_idea(self):
         self.on_backlog()
         self.board.press(ord("p"), WIDE)
         self.type_in("a dark mode")
-        self.assertEqual(self.sent(), ("prepare", "b/a dark mode"))
+        self.assertEqual(self.sent(), ("size", "b/a dark mode"))
 
     def test_a_filter_narrows_the_list_and_its_keys_are_only_typing(self):
         self.board.tab = DELIVERY

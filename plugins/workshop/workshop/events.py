@@ -117,7 +117,7 @@ EVENTS = {
     "settings_restored": Event("2026-11-28", "An agent changed the checkout's local Claude settings, and workshop put them back.", {"copy": Field("where the changed file was kept, empty if it had been deleted")}),
     "shadow": Event(
         "2026-11-30",
-        "What an automatic approval would have decided at a gate or at handover. Nothing acts on it. A gate has only the first four fields.",
+        "What an automatic approval would have decided at a gate or at handover. Nothing acts on it. A gate has only the first four fields and `size`.",
         {"step": Field("the gate's id, or `handover`"), "verdict": Field("`passes` or `asks`"), "why": Field("a list of every reason it asks"), "source": Field("`ticket`, or the sweep that filed the ticket")},
         {
             "score": Field("the diff's risk score"),
@@ -128,9 +128,15 @@ EVENTS = {
             "never_auto": Field("the changed files that always ask"),
             "reviewer": Field("the AI reviewer's `risk`, `safe` categories and `confidence`, null without them"),
             "head": Field("the commit it judged"),
+            "size": Field("`S`, `M` or `L` as chosen at prepare, empty if none was", "2026-11-30"),
         },
     ),
     "signed_off": Event("2026-11-01", "A section you agreed was written on the ticket.", {"step": STEP, "section": Field("the section's heading")}),
+    "sized": Event(
+        "2026-11-30",
+        "A new ticket was given a size as its preparing began.",
+        {"size": Field("`S`, `M` or `L`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither"), "suggested": Field("the size suggested to you, empty if none")},
+    ),
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",

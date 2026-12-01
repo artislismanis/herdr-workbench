@@ -634,11 +634,11 @@ class Tools:
             return ""
 
     def claude(self, prompt: str, model: str, tools: list[str]) -> dict[str, Any]:
-        """One call with only these tools, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
+        """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
         try:
-            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), "--allowedTools", *tools], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=CHAT_TIMEOUT)
+            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=CHAT_TIMEOUT)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         try:

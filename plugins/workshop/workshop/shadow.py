@@ -164,11 +164,13 @@ def at_gate(source: str) -> tuple[str, list[str]]:
     return ("asks", ["it's your ticket, and there's no diff to judge yet"]) if source == "ticket" else ("passes", [])
 
 
-def decide(policy: Policy, files: Files, ranked: float | None, source: str, reviewer: dict[str, Any] | None) -> tuple[str, list[str]]:
+def decide(policy: Policy, files: Files, ranked: float | None, source: str, reviewer: dict[str, Any] | None, size: str = "") -> tuple[str, list[str]]:
     """passes or asks, with every reason it asks, so another bar can be replayed from the log."""
     why = [policy.error] if policy.error else []
     if not files:
         why.append("the diff shows no changed files")
+    if size in ("M", "L"):  # none says nothing, so a ticket never sized is judged on the rest
+        why.append(f"it's sized {size}, and only S is a candidate")
     bar, confidence = float(SWEEP_BARS.get(source, BAR)), CONFIDENCE
     for path, _, _ in files:
         rules = policy.matching(path)

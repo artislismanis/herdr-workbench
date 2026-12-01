@@ -342,6 +342,13 @@ class Prompts(unittest.TestCase):
         self.assertIn("mine", named.call_args.args[2])
         self.assertIn("fix-ci", named.call_args.args[2])
 
+    def test_the_medium_prepare_pipeline_is_checked_with_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+                _repo("r", {"path": tmp}, {}, False, [])
+        self.assertIn("prepare-medium", named.call_args.args[2])
+
     def test_says_where_each_pipeline_comes_from_and_which_are_broken(self):
         tmp = Path(tempfile.mkdtemp())
         mine = tmp / "repos" / "r" / "pipelines"

@@ -799,6 +799,24 @@ class Prepare(unittest.TestCase):
         self.agree(run, "design", "### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
         self.assertEqual(forwarded, [("7", "designed")])
 
+    def medium(self, text):
+        return self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "grill-plan", text)
+
+    def test_a_medium_talks_yes_signs_off_the_design_and_queues_with_no_plan_label(self):
+        forwarded = []
+        self.ticket.forward = lambda key, move: forwarded.append(move)
+        self.ticket.label = "ai"
+        run = self.medium("### How\n\nLike so.\n\nQUEUE: 1\nVERDICT: READY\n")
+        self.assertTrue(self.ticket.text.startswith("## Design\n\n### How"))
+        self.assertEqual(self.ticket.tags, ["designed", "ai"])
+        self.assertEqual((forwarded, run.status, run.landed_as), (["designed"], "done", "queued"))
+        self.assertIn(str(self.engine.store.files(run) / "grill-plan.md"), self.tools.prompts[0][1])
+
+    def test_a_medium_talk_held_back_stays_designed(self):
+        self.ticket.label = "ai"
+        self.medium("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual(self.ticket.tags, ["designed"])
+
     def finished(self):
         return self.design("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
 
@@ -871,7 +889,7 @@ class Prepare(unittest.TestCase):
         report = "### What\n\nA thing.\n\nHANDOFF: 9 | Test the edge cases end to end.\nHANDOFF: new infra | Grant the read | Grant SELECT on both catalogs.\nVERDICT: READY\n"
         self.agree(self.start(), text=report)
         self.assertEqual(handed, [("7", "9", "Test the edge cases end to end.")])
-        self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed"])])
+        self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed", "size-s", "size-m", "size-l"])])
         self.assertNotIn("HANDOFF", self.ticket.text)
         self.assertIn("### Handed on\n\n- 9: Test the edge cases end to end.\n- 12: Grant SELECT on both catalogs.", self.ticket.text)
 
@@ -2255,6 +2273,26 @@ class Shadow(unittest.TestCase):
         self.assertEqual((found["step"], found["verdict"], found["why"], found["source"]), ("handover", "passes", [], "ticket"))
         self.assertEqual((found["head"], found["percentile"], found["past"], found["files"], found["lines"], found["never_auto"]), ("one", 0.0, 10, 1, 1, []))
         self.assertEqual(found["reviewer"], {"risk": "low", "safe": ["new tests"], "confidence": 9})
+
+    def sized(self, size, repo="r", key="prep-7"):
+        self.engine.store.note(repo, key, "sized", size=size, by="you", suggested="")
+
+    def test_the_size_chosen_at_prepare_is_logged_and_only_small_can_pass(self):
+        self.past()
+        self.sized("S", key="prep-7")
+        self.sized("S", key="prep-8")
+        self.sized("M", key="prep-8")  # the last one counts
+        self.sized("L", repo="other", key="prep-7")
+        for key in ("7", "8"):
+            self.finish(key=key)
+        found = [(self.logged(key=key)[0]["size"], self.logged(key=key)[0]["verdict"]) for key in ("7", "8")]
+        self.assertEqual(found, [("S", "passes"), ("M", "asks")])
+        self.assertIn("it's sized M, and only S is a candidate", self.logged(key="8")[0]["why"])
+
+    def test_a_gate_logs_the_size_too(self):
+        self.sized("L")
+        self.finish("Tasks.\n\nVERDICT: PASS\n", {"name": "x", "steps": [{"id": "approve", "kind": "gate", "report": "approve"}]})
+        self.assertEqual(self.logged()[0]["size"], "L")
 
     def test_the_run_ends_the_same_whether_it_passes_or_asks(self):
         self.past()

@@ -167,6 +167,40 @@ class ShadowVerdicts(unittest.TestCase):
         self.assertNotIn("Shadow", stats([spent("1", "build"), merged("1")]))
 
 
+def sized(key, size):
+    return {"type": "sized", "repo": "a", "key": f"prep-{key}", "size": size}
+
+
+def tasks(key, verdict):
+    return {"type": "step", "repo": "a", "key": key, "step": "tasks", "state": "done", "verdict": verdict}
+
+
+class PrepareBySize(unittest.TestCase):
+    def block(self, events):
+        lines = stats(events).splitlines()
+        start = lines.index("Prepare cost by size:") + 1
+        return [line.strip() for line in lines[start : start + next((n for n, line in enumerate(lines[start:]) if not line.startswith("  ")), len(lines))]]
+
+    def test_each_size_has_its_tickets_cost_and_blocked_count(self):
+        events = [
+            sized("1", "S"), spent("1", "tasks", usd=9.0), tasks("1", "BLOCKED"), tasks("1", "BLOCKED"),
+            sized("2", "S"), spent("prep-2", "size", usd=0.5),
+            sized("3", "L"), sized("3", "M"), spent("prep-3", "size", usd=0.5), spent("prep-3", "grill-plan", usd=3.5), tasks("3", "READY"),
+            spent("prep-4", "design", usd=2.0),
+        ]
+        self.assertEqual(self.block(events), [
+            "S: 2 tickets, $0.25 each, 1 with tasks BLOCKED",
+            "M: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
+            "unsized: 1 tickets, $2.00 each, 0 with tasks BLOCKED",
+        ])
+
+    def test_an_unpriced_round_is_said(self):
+        self.assertIn("plus unpriced", self.block([sized("1", "L"), spent("prep-1", "design", usd=None)])[0])
+
+    def test_a_log_with_no_preparing_says_nothing(self):
+        self.assertNotIn("by size", stats([spent("1", "build")]))
+
+
 class Stats(unittest.TestCase):
     def test_nothing_yet(self):
         self.assertEqual(stats([]), "Nothing recorded yet.")

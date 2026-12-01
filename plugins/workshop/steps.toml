@@ -101,6 +101,21 @@ section = "Design"
 label = "designed"
 queues = true
 
+# A medium ticket's one talk, over requirements and design together.
+[step.grill-plan]
+stage = "Design"
+kind = "agent"
+prompt = "grill-plan.md"
+interactive = true
+fresh = true
+read_only = true
+model = "sonnet"
+effort = "medium"
+verdict = ["READY"]
+section = "Design"
+label = "designed"
+queues = true
+
 [step.queue]
 stage = "Queue"
 kind = "agent"

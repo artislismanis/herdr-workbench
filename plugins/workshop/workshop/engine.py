@@ -1241,13 +1241,17 @@ class Engine:
                 return e["key"].removeprefix("sweep-").rpartition("-")[0]
         return "ticket"
 
+    def _size(self, run: Run) -> str:
+        """The size chosen at prepare, from the log, as a ticket's label can be changed by others."""
+        return next((e["size"] for e in reversed(self.store.history()) if e["type"] == "sized" and e["repo"] == run.repo and e["key"] == f"prep-{run.key}"), "")
+
     def _shadow(self, run: Run, step: str) -> None:
         """Logs what an automatic approval would decide here. Nothing acts on it, so a failure never stops the run."""
         try:
-            source = self._source_kind(run)
+            source, size = self._source_kind(run), self._size(run)
             if step != "handover":
                 verdict, why = shadow.at_gate(source)
-                self.store.event(run, "shadow", step=step, verdict=verdict, why=why, source=source)
+                self.store.event(run, "shadow", step=step, verdict=verdict, why=why, source=source, size=size)
                 return
             work = Path(run.worktree)
             files = self.tools.changed_lines(work, run.base)
@@ -1257,9 +1261,9 @@ class Engine:
             percentile = shadow.percentile(score, past)
             report = next((self._report(run, s) for s in run.pipeline["steps"] if s["id"] == "ai-review"), None)
             reviewer = risk_view(report.read_text(encoding="utf-8", errors="replace")) if report and report.exists() else None
-            verdict, why = shadow.decide(policy, files, percentile, source, reviewer)
+            verdict, why = shadow.decide(policy, files, percentile, source, reviewer, size)
             self.store.event(
-                run, "shadow", step=step, verdict=verdict, why=why, source=source, score=score, percentile=percentile, past=len(past), files=len(files),
+                run, "shadow", step=step, verdict=verdict, why=why, source=source, size=size, score=score, percentile=percentile, past=len(past), files=len(files),
                 lines=sum((added or 0) + (deleted or 0) for _, added, deleted in files), never_auto=[path for path, _, _ in files if policy.never_auto(path)], reviewer=reviewer, head=self.tools.head(work),
             )
         except STOPS as failed:

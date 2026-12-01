@@ -370,6 +370,12 @@ class TheCall(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["input"], "hello")
         self.assertEqual(run.call_args.args[0][-2:], ["--allowedTools", "mcp__s__read"])
 
+    def test_no_tools_turns_them_all_off(self):
+        with mock.patch("workshop.tools.subprocess.run", return_value=mock.Mock(stdout=json.dumps({"result": "", "usage": {}}), stderr="")) as run:
+            Tools().claude("hello", "claude-haiku-5-5", [])
+        self.assertEqual(run.call_args.args[0][-2:], ["--tools", ""])
+        self.assertNotIn("--allowedTools", run.call_args.args[0])
+
     def test_an_error_is_a_failure(self):
         with self.assertRaises(ToolError):
             self.call(json.dumps({"is_error": True, "result": "nope"}))

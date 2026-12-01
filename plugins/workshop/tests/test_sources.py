@@ -239,6 +239,40 @@ class PrepareTickets(unittest.TestCase):
         self.assertEqual(self.source.stages("prep-7"), ["planned"])
 
 
+class TicketSizes(unittest.TestCase):
+    def setUp(self):
+        self.inner = mock.Mock(label="ai")
+        self.source = PrepareSource(self.inner, {})
+
+    def test_a_size_is_read_from_its_label(self):
+        for size, label in (("S", "size-s"), ("M", "size-m"), ("L", "size-l")):
+            self.inner.labels.return_value = ["bug", label]
+            self.assertEqual(self.source.size("prep-7"), size)
+
+    def test_no_size_label_or_two_is_no_size(self):
+        for labels in ([], ["size-s", "size-l"]):
+            self.inner.labels.return_value = labels
+            self.assertEqual(self.source.size("prep-7"), "")
+
+    def test_your_label_names_are_used(self):
+        source = PrepareSource(self.inner, {"small": "tiny"})
+        self.inner.labels.return_value = ["tiny"]
+        self.assertEqual(source.size("prep-7"), "S")
+        source.set_size("prep-7", "S")
+        self.inner.tag.assert_called_once_with("7", "tiny")
+
+    def test_setting_a_size_removes_only_another_size_the_ticket_has(self):
+        self.inner.labels.return_value = ["size-s", "bug"]
+        self.source.set_size("prep-AB-12", "M")
+        self.inner.untag.assert_called_once_with("AB-12", "size-s")
+        self.inner.tag.assert_called_once_with("AB-12", "size-m")
+
+    def test_the_delivery_label_means_its_queued(self):
+        for labels, queued in ((["ai"], True), (["designed"], False)):
+            self.inner.labels.return_value = labels
+            self.assertEqual(self.source.in_queue("prep-7"), queued)
+
+
 class SweepTickets(unittest.TestCase):
     def setUp(self):
         self.inner = mock.Mock()

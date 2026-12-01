@@ -99,10 +99,10 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 | `commands.logs` | `logs` sweep proposes nothing | Using the logs sweep |
 | `commands.ci` per repo | A draft gets checks only where the repo's CI runs on drafts | The repo's CI skips drafts. The command starts CI on `$BRANCH` after each push, such as `az pipelines run --id <n> --branch "$BRANCH"`. Without it, the `ci` step passes with a note that no checks ran |
 | `[review] copilot` | Off: no Copilot review of a draft | The org has Copilot code review. Copilot reviews each draft, and its threads go back to the builder before you see the draft. Needs `ci` and `copilot` in the `ticket` pipeline's steps where the user keeps their own `ticket.toml` |
-| `[backlog]` labels | `planned`, `designed` | Team already uses other names |
+| `[backlog]` labels | `planned`, `designed`, `size-s`, `size-m`, `size-l` (keys `small`, `medium`, `large`) | Team already uses other names |
 | `done_hours` | 24 | Finished work should linger longer or shorter |
 | `[review] after_post`, `block_failing_ci`, `[chat.reactions]` | Off, off, `eyes` for the claim and no other reaction | Fine-tuning chat reviews |
-| `pipeline` and friends per repo | `ticket`, `review`, `reply`, `fix-ci`, `fix-conflict`, `prepare` | e.g. `gated` for an approval after planning. Custom pipelines: README, Your own pipelines |
+| `pipeline` and friends per repo | `ticket`, `review`, `reply`, `fix-ci`, `fix-conflict`, `prepare`, `prepare-medium` (key `medium_pipeline`) | e.g. `gated` for an approval after planning. Custom pipelines: README, Your own pipelines |
 
 **Chat specifics.** Tool names depend on the user's MCP server. List the real ones (`claude mcp list`, or the tools visible in this session) and don't copy the example's: a claude.ai Slack connector's are `mcp__claude_ai_Slack__*`. `read_tools` gets read tools only (search, read channel, read thread), because message text steers that call. `react_tool` if `claim = "chat-reaction"` or `after_post = "chat-reply"`, and `reply_tool` only for `chat-reply`. With `chat-reply`, also propose `[chat.reactions]` with `approved` and `comments`: only reactions named there go out after a review, and nothing warns when none are. Take the names from the emoji the team already puts on recent asks, read with a read tool. Channels may need IDs; `slack_search_channels` can find them. Suggest a lower `check_minutes` (default 30) where chat is the review intake.
 
@@ -110,7 +110,7 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 
 Workshop's steps use only Opus and Sonnet, which every plan has. A stronger model on the person's plan, such as Fable, can advise the planning talks and reviews. Ask which models the plan includes as a line of the "use these" proposal, not as a question of its own: "Opus and Sonnet only" unless they said otherwise. If the request is only about a plan change, that line is the whole proposal. Say to run this skill again after a plan change.
 
-With a stronger model, here `fable`, each `requirements`, `design`, `queue` and `ai-review` step gets `advisor = "fable"`. That's in every pipeline the repos use that has one of them: `prepare`, `review` and `ticket`, plus `reply` and `gated` where used, or the ones a repo's `pipeline` keys name. The files go in `$WORKSHOP_PIPELINES` (default `~/.config/workshop/pipelines`).
+With a stronger model, here `fable`, each `requirements`, `design`, `grill-plan`, `queue` and `ai-review` step gets `advisor = "fable"`. That's in every pipeline the repos use that has one of them: `prepare`, `prepare-medium`, `review` and `ticket`, plus `reply` and `gated` where used, or the ones a repo's `pipeline` keys name. The files go in `$WORKSHOP_PIPELINES` (default `~/.config/workshop/pipelines`).
 
 **A pipeline file replaces the shipped one whole**, so a file holding only an advisor line fails to load. Where the person has no file of that name, copy the whole of the shipped one from the plugin folder's `pipelines/`, then add the lines. Where they have one, edit it and keep everything else. Add the line to the step's `[step.<name>]` table if there is one, as a second table of the same name is invalid TOML. Otherwise add the table:
 

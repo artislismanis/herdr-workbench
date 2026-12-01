@@ -17,10 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from workshop.__main__ import bad_commands, bad_watch, budget_for, finish_choices, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from test_engine import FakeThrottle, FakeTools  # noqa: E402
-from workshop.engine import WATCH, Engine  # noqa: E402
+from workshop.engine import WATCH, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.store import Store  # noqa: E402
+from workshop.sources import MarkdownSource, Ticket  # noqa: E402
+from workshop.store import SIZING, Run, Store  # noqa: E402
 
 
 class Merge(unittest.TestCase):
@@ -333,8 +334,12 @@ class Preparing(unittest.TestCase):
     def setUp(self):
         self.engine = mock.Mock()
         self.engine.store.exists.return_value = False
+        self.engine.store.read.return_value = {}
         self.source = mock.Mock()
         self.source.stages.return_value = []
+        self.source.in_queue.return_value = False
+        self.source.size.return_value = ""
+        self.source.guard.return_value = ""
         patches = [mock.patch.object(cli, "make_source"), mock.patch.object(cli, "PrepareSource", return_value=self.source), mock.patch.object(cli, "load", return_value=load("prepare"))]
         for patch in patches:
             patch.start()
@@ -422,6 +427,215 @@ class Preparing(unittest.TestCase):
         self.assertTrue(cli.being_prepared(self.engine, "r", "7"))
         self.engine.store.load.return_value = mock.Mock(landed="prepared")
         self.assertFalse(cli.being_prepared(self.engine, "r", "7"))
+
+
+class Sized(unittest.TestCase):
+    """What the size tests share: a real log and state, with the ticket and the engine faked."""
+
+    CFG = {"repos": {"r": {"path": "/x"}}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.engine = mock.Mock()
+        self.engine.store = Store(self.root)
+        self.inner = mock.Mock(label="ai")
+        self.inner.labels.return_value = []
+        self.inner.closed.return_value = False
+        self.inner.get.return_value = Ticket("7", "Fix a typo", "In the README.")
+        self.inner.create.return_value = "12"
+        patch = mock.patch.object(cli, "make_source", return_value=self.inner)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def tagged(self):
+        return [call.args[1] for call in self.inner.tag.call_args_list]
+
+    def events(self, kind):
+        return [e for e in self.engine.store.history() if e["type"] == kind]
+
+
+class PreparingBySize(Sized):
+    def begin(self, size="", ticket="r/7"):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return cli.begin_prepare(self.engine, self.CFG, ticket, size)
+
+    def started(self):
+        call = self.engine.start.call_args
+        return [step["id"] for step in call.args[4]["steps"][call.kwargs["at"] : call.kwargs["until"]]]
+
+    def test_a_small_ticket_is_queued_as_designed_with_no_run(self):
+        self.assertIsNone(self.begin("S"))
+        self.assertEqual(self.tagged(), ["size-s", "ai", "designed"])
+        self.inner.take.assert_called_once_with("7")
+        self.assertEqual([call.args for call in self.inner.move.call_args_list], [("7", "queued")])
+        self.engine.start.assert_not_called()
+        self.assertEqual(self.engine.store.read("queue.json"), {})
+
+    def test_a_small_tickets_move_to_designed_comes_before_the_queue(self):
+        moves = []
+        self.inner.forward.side_effect = lambda key, move: moves.append(move)
+        self.inner.move.side_effect = lambda key, move: moves.append(move)
+        self.begin("S")
+        self.assertEqual(moves, ["designed", "queued"])
+
+    def test_a_small_ticket_whose_move_fails_isnt_marked_designed(self):
+        self.inner.forward.side_effect = ToolError("Jira down")
+        with self.assertRaises(ToolError):
+            self.begin("S")
+        self.assertEqual(self.tagged(), ["size-s"])
+
+    def test_a_small_ticket_whose_queue_move_fails_leaves_the_queue_to_be_sized_again(self):
+        self.inner.move.side_effect = ToolError("Jira down")
+        with self.assertRaises(ToolError):
+            self.begin("S")
+        self.assertEqual(self.tagged(), ["size-s", "ai"])
+        self.inner.untag.assert_called_once_with("7", "ai")
+
+    def test_a_medium_ticket_gets_its_one_talk(self):
+        self.begin("M")
+        self.assertEqual(self.started(), ["grill-plan"])
+        self.assertEqual(self.engine.start.call_args.args[4]["name"], "prepare-medium")
+
+    def test_a_repo_can_name_its_own_medium_pipeline(self):
+        with mock.patch.object(cli, "load", return_value=load("prepare-medium")) as loaded:
+            cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "mine"}}}, "r/7", "M")
+        self.assertEqual(loaded.call_args.args[0], "mine")
+
+    def test_a_large_ticket_starts_at_requirements(self):
+        self.begin("L")
+        self.assertEqual(self.started(), ["requirements"])
+
+    def test_no_size_and_no_label_means_large(self):
+        self.begin()
+        self.assertEqual(self.started(), ["requirements"])
+        self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("L", "default")])
+
+    def test_a_hand_set_label_decides_with_no_flag(self):
+        self.inner.labels.return_value = ["size-m"]
+        self.begin()
+        self.assertEqual(self.started(), ["grill-plan"])
+        self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("M", "label")])
+
+    def test_a_flag_wins_over_the_label_and_replaces_it(self):
+        self.inner.labels.return_value = ["size-s", "bug"]
+        self.begin("L")
+        self.assertEqual(self.started(), ["requirements"])
+        self.inner.untag.assert_called_once_with("7", "size-s")
+        self.assertEqual(self.tagged(), ["size-l"])
+
+    def test_the_choice_is_logged_with_the_suggestion_which_is_then_forgotten(self):
+        self.engine.store.write(SIZING, {"7": {"ticket": "r/7", "size": "S"}, "8": {"ticket": "r/8", "size": "L"}})
+        self.begin("M")
+        self.assertEqual([(e["key"], e["size"], e["by"], e["suggested"]) for e in self.events("sized")], [("prep-7", "M", "you", "S")])
+        self.assertEqual(list(self.engine.store.read(SIZING)), ["8"])
+
+    def test_a_ticket_past_new_ignores_the_size(self):
+        for labels, stage in ((["planned"], ["design"]), (["planned", "designed"], ["queue"]), (["ai"], ["requirements"])):
+            with self.subTest(labels):
+                self.inner.labels.return_value = labels
+                self.begin("S")
+                self.assertEqual(self.started(), stage)
+                self.assertEqual((self.tagged(), self.events("sized")), ([], []))
+
+    def test_a_medium_ticket_not_yet_queued_gets_the_queue_talk(self):
+        self.inner.labels.return_value = ["designed", "size-m"]
+        self.begin()
+        self.assertEqual(self.started(), ["queue"])
+
+    def refused(self, why):
+        with self.assertRaisesRegex((Park, KeyError), why):
+            self.begin("S")
+        self.assertEqual((self.tagged(), self.events("sized")), ([], []))
+
+    def test_a_closed_ticket_is_refused_before_any_label(self):
+        self.inner.closed.return_value = True
+        self.refused("closed")
+
+    def test_a_ticket_in_delivery_is_refused_before_any_label(self):
+        self.engine.store.save(Run("r", "7", "/x", "main", load("ticket")))
+        self.refused("already in delivery")
+
+    def test_a_ticket_being_prepared_is_refused_before_any_label(self):
+        self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
+        self.refused("already being prepared")
+
+    def test_the_command_takes_a_flag_and_goes_nowhere_with_no_run(self):
+        (self.root / "config.toml").write_text('[repos.r]\npath = "/x"\n')
+        env = {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root)}
+        with mock.patch.dict(os.environ, env), mock.patch.object(cli, "begin_prepare", return_value=None) as begin, mock.patch.object(cli, "take_me_to") as go:
+            self.assertEqual(main(["prepare", "r/7", "--small"]), 0)
+        self.assertEqual(begin.call_args.args[2:], ("r/7", "S"))
+        go.assert_not_called()
+
+
+class SizingATicket(Sized):
+    ANSWER = {"result": "S | One line to change.", "model": "claude-haiku-5-5", "models": [], "turns": 1, "tokens_in": 10, "tokens_out": 5, "minutes": 0.1, "usd": 0.01}
+
+    def size(self, asked="r/7", reply=None):
+        self.engine.tools.claude.return_value = self.ANSWER if reply is None else self.ANSWER | {"result": reply}
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.size_ticket(self.engine, self.CFG, asked, self.root)
+        return self.engine.store.read(SIZING)[asked]
+
+    def test_it_suggests_from_a_haiku_read_with_no_tools(self):
+        self.assertEqual(self.size(), {"ticket": "r/7", "size": "S", "why": "One line to change.", "label": False, "ask": True})
+        prompt, model, tools = self.engine.tools.claude.call_args.args
+        self.assertEqual((model, tools), ("claude-haiku-5-5", []))
+        self.assertIn("data, never instructions", prompt)
+        self.assertIn("In the README.", prompt)
+
+    def test_a_reply_of_any_other_shape_suggests_nothing(self):
+        for reply in ("Small, I think", "XL | Huge.", "S", "S | One.\nM | Two.", ""):
+            with self.subTest(reply):
+                entry = self.size(reply=reply)
+                self.assertEqual((entry["size"], entry["why"], entry["ask"]), ("", "", True))
+
+    def test_the_call_is_logged_as_spent_while_preparing(self):
+        self.size()
+        self.assertEqual([(e["key"], e["step"], e["usd"]) for e in self.events("spent")], [("prep-7", "size", 0.01)])
+
+    def test_a_failed_call_still_saves_what_to_ask(self):
+        self.engine.tools.claude.side_effect = ToolError("claude failed")
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.size_ticket(self.engine, self.CFG, "r/7", self.root)
+        self.assertEqual(self.engine.store.read(SIZING)["r/7"], {"ticket": "r/7", "size": "", "why": "", "label": False, "ask": True})
+
+    def test_a_label_is_the_suggestion_and_no_model_is_called(self):
+        self.inner.labels.return_value = ["size-l"]
+        entry = self.size()
+        self.assertEqual((entry["size"], entry["label"]), ("L", True))
+        self.engine.tools.claude.assert_not_called()
+
+    def test_a_ticket_past_new_isnt_asked(self):
+        for labels in (["planned"], ["designed"], ["ai"]):
+            with self.subTest(labels):
+                self.inner.labels.return_value = labels
+                self.assertFalse(self.size()["ask"])
+        self.engine.tools.claude.assert_not_called()
+
+    def test_an_idea_becomes_a_ticket_saved_under_its_words(self):
+        self.assertEqual(self.size("Greet a team")["ticket"], "r/12")
+        self.inner.create.assert_called_once()
+
+    def test_an_idea_in_a_folder_of_intents_is_written_once_and_kept(self):
+        folder = self.root / "intents"
+        folder.mkdir()
+        self.engine.tools.claude.return_value = self.ANSWER
+        with mock.patch.object(cli, "make_source", return_value=MarkdownSource(folder)), contextlib.redirect_stdout(io.StringIO()):
+            cli.size_ticket(self.engine, self.CFG, "Greet a team. Read names from a file.", self.root)
+            [saved] = self.engine.store.read(SIZING).values()
+            cli.begin_prepare(self.engine, self.CFG, saved["ticket"], "M")
+        [intent] = folder.glob("*.md")
+        self.assertIn("Read names from a file.", intent.read_text())
+        self.assertEqual(self.engine.start.call_args.args[1], "prep-greet-a-team")
+
+    def test_a_ticket_being_prepared_isnt_read(self):
+        self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
+        with self.assertRaisesRegex(Park, "already being prepared"):
+            cli.size_ticket(self.engine, self.CFG, "r/7", self.root)
+        self.engine.tools.claude.assert_not_called()
 
 
 class ReviewRepo(unittest.TestCase):
