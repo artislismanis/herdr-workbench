@@ -806,6 +806,18 @@ class Tools:
     def unpushed(self, work: Path, branch: str) -> int:
         return int(run("git", "rev-list", "--count", f"origin/{branch}..HEAD", cwd=work).strip())
 
+    def has_branch(self, repo: Path, branch: str) -> bool:
+        return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=repo, capture_output=True).returncode == 0
+
+    def discard(self, work: Path, paths: list[str]) -> None:
+        """Puts each file back as HEAD has it, and removes those HEAD hasn't got. A rename from status names both."""
+        for path in (name for found in paths for name in found.split(" -> ")):
+            if subprocess.run(["git", "cat-file", "-e", f"HEAD:{path}"], cwd=work, capture_output=True).returncode == 0:
+                run("git", "restore", "--source=HEAD", "--staged", "--worktree", "--", f":(literal){path}", cwd=work)
+            else:
+                run("git", "rm", "-q", "--cached", "--ignore-unmatch", "--", f":(literal){path}", cwd=work)
+                (work / path).unlink(missing_ok=True)
+
     def push(self, work: Path, branch: str) -> None:
         run("git", "push", "-u", "origin", branch, cwd=work)
 

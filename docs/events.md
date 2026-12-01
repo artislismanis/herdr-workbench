@@ -107,6 +107,15 @@ A merged PR was first seen in an environment. Since 2026-11-01.
 |---|---|---|---|
 | `environment` | always |  | `preprod` or `prod` |
 
+## `discarded`
+
+A read-only step changed files that were clean before it, so workshop put them back and took its report. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `paths` | always |  | the files put back or removed |
+
 ## `dropped`
 
 A stopped run was ended without finishing. Since 2026-10-31.
@@ -271,6 +280,15 @@ Someone else acted on a PR you're reviewing. Since 2026-11-01.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `what` | always |  | a list of what they did |
+
+## `offline`
+
+gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `reason` | always |  | why, as text |
 
 ## `parked`
 
@@ -537,6 +555,15 @@ A scheduled look at a repo ended. Since 2026-11-01.
 
 A finished run's worktree and workspace were removed. Since 2026-11-01.
 
+## `unparked`
+
+A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `reason` | always |  | why it had parked |
+
 ## `waiting`
 
 A run stopped for you as planned, at a gate or with a question. Since 2026-10-31.
@@ -564,3 +591,11 @@ A run got its worktree. Since 2026-10-31.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `path` | always |  | the folder |
+
+## `worktree_gone`
+
+A run's worktree was removed under it, so workshop made it again. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `path` | always |  | the folder that had gone |
