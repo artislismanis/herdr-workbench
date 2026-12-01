@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +131,14 @@ def _names(work: Path, *args: str) -> list[str]:
         raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
     # git log can put a newline between one commit's names and the next.
     return [name for part in os.fsdecode(done.stdout).split("\0") if (name := part.lstrip("\n"))]
+
+
+def _numstat(work: Path, *revisions: str) -> list[tuple[str, int | None, int | None]]:
+    done = subprocess.run(["git", "diff", "--numstat", "-z", "--no-renames", *revisions, "--"], cwd=work, capture_output=True)
+    if done.returncode != 0:
+        raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
+    rows = (record.split("\t", 2) for record in os.fsdecode(done.stdout).split("\0") if record)
+    return [(path, None if added == "-" else int(added), None if deleted == "-" else int(deleted)) for added, deleted, path in rows]
 
 
 def _from_merge(work: Path, path: str) -> bool:
@@ -365,12 +374,26 @@ class Tools:
     def pr_state(self, url: str) -> dict[str, Any]:
         if (hit := self._warmed("pr_state", url)) is not None:
             return hit
-        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedBy,latestReviews")
+        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews")
         # GitHub leaves the decision blank on a branch whose rules ask for no review, though people approved it.
         if not pr.get("reviewDecision"):
             standing = {r["state"] for r in pr.get("latestReviews") or []}
             pr["reviewDecision"] = "APPROVED" if "APPROVED" in standing and "CHANGES_REQUESTED" not in standing else ""
         return pr
+
+    def timeline(self, url: str) -> list[dict[str, Any]]:
+        """Everything GitHub lists on the PR's own page, such as when it was marked ready."""
+        if (hit := self._warmed("timeline", url)) is not None:
+            return hit
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        return [event for page in run_json("gh", "api", f"repos/{owner}/{repo}/issues/{number}/timeline", "--paginate", "--slurp") for event in page]
+
+    def base_log(self, repo: Path, base: str, since: float) -> list[tuple[str, float, str]]:
+        """The commits on origin's base made since then: each one's hash, commit time and message."""
+        run("git", "fetch", "-q", "origin", base, cwd=repo)
+        after = datetime.fromtimestamp(since, UTC).isoformat()
+        found = run("git", "log", "-z", "--format=%H%x1f%ct%x1f%B", f"--since={after}", f"origin/{base}", "--", cwd=repo)
+        return [(commit, float(at), message) for commit, at, message in (record.split("\x1f", 2) for record in found.split("\0") if record)]
 
     def approve(self, url: str, body: str) -> None:
         try:
@@ -747,11 +770,27 @@ class Tools:
 
     def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
-        done = subprocess.run(["git", "diff", "--numstat", "-z", "--no-renames", f"origin/{base}...HEAD", "--"], cwd=work, capture_output=True)
-        if done.returncode != 0:
-            raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
-        rows = (record.split("\t", 2) for record in os.fsdecode(done.stdout).split("\0") if record)
-        return [(path, None if added == "-" else int(added), None if deleted == "-" else int(deleted)) for added, deleted, path in rows]
+        return _numstat(work, f"origin/{base}...HEAD")
+
+    def changed_since(self, repo: Path, url: str, base: str, fork: str, handed: str, merge_commit: str, head: str) -> int | None:
+        """Lines the merged head differs by from the commit handed over, once that's moved onto the base the head ended on. None where moving it conflicts.
+
+        Run in the main checkout, as the run's worktree may be gone. A binary file counts as 1.
+        """
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        # The PR's own ref holds a head pushed from elsewhere, even once its branch is deleted.
+        run("git", "fetch", "-q", "origin", f"refs/pull/{number}/head", f"refs/heads/{base}", cwd=repo)
+        # The merge commit's first parent is the base before the merge, however it merged. The base as it is now would hold the head already.
+        onto = run("git", "merge-base", f"{merge_commit}^1", head, cwd=repo).strip()
+        # A fork further back means the commits below went in with this one, so nothing under the handover has moved.
+        if subprocess.run(["git", "merge-base", "--is-ancestor", onto, fork], cwd=repo, capture_output=True).returncode != 0:
+            done = subprocess.run(["git", "merge-tree", "--write-tree", f"--merge-base={fork}", onto, handed], cwd=repo, capture_output=True, text=True)
+            if done.returncode == 1:
+                return None  # counting it would count the conflict markers
+            if done.returncode != 0:
+                raise ToolError(f"git merge-tree failed: {done.stderr.strip()}")
+            handed = done.stdout.splitlines()[0]
+        return sum(1 if added is None else added + (deleted or 0) for _, added, deleted in _numstat(repo, handed, head))
 
     def file_at(self, work: Path, ref: str, path: str) -> str | None:
         """A file as a commit has it, or None where it has none."""

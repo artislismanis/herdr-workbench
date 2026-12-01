@@ -113,7 +113,7 @@ def shadow(key, verdict="passes", step="handover", source="ticket", head="h"):
 
 
 def then(kind, key, **fields):
-    return {"type": kind, "repo": "a", "key": key, **fields}
+    return {"at": "2026-11-09T10:00:00Z", "type": kind, "repo": "a", "key": key, **fields}
 
 
 def merged(key, head="h"):
@@ -201,6 +201,92 @@ class PrepareBySize(unittest.TestCase):
         self.assertNotIn("by size", stats([spent("1", "build")]))
 
 
+def on(kind, key, month, day, hour, minute=0, repo="a", **fields):
+    """An event at a UTC time in 2026."""
+    return {"at": f"2026-{month:02}-{day:02}T{hour:02}:{minute:02}:00Z", "type": kind, "repo": repo, "key": key, **fields}
+
+
+def utc(month, day, hour, minute=0):
+    return datetime(2026, month, day, hour, minute, tzinfo=UTC).timestamp()
+
+
+def cost(key, month, day, usd, repo="a"):
+    return {**spent(key, "build", usd, repo), "at": f"2026-{month:02}-{day:02}T08:00:00Z"}
+
+
+def delivery(key, month, day, queued=None, ready=None, changed=0, pr=None):
+    """Claimed at 09:00, drafted at 11:00, merged at 15:00 and seen by a tick later."""
+    pr = f"https://x.test/o/r/pull/{pr or key}"
+    return [
+        on("claimed", key, month, day, 9, queued_at=queued),
+        on("step", key, month, day, 11, step="open-pr", state="done", pr=pr),
+        on("finished", key, month, day, 11, 30, pr=pr),
+        on("merged", key, month, day, 16, by="me", approved=True, merged_at=utc(month, day, 15), ready_at=ready, changed=changed),
+    ]
+
+
+def failed(key, month, day, verdict="FAILED"):
+    return on("step", key, month, day, 17, step="after-merge", state="done", verdict=verdict)
+
+
+def later(kind, key, repo="a", **fields):
+    return on(kind, key, 11, 20, 9, repo=repo, pr=f"https://x.test/o/r/pull/{key}", **fields)
+
+
+class Outcomes(unittest.TestCase):
+    LOG = [
+        cost("prep-1", 10, 4, 2.0), cost("1", 10, 5, 3.0),
+        *delivery("1", 10, 5, queued=utc(10, 5, 7), ready=utc(10, 5, 12)),
+        cost("ci-1", 10, 5, 1.0), cost("ci-1", 10, 5, 50.0, repo="b"),
+        cost("2", 10, 6, 4.0), *delivery("2", 10, 6, ready=utc(10, 6, 14), changed=40),
+        on("after_merge", "2", 10, 6, 16), failed("2", 10, 6), failed("2", 10, 6, "PASS"),
+        cost("3", 11, 2, None), cost("reply-3", 11, 2, 5.0), cost("conflict-3", 11, 2, 1.0),
+        *delivery("3", 11, 2, changed=10), on("after_merge", "3", 11, 2, 16), failed("3", 11, 2, "PASS"),
+        cost("4", 11, 3, 2.0), *delivery("4", 11, 3, changed=30),
+        cost("5", 11, 4, 2.0), *delivery("5", 11, 4, changed=None),
+        *(later("followed_up", "1", fix=f"https://x.test/o/r/pull/{n}") for n in (20, 21)),  # one PR, however many fixes
+        later("reopened", "1"), later("reverted", "4", commit="c"), later("reverted", "4", repo="b", commit="c"),
+    ]
+
+    def block(self, events):
+        lines = stats(events).splitlines()
+        start = lines.index("Outcomes by month merged:")
+        return lines[start : next(n for n, line in enumerate(lines) if n > start and not line.startswith("  "))]
+
+    def test_each_month_has_its_cost_beside_its_quality(self):
+        self.assertEqual(self.block(self.LOG), [
+            "Outcomes by month merged:",
+            "  2026-10: 2 PRs merged, $5.00 each",
+            "    Merged unchanged: 1 of 2, the rest by a median of 40 lines",
+            "    Lead time, medians: queued to draft 3.0 h, draft to ready 2.0 h, ready to merged 2.0 h, in all 7.0 h",
+            "    After merge: 1 of 1 failed their checks, 1 tickets reopened, 1 followed by a fix, 0 reverted",
+            "  2026-11: 3 PRs merged, $3.33 each plus unpriced",
+            "    Merged unchanged: 0 of 2, the rest by a median of 20 lines, 1 not measured",
+            "    Lead time, medians: queued to draft 2.0 h, in all 6.0 h",
+            "    After merge: 0 of 1 failed their checks, 0 tickets reopened, 0 followed by a fix, 1 reverted",
+        ])
+
+    def test_a_line_from_before_changes_were_counted_is_not_unchanged(self):
+        events = [spent("1", "build"), on("merged", "1", 11, 2, 9, by="me", approved=True, head="h")]
+        self.assertEqual(self.block(events)[1:], ["  2026-11: 1 PRs merged, $0.50 each", "    Merged unchanged: 1 not measured", "    After merge: 0 of 0 failed their checks, 0 tickets reopened, 0 followed by a fix, 0 reverted"])
+
+    def test_a_ticket_that_merged_twice_splits_its_spend_by_when(self):
+        events = [
+            cost("1", 10, 4, 3.0), *delivery("1", 10, 5, pr="7"),
+            cost("prep-1", 11, 1, 1.0), cost("1", 11, 1, 4.0), *delivery("1", 11, 2, pr="8"),
+            cost("1", 11, 9, 2.0),  # after the last merge, so it's the last one's
+        ]
+        found = [line for line in self.block(events) if "PRs merged" in line]
+        self.assertEqual(found, ["  2026-10: 1 PRs merged, $3.00 each", "  2026-11: 1 PRs merged, $7.00 each"])
+
+    def test_without_a_ready_time_from_github_your_own_marking_counts(self):
+        events = [spent("1", "build"), *delivery("1", 11, 2), on("ready", "1", 11, 2, 12)]
+        self.assertIn("draft to ready 1.0 h, ready to merged 3.0 h", self.block(events)[3])
+
+    def test_a_log_with_no_merges_shows_nothing(self):
+        self.assertNotIn("Outcomes", stats([spent("1", "build"), done("1")]))
+
+
 class Stats(unittest.TestCase):
     def test_nothing_yet(self):
         self.assertEqual(stats([]), "Nothing recorded yet.")
@@ -250,7 +336,7 @@ class Stats(unittest.TestCase):
         self.assertIn("1 x other", text)
 
     def test_merges_without_approval_are_counted_per_repo(self):
-        merges = [{"type": "merged", "repo": "a", "key": "1", "by": "me", "approved": False}, {"type": "merged", "repo": "a", "key": "2", "by": "me", "approved": True}]
+        merges = [at("merged", "1", 9, 10, by="me", approved=False), at("merged", "2", 9, 10, by="me", approved=True)]
         self.assertIn("  a: 1", stats([spent("1", "plan"), *merges]))
 
     def test_first_pass_by_the_machine_leaves_your_feedback_out(self):

@@ -13,6 +13,7 @@ from typing import Any
 
 from . import shadow
 from .cost import breakdown, summary, total
+from .outcomes import merged_prs
 from .pipeline import EFFORT, PipelineError, approvals_source, blocks, contract, contract_text, prompt_text, prompts_of, shipped
 from .review import decisions, load_notes, load_replies, place, review_report, risk_view, section, with_needs_you
 from .rules import CI, FLAKY, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
@@ -180,6 +181,8 @@ class Engine:
                 raise Park(str(missing)) from missing
         # Read now, as origin's base moving on while the fix is checked mustn't stop it.
         base_tip = self.tools.tip(repo_path, base) if resolving else ""
+        # Asked before the claim, which takes the label off.
+        queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip)
         if restart and self.store.exists(repo, key):
@@ -201,7 +204,7 @@ class Engine:
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
-        self.store.event(run, "claimed", override=override, restart=restart)
+        self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
         if override:
             self._intervened(run, "override", "")
         if restart and not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
@@ -209,6 +212,20 @@ class Engine:
         self._move(run, "working")
         self._post(run, f"Started, on branch workshop/{slug(key)}" + (f", on top of the PR for {below}." if below else "."))
         return self.advance(run)
+
+    def _queued_at(self, repo: str, key: str, source: Source) -> float | None:
+        """When the ticket joined the queue, where its source can say. Only a measure, so a failure never stops the start."""
+        ask = getattr(source, "queued_at", None)
+        try:
+            queued = ask(key) if ask else None
+        except STOPS as failed:
+            self.store.note(repo, key, "check_failed", reason=f"queued time: {failed}")
+            return None
+        if queued is None:
+            return None
+        # A label from before the ticket's last merge queued that delivery, not this one.
+        last = max((m.at for m in merged_prs(self.store.history()) if (m.repo, m.key) == (repo, key)), default=0)
+        return queued if queued > last else None
 
     def _catch_up(self, run: Run, reviewed: str) -> None:
         """Moves the review checkout to the PR's head. Only what the last review left there, so nothing of yours goes."""
@@ -610,7 +627,11 @@ class Engine:
         """A branch is an environment. Only prod ends a run, so a ticket stays open while its work is in preprod."""
         if not run.merged_by:
             run.merged_by = (pr.get("mergedBy") or {}).get("login", "") or "someone"
-            self.store.event(run, "merged", by=run.merged_by, approved=pr.get("reviewDecision") == "APPROVED", head=pr.get("headRefOid", ""))
+            self.store.event(
+                run, "merged", by=run.merged_by, approved=pr.get("reviewDecision") == "APPROVED", head=pr.get("headRefOid", ""),
+                merged_at=datetime.fromisoformat(pr["mergedAt"]).timestamp() if pr.get("mergedAt") else None,
+                ready_at=self._ready_at(run), commit=(pr.get("mergeCommit") or {}).get("oid", ""), changed=self._changed(run, pr),
+            )
             self.save(run)
         kinds = run.environments or ENVIRONMENTS
         place = kinds.get(pr.get("baseRefName", run.base), "")
@@ -639,6 +660,28 @@ class Engine:
             self.save(run)
             return
         self._landed(run)
+
+    def _ready_at(self, run: Run) -> float | None:
+        """From GitHub, as a PR marked ready there and merged straight away is never seen by a tick. A measurement never holds up a landing."""
+        try:
+            return max((datetime.fromisoformat(e["created_at"]).timestamp() for e in self.tools.timeline(run.pr) if e.get("event") == "ready_for_review"), default=None)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"ready time: {failed}")
+            return None
+
+    def _changed(self, run: Run, pr: dict[str, Any]) -> int | None:
+        """Lines changed between this claim's first handover and the merge, or None where that can't be told."""
+        events = self.store.events(run)
+        claimed = max((n for n, e in enumerate(events) if e["type"] == "claimed"), default=0)
+        first = next((e for e in events[claimed:] if e["type"] == "finished"), {})
+        commit, head = (pr.get("mergeCommit") or {}).get("oid"), pr.get("headRefOid")
+        if not (first.get("head") and first.get("fork") and commit and head):
+            return None
+        try:
+            return self.tools.changed_since(Path(run.repo_path), run.pr, pr.get("baseRefName", run.base), first["fork"], first["head"], commit, head)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"changes since handover: {failed}")
+            return None
 
     def _check_after_merge(self, run: Run, pr: dict[str, Any]) -> bool:
         """Checks the PR lists for after the merge run on its first merge, as the base is where they take effect."""
@@ -2322,7 +2365,13 @@ class Engine:
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
         run.status, run.self_reviewed = "done", False
-        self.store.event(run, "finished", pr=run.pr)
+        head = fork = ""
+        if not run.on_a_pr:
+            try:
+                head, fork = self.tools.head(Path(run.worktree)), self.tools.fork_point(Path(run.worktree), run.base)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"handover commit: {failed}")
+        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork)
         self.save(run)
         try:
             if run.reviewing:

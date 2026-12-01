@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -219,6 +220,7 @@ class Filling(unittest.TestCase):
             mock.patch.object(cli, "advance_all"),
             mock.patch.object(cli, "ask_lead"),
             mock.patch.object(cli, "check_tickets"),
+            mock.patch.object(cli, "check_outcomes"),
             mock.patch.object(cli, "poll"),
             mock.patch.object(cli, "save_skipped"),
             mock.patch.object(cli, "make_source", return_value=source),
@@ -919,6 +921,154 @@ class Watching(unittest.TestCase):
         engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
         cli.warm_watched(engine, self.cfg)
         engine.tools.warm.assert_called_once_with("health", self.URL)
+
+
+class WarmTickets(unittest.TestCase):
+    def test_a_merges_own_record_is_read_before_the_lock_only_until_its_logged(self):
+        runs = [cli.Run("r", key, "/r", "main", {"steps": []}, status="done", pr=key, merged_by=by) for key, by in (("new", ""), ("logged", "me"))]
+        engine = mock.Mock(prod_due=lambda run: True)
+        engine.store.all.return_value = runs
+        engine.tools.warm.return_value = {"state": "MERGED", "baseRefName": "main"}
+        cli.warm_tickets(engine)
+        self.assertEqual([c.args for c in engine.tools.warm.call_args_list], [("pr_state", "new"), ("timeline", "new"), ("pr_state", "logged")])
+
+
+class CheckOutcomes(unittest.TestCase):
+    """What's logged about a merged PR in the two weeks after."""
+
+    URL = "https://github.com/o/r/pull/9"
+    AT = datetime(2026, 11, 2, tzinfo=UTC).timestamp()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.now = self.AT + 86400
+        self.tools, self.source = mock.Mock(), mock.Mock(spec=["closed"])
+        self.tools.base_log.return_value = [("r1", self.AT + 60, "Revert\n\nThis reverts commit m9.")]
+        fix = {"title": "Fix it", "pull_request": {"html_url": "https://github.com/o/r/pull/11", "merged_at": "2026-11-02T10:00:00Z"}}
+        self.tools.timeline.return_value = [{"event": "cross-referenced", "source": {"issue": fix}}]
+        self.source.closed.return_value = True
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
+        self.cfg = {"repos": {"r": {"path": str(self.root), "base": "dev", "source": "github"}}}
+        self.merged("7")
+
+    def merged(self, key, number=9, repo="r"):
+        self.engine.store.note(repo, key, "claimed", override=False, restart=False)
+        self.engine.store.note(repo, key, "finished", pr=f"https://github.com/o/r/pull/{number}")
+        self.engine.store.note(repo, key, "merged", by="me", approved=True, merged_at=self.AT, commit=f"m{number}")
+
+    def look(self, later=True):
+        self.now += 6 * 3600 if later else 60
+        with mock.patch.object(cli, "make_source", return_value=self.source):
+            cli.check_outcomes(self.engine, self.cfg)
+
+    def logged(self, *kinds):
+        return [(e["type"], e["key"], e["pr"], e.get("commit") or e.get("fix", "")) for e in self.engine.store.history() if e["type"] in (kinds or ("reverted", "followed_up", "reopened"))]
+
+    def failures(self):
+        return [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+
+    def test_each_thing_is_logged_once_over_two_looks(self):
+        self.look()
+        self.look()
+        self.assertEqual(self.logged(), [("reverted", "7", self.URL, "r1"), ("followed_up", "7", self.URL, "https://github.com/o/r/pull/11")])
+        self.assertEqual(self.tools.base_log.call_args.args, (self.root, "dev", self.AT))
+
+    def test_it_looks_at_most_every_six_hours_even_after_a_failure(self):
+        self.tools.base_log.side_effect = ToolError("git fetch failed")
+        self.look()
+        self.look(later=False)
+        self.assertEqual(self.tools.base_log.call_count, 1)
+        self.look()
+        self.assertEqual(self.tools.base_log.call_count, 2)
+
+    def test_a_failure_is_said_and_the_rest_carry_on(self):
+        self.merged("8", 10)
+        self.source.closed.side_effect = [ToolError("no ticket"), True]
+        self.tools.base_log.side_effect = ToolError("git fetch failed")
+        self.look()
+        self.assertEqual(self.failures(), [f"reverts of {self.URL}: git fetch failed", f"ticket of {self.URL}: no ticket", "reverts of https://github.com/o/r/pull/10: git fetch failed"])
+        self.assertEqual([key for _, key, _, _ in self.logged()], ["7", "8"])  # both fixes still found
+        self.tools.base_log.assert_called_once()  # once for the repo, however many PRs
+
+    def test_a_ticket_is_reopened_only_after_it_was_seen_closed(self):
+        self.source.closed.return_value = False
+        self.look()
+        self.assertEqual(self.logged("reopened"), [])
+        for closed in (True, None, False, False):
+            self.source.closed.side_effect = ToolError("gh failed") if closed is None else None
+            self.source.closed.return_value = closed
+            self.look()
+        self.assertEqual(self.logged("reopened"), [("reopened", "7", self.URL, "")])
+
+    def reopened_between(self, closed_day, open_day):
+        for day, closed in ((closed_day, True), (open_day, False)):
+            self.now, self.source.closed.return_value = self.AT + day * 86400, closed
+            self.look(later=False)
+        return len(self.logged("reopened"))
+
+    def test_a_ticket_last_seen_closed_inside_the_window_counts_though_seen_open_after_it(self):
+        self.assertEqual(self.reopened_between(13.75, 14.1), 1)
+
+    def test_a_ticket_last_seen_closed_after_the_window_was_reopened_too_late(self):
+        self.now = self.AT + 13 * 86400
+        self.look(later=False)  # closed then too, but the later sighting is the one that counts
+        self.assertEqual(self.reopened_between(14.5, 14.9), 0)
+
+    def tick(self):
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        with mock.patch.multiple(cli, **{name: mock.DEFAULT for name in quiet}), mock.patch.object(cli, "make_source", return_value=self.source):
+            cli.timed_tick(self.engine, self.cfg, self.root)
+
+    def test_a_tick_reads_with_the_lock_free_and_logs_what_it_read(self):
+        commits, free = self.tools.base_log.return_value, []
+
+        def read(*args):
+            free.append(cli.locked(self.root, lambda: None))
+            return commits
+
+        self.tools.base_log.side_effect = read
+        self.tick()
+        self.assertEqual(free, [True])  # once, so what was read isn't read again under the lock
+        self.assertEqual([kind for kind, *_ in self.logged("reverted")], ["reverted"])
+
+    def test_a_look_a_busy_lock_dropped_is_made_again_by_the_next_tick(self):
+        with mock.patch.object(cli, "locked", return_value=False):
+            self.tick()
+        self.assertEqual(self.logged(), [])
+        self.now += 60
+        self.tick()
+        self.assertEqual((self.tools.base_log.call_count, len(self.logged("reverted"))), (2, 1))
+
+    def test_giving_a_look_back_leaves_a_later_one_alone(self):
+        with mock.patch.object(cli, "make_source", return_value=self.source):
+            first = cli.look_outcomes(self.engine, self.cfg)
+            self.now += 6 * 3600
+            cli.look_outcomes(self.engine, self.cfg)
+        cli.look_again(self.engine, 0, first)
+        self.assertEqual(self.engine.store.read("outcomes.json")["looked"], self.now)
+
+    def test_a_markdown_ticket_never_reads_as_reopened(self):
+        self.source = MarkdownSource(self.root)
+        self.look()
+        self.look()
+        self.assertEqual(self.logged("reopened"), [])
+
+    def test_a_githubs_tickets_own_page_is_read_for_fixes_too(self):
+        self.source = mock.Mock(spec=["closed", "timeline"])
+        self.source.timeline.return_value, self.tools.timeline.return_value = self.tools.timeline.return_value, []
+        self.look()
+        self.source.timeline.assert_called_once_with("7")
+        self.assertEqual(len(self.logged("followed_up")), 1)
+
+    def test_a_repo_no_longer_set_up_or_a_pr_past_the_window_is_left(self):
+        self.cfg = {"repos": {}}
+        self.look()
+        self.cfg = {"repos": {"r": {"path": str(self.root)}}}
+        self.now = self.AT + 16 * 86400
+        self.look()
+        self.tools.base_log.assert_not_called()
 
 
 class ReviewSettings(unittest.TestCase):
