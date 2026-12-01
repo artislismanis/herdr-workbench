@@ -6,7 +6,7 @@ name: prompt-evals
 on:
   pull_request:
     paths:
-      - "plugins/workshop/workshop/prompts/**"
+      - "plugins/workshop/workshop/prompts/ai-review.md"
       - "plugins/workshop/evals/**"
       - ".github/workflows/prompt-evals.yml"
   workflow_dispatch:
