@@ -8,6 +8,12 @@ from typing import Any
 
 RISK_LINE = re.compile(r"^[-*\s]*(Risk|Safe|Confidence):\*{0,2}\s*(.+?)[\s.*]*$")
 SAFE = ("new tests", "docs", "logging", "refactor with no behaviour change", "dead code removal", "patch dependency bump")
+HEADING = re.compile(r"^(#{1,6})(?:\s+(.*?))?\s*$")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+FINDING = re.compile(r"^(F\d+) +(blocking|note|needs you): +(.+)$", re.IGNORECASE)
+# A line that reads as a finding, however it's marked up.
+SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*(?:blocking|note|needs you)\b[*_` ]*(?:[:|)\]–—-]|$)", re.IGNORECASE)
+TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
 BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Background|Bottom line|Ask):\*{0,2}\s*(.+)$")
 
 
@@ -37,6 +43,79 @@ def risk_view(text: str) -> dict[str, Any] | None:
     if said["Risk"] not in ("low", "medium", "high") or set(safe) - set(SAFE) or not re.fullmatch(r"10|[1-9]", said["Confidence"]):
         return None
     return {"risk": said["Risk"], "safe": safe, "confidence": int(said["Confidence"])}
+
+
+def fenced(lines: list[str]) -> dict[int, bool]:
+    """The numbers of the lines in code blocks, each true while its block is still open."""
+    found, fence = {}, ""
+    for number, line in enumerate(lines):
+        if (mark := FENCE.match(line)) and not (mark[1][0] == "`" and "`" in mark[2]):
+            if not fence:
+                fence = mark[1]
+                found[number] = True
+            elif mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+                found[number] = False
+            else:
+                found[number] = True
+        elif fence:
+            found[number] = True
+    return found
+
+
+def headings(lines: list[str]) -> list[tuple[int, int, str]] | None:
+    """Each heading's line number, level and words. A `#` line in a code block isn't one, and a block left open means there's no telling."""
+    code = fenced(lines)
+    if code and code[max(code)]:
+        return None
+    return [(number, len(heading[1]), heading[2] or "") for number, line in enumerate(lines) if number not in code and (heading := HEADING.match(line))]
+
+
+def findings(text: str) -> list[dict[str, str]] | None:
+    """What's under `## Findings`: each one's id, kind, summary and what was last tried. The reviewer writes this by hand, so no section or anything odd means none are known, which isn't the same as none."""
+    lines = text.splitlines()
+    marks = headings(lines)
+    starts = [number for number, level, words in marks or [] if level == 2 and words.lower() == "findings"]
+    if marks is None or len(starts) != 1:
+        return None
+    # A `#` line doesn't end the section: it's likelier a comment left out of a code block, with findings after it.
+    end = next((number for number, level, _ in marks if number > starts[0] and level == 2), len(lines))
+    own = {number: words for number, level, words in marks if starts[0] < number < end and level == 3}
+    code = fenced(lines)
+    # A finding written some other way, or after the section, would be dropped without a word.
+    stray = {number for number in range(starts[0] + 1, end) if number not in code} | {number for number, _, _ in marks if not starts[0] < number < end}
+    if any(SHAPED.match(lines[number]) for number in stray - set(own)):
+        return None
+    found: list[dict[str, str]] = []
+    for number in range(starts[0] + 1, end):
+        if number in own:
+            if not (match := FINDING.match(own[number])) or any(f["id"] == match[1].upper() for f in found):
+                return None
+            found.append({"id": match[1].upper(), "kind": match[2].lower(), "summary": match[3], "tried": ""})
+        elif found and (tried := TRIED.match(lines[number])):
+            found[-1]["tried"] = tried[1].strip()
+    return found
+
+
+def review_report(text: str) -> dict[str, Any]:
+    """A review's verdict, findings and risk, each empty where the report doesn't say."""
+    verdicts = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)
+    return {"verdict": verdicts[-1] if verdicts else "", "findings": findings(text), "risk": risk_view(text)}
+
+
+def with_needs_you(text: str, added: list[str]) -> str:
+    """The report with these lines at the end of its `## Needs you` section, which it gains if there's none. The verdict stays the last line."""
+    lines = text.rstrip().splitlines()
+    marks = headings(lines) or []
+    verdict = next((n for n in reversed(range(len(lines))) if lines[n].startswith("VERDICT:")), len(lines))
+    start = next((number for number, level, words in marks if level == 2 and words.lower() == "needs you"), None)
+    if start is None:
+        at, added = verdict, ["## Needs you", "", *added]
+    else:
+        at = next((number for number, level, _ in marks if number > start and level <= 2), len(lines))
+        at = min(at, verdict) if verdict > start else at
+    before = "\n".join(lines[:at]).rstrip()
+    return "\n".join([before, "", *added, "", *lines[at:]]).strip() + "\n"
 
 
 def decisions(text: str) -> tuple[str, list[dict[str, str]]]:

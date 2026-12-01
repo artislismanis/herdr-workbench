@@ -2057,6 +2057,17 @@ class Keys(unittest.TestCase):
         self.assertIn("› Agree", joined(self.board.note(100)))
         self.assertEqual(self.sent(), ("retry", "1", "Agreed, go with your recommendation"))
 
+    def test_the_reviews_call_offers_its_recommendation_or_a_pass(self):
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "ai-review", "kind": "agent"}]}, status="parked", reason="The AI review needs your call. See /ai-review.md."))
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+        card = joined(self.board.note(100))
+        self.assertIn("› Go with its recommendation", card)
+        self.assertIn("Pass it as it is", card)
+        self.assertNotIn("Run it again", card)
+        self.assertEqual(self.sent(), ("retry", "1", "Agreed, go with your recommendation"))
+
     def test_several_questions_go_back_numbered(self):
         self.asked("plan asks: Overview: Two\nWhat: A\nBottom line: X\nAsk: One?\nWhat: B\nBottom line: Y\nAsk: Two?")
         self.board.press(10)

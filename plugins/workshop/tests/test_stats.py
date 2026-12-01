@@ -318,12 +318,13 @@ class Stats(unittest.TestCase):
             "watch: three pushes haven't settled CI. See /ci.md.",
             "watch: three pushes haven't settled the conflict, so workshop won't push a fourth. See /ci.md.",
             "A conflict needs your call. See /fix-conflict.md.",
+            "The AI review needs your call. See /ai-review.md.",
             "A merge is still in progress in /w, so nothing was committed or pushed.",
             "fix-conflict failed: herdr agent failed",
             "login: preflight failed, so qa didn't run. See /qa.md.",
         ]
         events = [spent("1", "build"), *({"type": "parked", "repo": "a", "key": "1", "reason": r} for r in reasons)]
-        self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  3 x conflict", "  2 x watch", "  1 x login"])
+        self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  3 x conflict", "  2 x watch", "  1 x login", "  1 x question"])
 
     def test_words_quoted_in_a_reason_dont_decide_its_kind(self):
         asked = ("What should show when CI still fails?", "Retry a step that ran past its time limit?", "If the agent has gone, so what?")
