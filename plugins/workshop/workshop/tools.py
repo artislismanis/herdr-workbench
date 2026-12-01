@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -363,6 +364,13 @@ class Tools:
             return hit
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
         return [event for page in run_json("gh", "api", f"repos/{owner}/{repo}/issues/{number}/timeline", "--paginate", "--slurp") for event in page]
+
+    def base_log(self, repo: Path, base: str, since: float) -> list[tuple[str, float, str]]:
+        """The commits on origin's base made since then: each one's hash, commit time and message."""
+        run("git", "fetch", "-q", "origin", base, cwd=repo)
+        after = datetime.fromtimestamp(since, UTC).isoformat()
+        found = run("git", "log", "-z", "--format=%H%x1f%ct%x1f%B", f"--since={after}", f"origin/{base}", "--", cwd=repo)
+        return [(commit, float(at), message) for commit, at, message in (record.split("\x1f", 2) for record in found.split("\0") if record)]
 
     def approve(self, url: str, body: str) -> None:
         try:

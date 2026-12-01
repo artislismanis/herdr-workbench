@@ -124,6 +124,15 @@ A run delivered its PR. Since 2026-10-31.
 | `head` | sometimes | 2026-12-01 | the commit handed over, empty on a run on a PR |
 | `fork` | sometimes | 2026-12-01 | the commit it branched from, empty on a run on a PR |
 
+## `followed_up`
+
+A fix was merged within 14 days of a PR it mentions, or whose GitHub ticket it mentions. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the PR followed |
+| `fix` | always |  | the fixing PR's URL |
+
 ## `green`
 
 A run fixing a PR's CI saw its checks pass. Since 2026-11-04.
@@ -308,6 +317,14 @@ You said no at a gate. Since 2026-10-31.
 |---|---|---|---|
 | `note` | always |  | what you wrote with it, which may be empty |
 
+## `reopened`
+
+A merged PR's ticket was seen open again within 14 days, after being seen closed. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the PR's URL |
+
 ## `replied`
 
 Your replies went out to a PR's comments. Since 2026-11-01.
@@ -355,6 +372,15 @@ A stopped step was set to run again. Since 2026-10-31.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `note` | always |  | what you wrote with it, which may be empty |
+
+## `reverted`
+
+A merged PR was reverted on its base within 14 days. Since 2026-12-01.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the reverted PR's URL |
+| `commit` | always |  | the first commit that reverts it |
 
 ## `review`
 

@@ -2,12 +2,12 @@
 
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from statistics import median
 from typing import Any
 
 from .boardview import WORK, Work, working
+from .outcomes import Merged, merged_prs
 from .pipeline import SIZES
 from .shadow import claims
 from .usage import spent_at
@@ -208,28 +208,9 @@ def _shadow(events: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
-@dataclass
-class _Merge:
-    """One delivery's merged PR: the claim that led to it, and what it cost."""
-
-    repo: str
-    key: str
-    pr: str
-    at: float
-    event: dict[str, Any]
-    attempt: list[dict[str, Any]]
-    spent: list[dict[str, Any]] = field(default_factory=list)
-
-
-def _merges(events: list[dict[str, Any]]) -> list[_Merge]:
-    found = []
-    for (repo, key), attempts in claims(events).items():
-        for attempt in attempts:
-            for e in attempt:
-                if e["type"] == "merged":
-                    pr = next((other["pr"] for other in reversed(attempt) if other["type"] in ("finished", "step") and other.get("pr")), "")
-                    found.append(_Merge(repo, key, pr, e.get("merged_at") or spent_at(e), e, attempt))
-    found.sort(key=lambda m: m.at)
+def _merges(events: list[dict[str, Any]]) -> list[Merged]:
+    """Each merged PR with its cost: its ticket's delivery and preparing, and the runs on the PR."""
+    found = merged_prs(events)
     by_ticket, by_pr = defaultdict(list), {}
     for m in found:
         by_ticket[m.repo, m.key].append(m)
@@ -246,7 +227,7 @@ def _merges(events: list[dict[str, Any]]) -> list[_Merge]:
     return found
 
 
-def _unchanged(merges: list[_Merge]) -> str:
+def _unchanged(merges: list[Merged]) -> str:
     measured = [m.event["changed"] for m in merges if m.event.get("changed") is not None]
     parts = []
     if measured:
@@ -262,7 +243,7 @@ def _long(seconds: float) -> str:
     return f"{seconds / 3600:.1f} h" if seconds >= 3600 else f"{seconds / 60:.0f} min"
 
 
-def _lead_time(merges: list[_Merge]) -> list[str]:
+def _lead_time(merges: list[Merged]) -> list[str]:
     """Wall clock, as it's how long a ticket takes end to end. A leg missing either end is left out of its median."""
     legs: dict[str, list[float]] = {"queued to draft": [], "draft to ready": [], "ready to merged": [], "in all": []}
     for m in merges:
@@ -277,23 +258,29 @@ def _lead_time(merges: list[_Merge]) -> list[str]:
     return [f"    Lead time, medians: {', '.join(found)}"] if found else []
 
 
-def _after_merge(merges: list[_Merge]) -> str:
+def _after_merge(merges: list[Merged], later: dict[str, set[tuple[str, str]]]) -> str:
     checked = [m for m in merges if any(e["type"] == "after_merge" for e in m.attempt)]
     # A later pass doesn't undo it: the merge still went out failing.
     failed = sum(any(e["type"] == "step" and e["step"] == "after-merge" and e.get("verdict") == "FAILED" for e in m.attempt) for m in checked)
-    return f"    After merge: {failed} of {len(checked)} failed their checks"
+    reopened, followed, reverted = (sum((m.repo, m.pr) in later[kind] for m in merges) for kind in ("reopened", "followed_up", "reverted"))
+    return f"    After merge: {failed} of {len(checked)} failed their checks, {reopened} tickets reopened, {followed} followed by a fix, {reverted} reverted"
 
 
 def _outcomes(events: list[dict[str, Any]]) -> list[str]:
     """Cost and quality over the same PRs, by the month they merged, so cheaper never hides worse."""
-    months: dict[str, list[_Merge]] = defaultdict(list)
+    months: dict[str, list[Merged]] = defaultdict(list)
+    # By PR, as one found after a restart is logged among the new claim's events.
+    later: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for e in events:
+        if e["type"] in ("reopened", "followed_up", "reverted"):
+            later[e["type"]].add((e["repo"], e["pr"]))
     for m in _merges(events):
         months[datetime.fromtimestamp(m.at, UTC).strftime("%Y-%m")].append(m)
     lines = []
     for month, merges in sorted(months.items()):
         spent = [e for m in merges for e in m.spent]
         cost = f"${sum(e['usd'] or 0 for e in spent) / len(merges):.2f} each" + (" plus unpriced" if any(e["usd"] is None for e in spent) else "")
-        lines += [f"  {month}: {len(merges)} PRs merged, {cost}", _unchanged(merges), *_lead_time(merges), _after_merge(merges)]
+        lines += [f"  {month}: {len(merges)} PRs merged, {cost}", _unchanged(merges), *_lead_time(merges), _after_merge(merges, later)]
     return ["Outcomes by month merged:", *lines] if lines else []
 
 

@@ -5028,6 +5028,18 @@ class RealChangedSince(unittest.TestCase):
         self.commit("later")
         self.assertEqual(self.since(fork=below), 1)
 
+    def test_the_bases_log_has_each_commit_since_with_its_whole_message(self):
+        self.git("switch", "-q", "main")
+        self.write("new.py", "a")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "Revert it", "-m", "This reverts commit x.\nAnd more.")
+        self.git("push", "-q", "origin", "main")
+        since = int(self.git("log", "-1", "--format=%ct"))
+        [first, *_] = found = Tools().base_log(self.work, "main", since)
+        self.assertEqual((first[0], first[1], first[2].strip()), (self.rev(), since, "Revert it\n\nThis reverts commit x.\nAnd more."))
+        self.assertEqual(Tools().base_log(self.work, "main", since + 3600), [])
+        self.assertTrue(all(at >= since for _, at, _ in found))
+
     def test_a_binary_file_counts_as_one_line(self):
         (self.work / "a.bin").write_bytes(b"\0\1")
         self.commit("binary")

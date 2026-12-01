@@ -290,6 +290,11 @@ class GitHubSource:
         me = run("gh", "api", "user", "--jq", ".login", cwd=self.repo).strip()
         return issue["data"]["repository"]["issue"], me
 
+    def timeline(self, key: str) -> list[dict[str, Any]]:
+        """Everything GitHub lists on the issue's page, as a later fix may mention the ticket rather than its PR."""
+        pages = run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{key}/timeline", "--paginate", "--slurp", cwd=self.repo)
+        return [event for page in pages for event in page]
+
     def queued_at(self, key: str) -> float | None:
         """When the ticket last got your label, as labelling by hand is also a way into the queue."""
         issue, _ = self._history(key)

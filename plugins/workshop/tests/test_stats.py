@@ -229,6 +229,10 @@ def failed(key, month, day, verdict="FAILED"):
     return on("step", key, month, day, 17, step="after-merge", state="done", verdict=verdict)
 
 
+def later(kind, key, repo="a", **fields):
+    return on(kind, key, 11, 20, 9, repo=repo, pr=f"https://x.test/o/r/pull/{key}", **fields)
+
+
 class Outcomes(unittest.TestCase):
     LOG = [
         cost("prep-1", 10, 4, 2.0), cost("1", 10, 5, 3.0),
@@ -240,6 +244,8 @@ class Outcomes(unittest.TestCase):
         *delivery("3", 11, 2, changed=10), on("after_merge", "3", 11, 2, 16), failed("3", 11, 2, "PASS"),
         cost("4", 11, 3, 2.0), *delivery("4", 11, 3, changed=30),
         cost("5", 11, 4, 2.0), *delivery("5", 11, 4, changed=None),
+        *(later("followed_up", "1", fix=f"https://x.test/o/r/pull/{n}") for n in (20, 21)),  # one PR, however many fixes
+        later("reopened", "1"), later("reverted", "4", commit="c"), later("reverted", "4", repo="b", commit="c"),
     ]
 
     def block(self, events):
@@ -253,16 +259,16 @@ class Outcomes(unittest.TestCase):
             "  2026-10: 2 PRs merged, $5.00 each",
             "    Merged unchanged: 1 of 2, the rest by a median of 40 lines",
             "    Lead time, medians: queued to draft 3.0 h, draft to ready 2.0 h, ready to merged 2.0 h, in all 7.0 h",
-            "    After merge: 1 of 1 failed their checks",
+            "    After merge: 1 of 1 failed their checks, 1 tickets reopened, 1 followed by a fix, 0 reverted",
             "  2026-11: 3 PRs merged, $3.33 each plus unpriced",
             "    Merged unchanged: 0 of 2, the rest by a median of 20 lines, 1 not measured",
             "    Lead time, medians: queued to draft 2.0 h, in all 6.0 h",
-            "    After merge: 0 of 1 failed their checks",
+            "    After merge: 0 of 1 failed their checks, 0 tickets reopened, 0 followed by a fix, 1 reverted",
         ])
 
     def test_a_line_from_before_changes_were_counted_is_not_unchanged(self):
         events = [spent("1", "build"), on("merged", "1", 11, 2, 9, by="me", approved=True, head="h")]
-        self.assertEqual(self.block(events)[1:], ["  2026-11: 1 PRs merged, $0.50 each", "    Merged unchanged: 1 not measured", "    After merge: 0 of 0 failed their checks"])
+        self.assertEqual(self.block(events)[1:], ["  2026-11: 1 PRs merged, $0.50 each", "    Merged unchanged: 1 not measured", "    After merge: 0 of 0 failed their checks, 0 tickets reopened, 0 followed by a fix, 0 reverted"])
 
     def test_a_ticket_that_merged_twice_splits_its_spend_by_when(self):
         events = [

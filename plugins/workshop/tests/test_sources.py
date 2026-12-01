@@ -810,6 +810,13 @@ class QueuedAt(unittest.TestCase):
         self.assertIsNone(self.jira(changed(8, "", "etl ai-claimed")))
 
 
+class IssueTimeline(unittest.TestCase):
+    def test_every_page_is_read_in_the_repos_own_checkout(self):
+        with mock.patch("workshop.sources.run_json", return_value=[[{"event": "a"}], [{"event": "b"}]]) as live:
+            self.assertEqual(GitHubSource(Path("/r"), "ai").timeline("3"), [{"event": "a"}, {"event": "b"}])
+        live.assert_called_once_with("gh", "api", "repos/{owner}/{repo}/issues/3/timeline", "--paginate", "--slurp", cwd=Path("/r"))
+
+
 class Helpers(unittest.TestCase):
     def test_slug_makes_a_valid_agent_name(self):
         self.assertEqual(slug("DE-42"), "de-42")
