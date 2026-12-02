@@ -73,6 +73,7 @@ EVENTS = {
         {"pr": Field("the PR's URL")},
         {"head": Field("the commit handed over, empty on a run on a PR", "2026-12-01"), "fork": Field("the commit it branched from, empty on a run on a PR", "2026-12-01")},
     ),
+    "follow_up_filed": Event("2026-12-02", "A follow-up ticket was filed in Jira for work the person left out of the run.", {"ticket": Field("the key of the new ticket")}),
     "followed_up": Event("2026-12-01", "A fix was merged within 14 days of a PR it mentions, or whose GitHub ticket it mentions.", {"pr": Field("the PR followed"), "fix": Field("the fixing PR's URL")}),
     "green": Event("2026-11-04", "A run fixing a PR's CI saw its checks pass."),
     "guided": Event("2026-10-31", "You told a run what to do. It has one of the two fields.", optional={"comments": Field("how many of your ticket comments it acted on"), "proposal": Field("the number of the proposal you gave guidance on", "2026-11-01")}),
