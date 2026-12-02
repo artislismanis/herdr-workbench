@@ -2429,6 +2429,7 @@ class Engine:
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} tries. {where}")
             run.wake_at, run.phase = self.clock() + rule["wait"], ""
             self.store.event(run, "later", step=step["id"], until=run.wake_at)
+            self._tidy(run)  # the wait can last until a release to prod, and the next try makes a fresh checkout
             return
         if "last" in rule:  # this route ends there, and the steps after it don't run
             run.until = run.index_of(rule["last"]) + 1

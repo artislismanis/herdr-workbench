@@ -866,6 +866,17 @@ class Deploy(unittest.TestCase):
         with self.assertRaises(Park):
             self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
 
+    def test_a_check_that_waits_gives_up_its_checkout_and_gets_a_new_one_to_try_again(self):
+        self.merged("dev", "## After merge\n\n- x")
+        run = self.engine.land(self.delivered())
+        self.engine._prepare(run)
+        removed = len(self.tools.removed)
+        self.engine._follow(run, run.current, run.current["then"]["LATER"], "LATER", "")
+        self.assertEqual((run.worktree, len(self.tools.removed)), ("", removed + 1))
+        self.engine.clock = lambda: 1000.0 + 6 * 3600
+        run = self.engine.advance(run)
+        self.assertTrue(run.worktree)
+
     def test_after_three_tries_in_preprod_it_waits_for_prod_then_tries_again(self):
         self.merged("dev", "## After merge\n\n- x")
         run = self.engine.land(self.delivered())
