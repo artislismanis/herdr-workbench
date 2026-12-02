@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.backlog import SNAPSHOT  # noqa: E402
-from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, REVIEW, WHEEL, Ask, Board  # noqa: E402
+from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, RELEASE_WAIT, REVIEW, WHEEL, Ask, Board  # noqa: E402
 from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -87,6 +87,7 @@ class Text(unittest.TestCase):
         self.assertEqual(cell("abc", 5), "abc  ")
         self.assertEqual(cell("abcdefgh", 5), "abcd…")
         self.assertEqual(columns(cell("日本語のタイトル", 7)), 7)
+        self.assertEqual(cell("日本語", 4), "日… ")
 
     def test_a_dropped_run_opens_at_the_step_it_stopped(self):
         lines = texts(drill(run(status="done", landed="dropped", step=1), [], "", "", "/f", 80))
@@ -2232,6 +2233,26 @@ class Mouse(Keys):
         with mock.patch("workshop.board.curses.getmouse", side_effect=lambda: next(events)):
             self.board.drain(screen, 120)
         self.assertEqual(self.board.reach, (39, 5))
+
+    def test_every_queued_wheel_notch_scrolls_before_the_one_redraw(self):
+        screen = Pasted(bytes())
+        screen.data = [curses.KEY_MOUSE] * 3
+        with mock.patch("workshop.board.curses.getmouse", return_value=(0, 5, 5, 0, curses.BUTTON5_PRESSED)), mock.patch.object(self.board, "wheel") as wheel:
+            self.board.drain(screen, 120)
+        self.assertEqual(wheel.call_count, 3)
+
+    def test_a_press_on_a_row_waits_for_its_release_before_the_redraw(self):
+        self.board.grab = (1, 1)
+        screen = Pasted(bytes())
+        with mock.patch.object(screen, "timeout") as waited:
+            self.board.drain(screen, 120)
+        self.assertEqual(waited.call_args_list[0], mock.call(RELEASE_WAIT))
+
+    def test_a_frame_builds_its_list_once(self):
+        with mock.patch.object(self.board, "build", wraps=self.board.build) as built:
+            self.drawn()
+        self.assertEqual(built.call_count, len({c.args[0] for c in built.call_args_list}))
+        self.assertIsNone(self.board.framed)
 
     def test_a_key_during_a_drag_isnt_lost(self):
         self.board.grab = (1, 1)
