@@ -2,6 +2,8 @@
 [review]
 watch = true
 focus = true
+# Workshop runs several agents in one worktree. The agent beside the review, set when it opens, keeps your comments, not the last one to go idle.
+on_states = []
 
 # Our pinned hunk, not the plugin's bundled copy: one hunk means one daemon.
 [hunk]
