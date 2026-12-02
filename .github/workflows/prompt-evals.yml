@@ -1,0 +1,79 @@
+name: prompt-evals
+# Replays real review rounds against today's ai-review prompt, with a real Claude, when a prompt or an
+# eval changes. It needs a CLAUDE_CODE_OAUTH_TOKEN repo secret (from `claude setup-token`, runs count
+# against that subscription's limits) or an ANTHROPIC_API_KEY (runs cost API credit), and skips without
+# either.
+on:
+  pull_request:
+    paths:
+      - "plugins/workshop/workshop/prompts/ai-review.md"
+      - "plugins/workshop/evals/**"
+      - ".github/workflows/prompt-evals.yml"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to review with. Blank for the ai-review step's own."
+      effort:
+        description: "Effort level. Blank for the ai-review step's own."
+
+permissions:
+  contents: read
+
+jobs:
+  ai-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      HAS_CREDENTIAL: ${{ secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+      CLAUDE_CODE_VERSION: 2.1.332
+      # Outside the checkout, so no run can read it as part of the repo.
+      RESULTS: /tmp/prompt-evals
+    steps:
+      - name: Skip without a credential
+        if: env.HAS_CREDENTIAL != 'true'
+        run: echo "::notice::No CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY secret, so the prompt evals didn't run."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_CREDENTIAL == 'true'
+
+      # The eval refuses to grant Bash without a sandbox. Ubuntu 24.04's AppArmor
+      # blocks the unprivileged user namespaces bubblewrap needs.
+      - name: Install Claude Code and its sandbox
+        if: env.HAS_CREDENTIAL == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+
+      # For now a failing case is reported and doesn't fail the pull request. No report at all still does.
+      # To gate on the result again, run run.sh as the whole of this step's script.
+      - name: Run the evals
+        if: env.HAS_CREDENTIAL == 'true'
+        env:
+          MODEL: ${{ inputs.model }}
+          EFFORT: ${{ inputs.effort }}
+        run: |
+          status=0
+          plugins/workshop/evals/run.sh --out "$RESULTS" \
+            ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} || status=$?
+          [ -f "$RESULTS/report.md" ] || exit 1
+          if [ "$status" != 0 ]; then
+            echo "::warning::The prompt evals failed, which doesn't fail this check for now. The job summary has the report."
+          fi
+
+      - name: Add the report to the job summary
+        if: always() && env.HAS_CREDENTIAL == 'true'
+        run: |
+          if [ -f "$RESULTS/report.md" ]; then cat "$RESULTS/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && env.HAS_CREDENTIAL == 'true'
+        with:
+          name: prompt-eval-report
+          path: |
+            ${{ env.RESULTS }}/report.md
+            ${{ env.RESULTS }}/report.json
+            ${{ env.RESULTS }}/report.html

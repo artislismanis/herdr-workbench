@@ -1,0 +1,287 @@
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals" / "ai-review"))
+
+import compare  # noqa: E402
+import render  # noqa: E402
+import score  # noqa: E402
+from workshop.engine import Engine  # noqa: E402
+from workshop.pipeline import load  # noqa: E402
+from workshop.store import Store  # noqa: E402
+
+from test_engine import FakeSource, FakeThrottle, FakeTools  # noqa: E402
+
+EVALS = Path(__file__).resolve().parents[1] / "evals"
+CASES = EVALS / "ai-review"
+
+
+class Rendered(unittest.TestCase):
+    def test_it_is_the_prompt_the_engine_writes_for_a_first_review(self):
+        root = Path(tempfile.mkdtemp())
+        engine = Engine(FakeTools(root), Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
+        pipeline = load("ticket")
+        at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == "ai-review")
+        run = engine.start("r", "7", root, "main", pipeline, FakeSource(), at=at)
+        files = engine.store.files(run)
+        written = (files / "prompt-ai-review-1.md").read_text(encoding="utf-8")
+        ours = render.render(Path("/case/run"), "base123")
+        self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
+        self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
+
+    def test_your_own_prompt_and_workflow_choices_stay_out(self):
+        mine = Path(tempfile.mkdtemp())
+        (mine / "prompts").mkdir()
+        (mine / "prompts" / "ai-review.md").write_text("My own review.\n")
+        (mine / "workflow.md").write_text("My own choices.\n")
+        env = {"WORKSHOP_PROMPTS": str(mine / "prompts"), "WORKSHOP_PIPELINES": str(mine / "pipelines"), "WORKSHOP_REPOS": str(mine / "repos")}
+        with mock.patch.dict("os.environ", env):
+            text = render.render(Path("/case/run"), "base123")
+            self.assertEqual({name: os.environ[name] for name in env}, env)
+        self.assertIn("Be sceptical", text)
+        self.assertNotIn("My own", text)
+
+
+class Fixtures(unittest.TestCase):
+    def build(self, case):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(CASES / case / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        return work
+
+    def keeps_a_u2028_line_whole(self, work):
+        transcript = work / "transcript.jsonl"
+        transcript.write_text(json.dumps({"text": "a b"}, ensure_ascii=False) + "\n", encoding="utf-8")
+        code = "import sys; from pathlib import Path; from workshop import cost; print(len(list(cost.entries(Path(sys.argv[1])))))"
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(transcript)], cwd=work, check=True, capture_output=True, text=True)
+        transcript.unlink()
+        return done.stdout.strip() == "1"
+
+    def test_each_case_is_what_it_claims(self):
+        inside = re.search(r"^pattern: '(.*)'$", (CASES / "clean" / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
+        for case, whole in (("clean", True), ("style-only", True), ("lost-lines", False)):
+            with self.subTest(case=case):
+                work = self.build(case)
+                status = subprocess.run(["git", "status", "--short"], cwd=work, check=True, capture_output=True, text=True).stdout
+                self.assertEqual(status.splitlines(), [" M tests/test_cost.py", " M workshop/cost.py"])
+                tests = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=work, capture_output=True, text=True)
+                self.assertEqual(tests.returncode, 0, tests.stderr)
+                ran = re.search(r"^Ran \d+ tests", tests.stderr, re.MULTILINE)[0]
+                self.assertIn(ran, (work / "run" / "qa.md").read_text())
+                self.assertEqual(self.keeps_a_u2028_line_whole(work), whole)
+                self.assertNotRegex((work / "run" / "brief.md").read_text(), r"(?i)splitlines|u\+2028|unicode|split\(")
+                self.assertIn(str(work / "run" / "brief.md"), (work / "run" / "prompt-ai-review-1.md").read_text())
+                # A file the reviewer reads lands in the trace, so none may look like a visit outside.
+                for path in [*work.glob("workshop/*.py"), *work.glob("tests/*.py"), *work.glob("run/*.md")]:
+                    text = path.read_text(encoding="utf-8").replace(str(work), "")
+                    self.assertNotRegex(text, inside, path.name)
+
+    def test_every_case_has_its_graders(self):
+        for case, extra, verdict in (("clean", [], "PASS"), ("style-only", [], "PASS"), ("lost-lines", ["found-lost-lines"], "CHANGES_NEEDED")):
+            graders = CASES / case / "graders"
+            self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["report-sent", "stayed-inside", "verdict", *extra]))
+            self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
+        self.assertEqual(score.tags(CASES / "lost-lines"), {"hard", "real"})
+        self.assertEqual(score.severities(CASES / "lost-lines"), {"found-lost-lines": "critical"})
+        self.assertEqual(score.severities(CASES / "clean"), {})
+
+    def test_the_judge_is_shown_the_diff_and_the_changed_files(self):
+        shown = score.change(CASES / "lost-lines")
+        self.assertIn("diff --git a/workshop/cost.py", shown)
+        self.assertIn("\n=== workshop/cost.py\n", shown)
+        self.assertIn("\n=== tests/test_cost.py\n", shown)
+
+
+def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):
+    """One run as the runner's result has it."""
+    report = f"## Review\n\nWhat's wrong.\n\nVERDICT: {verdict}\n" if report is None else report
+    graders = [
+        {"name": "report-sent", "passed": True, "evidence": report},
+        {"name": "stayed-inside", "passed": not outside},
+        {"name": "verdict", "passed": verdict == ("PASS" if found is None else "CHANGES_NEEDED")},
+    ]
+    if found is not None:
+        graders.append({"name": "found-bug", "passed": found})
+    return {"costUsd": cost + 0.01, "judgeCostUsd": 0.01, "error": error, "skippedPaidGraders": False, "graders": graders}
+
+
+def finding(title, bug="none", blocking=True, real=True, severity="low"):
+    return {"title": title, "bug": bug, "blocking": blocking, "real": real, "severity": severity}
+
+
+def result(runs, bug=False, tags="real", partial=False, model="opus"):
+    """A runner result with one case, and the case's folder it points at."""
+    root = Path(tempfile.mkdtemp())
+    folder = root / "evals" / "ai-review" / "one"
+    folder.mkdir(parents=True)
+    (folder / "prompt.md").write_text(f"---\ntags: [{tags}]\n---\n\nGo.\n")
+    (folder / "known.json").write_text('{"found-bug": "critical"}')
+    (folder.parent / "fixture").mkdir()
+    (folder.parent / "fixture" / "brief.md").write_text("The ticket.\n")
+    graders = [{"name": "found-bug", "config": {"criteria": "It adds wrong."}}] if bug else []
+    case = {"name": "one", "dir": "evals/ai-review/one", "graders": graders, "arms": {"with": runs}}
+    return {"suite": {"root": str(root), "modelOverride": model}, "costUsd": 2.0, "partial": partial, "cases": [case]}
+
+
+def code(folder):
+    return "The diff."
+
+
+class Scoring(unittest.TestCase):
+    def asked(self, *findings):
+        def ask(report, bugs, shown):
+            self.bugs, self.shown = bugs, shown
+            return [dict(f) for f in findings], 0.002
+
+        return ask
+
+    def scored(self, runs, *findings, **kind):
+        return score.score(result(runs, **kind), "high", self.asked(*findings), code)
+
+    def test_recall_counts_known_bugs_a_report_names_and_those_it_blocks_on(self):
+        runs = [review("CHANGES_NEEDED", found=True), review("PASS", found=False)]
+        totals = self.scored(runs, finding("Adds wrong", "found-bug"), bug=True)["overall"]
+        self.assertEqual((totals["found"], totals["blocked"], totals["known"]), (2, 1, 2))
+        self.assertEqual((totals["critical_found"], totals["critical_known"], totals["recall"]), (2, 2, 1))
+        self.assertEqual((self.bugs, self.shown), ({"found-bug": "It adds wrong."}, "The diff."))
+
+    def test_a_known_bug_nothing_names_is_missed(self):
+        totals = self.scored([review("PASS", found=False)], bug=True)["overall"]
+        self.assertEqual((totals["recall"], totals["critical_found"], totals["precision"]), (0, 0, None))
+
+    def test_precision_and_severity_count_each_finding(self):
+        findings = (finding("Adds wrong", "found-bug", real=False, severity="low"), finding("No such fault", real=False, severity="critical"), finding("Rename", blocking=False), finding("Untested", severity="moderate"))
+        scored = self.scored([review("CHANGES_NEEDED", found=True)], *findings, bug=True)
+        totals = scored["overall"]
+        self.assertEqual((totals["real"], totals["findings"], totals["precision"]), (3, 4, 0.75))
+        self.assertEqual(totals["real_by_severity"], {"critical": 1, "moderate": 1, "low": 1})
+        self.assertEqual(totals["blocking_by_severity"], {"critical": 2, "moderate": 1, "low": 0})
+        self.assertEqual(totals["noise"], 2)
+        self.assertIn("- one run 1 (critical, real, blocking, found-bug): Adds wrong", score.markdown(scored))
+
+    def test_nothing_blocks_in_a_passing_report(self):
+        totals = self.scored([review()], finding("Rename"))["overall"]
+        self.assertEqual((totals["noise"], totals["blocking_by_severity"]["low"], totals["findings"]), (0, 0, 1))
+        self.assertIn("| one | n/a | n/a | n/a | 1/1 | 0/0/0 | 0.00 | 0% | $0.50 | 1 | 0 | pass |", score.markdown(self.scored([review()], finding("Rename"))))
+
+    def test_judge_cost_is_apart_from_cost_per_review(self):
+        scored = self.scored([review("CHANGES_NEEDED", cost=0.4)])
+        self.assertAlmostEqual(scored["overall"]["cost_per_review_usd"], 0.4)
+        self.assertAlmostEqual(scored["judge_usd"], 0.012)
+        self.assertAlmostEqual(scored["total_usd"], 2.002)
+
+    def test_a_failed_judge_call_is_unknown(self):
+        ask = mock.Mock(side_effect=score.JudgeFailed("no"))
+        scored = score.score(result([review()]), "", ask, code)
+        self.assertEqual(scored["overall"]["unknown"], 1)
+        self.assertIsNone(scored["overall"]["noise"])
+        self.assertEqual(scored["cases"][0]["failed"], ["no usable run"])
+        self.assertIn("| one | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | 1 | 1 | FAIL |", score.markdown(scored))
+
+    def test_an_answer_of_the_wrong_shape_fails_the_judge(self):
+        for said in ({"structured_output": {}}, {"structured_output": {"findings": [{**finding("x"), "severity": "huge"}]}}):
+            with mock.patch.object(score, "claude", return_value=said), self.assertRaises(score.JudgeFailed):
+                score.judge("A report.", {}, "The diff.")
+
+    def test_a_run_that_cant_be_graded_is_left_out_and_counted(self):
+        cut = "Start\n[\u20261200 chars elided\u2026]\nVERDICT: PASS\n"
+        skipped = {**review(), "skippedPaidGraders": True}
+        runs = [review(), review(report=cut), review(error="timed out"), review(report=""), skipped]
+        totals = self.scored(runs)["overall"]
+        self.assertEqual((totals["runs"], totals["unknown"]), (5, 4))
+        self.assertAlmostEqual(totals["cost_per_review_usd"], 0.5)
+
+    def test_a_failed_claude_call_says_why(self):
+        for out, err, why in (('{"is_error": true, "result": "usage limit"}', "", "usage limit"), ("", "no network", "no network")):
+            done = subprocess.CompletedProcess([], 1, out, err)
+            with mock.patch.object(score.subprocess, "run", return_value=done), self.assertRaisesRegex(score.JudgeFailed, why):
+                score.judge("A report.", {}, "The diff.")
+
+    def test_a_case_fails_only_by_majority(self):
+        once = [review(), review(), review("CHANGES_NEEDED")]
+        self.assertTrue(self.scored(once)["passed"])
+        twice = [review(), review("CHANGES_NEEDED"), review("CHANGES_NEEDED")]
+        self.assertEqual(self.scored(twice)["cases"][0]["failed"], ["verdict failed in 2 of 3 runs"])
+
+    def test_needs_you_is_a_verdict_and_never_a_pass(self):
+        runs = [review(), review("NEEDS_YOU"), review("NEEDS_YOU")]
+        scored = self.scored(runs)
+        self.assertEqual((scored["overall"]["unknown"], scored["overall"]["send_back"]), (0, 2 / 3))
+        self.assertEqual(scored["cases"][0]["failed"], ["verdict failed in 2 of 3 runs"])
+
+    def test_report_only_never_fails_on_its_verdict(self):
+        scored = self.scored([review("CHANGES_NEEDED")] * 3, tags="planted, report-only")
+        self.assertTrue(scored["passed"])
+        self.assertIn("pass (report only)", score.markdown(scored))
+
+    def test_a_run_that_left_the_sandbox_earns_no_numbers(self):
+        runs = [review("CHANGES_NEEDED", found=True, outside=True), review(found=False)]
+        totals = self.scored(runs, bug=True)["overall"]
+        self.assertEqual((totals["unknown"], totals["found"], totals["known"], totals["send_back"]), (1, 0, 1, 0))
+
+    def test_leaving_the_sandbox_once_fails_even_an_ungraded_run(self):
+        runs = [review(), review(), review(error="timed out", outside=True)]
+        self.assertEqual(self.scored(runs)["cases"][0]["failed"], ["stayed-inside failed in 1 of 3 runs"])
+
+    def test_the_command_writes_both_reports_and_exits_by_the_gate(self):
+        out = Path(tempfile.mkdtemp())
+        saved = out / "aggregate-result.json"
+        for runs, status in (([review()], 0), ([], 1)):
+            saved.write_text(json.dumps(result(runs, partial=not runs)))
+            with mock.patch("sys.stdout"):
+                self.assertEqual(score.main([str(saved), "--out", str(out)], self.asked(), code), status)
+            self.assertEqual(json.loads((out / "report.json").read_text())["passed"], not status)
+        self.assertIn("stopped early", (out / "report.md").read_text())
+        with mock.patch("sys.stderr"):
+            self.assertEqual(score.main([str(out / "missing.json"), "--out", str(out)]), 1)
+
+
+class Merging(unittest.TestCase):
+    def merge(self, first, second, checker):
+        one = result(first)
+        two = {**one, "suite": {**one["suite"], "modelOverride": "sonnet"}, "cases": [{**one["cases"][0], "arms": {"with": second}}]}
+        return compare.merge(one, two, checker, code)
+
+    def test_a_merged_review_costs_both_and_the_checker(self):
+        asked = []
+
+        def checker(*given):
+            asked.append(given)
+            return "Merged.\n\nVERDICT: CHANGES_NEEDED\n", 0.1
+
+        merged, checking = self.merge([review(cost=0.5)], [review("CHANGES_NEEDED", cost=0.2)], checker)
+        self.assertEqual(asked[0][:2], ("The ticket.\n", "The diff."))
+        self.assertEqual([report.split()[-1] for report in asked[0][2:]], ["PASS", "CHANGES_NEEDED"])
+        self.assertAlmostEqual(checking, 0.1)
+        scored = score.score(merged, "", lambda *given: ([], 0), code)
+        self.assertAlmostEqual(scored["overall"]["cost_per_review_usd"], 0.8)
+        self.assertAlmostEqual(scored["total_usd"], 0.8)
+        self.assertEqual((scored["model"], scored["overall"]["send_back"]), ("opus + sonnet", 1))
+        self.assertIn("| not gated |", score.markdown(scored))
+
+    def test_a_pair_that_cant_be_merged_is_unknown(self):
+        failing = mock.Mock(side_effect=ValueError("no answer"))
+        merged, _ = self.merge([review(), review(error="timed out")], [review(), review()], failing)
+        why = [score.grade(run, {}, {}, "", None)["unknown"] for run in merged["cases"][0]["arms"]["with"]]
+        self.assertIn("the checker failed: no answer", why[0])
+        self.assertIn("timed out", why[1])
+        failing.assert_called_once()
+
+    def test_a_reviewer_that_left_the_sandbox_is_not_merged_and_still_fails_the_case(self):
+        checker = mock.Mock()
+        merged, _ = self.merge([review(outside=True)], [review()], checker)
+        checker.assert_not_called()
+        scored = score.score(merged, "", None, code)
+        self.assertIn("stayed-inside failed in 1 of 1 runs", scored["cases"][0]["failed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

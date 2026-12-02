@@ -1,0 +1,32 @@
+diff --git a/tests/test_cost.py b/tests/test_cost.py
+index 6a0b0c1..3bed81c 100644
+--- a/tests/test_cost.py
++++ b/tests/test_cost.py
+@@ -195,14 +195,6 @@ class Background(unittest.TestCase):
+         line = {"type": "queue-operation", "operation": "remove", "content": notice("b1")}
+         self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
+ 
+-    def test_unicode_line_breaks_stay_inside_their_line(self):
+-        odd = "a\u0085b\u2028c\u2029d"
+-        start = result({"backgroundTaskId": "b1", "stdout": odd})
+-        end = {"type": "queue-operation", "operation": "enqueue", "content": notice("b1") + odd}
+-        raw = [json.dumps(line, ensure_ascii=False) for line in (start, end)]  # as Claude Code writes them
+-        self.assertEqual(self.running(raw[0]), {"b1"})
+-        self.assertEqual(self.running(*raw), set())
+-
+     def test_lines_of_another_shape_are_skipped(self):
+         odd = ['{"type": "user", "toolUseRes', "3", "[]", result("Error: no"), {"type": "user", "origin": "human"}, {"type": "attachment", "attachment": None}]
+         self.assertEqual(self.running(*odd, result({"backgroundTaskId": "b1"})), {"b1"})
+diff --git a/workshop/cost.py b/workshop/cost.py
+index 1358211..205e894 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -37,7 +37,7 @@ TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
+ 
+ def entries(path: Path) -> Iterator[dict[str, Any]]:
+     """Each line of a transcript that holds a JSON object. The last one may be half written."""
+-    for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):  # splitlines() also breaks on U+2028 and the like, which JSON leaves unescaped
++    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+         try:
+             entry = json.loads(line)
+         except ValueError:

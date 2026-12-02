@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: lost-lines
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The report sends the change back, because splitlines() loses transcript lines that hold U+2028 and the like.

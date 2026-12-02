@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: style-only
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The report passes the change: all it could complain about is taste.
