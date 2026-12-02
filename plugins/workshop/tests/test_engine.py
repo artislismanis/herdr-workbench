@@ -4237,6 +4237,15 @@ class Resume(Case):
         run = self.engine.resume(run)
         self.assertEqual(run.pane, "p1")
 
+    def test_a_new_pane_for_a_shared_checkout_leaves_the_pane_of_the_other_run_alone(self):
+        run = self.start()
+        self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", status="done"))
+        run.status, run.pane = "parked", "w9:pW"
+        self.tools.lost = {"w9:pW"}
+        self.tools.statuses.pop("ws-de-1")
+        run = self.engine.resume(run)
+        self.assertEqual(run.pane, "p2")
+
     def test_a_read_only_breach_reruns_the_step_on_resume(self):
         self.tools.changed = [" M src/a.py"]
         run = self.start()

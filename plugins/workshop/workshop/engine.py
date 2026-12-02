@@ -483,6 +483,8 @@ class Engine:
         if self.tools.pane_alive(run.pane):
             return True
         run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), run.key)
+        if self._shares_checkout(run):  # that workspace's pane holds the other run's agent
+            run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False) -> Run:
