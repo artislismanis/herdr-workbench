@@ -84,6 +84,9 @@ class MyPRs(unittest.TestCase):
         self.assertEqual(move(reviews=[review("them", "COMMENTED", "older")]), ("others", "awaiting review"))
         self.assertEqual(move(reviews=[review("them", "COMMENTED"), review("other", "APPROVED")]), ("you", "approved"))
 
+    def test_my_own_replies_on_my_pr_are_no_comment_to_address(self):
+        self.assertEqual(move(reviews=[review(ME, "COMMENTED")]), ("others", "awaiting review"))
+
     def test_only_each_persons_last_review_counts(self):
         self.assertEqual(move(reviews=[review("them", "CHANGES_REQUESTED"), review("them", "APPROVED")]), ("you", "approved"))
 
