@@ -3618,6 +3618,17 @@ class TicketCi(Case):
         self.assertEqual(self.tools.ci_started, [])
         self.assertIn("Draft PR ready", self.source.reports[-1])
 
+    def test_a_ticket_its_merged_pr_closed_lands_as_merged(self):
+        run = self.at_ci()
+        self.source.is_closed, self.tools.behind, self.tools.ci = True, 0, self.GREEN
+        self.tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED", "headRefOid": "one", "baseRefName": "main", "mergeCommit": {"oid": "def"}, "body": ""}
+        run.phase = ""  # ci is about to start again, as after a retry
+        run = self.later(self.engine.advance(run))
+        self.assertTrue(self.engine.delivered(run))  # which is what the tick lands
+        run = self.engine.land(run)
+        self.assertEqual((run.landed, run.deployed, self.source.moves[-1]), ("merged", "prod", "merged"))
+        self.assertNotIn("dropped", [e["type"] for e in self.engine.store.events(run)])
+
     def test_each_check_keeps_when_it_got_to_its_state(self):
         run = self.at_ci()
         self.tools.ci = [{"name": "test", "state": "IN_PROGRESS", "link": "https://ci.test/1"}]

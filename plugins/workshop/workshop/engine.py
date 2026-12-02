@@ -331,12 +331,17 @@ class Engine:
         return run
 
     def _ticket_closed(self, run: Run) -> bool:
-        """Asked once as a step is about to start, so a closed ticket never gets a PR. A failed ask lets the run carry on."""
+        """Asked once as a step is about to start, so a closed ticket never gets a PR. A failed ask lets the run carry on.
+
+        A merged PR closes its ticket itself, so that run isn't dropped: it goes on to land as merged, which follows it to prod.
+        """
         if run.on_a_pr or run.merged_by or run.sweeping:
             return False
         run.open_checked = run.step  # set first, so a failed ask is still one ask
         try:
-            return bool(self.source_for(run).closed(run.key))
+            if not self.source_for(run).closed(run.key):
+                return False
+            return not (run.pr and self.tools.pr_state(run.pr)["state"] == "MERGED")
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=str(failed))
             return False
