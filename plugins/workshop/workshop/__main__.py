@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -43,7 +43,7 @@ TITLE = 72
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
 
 
 SHOWN_SECONDS = 1  # long enough to see it worked, with nothing to dismiss
@@ -112,6 +112,17 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
         return PullRequestSource(path, review_settings(cfg, repo)["claim"], chat_of(cfg)) if run.reviewing else make_source(run.repo, repo, cfg.get("jira", {}))
 
     return find
+
+
+def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
+    """Work the person leaves out of this run, filed like its ticket but not prepared or queued. Workshop holds the Jira token, so an agent files it without seeing the token."""
+    title, _, body = Path(path).read_text(encoding="utf-8").strip().partition("\n")
+    if not (title := title.lstrip("# ").strip()):
+        raise KeyError(f"{path} needs the title on its first line")
+    source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
+    key = source.hand_on_new(run.key, "", title, body.strip())
+    engine.store.event(run, "follow_up_filed", ticket=key)
+    return key
 
 
 def budget_for(cfg: dict[str, Any]) -> Callable[[Run], float]:
@@ -1191,6 +1202,8 @@ def main(argv: list[str]) -> int:
             case "pr-context":
                 run = engine.store.find(argv[1])
                 print(engine.pr_context(run, repo_commands(cfg, run).get("ci_status", "")))
+            case "follow-up":
+                print(follow_up(engine, cfg, engine.store.find(argv[1]), argv[2]))
             case "ci":
                 run = engine.store.find(argv[1])
                 commands = repo_commands(cfg, run)

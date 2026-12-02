@@ -1301,3 +1301,28 @@ class QueueHeld(unittest.TestCase):
     def test_a_source_with_no_statuses_is_left_alone(self):
         with mock.patch.object(cli, "make_source", return_value=object()):
             self.assertEqual(cli.queue_held({"repos": {"r": {}}}), {})
+
+
+class FollowUp(unittest.TestCase):
+    def test_a_follow_up_is_filed_like_the_runs_ticket_with_the_title_from_the_first_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "follow-up.md"
+            note.write_text("# Fix the postcode descriptions\n\nThey name the wrong sources.\n", encoding="utf-8")
+            jira, engine = mock.Mock(label="ai"), mock.Mock()
+            jira.hand_on_new.return_value = "DE-9"
+            run = Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[])
+            with mock.patch.object(cli, "make_source", return_value=jira):
+                self.assertEqual(cli.follow_up(engine, {"repos": {"r": {}}}, run, str(note)), "DE-9")
+        origin, repo, title, body, drop = jira.hand_on_new.call_args.args
+        self.assertEqual((origin, repo, title, body), ("DE-1", "", "Fix the postcode descriptions", "They name the wrong sources."))
+        self.assertIn("designed", drop)
+        engine.store.event.assert_called_once_with(run, "follow_up_filed", ticket="DE-9")
+
+    def test_a_file_with_no_title_files_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "follow-up.md"
+            note.write_text("\n", encoding="utf-8")
+            jira = mock.Mock()
+            with mock.patch.object(cli, "make_source", return_value=jira), self.assertRaises(KeyError):
+                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+        jira.hand_on_new.assert_not_called()

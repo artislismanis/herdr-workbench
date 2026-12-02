@@ -25,6 +25,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop resume <key>` | Tries a stopped run's step again |
 | `workshop review <key>` | Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready |
 | `workshop pr-context <key>` | Writes `pr-context.md` in the run folder: the checks, CI started by hand, every review thread and whether it's resolved, and the comments. Your self-review runs it, as agents can't read threads themselves |
+| `workshop follow-up <key> <file>` | Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. It lands under the same parent as the ticket of the run, linked to it, and is not queued. Your self-review runs it when you ask for a follow-up, as agents never see the Jira token |
 | `workshop ci <key>` | Starts the repo's `ci_by_hand` command, or else its `ci` command, on the pushed head of the run's branch |
 | `workshop prepare <[repo/]key or idea>` | Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog |
 | `workshop sweep <repo> <name>` | Runs a sweep now: see Maintain |

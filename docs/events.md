@@ -134,6 +134,14 @@ A run delivered its PR. Since 2026-10-31.
 | `head` | sometimes | 2026-12-01 | the commit handed over, empty on a run on a PR |
 | `fork` | sometimes | 2026-12-01 | the commit it branched from, empty on a run on a PR |
 
+## `follow_up_filed`
+
+A follow-up ticket was filed in Jira for work the person left out of the run. Since 2026-12-02.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `ticket` | always |  | the key of the new ticket |
+
 ## `followed_up`
 
 A fix was merged within 14 days of a PR it mentions, or whose GitHub ticket it mentions. Since 2026-12-01.
