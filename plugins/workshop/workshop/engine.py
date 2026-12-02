@@ -283,6 +283,12 @@ class Engine:
                     self._park(run, str(stop))
                     self.save(run)
                 break
+            if run.phase == "" and run.open_checked != run.step and self._ticket_closed(run):
+                try:
+                    self._drop(run, "The ticket was closed.", person=False)
+                except STOPS as stop:
+                    self._stopped(run, step, f"{step['id']} failed: {stop}")
+                break
             if run.below and run.phase == "" and run.worktree and step["kind"] != "gate" and step["id"] != "restack":
                 self.restack(run)  # between steps nothing works in the checkout, so a stacked branch catches up
                 if run.status != "running":
@@ -317,10 +323,25 @@ class Engine:
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
             except STOPS as stop:
                 self._stopped(run, step, f"{step['id']} failed: {stop}")
+            if (run.step, run.phase) != before or run.status != "running":
+                run.open_checked = -1  # a step that starts again asks again
             self.save(run)
             if (run.step, run.phase) == before:
                 break
         return run
+
+    def _ticket_closed(self, run: Run) -> bool:
+        """Asked once as a step is about to start, so a closed ticket never gets a PR. A failed ask lets the run carry on."""
+        if run.on_a_pr or run.merged_by or run.sweeping:
+            return False
+        run.open_checked = run.step  # set first, so a failed ask is still one ask
+        try:
+            if not self.source_for(run).closed(run.key):
+                return False
+            return not (run.pr and self.tools.pr_state(run.pr)["state"] == "MERGED")  # a merged PR closes its own ticket, and that run has still to land
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=str(failed))
+            return False
 
     def _stopped(self, run: Run, step: dict[str, Any], reason: str) -> None:
         """A stop a rule can clear is tried again, and nobody hears of it. Any other parks the run."""
@@ -576,6 +597,9 @@ class Engine:
     def drop(self, run: Run, reason: str = "", person: bool = True) -> Run:
         """End a stopped run. Its worktree and branch stay, for a person to keep or delete."""
         self._check(run, "drop")
+        return self._drop(run, reason, person)
+
+    def _drop(self, run: Run, reason: str, person: bool) -> Run:
         self._rearm(run)
         if person:
             self._intervened(run, "drop")

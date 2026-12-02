@@ -33,6 +33,7 @@ class FakeSource:
     def __init__(self):
         self.claimed, self.reports, self.finished, self.moves, self.said = [], [], [], [], []
         self.is_closed = False
+        self.closed_asked, self.closed_fails = 0, False
         self.guard_reason = ""
 
     def get(self, key):
@@ -58,6 +59,9 @@ class FakeSource:
         return self.said
 
     def closed(self, key):
+        self.closed_asked += 1
+        if self.closed_fails:
+            raise ToolError("no answer")
         return self.is_closed
 
 
@@ -2156,6 +2160,7 @@ class OnAPr(unittest.TestCase):
         self.source.get.return_value = Ticket("ci-7", "Mine", "Adds a thing", self.URL)
         self.source.queued_at.return_value = None
         self.source.guard.return_value = ""
+        self.source.closed.return_value = False  # a Mock's answer is truthy, and would drop a delivery in the way
         self.source.queued_at.return_value = None
         self.tools.behind, self.tools.pr = 1, {"isDraft": True}
         self.now = 1000.0
@@ -3626,6 +3631,17 @@ class TicketCi(Case):
         self.assertEqual(self.tools.ci_started, [])
         self.assertIn("Draft PR ready", self.source.reports[-1])
 
+    def test_a_ticket_its_merged_pr_closed_lands_as_merged(self):
+        run = self.at_ci()
+        self.source.is_closed, self.tools.behind, self.tools.ci = True, 0, self.GREEN
+        self.tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED", "headRefOid": "one", "baseRefName": "main", "mergeCommit": {"oid": "def"}, "body": ""}
+        run.phase = ""  # ci is about to start again, as after a retry
+        run = self.later(self.engine.advance(run))
+        self.assertTrue(self.engine.delivered(run))  # which is what the tick lands
+        run = self.engine.land(run)
+        self.assertEqual((run.landed, run.deployed, self.source.moves[-1]), ("merged", "prod", "merged"))
+        self.assertNotIn("dropped", [e["type"] for e in self.engine.store.events(run)])
+
     def test_each_check_keeps_when_it_got_to_its_state(self):
         run = self.at_ci()
         self.tools.ci = [{"name": "test", "state": "IN_PROGRESS", "link": "https://ci.test/1"}]
@@ -4408,6 +4424,51 @@ class Guard(Case):
         self.assertEqual(self.source.claimed, ["DE-1"])
         run = self.engine.store.find("DE-1")
         self.assertTrue(self.engine.store.events(run)[0]["override"])
+
+
+class ClosedTicket(Case):
+    def test_a_ticket_closed_while_ai_review_runs_opens_no_pr(self):
+        run = self.to_verify()
+        self.source.is_closed = True
+        run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        self.assertEqual((run.status, run.landed), ("done", "dropped"))
+        self.assertIn("Dropped. The ticket was closed.", self.source.reports[-1])
+        self.assertEqual((self.tools.pushes, self.tools.created, self.tools.commits, acted(self.engine)), (0, 0, [], []))
+
+    def test_a_running_step_isnt_interrupted(self):
+        run = self.start()
+        self.source.is_closed = True
+        asked = self.source.closed_asked
+        for _ in range(3):
+            run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, self.source.closed_asked), ("running", "prompted", asked))
+
+    def test_a_held_step_asks_once_not_every_tick(self):
+        self.throttle.held = "held"
+        run = self.start()
+        self.engine.advance(run)
+        self.engine.advance(run)
+        self.assertEqual(self.source.closed_asked, 1)
+        self.throttle.held = ""
+        run = self.engine.advance(run)
+        self.assertEqual((run.phase, self.source.closed_asked), ("prompted", 1))
+
+    def test_a_check_that_raises_lets_the_run_carry_on(self):
+        run = self.start()
+        self.source.closed_fails = True
+        asked = self.source.closed_asked
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", "prompted"))
+        self.assertEqual(self.source.closed_asked, asked + 1)
+        self.assertIn("check_failed", [e["type"] for e in self.engine.store.events(run)])
+
+    def test_a_run_after_the_merge_isnt_dropped(self):
+        run = self.start()
+        run.merged_by = "me"
+        self.source.is_closed = True
+        asked = self.source.closed_asked
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.status, run.current["id"], self.source.closed_asked), ("running", "implement", asked))
 
 
 class Throttled(Case):

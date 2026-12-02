@@ -73,6 +73,7 @@ class Run:
     merged_by: str = ""  # who merged its PR, logged once
     prod_checked: float = 0.0  # when workshop last looked for its merge in prod
     wake_at: float = 0.0  # a step that said LATER runs again from then
+    open_checked: int = -1  # the step the ticket was last asked about, so a step held back asks its source once
     sweeping: str = ""  # which scheduled look at the repo this is
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
