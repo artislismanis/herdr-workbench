@@ -480,7 +480,7 @@ class Engine:
 
     def _pane_kept(self, run: Run) -> bool:
         """A person can close any pane, so it isn't assumed. A lost one is replaced where a run would open it."""
-        if self.tools.pane_alive(run.pane):
+        if self.tools.pane_alive(run.pane) and not any(r.pane == run.pane for r in self.store.all() if r.key != run.key):
             return True
         run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), run.key)
         if self._shares_checkout(run):  # that workspace's pane holds the other run's agent
