@@ -4229,6 +4229,14 @@ class Resume(Case):
         run = self.engine.resume(run)
         self.assertEqual(self.tools.started.count("ws-de-1"), 2)
 
+    def test_a_step_started_again_opens_a_new_pane_when_you_closed_its_own(self):
+        run = self.start()
+        run.status, run.pane = "parked", "w9:pW"
+        self.tools.lost = {"w9:pW"}
+        self.tools.statuses.pop("ws-de-1")
+        run = self.engine.resume(run)
+        self.assertEqual(run.pane, "p1")
+
     def test_a_read_only_breach_reruns_the_step_on_resume(self):
         self.tools.changed = [" M src/a.py"]
         run = self.start()
