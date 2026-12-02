@@ -126,18 +126,26 @@ def clean(text: str) -> str:
     return "".join(c if c.isprintable() else "" if unicodedata.category(c) == "Cf" else " " for c in text)  # GitHub puts zero-width spaces after each slash in a path
 
 
+def width_of(c: str) -> int:
+    return 0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+
+
 def columns(text: str) -> int:
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    return sum(map(width_of, text))
 
 
 def cell(text: str, width: int) -> str:
     """Exactly `width` columns on screen, so rows line up whatever the text."""
     text = clean(text)
-    if columns(text) > width:
-        while text and columns(text) > width - 1:
-            text = text[:-1]
-        text += "…"
-    return text + " " * (width - columns(text))
+    used = columns(text)
+    if used > width:
+        kept, used = 0, 0
+        for c in text:
+            if used + width_of(c) > width - 1:
+                break
+            kept, used = kept + 1, used + width_of(c)
+        text, used = text[:kept] + "…", used + 1
+    return text + " " * (width - used)
 
 
 def ago(seconds: float) -> str:

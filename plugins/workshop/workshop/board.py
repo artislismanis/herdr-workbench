@@ -44,6 +44,7 @@ BRIEF_ROWS = 2  # a line that runs longer is cut, as the report above has it in 
 CURSOR = "▌"
 CTRL_U, CTRL_W = 21, 23
 JITTER = 2  # a press that moves less than this along a row is still a click
+RELEASE_WAIT = 200  # milliseconds a press waits for its release before the board redraws
 PAGE = 10
 PANEL_WIDTH = 130  # below this a window can't hold a list and a detail side by side
 LIST_SHARE = 55  # percent of the window for the list
@@ -93,6 +94,7 @@ DROP = ord("d")
 class Board:
     def __init__(self, engine: Engine, cfg: dict[str, Any], clock: Callable[[], float] = time.time) -> None:
         self.engine, self.store, self.cfg, self.clock = engine, engine.store, cfg, clock
+        self.framed: dict[int, list[Line]] | None = None  # the lines for each width, kept only while a frame draws
         self.meter = Meter()
         self.caught = 0.0
         self.tab, self.offset = NOW, 0
@@ -217,10 +219,10 @@ class Board:
         if run is None:
             return []
         events = [e for e in self.events if (e["repo"], e["key"]) == ref]
-        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run) if run.status == "done" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run))
+        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run, events) if run.status == "done" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run, events))
 
-    def budget(self, run: Run) -> str:
-        found = self.engine.budget(run)
+    def budget(self, run: Run, events: list[dict[str, Any]]) -> str:
+        found = self.engine.budget(run, events)
         return f"${found[0]:.2f} of ${found[1]:.2f} budget" if found else ""
 
     def alive(self, run: Run, width: int) -> list[Line]:
@@ -270,7 +272,7 @@ class Board:
         """The agent's bottom line, for the top of the detail."""
         if run is None or not run.with_you:
             return ""
-        said = [line.strip(" -*") for line in self.engine.handover(run).splitlines()]
+        said = [line.strip(" -*") for line in self.engine.handover(run, self.events_of(run)).splitlines()]
         word = next((line.removeprefix("Recommendation:").split(". ")[0].strip(" .") for line in said if line.startswith("Recommendation:")), "")
         notes = next((e["notes"] for e in reversed(self.events) if (e["repo"], e["key"], e["type"]) == (run.repo, run.key, "review")), None)
         return ", ".join(part for part in (f"AI: {word}" if word else "", "" if notes is None else f"{notes} note(s)") if part)
@@ -282,11 +284,14 @@ class Board:
         run = self.linked(pr)
         if run is None:
             return pull_story(pr, None, "", "", "", [], width)
-        events = [e for e in self.events if (e["repo"], e["key"]) == (run.repo, run.key)]
+        events = self.events_of(run)
         stopped = self.stop_report(run)
         on_it = {(r.repo, r.key) for r in self.runs if r.pr == pr["url"]}  # a fix has ended by the time you read what it pushed
         pushed = [e for e in self.events if e["type"] == "pushed" and "commit" in e and (e["repo"], e["key"]) in on_it]
-        return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [], watch_notes(pushed, width))
+        return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run, events), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [], watch_notes(pushed, width))
+
+    def events_of(self, run: Run) -> list[dict[str, Any]]:
+        return [e for e in self.events if (e["repo"], e["key"]) == (run.repo, run.key)]
 
     def panel(self, width: int) -> list[Line]:
         """The selected item beside the list. Its actions are on the bottom row, as everywhere."""
@@ -297,6 +302,14 @@ class Board:
         return self.detail(self.selected(lines), size)
 
     def lines(self, width: int) -> list[Line]:
+        """Built once a frame, as the panel and the keys below ask for it too."""
+        if self.framed is None:
+            return self.build(width)
+        if width not in self.framed:
+            self.framed[width] = self.build(width)
+        return self.framed[width]
+
+    def build(self, width: int) -> list[Line]:
         if self.panelled(width):
             return self.listing(self.list_width(width))
         if self.viewing:
@@ -941,9 +954,10 @@ class Board:
         return True
 
     def drain(self, screen: Keys, width: int) -> None:
-        """A drag sends an event per cell, and a redraw for each falls behind the hand, so all that's waiting is one redraw."""
-        screen.timeout(0)
+        """A drag sends an event per cell and a wheel one per notch, and a redraw for each falls behind the hand, so all that's waiting is one redraw. A press waits a moment for its release, so a click draws once."""
+        screen.timeout(RELEASE_WAIT if self.grab and not self.reach else 0)
         while (key := screen.getch()) == curses.KEY_MOUSE:
+            screen.timeout(0)
             try:
                 _, x, y, _, state = curses.getmouse()
             except curses.error:
@@ -952,7 +966,6 @@ class Board:
                 self.reach = (x, y)
             else:
                 self.mouse(x, y, state, width)
-                break
         if key not in (curses.ERR, curses.KEY_MOUSE):
             curses.ungetch(key)
         screen.timeout(1000)
@@ -1018,6 +1031,13 @@ class Board:
         return rows, min(width, PHONE_WIDTH + 1) if self.phone else width
 
     def draw(self, screen: curses.window, styles: dict[str, int]) -> None:
+        self.framed = {}
+        try:
+            self.paint(screen, styles)
+        finally:
+            self.framed = None
+
+    def paint(self, screen: curses.window, styles: dict[str, int]) -> None:
         rows, width = self.size(screen)
         lines = self.lines(width - 1)
         chosen = self.selected(lines)

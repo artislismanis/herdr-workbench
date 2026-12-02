@@ -1354,10 +1354,10 @@ class Engine:
             if pane:
                 self.tools.title(pane, title)
 
-    def budget(self, run: Run) -> tuple[float, float] | None:
-        """What the run has spent and where it stops, if it has a budget."""
+    def budget(self, run: Run, events: list[dict[str, Any]] | None = None) -> tuple[float, float] | None:
+        """What the run has spent and where it stops, if it has a budget. The board passes the events it holds, as reading the log again on each redraw is slow."""
         limit = self.budget_for(run)
-        return (total(self.store.events(run)), run.budget_from + limit) if limit else None
+        return (total(self.store.events(run) if events is None else events), run.budget_from + limit) if limit else None
 
     def _over_budget(self, run: Run, step: dict[str, Any], verdict: str) -> bool:
         """Looked at as a step finishes, before its verdict is acted on, so every answer still has a step to apply to. Says whether the run stopped."""
@@ -1416,14 +1416,14 @@ class Engine:
         self.tools.focus(pane)
         return pane
 
-    def handover(self, run: Run) -> str:
-        """What the last report to write one tells the person taking over."""
+    def handover(self, run: Run, events: list[dict[str, Any]] | None = None) -> str:
+        """What the last report to write one tells the person taking over. The board passes the events it holds, as reading the log again on each redraw is slow."""
         said: list[str] = []
         for step in reversed(run.pipeline["steps"]):
             report = self._report(run, step)
             if step["kind"] == "agent" and report.exists() and (said := section(report.read_text(encoding="utf-8", errors="replace"), "handover")):
                 break
-        events = self.store.events(run)
+        events = self.store.events(run) if events is None else events
         # From what workshop saw, as an agent's report can leave it out.
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
