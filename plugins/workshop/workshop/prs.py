@@ -38,10 +38,11 @@ def searches(scope: str, now: float) -> dict[str, tuple[str, int]]:
 
 
 def latest_reviews(pr: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Each person's standing review. As on GitHub, a later comment doesn't clear an approval or a block. Bots advise, and dismissed or unsent reviews don't count."""
+    """Each person's standing review. As on GitHub, a later comment doesn't clear an approval or a block. Bots advise, and dismissed or unsent reviews don't count. Nor does the author's own, which GitHub records for each reply to a thread."""
     found: dict[str, dict[str, Any]] = {}
+    author = (pr["author"] or {}).get("login", "")
     for review in pr["reviews"]["nodes"]:
-        if not review["author"] or review["author"]["__typename"] == "Bot" or review["state"] in ("PENDING", "DISMISSED"):
+        if not review["author"] or review["author"]["__typename"] == "Bot" or review["state"] in ("PENDING", "DISMISSED") or review["author"]["login"] == author:
             continue
         who = review["author"]["login"]
         if review["state"] != "COMMENTED" or found.get(who, review)["state"] == "COMMENTED":
