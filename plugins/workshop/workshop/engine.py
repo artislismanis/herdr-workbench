@@ -2165,6 +2165,7 @@ class Engine:
         else:
             agent = run.agent
             if self.tools.agent_status(agent) == "gone":
+                self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
         if step.get("again") and not run.on_a_pr:
             run.checking = self.tools.snapshot(work)
