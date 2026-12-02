@@ -866,6 +866,20 @@ class Deploy(unittest.TestCase):
         with self.assertRaises(Park):
             self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
 
+    def test_after_three_tries_in_preprod_it_waits_for_prod_then_tries_again(self):
+        self.merged("dev", "## After merge\n\n- x")
+        run = self.engine.land(self.delivered())
+        step = run.current
+        for _ in range(3):
+            self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
+        self.engine.clock = lambda: 1000.0 + 6 * 3600
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, run.wake_at), ("running", "", 1000.0 + 12 * 3600))
+        self.tools.reaches = True
+        self.engine.clock = lambda: 1000.0 + 12 * 3600
+        run = self.engine.advance(run)
+        self.assertEqual((run.deployed, run.loops["after-merge"], run.phase), ("prod", 0, "prompted"))
+
     def test_pr_context_lists_checks_hand_ci_and_every_thread(self):
         run = replace(self.delivered(), branch="workshop/7")
         text = self.engine.pr_context(run, "az runs").read_text(encoding="utf-8")

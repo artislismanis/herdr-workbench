@@ -283,6 +283,9 @@ class Engine:
                     self._park(run, str(stop))
                     self.save(run)
                 break
+            if run.phase == "" and self._held_for_prod(run, step):
+                self.save(run)
+                break
             if run.phase == "" and run.open_checked != run.step and self._ticket_closed(run):
                 try:
                     self._drop(run, "The ticket was closed.", person=False)
@@ -741,6 +744,22 @@ class Engine:
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"changes since handover: {failed}")
             return None
+
+    def _held_for_prod(self, run: Run, step: dict[str, Any]) -> bool:
+        """Checks after the merge that still say LATER in preprod wait for prod, as a release can be weeks off. Its tries start again there."""
+        later = AFTER_MERGE_STEP["then"]["LATER"]
+        if step["id"] != AFTER_MERGE_STEP["id"] or run.deployed != "preprod" or run.loops.get(step["id"], 0) < later["max"]:
+            return False
+        try:
+            pr = self.tools.pr_state(run.pr)
+            if self.tools.reached(Path(run.repo_path), run.pr, pr["mergeCommit"]["oid"], self.prod_branches(run)):
+                self._reach(run, "prod")
+                run.loops[step["id"]] = 0
+                return False
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"prod: {failed}")
+        run.wake_at = self.clock() + later["wait"]
+        return True
 
     def _check_after_merge(self, run: Run, pr: dict[str, Any]) -> bool:
         """Checks the PR lists for after the merge run on its first merge, as the base is where they take effect."""
