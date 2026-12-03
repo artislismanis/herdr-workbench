@@ -360,3 +360,25 @@ class Unread(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Refused(unittest.TestCase):
+    def test_only_a_command_the_settings_refused_since_then_counts(self):
+        def use(n, command):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": command}}]}}
+
+        def result(n, text, at):
+            return {"type": "user", "timestamp": at, "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{n}", "is_error": True, "content": text}]}}
+
+        lines = [
+            use(1, "git restore a.png && git commit -m x\nbody"),
+            result(1, "Permission to use Bash with command git restore a.png && git commit -m x\nbody has been denied.", "2026-12-02T22:58:00Z"),
+            use(2, "git push --delete origin x"),
+            result(2, "PreToolUse:Bash hook error: blocked", "2026-12-02T22:58:00Z"),
+            use(3, "git restore old.png"),
+            result(3, "Permission to use Bash with command git restore old.png has been denied.", "2026-12-01T09:00:00Z"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "s.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
+            since = datetime(2026, 12, 2, 22, 0, tzinfo=UTC).timestamp()
+            self.assertEqual(cost.refused(Path(tmp), since), ["git restore a.png && git commit -m x"])

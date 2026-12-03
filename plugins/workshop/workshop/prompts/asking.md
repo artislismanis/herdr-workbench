@@ -9,3 +9,5 @@ Bottom line: what you recommend
 Ask: the question, one they can answer in a word or a sentence
 
 If there's more than one thing to decide, start with one line, `Overview:`, saying how they fit together, then write those five lines for each decision.
+
+A command your settings refused stays refused after a yes, so never ask leave to run it. Ask the person to run it, or for another way.

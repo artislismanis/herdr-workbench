@@ -639,6 +639,9 @@ class Tools:
                     names |= {block["name"] for block in content if isinstance(block, dict) and block.get("type") == "tool_use"} if isinstance(content, list) else set()
         return sorted(names) if sessions else None
 
+    def refused(self, work: Path, since: float) -> list[str]:
+        return cost.refused(cost.transcripts(work), since)
+
     def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
         return cost.unread(cost.transcripts(work), since)

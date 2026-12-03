@@ -372,6 +372,18 @@ class Sweeps(unittest.TestCase):
         self.assertIn("Which ticket", run.reason)
         self.ticket.close.assert_not_called()
 
+    def test_a_question_after_a_refused_command_says_a_yes_wont_lift_it(self):
+        run = self.guided()
+        run.worktree = str(self.tools.work)
+        (self.engine.store.files(run) / "ask.md").write_text("Can I run git restore?")
+        self.tools.denied = ["git restore a.png"]
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "waiting")
+        self.assertIn("a yes won't lift that:\n- `git restore a.png`", run.reason)
+        self.assertEqual(lead.question(run), "")
+        self.assertEqual([e["commands"] for e in self.engine.store.history() if e["type"] == "refused"], [["git restore a.png"]])
+
     def test_a_proposal_with_a_field_missing_stops_before_anything_is_done(self):
         run = self.agent_rewrites(self.guided(), [self.CLOSE, {"action": "comment", "key": "2", "why": "No text"}])
         self.assertEqual(run.status, "parked")
@@ -3173,6 +3185,7 @@ class FakeTools:
         self.snapshots = 0
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
+        self.denied = []
         self.heads, self.ancestor = ["one", "two"], True
         self.ci, self.ci_head = [], ""
         self.marked = {}
@@ -3186,6 +3199,9 @@ class FakeTools:
         self.reruns = []
         self.efforts, self.ttls, self.kept = {}, {}, []
 
+
+    def refused(self, work, since):
+        return list(self.denied)
     def mark(self, pane, label):
         self.marked[pane] = label
 

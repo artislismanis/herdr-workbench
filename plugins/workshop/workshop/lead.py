@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .engine import CHANGED, REVIEW_CALL, STOPS, Engine
+from .engine import CHANGED, REFUSED, REVIEW_CALL, STOPS, Engine
 from .learn import add_decision, decisions
 from .pipeline import workflow_source
 from .store import Run
@@ -73,8 +73,8 @@ Reply with only a JSON object:
 def question(run: Run) -> str:
     """Only an agent's own question. A gate, a stopped step or a spent budget is the person's."""
     step = run.current
-    if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive"):
-        return ""
+    if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or REFUSED in run.reason:
+        return ""  # a refused command needs the person's hands, and a look can only say so
     return run.reason
 
 
