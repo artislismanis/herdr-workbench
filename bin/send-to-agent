@@ -5,8 +5,9 @@
 set -euo pipefail
 herdr="${HERDR_BIN_PATH:-herdr}"
 export HERDR_PANE_ID="${HERDR_ACTIVE_PANE_ID:-${HERDR_PANE_ID:-}}"
-name="$("$herdr" pane process-info --pane "$HERDR_PANE_ID" | jq -r '.result.process_info.foreground_processes[0].name // ""')"
-if [ "$name" = hunk ]; then
+# The hunk plugin runs hunk under a node wrapper, so hunk is not always the first process.
+in_hunk="$("$herdr" pane process-info --pane "$HERDR_PANE_ID" | jq -r 'any(.result.process_info.foreground_processes[]?; .name == "hunk")')"
+if [ "$in_hunk" = true ]; then
   exec "$herdr" plugin action invoke send-review --plugin jhochenbaum.hunkdiff
 fi
 exec "$herdr" plugin action invoke send-archive --plugin annotate
