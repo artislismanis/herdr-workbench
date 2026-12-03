@@ -6326,6 +6326,19 @@ class Stacked(Case):
         self.assertEqual(self.tools.moved, [("main", "abc123")])
         self.assertEqual((run.base, run.below, self.tools.created), ("main", "", 1))
 
+    def test_a_restack_done_is_passed_over_on_the_next_round(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        run.step = len(run.pipeline["steps"])
+        self.tools.tips = {"workshop/de-0": "new"}
+        self.tools.ancestor, self.tools.conflict = False, True
+        run = self.engine.advance(self.engine.restack(run))
+        run = self.finish_agent(run, "ws-de-1-restack-1", "restack", "VERDICT: DONE\n")
+        self.assertEqual(sorted(p.name for p in self.kept().glob("onto*.md")), ["onto-1.md"])
+        run.status, run.step = "running", len(run.pipeline["steps"]) - 1
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "done")
+        self.assertNotIn("ws-de-1-restack-2", str(self.tools.__dict__))
+
     def test_repeated_conflicts_wait_on_you(self):
         run = self.stacked()
         run.pipeline["steps"] += [dict(RESTACK_STEP)] * RESTACKS
