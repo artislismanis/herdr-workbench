@@ -134,6 +134,7 @@ EVENTS = {
     "review": Event("2026-10-31", "A run's review was loaded into hunk.", {"notes": Field("notes placed on the diff"), "outside": Field("notes that fit no line of it")}),
     "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL"), "commit": Field("the first commit that reverts it")}),
+    "refused": Event("2026-12-03", "An agent asked a question after the settings refused it a command.", {"step": Field("the step that asked"), "commands": Field("the first line of each refused command")}),
     "rework": Event("2026-11-22", "Changes agreed in your self-review sent the run back to build."),
     "rule_retried": Event(
         "2026-11-30",

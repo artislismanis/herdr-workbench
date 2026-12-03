@@ -345,6 +345,15 @@ A talk about a ticket settled its place in the queue, or took it out. Since 2026
 
 You marked a draft PR ready for review. Since 2026-10-31.
 
+## `refused`
+
+An agent asked a question after the settings refused it a command. Since 2026-12-03.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step that asked |
+| `commands` | always |  | the first line of each refused command |
+
 ## `rejected`
 
 You said no at a gate. Since 2026-10-31.

@@ -163,6 +163,15 @@ class Park(Exception):
     """Stop here for a person. The message says why."""
 
 
+REFUSED = "The settings refused the agent"
+
+
+def refused_note(denied: list[str], worktree: str) -> str:
+    """A yes can't lift a deny rule, so the person runs it or names another way."""
+    shown = "\n".join(f"- `{command}`" for command in denied[:3])
+    return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nRun what you agree to yourself in `{worktree}`, then answer that it's done. Or answer with another way."
+
+
 class Engine:
     def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: []) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
@@ -2329,8 +2338,11 @@ class Engine:
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
         if ask.exists():
+            denied = self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again after the answer
-            self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}")
+            self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""))
+            if denied:
+                self.store.event(run, "refused", step=step["id"], commands=denied)
             self._block(run)
             return
         if self._brief_missing(run, step):

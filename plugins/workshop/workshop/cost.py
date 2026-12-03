@@ -36,6 +36,36 @@ def transcripts(work: Path) -> Path:
 TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
 
 
+DENIED = re.compile(r"^Permission to use Bash with command .* has been denied\.$", re.DOTALL)
+
+
+def refused(folder: Path, since: float) -> list[str]:
+    """The first line of each Bash command the settings refused an agent in this checkout since then. A hook's refusal reads differently, and isn't one."""
+    found: list[str] = []
+    for path in folder.glob("*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        commands: dict[str, str] = {}
+        for entry in entries(path):
+            content = (entry.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "tool_use" and block.get("name") == "Bash":
+                    commands[block.get("id", "")] = str((block.get("input") or {}).get("command", ""))
+                elif block.get("type") == "tool_result" and block.get("is_error") and block.get("tool_use_id") in commands:
+                    said = block.get("content")
+                    try:
+                        at = datetime.fromisoformat(str(entry.get("timestamp", "")).replace("Z", "+00:00")).timestamp()
+                    except ValueError:
+                        continue
+                    if isinstance(said, str) and DENIED.match(said) and at >= since:
+                        found.append(commands[block["tool_use_id"]].splitlines()[0][:120])
+    return list(dict.fromkeys(found))
+
+
 def entries(path: Path) -> Iterator[dict[str, Any]]:
     """Each line of a transcript that holds a JSON object. The last one may be half written."""
     for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):  # splitlines() also breaks on U+2028 and the like, which JSON leaves unescaped
