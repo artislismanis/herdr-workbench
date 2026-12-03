@@ -306,6 +306,10 @@ class Engine:
                 if run.status != "running":
                     break
                 step = run.current
+            if step["id"] == "restack" and run.phase == "" and not (self.store.files(run) / "onto.md").exists():
+                run.step += 1  # its move is done, and a rework round comes back past it
+                self.save(run)
+                continue
             before = (run.step, run.phase)
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
@@ -2369,6 +2373,8 @@ class Engine:
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
+        if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
+            onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
         rule = step.get("then", {}).get(verdict)
