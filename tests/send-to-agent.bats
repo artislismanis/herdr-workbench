@@ -12,7 +12,7 @@ setup() {
   cat >"$HOME/.local/bin/herdr" <<'STUB'
 #!/bin/bash
 case "$1 $2" in
-  "pane process-info") printf '{"result":{"process_info":{"foreground_processes":[{"name":"%s"}]}}}\n' "$FOREGROUND" ;;
+  "pane process-info") printf '{"result":{"process_info":{"foreground_processes":[%s]}}}\n' "$(printf '{"name":"%s"},' $FOREGROUND | sed 's/,$//')" ;;
   "plugin action") echo "$4 $6 as $HERDR_PANE_ID" >>"$LOG" ;;
 esac
 STUB
@@ -22,6 +22,12 @@ STUB
 
 @test "in hunk it sends the review comments, as the hunk pane" {
   FOREGROUND=hunk run "$REPO_ROOT/bin/send-to-agent"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$LOG")" = "send-review jhochenbaum.hunkdiff as w2:p3" ]
+}
+
+@test "in hunk under the plugin wrapper it still sends the review comments" {
+  FOREGROUND="node-MainThread node-MainThread hunk" run "$REPO_ROOT/bin/send-to-agent"
   [ "$status" -eq 0 ]
   [ "$(cat "$LOG")" = "send-review jhochenbaum.hunkdiff as w2:p3" ]
 }
