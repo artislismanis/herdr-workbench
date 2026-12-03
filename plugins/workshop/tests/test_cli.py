@@ -61,6 +61,15 @@ class Merge(unittest.TestCase):
         engine, _ = self.merge({}, "APPROVED")
         engine.tools.merge.assert_called_once_with(self.URL, False)
 
+    def test_a_merge_order_stops_the_merge_until_you_clear_it(self):
+        engine = mock.Mock()
+        engine.tools.pr_state.return_value = {"reviewDecision": "APPROVED"}
+        engine.tools.checks.return_value = ("head", self.checks)
+        engine.store.all.return_value = [mock.Mock(pr=self.URL, below="", merge_after="DE-1 has built in both targets.", repo="r", key="DE-2")]
+        with mock.patch.object(cli, "repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "DE-2 merges only after: DE-1 has built"):
+            cli.merge(engine, {"repos": {"r": {}}}, self.URL)
+        engine.tools.merge.assert_not_called()
+
     def test_a_pr_on_top_of_another_waits_for_the_one_below(self):
         engine = mock.Mock()
         engine.tools.checks.return_value = ("head", self.checks)
@@ -1326,3 +1335,13 @@ class FollowUp(unittest.TestCase):
             with mock.patch.object(cli, "make_source", return_value=jira), self.assertRaises(KeyError):
                 cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         jira.hand_on_new.assert_not_called()
+
+
+class MergeAfter(unittest.TestCase):
+    def test_an_order_is_set_then_cleared(self):
+        engine = mock.Mock()
+        run = Run(repo="r", key="DE-2", repo_path="/", base="main", pipeline=[])
+        self.assertEqual(cli.merge_after(engine, run, "DE-1 has built in both targets."), "DE-2 merges only after: DE-1 has built in both targets.")
+        self.assertEqual(cli.merge_after(engine, run, ""), "DE-2 has no merge order now.")
+        self.assertEqual(run.merge_after, "")
+        self.assertEqual([c.args[1] for c in engine.store.event.call_args_list], ["merge_order", "merge_order"])

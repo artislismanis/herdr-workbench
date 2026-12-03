@@ -93,6 +93,10 @@ class Text(unittest.TestCase):
         lines = texts(drill(run(status="done", landed="dropped", step=1), [], "", "", "/f", 80))
         self.assertTrue(any(t.startswith("◐ verify") for t in lines))
 
+    def test_a_merge_order_shows_in_the_detail(self):
+        lines = texts(drill(run(merge_after="DE-1 has built in both targets."), [], "", "", "/f", 80))
+        self.assertIn("Merge only after: DE-1 has built in both targets.", lines)
+
     def test_a_dropped_run_shows_where_it_stopped(self):
         found = run(status="done", landed="dropped", step=1)
         self.assertEqual([stage_state(found, g)[0] for g in stage_groups(found.pipeline["steps"])][:2], ["●", "◐"])

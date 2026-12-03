@@ -248,6 +248,14 @@ A sweep's proposal named a ticket that has a run or isn't open to it, or was a s
 | `ticket` | always |  | the ticket's key, empty for a standing decision |
 | `why` | always | 2026-11-29 | its reason |
 
+## `merge_order`
+
+You set or cleared the order a run's PR waits for before workshop merges it. Since 2026-12-03.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `order` | always |  | what must be true first, or empty once cleared |
+
 ## `merged`
 
 A delivery's PR was first seen merged. Since 2026-11-23.
