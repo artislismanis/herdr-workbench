@@ -3478,6 +3478,9 @@ class FakeTools:
     def push(self, work, branch):
         self.pushes += 1
 
+    def current_branch(self, work):
+        return getattr(self, "on_branch", "")
+
     branch_kept = True
 
     def has_branch(self, repo, branch):
@@ -3621,6 +3624,13 @@ class PushAfterRebase(Case):
         with self.assertRaisesRegex(Park, "Someone else pushed"):
             self.engine._push(run, self.root)
         self.assertFalse(getattr(self.tools, "forced", []))
+
+    def test_a_worktree_on_another_branch_parks_before_the_push(self):
+        run = self.opened()
+        self.tools.on_branch = "workshop/de-1-pdf"
+        with self.assertRaisesRegex(Park, "on workshop/de-1-pdf, not workshop/de-1"):
+            self.engine._push(run, self.root)
+        self.assertEqual((self.tools.pushes, run.pushed), (0, "old"))
 
     def test_new_commits_on_top_push_as_usual(self):
         run = self.opened()

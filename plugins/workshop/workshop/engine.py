@@ -2511,6 +2511,8 @@ class Engine:
 
     def _push(self, run: Run, work: Path) -> None:
         """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""
+        if (on := self.tools.current_branch(work)) and on != run.branch:
+            raise Park(f"The worktree is on {on}, not {run.branch}, so a push would leave out the commits on {on}. Move {run.branch} to that work, check it out, then retry.")
         tip = self.tools.remote_tip(work, run.branch) if self._owned(run) else ""  # an agent can push before there's a PR
         if tip and not self.tools.contains(work, tip):
             if tip != run.pushed and not self.tools.made_here(work, tip):
