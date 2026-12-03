@@ -826,6 +826,10 @@ class Tools:
                 run("git", "rm", "-q", "--cached", "--ignore-unmatch", "--", f":(literal){path}", cwd=work)
                 (work / path).unlink(missing_ok=True)
 
+    def current_branch(self, work: Path) -> str:
+        """The branch the worktree has checked out, or "" when HEAD is detached."""
+        return run("git", "branch", "--show-current", cwd=work).strip()
+
     def push(self, work: Path, branch: str) -> None:
         run("git", "push", "-u", "origin", branch, cwd=work)
 
