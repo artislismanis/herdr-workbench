@@ -948,6 +948,7 @@ def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, 
     elif run.reason:
         lines += wrapped(run.reason, width, "dim")
     lines += wrapped(f"Held: {run.held}" if run.held else "", width, "yellow")
+    lines += wrapped(f"Merge only after: {run.merge_after}" if run.merge_after else "", width, "yellow")
     lines += [line for seen in run.noticed for line in wrapped(f"Since you started: {seen}", width, "yellow")]
     lines += [line for left in run.left_alone for line in wrapped(f"Left alone: {left}", width, "yellow")]
     lines += briefing(handover, width)
