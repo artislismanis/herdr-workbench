@@ -48,7 +48,7 @@ TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
 COMPANIONS = ("notes.json", "replies.json", "proposals.json")  # what the last agent writes beside its report, round by round
-FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "ask.md": "the open question"}
+FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "ask.md": "the open question", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
@@ -840,6 +840,27 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
     return " " + ("  " if not in_stage else "└ " if last else "├ ")
 
 
+STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack"}  # written by or for that step, beside its report
+SELF_REVIEW_FILES = ("rework-plan.md", "pr-context.md")  # your review after the last step writes these
+EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
+
+
+def home_step(path: str, run: Run, events: list[dict[str, Any]]) -> int | None:
+    """The step that wrote a file with no step of its own, or None for the ticket: the brief and what people added."""
+    steps = run.pipeline["steps"]
+    name = re.sub(r"-\d+(?=\.\w+$)", "", path.rsplit("/", 1)[-1])  # an earlier round sits with the latest
+    if (wanted := STEP_FILES.get(name)) and (found := [i for i, step in enumerate(steps) if step["id"] == wanted]):
+        return found[-1]
+    if name in SELF_REVIEW_FILES and steps:
+        return len(steps) - 1
+    if name in EVENT_FILES:
+        at = max((n for n, e in enumerate(events) if e["type"] in EVENT_FILES[name]), default=-1)
+        running = next((e["step"] for e in reversed(events[:at]) if e["type"] == "step" and e.get("state") == "running"), None) if at >= 0 else None
+        found = [i for i, step in enumerate(steps) if step["id"] == running]
+        return found[-1] if found else min(run.step, len(steps) - 1) if steps else None
+    return None
+
+
 def ticket_rows(run: Run, files: list[str], staged: bool, room: int) -> list[Line]:
     """What the run started from. There's no step for it yet, so it leads the timeline. Everything people added sits with it."""
     start = "PR" if run.on_a_pr else "brief" if run.sweeping else "ticket"
@@ -858,7 +879,12 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
     alongside = [versions(name, reports) for name in COMPANIONS]
     every = [*(files_of(step, reports) for step in steps), *alongside]
     owned = {path for latest, older in every for path in (latest, *(p for _, p in older))}
-    lines = ticket_rows(run, sorted((path for path in reports if path not in owned), key=lambda path: not path.endswith("/brief.md")), staged, room)
+    placed: dict[int, list[str]] = {}
+    for path in (path for path in reports if path not in owned):
+        if (home := home_step(path, run, events)) is not None:
+            placed.setdefault(home, []).append(path)
+    homed = {path for paths in placed.values() for path in paths}
+    lines = ticket_rows(run, sorted((path for path in reports if path not in owned and path not in homed), key=lambda path: not path.endswith("/brief.md")), staged, room)
     # Only workshop's own prompts and proposing steps are asked for these, so a step of your own after them doesn't take them.
     writes_notes = max((index for index, step in enumerate(steps) if step["kind"] == "agent" and (shipped(step.get("prompt", "")) or step.get("proposes"))), default=-1)
     groups = stage_groups(steps)
@@ -891,6 +917,7 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
         lines.append(Line(row, path=latest))
         lines += [Line([Span(under, "dim"), Span(cell(f"round {number}", 10)), Span(f"← {why}", "dim")]) for number, why in sent_back(seen)]
         lines += [file_row([Span(under, "dim")], path, room) for path, _ in beside if path]
+        lines += [file_row([Span(under, "dim")], path, room, FILE_NOTES.get(path.rsplit("/", 1)[-1], "")) for path in placed.get(index, []) if earlier or not re.search(r"-\d+\.\w+$", path)]
         if earlier:
             lines += [file_row([Span(under, "dim")], path, room, f"round {number}") for number, path in past]
         if current and alive:

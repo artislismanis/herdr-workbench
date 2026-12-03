@@ -527,6 +527,17 @@ class Drill(unittest.TestCase):
         self.assertTrue(any(t.startswith(" Intake   done") for t in where))
 
 
+    def test_each_file_sits_with_the_step_that_wrote_it(self):
+        done = run(status="done", step=3)
+        events = [event("step", step="plan", state="running"), event("answered", step="plan"), event("step", step="verify", state="running")]
+        files = ("/f/brief.md", "/f/answers.md", "/f/rework-plan.md")
+        where = texts(drill(done, events, "T", "", "/f", 90, files))
+        at = lambda name: next(i for i, t in enumerate(where) if name in t)  # noqa: E731
+        plan, verify, pr = (next(i for i, t in enumerate(where) if t.lstrip("●◐○✗ ").startswith(step)) for step in ("plan", "verify", "pr"))
+        self.assertLess(at("brief.md"), plan)
+        self.assertTrue(plan < at("answers.md") < verify)
+        self.assertGreater(at("rework-plan.md"), pr)
+
     def test_unpriced_cost_is_labelled(self):
         self.assertIn("unpriced", joined(drill(run(), [event("spent", step="plan", minutes=1.0, usd=None)], "", "", "/f", 80)))
 
