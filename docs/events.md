@@ -26,6 +26,15 @@ A run's question was answered: by you, a comment on the ticket or the lead agent
 |---|---|---|---|
 | `where` | sometimes |  | `pane` when you answered in the agent's pane |
 
+## `approvals_lost`
+
+A PR lost an approval it had before a push of workshop's. Since 2026-12-04.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the PR's URL |
+| `who` | always |  | a list of those whose approval went |
+
 ## `approved`
 
 You said yes at a gate. Since 2026-10-31.
@@ -404,7 +413,7 @@ Asking for another review after your replies failed. Since 2026-11-01.
 
 ## `rerequested`
 
-After your replies, those who asked for changes were asked to review again. Since 2026-11-01.
+Those who asked for changes were asked to review again, after your replies, or on your go along with those a push cost an approval. Since 2026-11-01.
 
 ## `restacked`
 

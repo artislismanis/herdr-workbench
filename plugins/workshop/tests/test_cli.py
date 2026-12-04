@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from workshop.__main__ import bad_commands, bad_watch, budget_for, finish_choices, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from test_engine import FakeThrottle, FakeTools  # noqa: E402
-from workshop.engine import WATCH, Engine, Park  # noqa: E402
+from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, Ticket  # noqa: E402
@@ -823,8 +823,45 @@ class Watching(unittest.TestCase):
             self.cfg = {"repos": {"r": repo}}
             self.assertEqual((self.look(), self.entry()), ([], None))
 
-    def test_only_an_open_delivery_with_nothing_below_is_watched(self):
-        for fields in ({"below": "6"}, {"status": "running"}, {"landed": "merged"}, {"merged_by": "me"}, {"replying": True}):
+    def test_a_stacked_delivery_with_red_ci_gets_the_ci_fix(self):
+        self.save("7", below="6")
+        self.look()
+        self.assertEqual(self.started, [("ci", self.URL)])
+
+    def lost(self, **entry):
+        self.engine.store.write(APPROVALS, {self.URL: {"repo": "r", "key": "7", "had": [], "at": 0.0, "lost": ["ana"], **entry}})
+
+    def ask_again(self):
+        with mock.patch.object(cli, "repo_of", return_value=("r", "7")):
+            cli.rerequest(self.engine, {"repos": {"r": {"path": str(self.root)}}}, self.URL)
+
+    def test_asking_again_includes_those_a_push_cost_an_approval_and_clears_them(self):
+        self.lost()
+        self.ask_again()
+        self.assertEqual((self.tools.rerequested, self.tools.also), ([f"{self.root}#7"], ["ana"]))
+        self.assertEqual(self.engine.store.read(APPROVALS), {})
+        self.assertEqual([(e["type"], e["key"]) for e in self.engine.store.history()], [("rerequested", "7")])
+
+    def test_asking_again_keeps_a_snapshot_still_to_be_compared(self):
+        self.lost(had=["bo"])
+        self.ask_again()
+        found = self.engine.store.read(APPROVALS)[self.URL]
+        self.assertEqual((found["had"], found["lost"]), (["bo"], []))
+
+    def test_a_request_that_fails_leaves_the_loss_listed(self):
+        self.lost()
+        with mock.patch.object(self.tools, "rerequest", side_effect=ToolError("gh is down")), self.assertRaises(ToolError):
+            self.ask_again()
+        self.assertEqual(self.engine.store.read(APPROVALS)[self.URL]["lost"], ["ana"])
+
+    def test_a_second_loss_adds_to_the_one_waiting_for_your_go(self):
+        self.lost(had=["bo", "cy"])
+        self.tools.standing = {self.URL: ["cy"]}
+        cli.check_approvals(self.engine)
+        self.assertEqual(self.engine.store.read(APPROVALS)[self.URL]["lost"], ["ana", "bo"])
+
+    def test_only_an_open_delivery_is_watched(self):
+        for fields in ({"status": "running"}, {"landed": "merged"}, {"merged_by": "me"}, {"replying": True}):
             with self.subTest(**fields):
                 self.save("7", **fields)
                 self.assertEqual((self.look(), self.entry()), ([], None))
@@ -926,7 +963,7 @@ class Watching(unittest.TestCase):
         self.assertEqual(self.entry()["ended"], "closed")
 
     def test_the_read_made_before_the_lock_is_only_for_watched_prs(self):
-        self.save("8", pr="stacked", below="7")
+        self.save("8", pr="building", status="running")
         engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
         cli.warm_watched(engine, self.cfg)
         engine.tools.warm.assert_called_once_with("health", self.URL)

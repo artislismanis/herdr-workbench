@@ -38,6 +38,7 @@ SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
 QUEUE = "queue.json"  # the delivery queue's order by repo, as tickets have no order of their own that every source shares
 WATCH = "watch.json"  # by PR URL: what the watch has tried and pushed. Not on a run, as a fix's push would change the delivery while a tick holds an older copy
+APPROVALS = "approvals.json"  # by PR URL: who approved before a push of workshop's, and who lost that since. Not on a run, for the reason WATCH isn't
 PUSHES = 3  # pushes for one issue before it's yours, as three failures the same way mean the approach is wrong
 SWEEP_EVERY = {"weekly": 7 * 86400, "monthly": 30 * 86400}
 MANUAL = "manual"  # a sweep only you start, from Operate
@@ -786,8 +787,8 @@ class Engine:
         return True
 
     def restack(self, run: Run) -> Run:
-        """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent works in the checkout."""
-        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.your_turn or run.over_budget or not self.store.exists(run.repo, run.below):
+        """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent works in the checkout, or another run is live on its PR, such as a fix."""
+        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.your_turn or run.over_budget or self.other_run(run) or not self.store.exists(run.repo, run.below):
             return run
         below = self.store.load(run.repo, run.below)
         if below.landed in ("closed", "dropped"):
@@ -805,6 +806,7 @@ class Engine:
             if not self.tools.contains(work, tip):  # a conflict's agent may have moved it already
                 self.tools.move_onto(work, onto, run.below_head)
             if run.pr:
+                self._hold_approvals(run.repo, run.key, run.pr)
                 self.tools.force_push(work, run.branch)
                 run.pushed = self.tools.head(work)
                 if merged:
@@ -821,6 +823,28 @@ class Engine:
         self.store.event(run, "restacked", onto=onto)
         self.save(run)
         return run
+
+    def other_run(self, run: Run) -> bool:
+        """Whether another live run is on this one's PR, perhaps in the same checkout."""
+        return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" for r in self.store.all())
+
+    def _hold_approvals(self, repo: str, key: str, pr: str) -> None:
+        """Notes who approves a PR that's about to be pushed, and each one stacked above it, as GitHub may dismiss those once its base moves. A later tick compares."""
+        above = [r for r in self.store.all() if r.repo == repo and r.below and r.pr and not r.landed]
+        layers = [(key, pr)]
+        for below, _ in layers:  # grows as it goes, up the stack
+            layers += [(r.key, r.pr) for r in above if r.below == below]
+        for layer, url in layers:
+            entry = self.store.read(APPROVALS).get(url) or {"repo": repo, "key": layer, "had": [], "at": 0.0, "lost": []}
+            if entry["had"]:
+                continue  # not compared yet, and read before the earlier push
+            try:
+                had = self.tools.approvers(url)
+            except STOPS as failed:  # a stuck push costs more than a missed listing
+                self.store.note(repo, layer, "check_failed", reason=f"approvals before a push: {failed}")
+                continue
+            if had:
+                self.store.write(APPROVALS, self.store.read(APPROVALS) | {url: entry | {"had": had, "at": self.clock()}})
 
     def _resolve(self, run: Run, onto: str) -> None:
         """A fresh agent resolves the conflict, as a step slotted in before whatever's next."""
@@ -1960,6 +1984,8 @@ class Engine:
         if entry and len(tries := entry["pushes"].get(issue, [])) >= PUSHES:
             raise Park(self._three_pushes(run, tries, ", so workshop won't push a fourth"))
         old = self.tools.remote_tip(work, run.branch)
+        if entry:
+            self._hold_approvals(entry["repo"], entry["key"], run.pr)  # under the delivery's key, as the layers above sit on it, not on the fix
         self._push(run, work)
         commit = self.tools.head(work)
         if entry:

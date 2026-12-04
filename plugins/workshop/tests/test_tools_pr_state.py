@@ -28,6 +28,24 @@ class ApprovalWithoutARule(unittest.TestCase):
 
 
 
+class Approvals(unittest.TestCase):
+    def test_only_peoples_standing_approvals_count(self):
+        reviews = [{"state": state, "createdAt": "", "commit": None, "author": {"login": who, "__typename": kind}} for who, state, kind in (("ana", "APPROVED", "User"), ("ana", "COMMENTED", "User"), ("bo", "DISMISSED", "User"), ("robot", "APPROVED", "Bot"), ("me", "APPROVED", "User"))]
+        reply = {"data": {"resource": {"author": {"login": "me"}, "reviews": {"nodes": reviews}}}}
+        with mock.patch("workshop.tools.run_json", return_value=reply):
+            self.assertEqual(Tools().approvers("u"), ["ana"])
+
+    def test_a_link_github_has_no_pr_for_is_an_error(self):
+        with mock.patch("workshop.tools.run_json", return_value={"data": {"resource": None}}), self.assertRaises(ToolError):
+            Tools().approvers("u")
+
+    def test_asking_again_adds_the_others_to_those_who_asked_for_changes(self):
+        reply = {"latestReviews": [{"author": {"login": "ana"}, "state": "CHANGES_REQUESTED"}, {"author": {"login": "bo"}, "state": "COMMENTED"}]}
+        with mock.patch("workshop.tools.run_json", return_value=reply), mock.patch("workshop.tools.run") as run:
+            Tools().rerequest(Path("."), "7", ["cy", "ana"])
+        self.assertEqual(run.call_args.args[-1], "ana,cy")
+
+
 class WarmedReads(unittest.TestCase):
     def test_a_warmed_read_is_used_once_then_read_live(self):
         tools = Tools()
