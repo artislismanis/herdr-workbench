@@ -9,7 +9,7 @@ import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +20,7 @@ from .prs import FAILING
 from .guard import Change, check
 from .pipeline import SECTIONS, SIZES, STAGES
 from .shell import ToolError, run, run_json
+from .tools import Tools
 
 
 @dataclass
@@ -28,6 +29,7 @@ class Ticket:
     title: str
     body: str
     url: str = ""
+    context: str = ""  # other people's words, as background that never steers the agent
 
 
 @dataclass
@@ -824,27 +826,56 @@ class PullRequestSource:
         pass
 
 
-REPLY_THREADS = """
-query($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
-    author { login }
-    reviews(last: 30) { nodes { state body author { login } } }
-    comments(last: 30) { nodes { body author { login } } }
-    reviewThreads(first: 100) { nodes {
-      isResolved path line
-      comments(first: 20) { nodes { databaseId body author { login } } }
-    } }
-  } }
-}
-"""
+BOT_CLAIM = " (bot: a claim to check)"
+PERMISSIONS: dict[tuple[str, str], bool] = {}  # who can write, by repo path and login. Each command and tick is its own process, so it lasts that long
 
 
 class ReplySource(PullRequestSource):
     """Your own PR with comments to answer. Replies go out only through Engine.send_replies, on your go."""
 
+    def __init__(self, repo: Path, bots: Sequence[str] = ()) -> None:
+        super().__init__(repo)
+        self.bots = bots
+
     def conversation(self, key: str) -> dict[str, Any]:
-        query = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", f"number={number_of(key)}", "-f", f"query={REPLY_THREADS}"]
-        return run_json(*query, cwd=self.repo)["data"]["repository"]["pullRequest"]
+        return Tools().conversation(self.details(key)["url"])
+
+    def trusted(self, node: dict[str, Any]) -> bool:
+        """Whether these words may steer a reply: a bot you named, or someone who can write to the repo."""
+        author = node["author"] or {}
+        login = author.get("login", "ghost")
+        if author.get("__typename") == "Bot":  # the type too, as anyone can register a bot's name as a user
+            return login in self.bots
+        if login == "ghost":
+            return False
+        if (known := (str(self.repo), login)) not in PERMISSIONS:
+            try:
+                permission = run("gh", "api", f"repos/{{owner}}/{{repo}}/collaborators/{login}/permission", "--jq", ".permission", cwd=self.repo).strip()
+            except ToolError as failed:
+                if "is not a user" not in str(failed):
+                    raise
+                permission = ""
+            PERMISSIONS[known] = permission in ("admin", "write")  # maintain reads as write
+        return PERMISSIONS[known]
+
+    def said(self, key: str, found: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The PR's reviews, comments and open threads, split into the trusted and the rest. A thread is under key, its first comment, and answered with answer, its last."""
+        found = self.conversation(key) if found is None else found
+        split: list[dict[str, Any]] = [{"reviews": [], "comments": [], "threads": []} for _ in range(2)]
+        for kind in ("reviews", "comments"):
+            for node in found[kind]["nodes"]:
+                if node["body"].strip():
+                    split[not self.trusted(node)][kind].append(node)
+        for thread in found["reviewThreads"]["nodes"]:
+            notes = thread["comments"]["nodes"]
+            if thread["isResolved"] or not notes:
+                continue
+            about = {"key": notes[0]["databaseId"], "answer": notes[-1]["databaseId"], "path": thread["path"], "line": thread["line"]}
+            trust = [self.trusted(note) for note in notes]
+            for side, wanted in zip(split, (True, False), strict=True):
+                if kept := [note for note, ok in zip(notes, trust, strict=True) if ok == wanted]:
+                    side["threads"].append(about | {"notes": kept})
+        return split[0], split[1]
 
     def guard(self, key: str) -> str:
         if self.details(key)["author"]["login"] != run("gh", "api", "user", "--jq", ".login", cwd=self.repo).strip():
@@ -852,17 +883,19 @@ class ReplySource(PullRequestSource):
         return super().guard(key)
 
     def get(self, key: str) -> Ticket:
-        pr, said = self.details(key), self.conversation(key)
+        pr = self.details(key)
+        trusted, others = self.said(key)
+        says = lambda node: _who(node) + (BOT_CLAIM if (node["author"] or {}).get("__typename") == "Bot" else "")  # noqa: E731
         parts = [pr["body"]]
-        reviews = [f"{_who(r)} ({r['state'].lower()}): {r['body']}" for r in said["reviews"]["nodes"] if r["body"].strip()]
-        comments = [f"{_who(c)}: {c['body']}" for c in said["comments"]["nodes"]]
+        reviews = [f"{says(r)} ({r['state'].lower()}): {r['body']}" for r in trusted["reviews"]]
+        comments = [f"{says(c)}: {c['body']}" for c in trusted["comments"]]
         if reviews or comments:
             parts += ["## On the PR, answered with comment null", *reviews, *comments]
-        for thread in said["reviewThreads"]["nodes"]:
-            if not thread["isResolved"]:
-                notes = thread["comments"]["nodes"]
-                parts += [f"## Thread on {thread['path']}:{thread['line'] or 'outdated'}, answered with comment {notes[-1]['databaseId']}", *(f"{_who(n)}: {n['body']}" for n in notes)]
-        return Ticket(key, pr["title"], "\n\n".join(parts), pr["url"])
+        for thread in trusted["threads"]:
+            parts += [f"## Thread on {thread['path']}:{thread['line'] or 'outdated'}, answered with comment {thread['answer']}", *(f"{says(n)}: {n['body']}" for n in thread["notes"])]
+        context = [f"{_who(n)} on the PR: {n['body']}" for n in [*others["reviews"], *others["comments"]]]
+        context += [f"{_who(n)} on {t['path']}:{t['line'] or 'outdated'}: {n['body']}" for t in others["threads"] for n in t["notes"]]
+        return Ticket(key, pr["title"], "\n\n".join(parts), pr["url"], "\n\n".join(context))
 
     def reply(self, key: str, comment: int | None, text: str) -> None:
         if comment is None:

@@ -36,6 +36,10 @@ CHAT_TIMEOUT = 120
 COPILOT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
   reviews(last: 50) { nodes { author { login } submittedAt } }
   reviewThreads(first: 100) { nodes { id isResolved path line comments(first: 1) { nodes { databaseId author { login } body } } } } } } }"""
+CONVERSATION = """query($owner: String!, $repo: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+  reviews(last: 30) { nodes { databaseId state body author { login __typename } } }
+  comments(last: 30) { nodes { databaseId body author { login __typename } } }
+  reviewThreads(first: 100) { nodes { isResolved path line comments(first: 20) { nodes { databaseId body author { login __typename } } } } } } } }"""
 PR_CONTEXT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
   reviews(last: 30) { nodes { state body author { login } } }
   comments(last: 30) { nodes { body author { login } } }
@@ -460,6 +464,14 @@ class Tools:
             return hit
         pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,statusCheckRollup")
         return {"state": pr["state"], "draft": pr["isDraft"], "mergeable": pr.get("mergeable") or "UNKNOWN", "head": pr["headRefOid"], "checks": _checks(pr)}
+
+    def conversation(self, url: str) -> dict[str, Any]:
+        """The PR's reviews, comments and threads, and viewer, your own login. The reply's brief and the watch both read it."""
+        if (hit := self._warmed("conversation", url)) is not None:
+            return hit
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        data = run_json("gh", "api", "graphql", "-F", f"owner={owner}", "-F", f"repo={repo}", "-F", f"number={number}", "-f", f"query={CONVERSATION}")["data"]
+        return data["repository"]["pullRequest"] | {"viewer": data["viewer"]["login"]}
 
     def rerun_checks(self, work: Path, links: list[str]) -> None:
         """Runs the failed jobs again, in each GitHub Actions run these checks came from."""
