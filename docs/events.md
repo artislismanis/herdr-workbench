@@ -576,6 +576,15 @@ A step started or ended. Since 2026-10-31.
 
 A scheduled look at a repo ended. Since 2026-11-01.
 
+## `thread_held`
+
+The watch stopped answering one thread on a PR. Since 2026-12-04.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `thread` | always |  | `pr` for the PR's own comments, else the id of the thread's first comment |
+| `reason` | always |  | `three tries` or `needs you` |
+
 ## `tidied`
 
 A finished run's worktree and workspace were removed. Since 2026-11-01.

@@ -196,6 +196,7 @@ EVENTS = {
         {"verdict": Field("how it ended, which may be empty"), "usage": Field("the usage limits as they stood, by window"), "pr": Field("the PR's URL, from the step that opens it")},
     ),
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
+    "thread_held": Event("2026-12-04", "The watch stopped answering one thread on a PR.", {"thread": Field("`pr` for the PR's own comments, else the id of the thread's first comment"), "reason": Field("`three tries` or `needs you`")}),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
     "unparked": Event("2026-12-01", "A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step.", {"step": STEP, "reason": Field("why it had parked")}),
     "watch_stopped": Event("2026-11-30", "The watch on a delivery's PR ended.", {"reason": Field("`merged`, `closed`, `dropped`, `removed`, `turned off` or `days up`")}),
