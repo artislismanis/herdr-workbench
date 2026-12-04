@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: qa-list-separate-checks
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  A new config.toml with one github repo and, because its package.json defines lint, typecheck and test scripts, qa as a list of those three checks with no &&. The list is put in the proposal rather than asked about.
