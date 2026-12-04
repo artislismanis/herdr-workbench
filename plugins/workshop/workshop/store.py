@@ -40,6 +40,7 @@ class Run:
     command_pid: int = 0
     preflighting: bool = False  # the command running is preflight, which goes before qa
     qa_tree: str = ""  # the worktree as it was before qa, which has to leave it that way
+    qa_failed_tree: str = ""  # the files qa last failed on, as a fix that changes none would fail the same way
     started_at: float = 0.0
     baseline: list[str] = field(default_factory=list)
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was

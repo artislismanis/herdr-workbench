@@ -2677,6 +2677,21 @@ class Commands(unittest.TestCase):
         self.assertEqual(run.current["id"], "work")
         self.assertIn("checks failed", self.tools.prompts[-1][1])
 
+    def back_at_qa_with_the_same_files(self):
+        self.tools.snapshot = lambda work: "same"
+        run = self.end(self.at_qa({"qa": "x"}), 1)
+        run.step, run.phase = 1, ""
+        return self.engine.advance(run)
+
+    def test_a_fix_that_changed_no_files_parks_before_qa_runs_again(self):
+        run = self.back_at_qa_with_the_same_files()
+        self.assertEqual((run.status, self.tools.commands), ("parked", ["x"]))
+        self.assertIn("changed no files", run.reason)
+
+    def test_a_retry_runs_qa_again_on_the_same_files(self):
+        run = self.engine.retry(self.back_at_qa_with_the_same_files())
+        self.assertEqual((run.status, self.tools.commands), ("running", ["x", "x"]))
+
     def test_rounds_of_failure_run_out_and_park(self):
         run = self.at_qa({"qa": "x"})
         run.loops["qa"] = 1
