@@ -495,6 +495,7 @@ class Engine:
         # A person stepped in, so the rounds that ran out no longer apply. Attempt numbers (id#) keep agent names unique.
         run.loops = {step: used for step, used in run.loops.items() if step.endswith(("#", "!"))}
         run.cut_step, run.resumes_at = "", 0.0
+        run.qa_failed_tree = ""
 
     def _keep_guidance(self, run: Run, note: str) -> None:
         """No agent is waiting for it, so it goes where the next one reads."""
@@ -2108,9 +2109,11 @@ class Engine:
                 self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
                 run.step += 1
                 return
-            self._keep_earlier(report)
             # A review has its own check, and nothing in its checkout lands in the PR.
             run.qa_tree = self.tools.snapshot(Path(run.worktree)) if qa and not run.reviewing else ""
+            if run.qa_tree and run.qa_tree == run.qa_failed_tree:
+                raise Park(f"The fix after qa failed changed no files, so qa would fail the same way. See {report}.")
+            self._keep_earlier(report)
             run.preflighting = False
             if qa and (preflight := run.commands.get("preflight")):
                 checked.unlink(missing_ok=True)
@@ -2142,6 +2145,7 @@ class Engine:
         if self._changed_by_qa(run, step, report):
             verdict, where = "FAILED", f"It {CHANGED}. {where}"
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
+        run.qa_failed_tree = run.qa_tree if verdict == "FAILED" else ""
         if verdict == "PASS":
             run.step += 1
         elif rule := step.get("then", {}).get("FAILED"):
