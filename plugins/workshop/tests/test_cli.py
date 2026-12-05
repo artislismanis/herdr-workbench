@@ -1473,6 +1473,17 @@ class FollowUp(unittest.TestCase):
         self.assertIn("designed", drop)
         engine.store.event.assert_called_once_with(run, "follow_up_filed", ticket="DE-9")
 
+    def test_the_lines_under_the_title_set_parent_size_and_labels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "follow-up.md"
+            note.write_text("# Protect the raw copies\nparent: none\nsize: X-Small (1 Day)\nlabels: platform, dbt\n\nOne tag turns on every guard.\n", encoding="utf-8")
+            jira = mock.Mock(label="ai")
+            jira.hand_on_new.return_value = "DE-9"
+            with mock.patch.object(cli, "make_source", return_value=jira):
+                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+        self.assertEqual(jira.hand_on_new.call_args.args[3], "One tag turns on every guard.")
+        self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt"]})
+
     def test_a_file_with_no_title_files_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder) / "follow-up.md"

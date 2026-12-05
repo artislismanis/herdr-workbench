@@ -115,13 +115,21 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
     return find
 
 
+FOLLOW_UP_FIELDS = ("parent", "size", "labels")
+
+
 def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
     """Work the person leaves out of this run, filed like its ticket but not prepared or queued. Workshop holds the Jira token, so an agent files it without seeing the token."""
     title, _, body = Path(path).read_text(encoding="utf-8").strip().partition("\n")
     if not (title := title.lstrip("# ").strip()):
         raise KeyError(f"{path} needs the title on its first line")
+    lines, fields = body.strip().split("\n"), {}
+    while lines and (name := lines[0].partition(":")[0].strip().lower()) in FOLLOW_UP_FIELDS:
+        fields[name] = lines.pop(0).partition(":")[2].strip()
+    if "labels" in fields:
+        fields["labels"] = [label.strip() for label in fields["labels"].split(",") if label.strip()]
     source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
-    key = source.hand_on_new(run.key, "", title, body.strip())
+    key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
     engine.store.event(run, "follow_up_filed", ticket=key)
     return key
 
