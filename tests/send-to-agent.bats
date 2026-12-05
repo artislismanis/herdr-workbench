@@ -14,6 +14,7 @@ setup() {
 case "$1 $2" in
   "pane process-info") printf '{"result":{"process_info":{"foreground_processes":[%s]}}}\n' "$(printf '{"name":"%s"},' $FOREGROUND | sed 's/,$//')" ;;
   "plugin action") echo "$4 $6 as $HERDR_PANE_ID" >>"$LOG" ;;
+  "pane send-keys") echo "keys $4 to $3" >>"$LOG" ;;
 esac
 STUB
   chmod +x "$HOME/.local/bin/herdr"
@@ -30,6 +31,12 @@ STUB
   FOREGROUND="node-MainThread node-MainThread hunk" run "$REPO_ROOT/bin/send-to-agent"
   [ "$status" -eq 0 ]
   [ "$(cat "$LOG")" = "send-review jhochenbaum.hunkdiff as w2:p3" ]
+}
+
+@test "in the annotate doc pane it presses the send key of the viewer" {
+  FOREGROUND=plannotator-tui run "$REPO_ROOT/bin/send-to-agent"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$LOG")" = "keys E to w2:p3" ]
 }
 
 @test "anywhere else it sends the saved annotations, as that pane" {
