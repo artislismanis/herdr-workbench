@@ -2230,7 +2230,7 @@ class FixingCi(OnAPr):
     def test_a_drafts_fix_is_pushed_and_watched_until_it_passes(self):
         run = self.start()
         self.assertIn("CI is failing on https://example.test/o/r/pull/7", self.tools.prompts[0][1])
-        self.assertIn("Don't rerun GitHub Actions checks", self.tools.prompts[0][1])
+        self.assertIn("Don't rerun GitHub Actions or Azure Pipelines checks", self.tools.prompts[0][1])
         run = self.agent_says(run, "FIXED")
         self.assertEqual((self.tools.commits, self.tools.pushes, run.current["id"], run.phase), (["Fix CI on 7"], 1, "ci", "pushed"))
         self.tools.ci = self.RED
@@ -2301,6 +2301,12 @@ class FixingCi(OnAPr):
         self.assertEqual(self.engine.advance(run).current["id"], "ci")  # the old result is still showing
         self.tools.ci = [self.PASSED]
         self.assertEqual((self.later(run).status, len(self.tools.reruns)), ("done", 1))
+
+    def test_on_rerun_workshop_retries_a_failed_azure_build_too(self):
+        azure = {"name": "ci-pipeline", "state": "FAILURE", "link": "https://dev.azure.com/org/proj/_build/results?buildId=9"}
+        self.tools.behind, self.tools.ci = 0, [azure, self.OTHER, self.PASSED]
+        run = self.later(self.agent_says(self.start(), "RERUN"))
+        self.assertEqual((self.tools.reruns, run.status, run.current["id"]), ([[azure["link"]]], "running", "ci"))
 
     def test_a_rerun_waits_for_the_rest_of_the_workflow(self):
         running = {"name": "e2e", "state": "IN_PROGRESS", "link": "https://github.com/o/r/actions/runs/5/job/8"}

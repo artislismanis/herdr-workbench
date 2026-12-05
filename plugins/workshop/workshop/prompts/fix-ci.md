@@ -10,7 +10,7 @@ CI is failing on {pr}. Find out why before you change anything.
 
 {commits}
 
-Don't rerun GitHub Actions checks: end with `VERDICT: RERUN` and workshop reruns the failed ones. You may rerun failed checks of any other CI, with its own tool. Do not post, or change anything else outside this checkout.
+Don't rerun GitHub Actions or Azure Pipelines checks: end with `VERDICT: RERUN` and workshop reruns the failed ones. You may rerun failed checks of any other CI, with its own tool. Do not post, or change anything else outside this checkout.
 
 `{run}/ci.md`, if it exists, lists the checks as workshop last saw them, and `{run}/qa.md` has the output of the repo's own checks, if they ran. `{run}/feedback.md`, if it exists, says what the PR's author wants changed in your fix: do that first.
 

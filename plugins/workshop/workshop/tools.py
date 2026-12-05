@@ -483,13 +483,16 @@ class Tools:
         return data["repository"]["pullRequest"] | {"viewer": data["viewer"]["login"]}
 
     def rerun_checks(self, work: Path, links: list[str]) -> None:
-        """Runs the failed jobs again, in each GitHub Actions run these checks came from."""
-        found = [re.search(r"/actions/runs/(\d+)(?:/|$)", link) for link in links]
-        if not all(found):
-            raise ToolError("only a GitHub Actions check can be rerun")
+        """Runs the failed jobs again, in each GitHub Actions run or Azure Pipelines build these checks came from."""
+        actions = [re.search(r"/actions/runs/(\d+)(?:/|$)", link) for link in links]
+        azure = [re.match(r"https://dev\.azure\.com/([^/]+)/([^/]+)/_build/results\?buildId=(\d+)", link) for link in links]
+        if not all(a or b for a, b in zip(actions, azure)):
+            raise ToolError("only a GitHub Actions or Azure Pipelines check can be rerun")
         # By run, not job: gh warns that the number in a job's link isn't always the id it takes.
-        for number in dict.fromkeys(match[1] for match in found if match):
+        for number in dict.fromkeys(match[1] for match in actions if match):
             run("gh", "run", "rerun", number, "--failed", cwd=work)
+        for org, project, build in dict.fromkeys(match.groups() for match in azure if match):
+            run("az", "devops", "invoke", "--org", f"https://dev.azure.com/{org}", "--area", "build", "--resource", "builds", "--route-parameters", f"project={project}", f"buildId={build}", "--http-method", "PATCH", "--query-parameters", "retry=true", "--api-version", "7.1", "-o", "none", cwd=work)
 
     def reached(self, repo: Path, pr: str, commit: str, branches: list[str]) -> bool:
         """Whether a merged PR is on any of these branches. Promotions can squash, so if its commit isn't there, its changes can be."""
