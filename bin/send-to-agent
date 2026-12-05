@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# One key sends your comments to the agent. In hunk it sends your review comments;
-# anywhere else it sends the annotations you saved. Run from a key, which gets the
+# One key sends your comments to the agent. In hunk it sends your review comments; in
+# the annotate doc pane it presses E, as the herdr key reaches the pane before the
+# viewer can; anywhere else it sends the annotations you saved. Run from a key, which gets the
 # focused pane as HERDR_ACTIVE_PANE_ID; the plugin action then acts on that pane.
 set -euo pipefail
 herdr="${HERDR_BIN_PATH:-herdr}"
 export HERDR_PANE_ID="${HERDR_ACTIVE_PANE_ID:-${HERDR_PANE_ID:-}}"
 # The hunk plugin runs hunk under a node wrapper, so hunk is not always the first process.
-in_hunk="$("$herdr" pane process-info --pane "$HERDR_PANE_ID" | jq -r 'any(.result.process_info.foreground_processes[]?; .name == "hunk")')"
-if [ "$in_hunk" = true ]; then
+foreground="$("$herdr" pane process-info --pane "$HERDR_PANE_ID" | jq -r '[.result.process_info.foreground_processes[]?.name] | if index("hunk") then "hunk" elif index("plannotator-tui") then "doc" else "" end')"
+if [ "$foreground" = hunk ]; then
   exec "$herdr" plugin action invoke send-review --plugin jhochenbaum.hunkdiff
+fi
+if [ "$foreground" = doc ]; then
+  exec "$herdr" pane send-keys "$HERDR_PANE_ID" E
 fi
 exec "$herdr" plugin action invoke send-archive --plugin annotate
