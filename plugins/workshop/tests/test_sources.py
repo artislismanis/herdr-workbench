@@ -363,6 +363,25 @@ class TicketWrites(unittest.TestCase):
         self.assertEqual(fields["description"], "Taken over from AB-10.\n\nGrant SELECT.")
         self.assertEqual(calls[-1][2]["outwardIssue"], {"key": "AB-12"})
 
+    def test_jira_files_a_follow_up_with_no_parent_a_size_and_more_labels(self):
+        source, calls = self.jira(), []
+        source.estimate = "T-Shirt Size"
+        original = {"fields": {"labels": ["r", "epic-x"], "parent": {"key": "AB-1"}, "issuetype": {"id": "7"}}}
+        replies = {"field": [{"id": "customfield_9", "name": "T-Shirt Size"}], "issue/AB-10/editmeta": {"fields": {"customfield_9": {"allowedValues": [{"value": "Small"}]}}}}
+        source._call = lambda method, path, body=None: calls.append((method, path, body)) or replies.get(path) or (original if method == "GET" else {"key": "AB-12"})
+        source.hand_on_new("AB-10", "", "Grant it", "Grant SELECT.", [], parent="none", size="Small", labels=["dbt", "epic-x"])
+        fields = next(body for method, path, body in calls if path == "issue")["fields"]
+        self.assertNotIn("parent", fields)
+        self.assertEqual((fields["customfield_9"], fields["labels"]), ({"value": "Small"}, ["r", "epic-x", "dbt"]))
+
+    def test_jira_refuses_a_follow_up_size_it_does_not_offer(self):
+        source = self.jira()
+        source.estimate = "T-Shirt Size"
+        replies = {"field": [{"id": "customfield_9", "name": "T-Shirt Size"}], "issue/AB-10/editmeta": {"fields": {"customfield_9": {"allowedValues": [{"value": "Small"}]}}}}
+        source._call = lambda method, path, body=None: replies.get(path) or {"fields": {"labels": [], "issuetype": {"id": "7"}}}
+        with self.assertRaises(ValueError):
+            source.hand_on_new("AB-10", "", "Grant it", "Grant SELECT.", [], size="Huge")
+
     def test_jira_reads_what_each_blocker_agreed(self):
         source = self.jira()
         replies = {
