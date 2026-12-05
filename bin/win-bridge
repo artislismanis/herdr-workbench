@@ -15,6 +15,7 @@ Usage:
 """
 
 import hmac
+import http.client
 import json
 import os
 import re
@@ -218,7 +219,7 @@ def answer(port: int, tries: int = 1) -> int:
                 return reply.status
         except urllib.error.HTTPError as e:
             return e.code
-        except OSError:
+        except (OSError, http.client.HTTPException):
             time.sleep(0.1)
     return 0
 

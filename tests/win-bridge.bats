@@ -214,6 +214,29 @@ focus_after() {
   [[ "$output" != *"Register-ScheduledTask"* ]]
 }
 
+@test "setup carries on past a port that answers with garbage" {
+  stub_systemctl
+  # An echo reads back like a connect to a free port that reached itself: the request, where HTTP should be.
+  port=$((WIN_BRIDGE_PORT + 1))
+  python3 - "$port" <<'PY' &
+import socketserver, sys
+class Echo(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.sendall(self.request.recv(65536))
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+socketserver.ThreadingTCPServer.daemon_threads = True
+socketserver.ThreadingTCPServer(("127.0.0.1", int(sys.argv[1])), Echo).serve_forever()
+PY
+  echo_server=$!
+  for _ in $(seq 50); do free "$port" 1 || break; sleep 0.1; done
+  run env WIN_BRIDGE_PORT=$port "$REPO_ROOT/bin/win-bridge" setup github.com
+  kill "$echo_server" 2>/dev/null || true
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"On, port $port"* ]]
+  [[ "$output" != *"Traceback"* ]]
+  [[ "$output" != *"BadStatusLine"* ]]
+}
+
 unit_port() { sed -n 's/^Environment=WIN_BRIDGE_PORT=//p' "$HOME/.config/systemd/user/win-bridge.service"; }
 
 @test "each distro gets its own port, folder, task and click link, and keeps the port on a re-run" {
