@@ -12,12 +12,12 @@ import socket
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import cost
+from . import cost, prs
 from .shell import ToolError, run, run_json, write_private
 
 BOARD = "workshop"  # the board's workspace
@@ -33,7 +33,9 @@ WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ "$(date +%s)" -ge
 # Running a repo's checks leaves these behind, even where it doesn't ignore them.
 USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
-COPILOT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+# 100 reviews, as each reply you make to a thread is a review too.
+APPROVALS_QUERY = "query($url: URI!) { resource(url: $url) { ... on PullRequest { author { login } reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } } } } }"
+COPILOT ="""query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
   reviews(last: 50) { nodes { author { login } submittedAt } }
   reviewThreads(first: 100) { nodes { id isResolved path line comments(first: 1) { nodes { databaseId author { login } body } } } } } } }"""
 CONVERSATION = """query($owner: String!, $repo: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
@@ -373,10 +375,17 @@ class Tools:
     def spent(self, work: Path, since: float, until: float) -> dict[str, Any]:
         return cost.spent(work, since, until)
 
-    def rerequest(self, repo: Path, number: str) -> None:
-        """Those who asked for changes, as nobody else is holding the PR."""
+    def approvers(self, url: str) -> list[str]:
+        """Whose approval stands on the PR. Read by GraphQL, as gh pr view doesn't say which reviewers are bots."""
+        pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={APPROVALS_QUERY}")["data"]["resource"]
+        if not pr:
+            raise ToolError(f"GitHub has no PR at {url}")
+        return [who for who, review in prs.latest_reviews(pr).items() if review["state"] == "APPROVED"]
+
+    def rerequest(self, repo: Path, number: str, also: Sequence[str] = ()) -> None:
+        """Those who asked for changes, as nobody else is holding the PR, and also those a push cost an approval."""
         reviews = run_json("gh", "pr", "view", number, "--json", "latestReviews", cwd=repo)["latestReviews"]
-        who = [r["author"]["login"] for r in reviews if r["state"] == "CHANGES_REQUESTED"]
+        who = list(dict.fromkeys([*(r["author"]["login"] for r in reviews if r["state"] == "CHANGES_REQUESTED"), *also]))
         if who:
             run("gh", "pr", "edit", number, "--add-reviewer", ",".join(who), cwd=repo)
 

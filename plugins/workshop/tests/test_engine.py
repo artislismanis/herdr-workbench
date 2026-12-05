@@ -18,8 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_learn import DAY, a_run, failed_rounds, log  # noqa: E402
 from workshop import lead, learn, rules  # noqa: E402
-from workshop.__main__ import advance_all, finish_reply  # noqa: E402
-from workshop.engine import CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, WATCH, Engine, Park, ci_state, commit_rules  # noqa: E402
+from workshop.__main__ import advance_all, check_approvals, finish_reply  # noqa: E402
+from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, CUT_OFF, PREFIX, PROD_CHECK, RESTACKS, RESTACK_STEP, RETRY_AFTER, STEP_TIMEOUT, WATCH, Engine, Park, ci_state, commit_rules  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
@@ -2453,6 +2453,12 @@ class ThreePushes(OnAPr):
     def pushes(self):
         return len(self.engine.watched(self.URL)["pushes"].get("ci", []))
 
+    def test_a_watched_fixs_push_notes_who_approved_its_pr_under_the_deliverys_key(self):
+        self.tools.standing = {self.URL: ["ana"]}
+        self.agent_says(self.start(), "FIXED")
+        entry = self.engine.store.read(APPROVALS)[self.URL]
+        self.assertEqual((self.tools.pushes, entry["key"], entry["had"]), (1, "7", ["ana"]))
+
     def test_after_the_third_it_stops_listing_each_try_and_starts_no_agent(self):
         run = self.stuck()
         self.assertEqual((run.status, self.tools.pushes, len(self.tools.prompts)), ("parked", 3, 3))
@@ -3299,8 +3305,14 @@ class FakeTools:
     def back_to_board(self, pane):
         self.boards.append(pane)
 
-    def rerequest(self, repo, number):
+    def rerequest(self, repo, number, also=()):
         self.rerequested.append(f"{repo}#{number}")
+        self.also = list(also)
+
+    standing = {}  # by PR URL: who approves it
+
+    def approvers(self, url):
+        return list(self.standing.get(url, []))
 
     def close_workspace(self, pane):
         self.closed_workspaces.append(pane)
@@ -6333,6 +6345,94 @@ class Stacked(Case):
         self.tools.tips = {"workshop/de-0": "new"}
         self.engine.restack(run)
         self.assertFalse(hasattr(self.tools, "moved"))
+
+    def test_it_never_moves_while_a_fix_is_live_on_its_pr(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        fix = Run(repo="repo", key="ci-1", repo_path=str(self.root), base="workshop/de-0", pipeline=to_draft(), pr=run.pr, status="waiting", fixing=True)
+        self.engine.save(fix)
+        self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
+        self.engine.restack(run)
+        self.assertFalse(hasattr(self.tools, "moved"))
+        fix.landed = "green"
+        self.engine.save(fix)
+        self.engine.restack(run)
+        self.assertEqual(self.tools.forced, [run.branch])
+
+    def test_before_its_pr_opens_other_runs_without_one_dont_hold_it(self):
+        run = self.stacked()
+        self.engine.save(Run(repo="repo", key="DE-9", repo_path=str(self.root), base="main", pipeline=to_draft(), status="running"))
+        self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
+        self.engine.restack(run)
+        self.assertEqual(self.tools.moved, [("workshop/de-0", "abc123")])
+
+    def restacked_with_approvals(self, standing):
+        run = self.stacked(pr="https://example.test/pr/1")
+        self.tools.standing = standing
+        self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
+        return self.engine.restack(run)
+
+    def compare(self, standing, after=60):
+        self.tools.standing = standing
+        self.now += after
+        check_approvals(self.engine)
+        return self.engine.store.read(APPROVALS)
+
+    def losses(self):
+        return [(e["key"], e["pr"], e["who"]) for e in self.engine.store.history() if e["type"] == "approvals_lost"]
+
+    def test_an_approval_lost_to_a_restack_is_listed(self):
+        run = self.restacked_with_approvals({"https://example.test/pr/1": ["ana"]})
+        self.tools.notes.clear()
+        self.assertEqual(self.compare({})[run.pr]["lost"], ["ana"])
+        self.compare({})
+        self.assertEqual(self.losses(), [("DE-1", run.pr, ["ana"])])
+        self.assertEqual(self.tools.notes, ["Workshop: DE-1 lost an approval"])
+        self.assertIn(f"workshop rerequest {run.pr}", self.tools.bodies[-1])
+
+    def test_an_unchanged_approval_isnt_listed(self):
+        run = self.restacked_with_approvals({"https://example.test/pr/1": ["ana"]})
+        self.tools.notes.clear()
+        self.assertEqual(self.compare({run.pr: ["ana"]}), {})
+        self.assertEqual((self.losses(), self.tools.notes), ([], []))
+
+    def test_a_check_too_soon_after_the_push_leaves_the_snapshot_waiting(self):
+        run = self.restacked_with_approvals({"https://example.test/pr/1": ["ana"]})
+        self.assertEqual(self.compare({}, after=59)[run.pr]["had"], ["ana"])
+        self.assertEqual(self.losses(), [])
+
+    def test_a_failed_comparison_is_tried_again(self):
+        run = self.restacked_with_approvals({"https://example.test/pr/1": ["ana"]})
+        with mock.patch.object(self.tools, "approvers", side_effect=ToolError("gh is down")):
+            self.assertEqual(self.compare({})[run.pr]["had"], ["ana"])
+        self.assertEqual(self.compare({}, after=0)[run.pr]["lost"], ["ana"])
+
+    def test_a_merged_prs_approvals_are_forgotten(self):
+        self.restacked_with_approvals({"https://example.test/pr/1": ["ana"]})
+        run = self.engine.store.load("repo", "DE-1")
+        run.merged_by = "me"
+        self.engine.save(run)
+        self.assertEqual((self.compare({}), self.losses()), ({}, []))
+
+    def test_the_snapshot_covers_the_prs_stacked_above_the_one_pushed(self):
+        for key, below, number in (("DE-2", "DE-1", 2), ("DE-3", "DE-2", 3)):
+            self.engine.save(Run(repo="repo", key=key, repo_path=str(self.root), base="main", pipeline=to_draft(), pr=f"https://example.test/pr/{number}", status="done", below=below))
+        urls = [f"https://example.test/pr/{n}" for n in (0, 1, 2, 3)]
+        self.restacked_with_approvals({url: ["ana"] for url in urls})
+        self.assertEqual(sorted(self.engine.store.read(APPROVALS)), urls[1:])
+        self.compare({urls[1]: ["ana"]})
+        self.assertEqual(self.losses(), [("DE-2", urls[2], ["ana"]), ("DE-3", urls[3], ["ana"])])
+
+    def test_a_second_push_before_the_check_keeps_what_was_approved_before_the_first(self):
+        run = self.restacked_with_approvals({"https://example.test/pr/1": ["ana"]})
+        self.tools.standing, self.tools.tips = {}, {"workshop/de-0": "newer"}
+        self.engine.restack(run)
+        self.assertEqual(self.compare({})[run.pr]["lost"], ["ana"])
+
+    def test_approvals_that_cant_be_read_dont_hold_up_the_push(self):
+        with mock.patch.object(self.tools, "approvers", side_effect=ToolError("gh is down")):
+            run = self.restacked_with_approvals({})
+        self.assertEqual((self.tools.forced, self.engine.store.read(APPROVALS)), ([run.branch], {}))
+        self.assertIn("approvals before a push: gh is down", [e.get("reason") for e in self.engine.store.history()])
 
     def test_a_conflict_goes_to_a_fresh_agent_then_back_to_waiting_on_the_pr(self):
         run = self.stacked(pr="https://example.test/pr/1")

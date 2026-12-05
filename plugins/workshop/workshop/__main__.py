@@ -21,7 +21,7 @@ from .board import show
 from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
-from .engine import ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
+from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .pipeline import PipelineError, load
 from .remind import remind
@@ -236,6 +236,7 @@ def merge_after(engine: Engine, run: Run, order: str) -> str:
     return f"{run.key} merges only after: {run.merge_after}" if run.merge_after else f"{run.key} has no merge order now."
 
 
+APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a moment to dismiss an approval
 MERGES = "merges.md"  # the PRs a run wants approved and merged, one link per line
 
 
@@ -518,6 +519,52 @@ def check_tickets(engine: Engine) -> None:
             engine.land(run)
 
 
+def check_approvals(engine: Engine) -> None:
+    """Lists who a push of workshop's cost an approval, once GitHub has had time to dismiss it."""
+    runs = {(r.repo, r.key): r for r in engine.store.all()}
+    entries = engine.store.read(APPROVALS)
+    changed = False
+    for url, entry in list(entries.items()):
+        run = runs.get((entry["repo"], entry["key"]))
+        if run is None or run.landed or run.merged_by:
+            del entries[url]
+            changed = True
+            continue
+        if not entry["had"] or engine.clock() - entry["at"] < APPROVALS_AFTER:
+            continue
+        try:
+            standing = engine.tools.approvers(url)
+        except STOPS as failed:  # the next tick tries again
+            engine.store.event(run, "check_failed", reason=f"approvals after a push: {failed}")
+            continue
+        if gone := [who for who in entry["had"] if who not in standing]:
+            engine.store.event(run, "approvals_lost", pr=url, who=gone)
+            engine.tools.notify(f"Workshop: {run.key} lost an approval", f"A push took away the approval of {', '.join(gone)} on {url}. a on the board, or workshop rerequest {url}, asks for another review.")
+        entry["lost"] = [who for who in dict.fromkeys(entry["lost"] + gone) if who not in standing]
+        entry["had"], changed = [], True
+        if not entry["lost"]:
+            del entries[url]
+    if changed:
+        engine.store.write(APPROVALS, entries)
+
+
+def rerequest(engine: Engine, cfg: dict[str, Any], url: str) -> None:
+    """Asks again those who requested changes, and those a push cost an approval."""
+    url = url.rstrip("/")
+    name, number = repo_of(cfg, url)
+    entries = engine.store.read(APPROVALS)
+    entry = entries.get(url)
+    lost = entry["lost"] if entry else []
+    engine.tools.rerequest(Path(cfg["repos"][name]["path"]).expanduser(), number, lost)
+    if not lost:
+        return
+    entry["lost"] = []  # only once GitHub has the request, so a failure leaves it offered
+    if not entry["had"]:
+        del entries[url]
+    engine.store.write(APPROVALS, entries)
+    engine.store.note(entry["repo"], entry["key"], "rerequested")
+
+
 def restack_all(engine: Engine) -> None:
     for run in engine.store.all():
         if run.below:
@@ -525,11 +572,11 @@ def restack_all(engine: Engine) -> None:
 
 
 def watched_runs(engine: Engine, cfg: dict[str, Any]) -> list[Run]:
-    """The deliveries to look at: an open PR, in a repo that watches, whose watch hasn't ended. A stacked branch is restack's to move."""
+    """The deliveries to look at: an open PR, in a repo that watches, whose watch hasn't ended."""
     entries = engine.store.read(WATCH)
     return [
         r for r in engine.store.all()
-        if engine.delivered(r) and not r.below and not r.merged_by and cfg.get("repos", {}).get(r.repo, {}).get("watch") and entries.get(r.pr, {}).get("ended", "") in ("", "turned off")
+        if engine.delivered(r) and not r.merged_by and cfg.get("repos", {}).get(r.repo, {}).get("watch") and entries.get(r.pr, {}).get("ended", "") in ("", "turned off")
     ]
 
 
@@ -655,7 +702,8 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Fac
         on=True,
         days=cfg["repos"][run.repo].get("watch_days", WATCH_DAYS),
         now=engine.clock(),
-        other_run=any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" for r in engine.store.all()),
+        stacked=bool(run.below),
+        other_run=engine.other_run(run),
         working=engine.tools.agent_status(run.agent) in ("working", "blocked"),
         rework=(engine.store.files(run) / "rework.md").exists(),
         # A checkout that isn't at the PR's head, say after someone else's push, would get a fix it can't push.
@@ -858,6 +906,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     advance_all(engine)
     ask_lead(engine, cfg, consulted)
     check_tickets(engine)
+    check_approvals(engine)
     restack_all(engine)
     watch_prs(engine, cfg)
     check_outcomes(engine, cfg, looked)
@@ -1229,8 +1278,7 @@ def main(argv: list[str]) -> int:
                 mode = "claimed" if "--claimed" in argv else "silent" if "--silent" in argv else ""
                 waited(root, lambda: print(engine.explain(begin_review(engine, cfg, argv[1], mode))))
             case "rerequest":
-                name, number = repo_of(cfg, argv[1])
-                engine.tools.rerequest(Path(cfg["repos"][name]["path"]).expanduser(), number)
+                waited(root, lambda: rerequest(engine, cfg, argv[1]))
             case "merge":
                 waited(root, lambda: print(merge(engine, cfg, argv[1])))
             case "reply":
