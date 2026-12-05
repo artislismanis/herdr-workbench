@@ -32,6 +32,12 @@ class Deciding(unittest.TestCase):
         self.assertEqual(decide(health("CONFLICTING", RED), entry(), ON), ("conflict", ""))
         self.assertEqual(decide(health("CONFLICTING", RED), entry(tried={"conflict": "a"}), ON), ("", ""))
 
+    def test_a_stacked_pr_gets_ci_fixes_and_leaves_conflicts_to_the_restack(self):
+        stacked = replace(ON, stacked=True)
+        self.assertEqual(decide(health(checks=RED), entry(), stacked), ("ci", ""))
+        for checks in (RED, GREEN):
+            self.assertEqual(decide(health("CONFLICTING", checks), entry(), stacked), ("", ""))
+
     def test_unknown_starts_nothing(self):
         self.assertEqual(decide(health("UNKNOWN", RED), entry(), ON), ("", ""))
 

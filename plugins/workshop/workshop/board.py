@@ -17,7 +17,7 @@ from .backlog import SNAPSHOT
 from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, waiting, watch_notes, wrapped
 from .cost import transcripts
 from .lead import left, question, suggestion
-from .engine import CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
+from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .prs import FAILING
 from .review import decisions
 from .store import FOCUS, SIZING, Run
@@ -131,7 +131,7 @@ class Board:
         self.looked = self.piles()  # what each tab held when you last looked, so what's arrived since gets a dot
 
     def stamp(self) -> tuple[int, ...]:
-        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS)
+        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS, self.store.root / APPROVALS)
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in paths)
 
     def reload(self) -> None:
@@ -140,6 +140,7 @@ class Board:
             waiting = self.picked and self.picked in self.your_pile()
             self.runs, self.events = self.store.all(), self.store.history()
             self.snapshot, self.skipped = self.store.read(SNAPSHOT), self.store.read(SKIPPED)
+            self.approvals = self.store.read(APPROVALS)
             if waiting and self.picked not in self.your_pile():  # dealt with, so the next one is ready
                 self.picked, self.viewing, self.side, self.earlier = None, "", 0, False
             self.focus()
@@ -283,12 +284,12 @@ class Board:
     def pull_context(self, pr: dict[str, Any], width: int) -> list[Line]:
         run = self.linked(pr)
         if run is None:
-            return pull_story(pr, None, "", "", "", [], width)
+            return pull_story(pr, None, "", "", "", [], width, lost=self.lost(pr))
         events = self.events_of(run)
         stopped = self.stop_report(run)
         on_it = {(r.repo, r.key) for r in self.runs if r.pr == pr["url"]}  # a fix has ended by the time you read what it pushed
         pushed = [e for e in self.events if e["type"] == "pushed" and "commit" in e and (e["repo"], e["key"]) in on_it]
-        return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run, events), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [], watch_notes(pushed, width))
+        return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run, events), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [], watch_notes(pushed, width), self.lost(pr))
 
     def events_of(self, run: Run) -> list[dict[str, Any]]:
         return [e for e in self.events if (e["repo"], e["key"]) == (run.repo, run.key)]
@@ -392,11 +393,11 @@ class Board:
             else:
                 self.begin_note(Ask(run.key, f"Drop {run.key}?", (), (("Drop it", "drop", ""),), "Drop it, and say why", "drop"))
             return True
-        if key == AI_REVIEW and (pr := self.askable(lines)):
-            self.send("rerequest", pr)
-            return True
         if key == AI_REVIEW and (pr := self.fixable(lines)):
             self.send("fix-ci", pr)
+            return True
+        if key == AI_REVIEW and (pr := self.askable(lines)):
+            self.send("rerequest", pr)
             return True
         if key == AI_REVIEW and (pr := self.answerable(lines)):
             self.send("reply", pr)
@@ -516,10 +517,14 @@ class Board:
         return "" if pr["mine"] else pr["url"] if run is None or (self.engine.review_ready(run) and pr["state"] in RENEWED) else ""
 
     def askable(self, lines: list[Line]) -> str:
-        """The selected PR, if yours is fixed and only needs the reviewer back."""
+        """The selected PR, if yours only needs a reviewer back: its fixes are pushed, or a push took an approval away."""
         wanted = self.open or self.selected(lines)
         pr = next((p for p in self.pr_items() if ("#pr", p["url"]) == wanted), None)
-        return pr["url"] if pr and pr["mine"] and pr["state"] == ASK_AGAIN else ""
+        return pr["url"] if pr and pr["mine"] and (pr["state"] == ASK_AGAIN or self.lost(pr)) else ""
+
+    def lost(self, pr: dict[str, Any]) -> list[str]:
+        """Who a push cost an approval on this PR, and hasn't approved it since."""
+        return [who for who in self.approvals.get(pr["url"], {}).get("lost", []) if pr["reviews"].get(who) != "APPROVED"]
 
     def fixable(self, lines: list[Line]) -> str:
         """Your PR with failing CI: its row, or the delivery that made the draft. CI comes before comments, as a fix can change what they're about."""

@@ -13,6 +13,7 @@ class Facts:
     """What GitHub doesn't know: the repo's settings, and what's going on here."""
 
     on: bool = False  # the repo has watch = true
+    stacked: bool = False  # the branch sits on another PR's, so restack handles its conflicts
     days: int = WATCH_DAYS
     now: float = 0.0
     other_run: bool = False  # another live run is on the PR
@@ -49,6 +50,9 @@ def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts) -> tuple
         return "", ""
     checks = ci_state(health["checks"])
     if health["mergeable"] == "UNKNOWN" or checks == "pending":
+        return "", ""
+    # A conflict fix merges the base in. Restack is about to move a stacked branch instead, so its checks are likely stale too.
+    if facts.stacked and health["mergeable"] == "CONFLICTING":
         return "", ""
     # A conflict goes first, as CI may not run on a PR that has one.
     issue = "conflict" if health["mergeable"] == "CONFLICTING" else "ci" if checks == "failed" else ""

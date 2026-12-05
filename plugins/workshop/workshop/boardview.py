@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 from .backlog import COLUMNS
 from .engine import FAILED_CHECKS
 from .pipeline import shipped
+from .prs import FAILING
 from .review import section
 from .store import Run
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
@@ -552,10 +553,14 @@ def pull_status(pr: dict[str, Any], run: Run | None) -> tuple[str, str]:
     return "waiting", pr_style(pr)
 
 
-def next_move(pr: dict[str, Any], run: Run | None, advice: str) -> str:
+def next_move(pr: dict[str, Any], run: Run | None, advice: str, lost: list[str] | None = None) -> str:
     """The one thing to do next, so nobody has to work it out from the state."""
     if pr["mine"] and pr["state"] == ASK_AGAIN and not (run and run.status != "done"):
         return "Your fixes are pushed, but GitHub shows changes requested until it's reviewed again. a asks for another look."
+    # Failing CI comes first, as a does that instead.
+    if pr["mine"] and lost and pr["checks"] not in FAILING and not (run and run.status != "done"):
+        whose = f"{lost[0]}'s approval" if len(lost) == 1 else f"the approvals of {', '.join(lost)}"
+        return f"A push took away {whose}. a asks them to review again."
     if run and run.status == "running":
         return "An agent is on it. This moves to Needs you when it's done."
     if run and run.status != "done":
@@ -593,9 +598,9 @@ def watch_notes(pushed: list[dict[str, Any]], width: int) -> list[Line]:
     return lines
 
 
-def pull_story(pr: dict[str, Any], run: Run | None, advice: str, handover: str, stopped: str, workflow: list[Line], width: int, replies: list[dict[str, Any]] | None = None, watched: list[Line] | None = None) -> list[Line]:
+def pull_story(pr: dict[str, Any], run: Run | None, advice: str, handover: str, stopped: str, workflow: list[Line], width: int, replies: list[dict[str, Any]] | None = None, watched: list[Line] | None = None, lost: list[str] | None = None) -> list[Line]:
     """What a person needs to move on a PR, in the order they need it."""
-    lines = [plain(), Line([Span("▌ Next", "yellow")]), *(plain("  " + part.text) for part in wrapped(step, width - 2))] if (step := next_move(pr, run, advice)) else []
+    lines = [plain(), Line([Span("▌ Next", "yellow")]), *(plain("  " + part.text) for part in wrapped(step, width - 2))] if (step := next_move(pr, run, advice, lost)) else []
     lines += [plain(), *needs_you(run, stopped, width)] if run and run.status in ("parked", "waiting") else []
     lines += drafted(replies or [], width) + briefing(handover, width) + ([plain(), rule("Watch", width), *watched] if watched else [])
     return lines + ([plain(), rule("Workflow", width), *workflow] if workflow else [])

@@ -39,6 +39,7 @@ PROPOSAL = Field("the proposal's number in its run, from 1")
 EVENTS = {
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
+    "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
     "budget": Event(
         "2026-11-29",
@@ -127,7 +128,7 @@ EVENTS = {
     "replied": Event("2026-11-01", "Your replies went out to a PR's comments.", {"replies": Field("how many have gone out")}),
     "report_failed": Event("2026-10-31", "A comment couldn't be posted on the ticket or PR.", {"reason": REASON}),
     "rerequest_failed": Event("2026-11-01", "Asking for another review after your replies failed.", {"reason": REASON}),
-    "rerequested": Event("2026-11-01", "After your replies, those who asked for changes were asked to review again."),
+    "rerequested": Event("2026-11-01", "Those who asked for changes were asked to review again, after your replies, or on your go along with those a push cost an approval."),
     "reopened": Event("2026-12-01", "A merged PR's ticket was seen open again within 14 days, after being seen closed.", {"pr": Field("the PR's URL")}),
     "restacked": Event("2026-11-23", "A stacked branch was moved to follow the one below it.", {"onto": ONTO}),
     "resumed": Event("2026-10-31", "A parked run was set going again."),

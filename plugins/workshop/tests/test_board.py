@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.backlog import SNAPSHOT  # noqa: E402
 from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, RELEASE_WAIT, REVIEW, WHEEL, Ask, Board  # noqa: E402
 from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
-from workshop.engine import Engine  # noqa: E402
+from workshop.engine import APPROVALS, Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import FOCUS, SIZING, Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -1657,6 +1657,23 @@ class Keys(unittest.TestCase):
             self.board.press(ord("a"))
             thread.call_args.kwargs["target"]()
         self.assertEqual(self.tools.workshop.call_args_list[0].args, ("rerequest", self.board.picked[1]))
+
+    def test_your_pr_that_lost_an_approval_offers_asking_again_and_says_why(self):
+        self.store.write(APPROVALS, {"u": {"repo": "r", "key": "7", "had": [], "at": 0.0, "lost": ["ana"]}})
+        self.on_pr(mine=True, move="others", state="awaiting review")
+        self.assertIn("a re-review", self.board.footer().text)
+        self.assertIn("A push took away ana's approval.", joined(self.board.pull_context(self.board.pr_items()[0], WIDE)))
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("a"))
+            thread.call_args.kwargs["target"]()
+        self.assertEqual(self.tools.workshop.call_args_list[0].args, ("rerequest", "u"))
+
+    def test_an_approval_given_again_or_failing_ci_leaves_asking_again_off(self):
+        self.store.write(APPROVALS, {"u": {"repo": "r", "key": "7", "had": [], "at": 0.0, "lost": ["ana"]}})
+        for fields in ({"reviews": {"ana": "APPROVED"}}, {"checks": "FAILURE"}):
+            with self.subTest(**fields):
+                self.on_pr(mine=True, move="others", state="awaiting review", **fields)
+                self.assertNotIn("a re-review", self.board.footer().text)
 
     def test_comments_on_your_pr_offer_an_ai_reply(self):
         self.on_pr(mine=True, state="comments to address")
