@@ -22,9 +22,10 @@ from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
-from .keep import WATCH_DAYS, Facts, cleared, decide, fresh
+from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .pipeline import PipelineError, load
 from .remind import remind
+from .review import needs_you
 from .schedule import schedule
 from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
@@ -106,7 +107,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
             return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined)
         if run.replying:
-            return ReplySource(path)
+            return ReplySource(path, repo.get("bots", []))
         if run.fixing:
             return CiSource(path)
         return PullRequestSource(path, review_settings(cfg, repo)["claim"], chat_of(cfg)) if run.reviewing else make_source(run.repo, repo, cfg.get("jira", {}))
@@ -178,6 +179,9 @@ def bad_watch(cfg: dict[str, Any]) -> str:
         days = repo.get("watch_days", WATCH_DAYS)
         if isinstance(days, bool) or not isinstance(days, int) or days < 1:
             return f"repos.{name}.watch_days must be a whole number, 1 or more"
+        bots = repo.get("bots", [])
+        if not isinstance(bots, list) or not all(isinstance(bot, str) for bot in bots):
+            return f"repos.{name}.bots must be a list of logins"
     return ""
 
 
@@ -273,9 +277,10 @@ def begin_reply(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     name, number = repo_of(cfg, url)
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
-    source = ReplySource(path)
+    source = ReplySource(path, repo.get("bots", []))
     key = f"reply-{number}"
-    again = engine.store.exists(name, key) and engine.review_ready(engine.store.load(name, key))
+    old = engine.store.load(name, key) if engine.store.exists(name, key) else None
+    again = old is not None and (engine.review_ready(old) or old.landed == "dropped")
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("reply_pipeline", "reply"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), replying=True)
 
 
@@ -576,12 +581,13 @@ def watched_runs(engine: Engine, cfg: dict[str, Any]) -> list[Run]:
 
 
 def warm_watched(engine: Engine, cfg: dict[str, Any]) -> None:
-    """The GitHub read watch_prs makes, done before the lock like warm_tickets."""
+    """The GitHub reads watch_prs makes, done before the lock like warm_tickets."""
     for run in watched_runs(engine, cfg):
-        try:
-            engine.tools.warm("health", run.pr)
-        except STOPS:
-            pass  # watch_prs reads it live and reports what failed
+        for read in ("health", "conversation"):
+            try:
+                engine.tools.warm(read, run.pr)
+            except STOPS:
+                pass  # watch_prs reads it live and reports what failed
 
 
 def end_watches(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -703,26 +709,61 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Fac
         # A checkout that isn't at the PR's head, say after someone else's push, would get a fix it can't push.
         unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch) or engine.tools.head(work) != head),
         full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active))),  # not max_waiting, as a fix shrinks that pile
+        replying=any(r.replying and r.pr == run.pr and not r.landed and not r.replied for r in engine.store.all()),
     )
 
 
+def hold_thread(engine: Engine, run: Run, entry: dict[str, Any], thread: str, reason: str, why: str) -> dict[str, Any]:
+    """Ends the watch on one thread and tells you, once."""
+    entry = entry | {"held": entry.get("held", {}) | {thread: reason}}
+    engine.keep_watched(run.pr, entry)
+    engine.store.event(run, "thread_held", thread=thread, reason=reason)
+    engine.tools.notify(f"Workshop: {run.key} needs you", why)
+    return entry
+
+
+def hear_comments(engine: Engine, cfg: dict[str, Any], run: Run, entry: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list[int]]]:
+    """The entry, and the comments waiting for a reply. A failed read or lookup marks nothing as seen, so the next tick tries again."""
+    try:
+        found = engine.tools.conversation(run.pr)
+        for reply_run in [r for r in engine.store.all() if r.replying and r.pr == run.pr]:
+            for comment in needs_you(engine.store.files(reply_run) / "replies.json"):
+                thread = thread_of(found, comment)
+                if thread and thread not in entry.get("held", {}):
+                    entry = hold_thread(engine, run, entry, thread, "needs you", f"A comment asks for more than a reply, see its report: {run.pr}")
+        if "seen" not in entry:  # what was said before the watch began isn't its to answer
+            entry = entry | {"seen": comment_ids(found)}
+            engine.keep_watched(run.pr, entry)
+            return entry, {}
+        trusted, _ = ReplySource(Path(run.repo_path), cfg["repos"][run.repo].get("bots", [])).said(run.key, found)
+        return entry, waiting(trusted, found["viewer"], entry)
+    except STOPS as failed:
+        engine.store.event(run, "check_failed", reason=f"comments: {failed}")
+        return entry, {}
+
+
 def watch_prs(engine: Engine, cfg: dict[str, Any]) -> None:
-    """One look at each watched PR, starting a fix where one is due."""
+    """One look at each watched PR, starting a fix or a reply where one is due."""
     end_watches(engine, cfg)
     for run in watched_runs(engine, cfg):
         entry = engine.store.read(WATCH).get(run.pr)
         if entry is None or entry["ended"]:  # turned back on, it gets its days again, though not its pushes
             entry = (entry or fresh(run.repo, run.key, engine.clock())) | {"since": engine.clock(), "ended": ""}
+            entry.pop("seen", None)  # nor is what was said while it was off
             engine.keep_watched(run.pr, entry)
             engine.store.event(run, "watching")
         try:
             health = engine.tools.health(run.pr)
             entry = cleared(entry, health)
             engine.keep_watched(run.pr, entry)
-            action, why = decide(health, entry, watch_facts(engine, cfg, run, health["head"]))
+            facts = watch_facts(engine, cfg, run, health["head"])
         except STOPS as failed:
             engine.store.event(run, "check_failed", reason=str(failed))
             continue
+        waits: dict[str, list[int]] = {}
+        if decide(health, entry, facts)[0] != "stop":
+            entry, waits = hear_comments(engine, cfg, run, entry)
+        action, why = decide(health, entry, facts, waits)
         if action == "stop":
             engine.keep_watched(run.pr, entry | {"ended": why})
             engine.store.event(run, "watch_stopped", reason=why)
@@ -734,16 +775,24 @@ def watch_prs(engine: Engine, cfg: dict[str, Any]) -> None:
             what = "It conflicts" if why == "conflict" else "CI is red"
             pushed = ", ".join(tried["commit"][:12] for tried in entry["pushes"][why])
             engine.tools.notify(f"Workshop: {run.key} needs you", f"{what} again after three pushes ({pushed}), so the watch starts no more fixes for that: {run.pr}")
+        elif action == "held":
+            hold_thread(engine, run, entry, why, "three tries", f"A thread has had three replies, so the watch leaves it to you: {run.pr}")
         elif action:
-            # Recorded first, so a start that fails isn't tried again every tick.
-            engine.keep_watched(run.pr, entry | {"tried": entry["tried"] | {action: health["head"]}})
-            print(f"{run.repo}: starting the {action} fix on {run.pr}")
+            # Recorded first, so a start that fails isn't tried again every tick, and a comment that needs no answer isn't heard twice.
+            if action == "reply":
+                tries = entry.get("tries", {})
+                entry = entry | {"seen": [*entry["seen"], *(comment for new in waits.values() for comment in new)], "tries": tries | {thread: tries.get(thread, 0) + 1 for thread in waits}}
+            else:
+                entry = entry | {"tried": entry["tried"] | {action: health["head"]}}
+            engine.keep_watched(run.pr, entry)
+            what, begin_it = ("reply", begin_reply) if action == "reply" else (f"{action} fix", begin_fix_conflict if action == "conflict" else begin_fix_ci)
+            print(f"{run.repo}: starting the {what} on {run.pr}")
             try:
-                (begin_fix_conflict if action == "conflict" else begin_fix_ci)(engine, cfg, run.pr)
+                begin_it(engine, cfg, run.pr)
             except (Park, PipelineError, *STOPS) as failed:
-                print(f"{run.repo}: the {action} fix on {run.pr} didn't start: {failed}")
-                engine.store.event(run, "check_failed", reason=f"The {action} fix didn't start: {failed}")
-                engine.tools.notify(f"Workshop: {run.key}'s {action} fix didn't start", f"{failed} {run.pr}")
+                print(f"{run.repo}: the {what} on {run.pr} didn't start: {failed}")
+                engine.store.event(run, "check_failed", reason=f"The {what} didn't start: {failed}")
+                engine.tools.notify(f"Workshop: {run.key}'s {what} didn't start", f"{failed} {run.pr}")
 
 
 def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str) -> Run | None:

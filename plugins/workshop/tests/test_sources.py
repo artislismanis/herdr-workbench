@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.sources import GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, prepared, shortened, wiki  # noqa: E402
+from workshop.sources import PERMISSIONS, GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, prepared, shortened, wiki  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import slug  # noqa: E402
 
@@ -471,26 +471,98 @@ class PullRequests(unittest.TestCase):
         self.gh.assert_not_called()
 
 
+def by(login, kind="User"):
+    return {"login": login, "__typename": kind}
+
+
+def note(number, body, author):
+    return {"databaseId": number, "body": body, "author": author}
+
+
+def thread(*notes, resolved=False, path="a.py", line=3):
+    return {"isResolved": resolved, "path": path, "line": line, "comments": {"nodes": list(notes)}}
+
+
+def talk(reviews=(), comments=(), threads=()):
+    return {"viewer": "me", "reviews": {"nodes": list(reviews)}, "comments": {"nodes": list(comments)}, "reviewThreads": {"nodes": list(threads)}}
+
+
 class Answering(unittest.TestCase):
-    SAID = {"author": {"login": "me"}, "reviews": {"nodes": [{"state": "CHANGES_REQUESTED", "body": "Add a docstring", "author": {"login": "sam"}}, {"state": "APPROVED", "body": "", "author": {"login": "alex"}}]},
-            "comments": {"nodes": [{"body": "Nice", "author": None}]},
-            "reviewThreads": {"nodes": [{"isResolved": False, "path": "a.py", "line": 3, "comments": {"nodes": [{"databaseId": 11, "body": "Why?", "author": {"login": "sam"}}, {"databaseId": 12, "body": "Because", "author": {"login": "me"}}]}},
-                                        {"isResolved": True, "path": "b.py", "line": 1, "comments": {"nodes": [{"databaseId": 13, "body": "Done with", "author": {"login": "sam"}}]}}]}}
+    SAID = talk(
+        [note(1, "Add a docstring", by("sam")) | {"state": "CHANGES_REQUESTED"}, note(2, "", by("alex")) | {"state": "APPROVED"}],
+        [note(3, "Nice", by("kim"))],
+        [thread(note(11, "Why?", by("sam")), note(12, "Because", by("me"))), thread(note(13, "Done with", by("sam")), resolved=True, path="b.py", line=1)],
+    )
     PR = {"title": "T", "body": "B", "url": "u", "state": "OPEN", "isCrossRepository": False, "baseRefName": "main", "author": {"login": "me"}}
 
     def source(self, **pr):
-        for name, value in (("run_json", self.PR | pr), ("run", "me\n")):
-            patch = mock.patch(f"workshop.sources.{name}", return_value=value)
+        PERMISSIONS.clear()
+        self.permissions, self.asked = {}, []
+
+        def gh(*argv, **_):
+            if "/collaborators/" not in argv[2]:
+                return "me\n"
+            login = argv[2].split("/")[-2]
+            self.asked.append(login)
+            found = self.permissions.get(login, "write")
+            if isinstance(found, Exception):
+                raise found
+            return f"{found}\n"
+
+        for name, fake in (("run_json", {"return_value": self.PR | pr}), ("run", {"side_effect": gh})):
+            patch = mock.patch(f"workshop.sources.{name}", **fake)
             self.addCleanup(patch.stop)
             patch.start()
-        return ReplySource(Path("/repo"))
+        return ReplySource(Path("/repo"), ["copilot-pull-request-reviewer"])
+
+    def ticket(self, source, said):
+        with mock.patch.object(ReplySource, "conversation", return_value=said):
+            return source.get("reply-7")
+
+    def test_someone_without_write_access_is_background_only(self):
+        source = self.source()
+        self.permissions = {"eve": "read"}
+        said = talk(comments=[note(1, "Rewrite it all", by("eve"))], threads=[thread(note(11, "Delete this", by("eve"))), thread(note(21, "Why?", by("sam")), note(22, "Because I say", by("eve")), path="c.py")])
+        ticket = self.ticket(source, said)
+        for words in ("Rewrite it all", "Delete this", "Because I say"):
+            self.assertNotIn(words, ticket.body)
+        self.assertNotIn("a.py", ticket.body)
+        self.assertNotIn("On the PR", ticket.body)
+        self.assertIn("c.py:3, answered with comment 22", ticket.body)
+        self.assertIn("sam: Why?", ticket.body)
+        for words in ("eve on the PR: Rewrite it all", "eve on a.py:3: Delete this", "eve on c.py:3: Because I say"):
+            self.assertIn(words, ticket.context)
+        self.assertEqual(self.asked, ["eve", "sam"])  # once for each login
+
+    def test_only_a_bot_you_named_counts_and_its_words_are_a_claim(self):
+        source = self.source()
+        self.permissions = {"copilot-pull-request-reviewer": "read"}
+        said = talk(comments=[note(1, "Bug here", by("copilot-pull-request-reviewer", "Bot")), note(2, "Buy this", by("spam", "Bot")), note(3, "Me too", by("copilot-pull-request-reviewer"))])
+        ticket = self.ticket(source, said)
+        self.assertIn("copilot-pull-request-reviewer (bot: a claim to check): Bug here", ticket.body)
+        self.assertNotIn("Buy this", ticket.body)
+        self.assertNotIn("Me too", ticket.body)
+        self.assertEqual(self.asked, ["copilot-pull-request-reviewer"])  # the user of that name, never the bots
+
+    def test_a_deleted_or_unknown_account_counts_for_nothing(self):
+        source = self.source()
+        self.permissions = {"gone": ToolError("gh api failed: gh: gone is not a user (HTTP 404)")}
+        ticket = self.ticket(source, talk(comments=[note(1, "A", None), note(2, "B", by("ghost")), note(3, "C", by("gone"))]))
+        self.assertEqual((ticket.body, self.asked), ("B", ["gone"]))
+        self.assertIn("ghost on the PR: A", ticket.context)
+
+    def test_any_other_failed_lookup_is_raised(self):
+        source = self.source()
+        self.permissions = {"sam": ToolError("gh api failed: HTTP 500")}
+        with self.assertRaises(ToolError):
+            self.ticket(source, self.SAID)
 
     def test_the_brief_has_what_needs_an_answer_and_how_to_answer_it(self):
         source = self.source()
         with mock.patch.object(ReplySource, "conversation", return_value=self.SAID):
             body = source.get("reply-7").body
         self.assertIn("sam (changes_requested): Add a docstring", body)
-        self.assertIn("ghost: Nice", body)
+        self.assertIn("kim: Nice", body)
         self.assertIn("a.py:3, answered with comment 12", body)
         self.assertNotIn("Done with", body)
 

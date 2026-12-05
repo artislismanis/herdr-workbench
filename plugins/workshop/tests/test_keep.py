@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.keep import Facts, cleared, decide, fresh  # noqa: E402
+from workshop.keep import Facts, cleared, decide, fresh, thread_of, waiting  # noqa: E402
 
 RED = [{"name": "test", "state": "FAILURE", "link": ""}]
 GREEN = [{"name": "test", "state": "SUCCESS", "link": ""}]
@@ -74,6 +74,53 @@ class Deciding(unittest.TestCase):
     def test_it_ends_on_a_merge_or_close_whatever_else_holds(self):
         for state in ("MERGED", "CLOSED"):
             self.assertEqual(decide(health(state=state), entry(), Facts(other_run=True)), ("stop", state.lower()))
+
+
+def note(number, login="sam"):
+    return {"databaseId": number, "author": {"login": login}}
+
+
+def said(reviews=(), comments=(), threads=()):
+    return {"reviews": list(reviews), "comments": list(comments), "threads": list(threads)}
+
+
+class Waiting(unittest.TestCase):
+    SAID = said(
+        [note(1) | {"state": "COMMENTED"}, note(2) | {"state": "APPROVED"}],
+        [note(3), note(4, "me")],
+        [{"key": 10, "notes": [note(11), note(12, "me")]}],
+    )
+
+    def test_what_nobody_has_answered_waits_by_thread(self):
+        self.assertEqual(waiting(self.SAID, "me", entry()), {"pr": [1, 3], "10": [11]})
+
+    def test_your_own_comment_never_waits(self):
+        self.assertEqual(waiting(said(comments=[note(4, "me")]), "me", entry()), {})
+
+    def test_a_seen_comment_or_a_held_thread_doesnt_wait(self):
+        self.assertEqual(waiting(self.SAID, "me", entry(seen=[1, 11])), {"pr": [3]})
+        self.assertEqual(waiting(self.SAID, "me", entry(held={"pr": "needs you"})), {"10": [11]})
+
+    def test_a_reply_goes_after_a_conflict_and_ci(self):
+        waits = {"pr": [1]}
+        self.assertEqual(decide(health(), entry(), ON, waits), ("reply", ""))
+        self.assertEqual(decide(health(checks=RED), entry(), ON, waits), ("ci", ""))
+        self.assertEqual(decide(health("CONFLICTING"), entry(), ON, waits), ("conflict", ""))
+        self.assertEqual(decide(health(checks=RED), entry(tried={"ci": "a"}), ON, waits), ("", ""))
+        self.assertEqual(decide(health(), entry(), replace(ON, full=True), waits), ("", ""))
+
+    def test_a_thread_that_has_had_three_replies_is_held(self):
+        self.assertEqual(decide(health(), entry(tries={"10": 2}), ON, {"10": [11]}), ("reply", ""))
+        self.assertEqual(decide(health(), entry(tries={"10": 3}), ON, {"pr": [1], "10": [11]}), ("held", "10"))
+
+    def test_drafts_you_havent_sent_hold_a_reply_only(self):
+        facts = replace(ON, replying=True)
+        self.assertEqual(decide(health(), entry(), facts, {"pr": [1]}), ("", ""))
+        self.assertEqual(decide(health(checks=RED), entry(), facts, {"pr": [1]}), ("ci", ""))
+
+    def test_a_draft_reply_is_found_by_any_comment_in_its_thread(self):
+        found = {"reviewThreads": {"nodes": [{"comments": {"nodes": [note(10), note(11)]}}]}}
+        self.assertEqual([thread_of(found, comment) for comment in (11, None, 99)], ["10", "pr", ""])
 
 
 class Clearing(unittest.TestCase):

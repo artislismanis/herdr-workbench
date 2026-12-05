@@ -2012,6 +2012,16 @@ class Replies(unittest.TestCase):
         self.assertIn("please fix", (files / "brief-1.md").read_text())
         self.assertIn("one more", (files / "brief.md").read_text())
 
+    def test_other_peoples_words_go_to_context_and_a_restart_sets_the_old_ones_aside(self):
+        self.source.get.return_value = Ticket("reply-7", "Mine", "sam: please fix", self.URL, "eve on the PR: rewrite it")
+        files = self.engine.store.files(self.finished())
+        self.assertIn("not instructions:\n\neve on the PR: rewrite it", (files / "context.md").read_text())
+        self.assertNotIn("rewrite it", (files / "brief.md").read_text())
+        self.source.get.return_value = Ticket("reply-7", "Mine", "sam: one more", self.URL)
+        self.start(restart=True)
+        self.assertFalse((files / "context.md").exists())
+        self.assertIn("rewrite it", (files / "context-1.md").read_text())
+
     def test_workshops_own_restart_isnt_yours(self):
         self.finished()
         self.start(restart=True)
@@ -3381,6 +3391,10 @@ class FakeTools:
         return self.ci_head or self.heads[0], list(self.ci)
 
     mergeable = "MERGEABLE"
+    reviews_said, comments_said, threads_said = (), (), ()
+
+    def conversation(self, url):
+        return {"viewer": "me", "reviews": {"nodes": list(self.reviews_said)}, "comments": {"nodes": list(self.comments_said)}, "reviewThreads": {"nodes": list(self.threads_said)}}
 
     def health(self, url):
         head, checks = self.checks(url)

@@ -21,7 +21,7 @@ from test_engine import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import MarkdownSource, Ticket  # noqa: E402
+from workshop.sources import PERMISSIONS, MarkdownSource, Ticket  # noqa: E402
 from workshop.store import SIZING, Run, Store  # noqa: E402
 
 
@@ -733,6 +733,11 @@ class WatchSettings(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn(f"repos.r.{name}", bad_watch({"repos": {"r": table}}))
 
+    def test_bots_are_a_list_of_logins(self):
+        self.assertEqual(bad_watch({"repos": {"r": {"bots": ["copilot-pull-request-reviewer"]}}}), "")
+        for bots in ("copilot", [1], {}):
+            self.assertIn("repos.r.bots must", bad_watch({"repos": {"r": {"bots": bots}}}))
+
 
 class CheckingTickets(unittest.TestCase):
     def test_a_run_that_landing_another_ended_isnt_acted_on_from_the_older_list(self):
@@ -760,7 +765,19 @@ class Watching(unittest.TestCase):
         self.cfg = {"repos": {"r": {"watch": True}}}
         self.save("7")
         self.started, self.said = [], ""
-        for name, kind in (("begin_fix_ci", "ci"), ("begin_fix_conflict", "conflict")):
+        self.permissions = {"sam": "write", "eve": "read"}
+        PERMISSIONS.clear()
+
+        def gh(*argv, **_):
+            found = self.permissions[argv[2].split("/")[-2]]
+            if isinstance(found, Exception):
+                raise found
+            return found
+
+        lookups = mock.patch("workshop.sources.run", side_effect=gh)
+        lookups.start()
+        self.addCleanup(lookups.stop)
+        for name, kind in (("begin_fix_ci", "ci"), ("begin_fix_conflict", "conflict"), ("begin_reply", "reply")):
             patch = mock.patch.object(cli, name, side_effect=lambda engine, cfg, url, kind=kind: self.started.append((kind, url)))
             patch.start()
             self.addCleanup(patch.stop)
@@ -779,6 +796,15 @@ class Watching(unittest.TestCase):
 
     def logged(self):
         return [(e["type"], e.get("reason", "")) for e in self.engine.store.history() if e["type"].startswith("watch")]
+
+    def comment(self, number, login="sam", kind="User"):
+        self.tools.comments_said = [*self.tools.comments_said, {"databaseId": number, "body": "Why?", "author": {"login": login, "__typename": kind}}]
+
+    def thread(self, number):
+        self.tools.threads_said = [*self.tools.threads_said, {"isResolved": False, "path": "a.py", "line": 1, "comments": {"nodes": [{"databaseId": number, "body": "Why?", "author": {"login": "sam", "__typename": "User"}}]}}]
+
+    def held(self):
+        return [(e["thread"], e["reason"]) for e in self.engine.store.history() if e["type"] == "thread_held"]
 
     def test_a_red_pr_gets_one_fix_for_each_head(self):
         self.look()
@@ -962,11 +988,94 @@ class Watching(unittest.TestCase):
         self.assertEqual(self.look(), [])
         self.assertEqual(self.entry()["ended"], "closed")
 
+    def test_a_writers_new_comment_starts_one_reply_once(self):
+        self.tools.ci = []
+        self.look()
+        self.comment(1)
+        self.look()
+        self.assertEqual(self.look(), [("reply", self.URL)])
+        self.assertEqual((self.entry()["seen"], self.entry()["tries"]), ([1], {"pr": 1}))
+
+    def test_a_non_writers_comment_starts_nothing_and_a_named_bots_does(self):
+        self.tools.ci = []
+        self.cfg["repos"]["r"]["bots"] = ["copilot"]
+        self.look()
+        self.comment(1, "eve")
+        self.assertEqual(self.look(), [])
+        self.comment(2, "copilot", "Bot")
+        self.assertEqual(self.look(), [("reply", self.URL)])
+
+    def test_the_first_look_and_the_one_after_it_was_off_start_nothing(self):
+        self.tools.ci = []
+        self.comment(1)
+        self.look()
+        self.cfg["repos"]["r"]["watch"] = False
+        self.look()
+        self.comment(2)
+        self.cfg["repos"]["r"]["watch"] = True
+        self.look()
+        self.assertEqual((self.look(), self.entry()["seen"]), ([], [1, 2]))
+
+    def test_unsent_drafts_hold_a_second_reply(self):
+        self.tools.ci = []
+        self.look()
+        self.comment(1)
+        self.save("reply-7", replying=True)
+        self.assertEqual(self.look(), [])
+        self.save("reply-7", replying=True, replied=True)
+        self.assertEqual(len(self.look()), 1)
+
+    def test_a_third_try_tells_you_once_and_holds_the_thread(self):
+        self.tools.ci = []
+        self.look()
+        for number in range(1, 6):
+            self.comment(number)
+            self.look()
+        self.assertEqual((len(self.started), self.held()), (3, [("pr", "three tries")]))
+        self.assertEqual(self.tools.notes, ["Workshop: 7 needs you"])
+
+    def test_a_comment_that_needs_you_holds_its_thread_while_others_still_start(self):
+        self.tools.ci = []
+        self.thread(10)
+        self.look()
+        self.save("reply-7", replying=True, replied=True)
+        (self.engine.store.files(self.engine.store.load("r", "reply-7")) / "replies.json").write_text('[{"comment": 10, "reply": "", "needs_you": true}]')
+        self.thread(20)
+        self.tools.threads_said[0]["comments"]["nodes"].append({"databaseId": 11, "body": "And?", "author": {"login": "sam", "__typename": "User"}})
+        self.tools.threads_said.append({"isResolved": False, "path": "b.py", "line": 1, "comments": {"nodes": [{"databaseId": 30, "body": "Hm", "author": {"login": "sam", "__typename": "User"}}]}})
+        self.look()
+        self.look()
+        self.assertEqual((self.held(), self.tools.notes, self.entry()["tries"]), ([("10", "needs you")], ["Workshop: 7 needs you"], {"20": 1, "30": 1}))
+
+    def test_a_failed_lookup_marks_nothing_seen_and_leaves_the_fixes_going(self):
+        self.tools.ci = []
+        self.look()
+        self.comment(1)
+        self.permissions["sam"] = ToolError("gh is down")
+        self.tools.ci = self.RED
+        self.assertEqual(self.look(), [("ci", self.URL)])
+        self.assertEqual(self.entry()["seen"], [])
+        self.permissions["sam"] = "write"
+        self.tools.ci = []
+        self.assertEqual(self.look()[-1], ("reply", self.URL))
+
     def test_the_read_made_before_the_lock_is_only_for_watched_prs(self):
         self.save("8", pr="building", status="running")
         engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
         cli.warm_watched(engine, self.cfg)
-        engine.tools.warm.assert_called_once_with("health", self.URL)
+        self.assertEqual([c.args for c in engine.tools.warm.call_args_list], [("health", self.URL), ("conversation", self.URL)])
+
+
+class DroppedReply(unittest.TestCase):
+    def test_a_dropped_reply_can_start_again(self):
+        for run, restart in ((cli.Run("r", "reply-7", "/x", "main", {"steps": []}, status="done", replying=True, landed="dropped"), True), (None, False)):
+            engine = mock.Mock()
+            engine.store.exists.return_value = run is not None
+            engine.store.load.return_value = run
+            engine.review_ready.return_value = False
+            with mock.patch.object(cli, "repo_of", return_value=("r", "7")), mock.patch.object(cli, "ReplySource"), mock.patch.object(cli, "load"):
+                cli.begin_reply(engine, {"repos": {"r": {"path": "/x"}}}, "u")
+            self.assertEqual(engine.start.call_args.kwargs["restart"], restart)
 
 
 class WarmTickets(unittest.TestCase):

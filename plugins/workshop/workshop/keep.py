@@ -6,6 +6,7 @@ from typing import Any
 from .engine import PUSHES, ci_state
 
 WATCH_DAYS = 7
+REPLIES = 3  # replies the watch starts for one thread before it's yours
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class Facts:
     rework: bool = False  # a plan from your self-review is waiting to be built
     unfinished: bool = False  # tracked changes or unpushed commits in the checkout, such as your self-review's
     full: bool = False  # max_active is reached, or the throttle holds
+    replying: bool = False  # a reply on the PR has drafts you haven't sent, or is still making them
 
 
 def fresh(repo: str, key: str, now: float) -> dict[str, Any]:
@@ -38,8 +40,38 @@ def cleared(entry: dict[str, Any], health: dict[str, Any]) -> dict[str, Any]:
     return entry | {"pushes": {issue: tries for issue, tries in entry["pushes"].items() if issue not in over}}
 
 
-def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts) -> tuple[str, str]:
-    """`conflict` or `ci` to start that fix, `stop` to end the watch, with why, `spent` for an issue that's back after its last push, or nothing."""
+def comment_ids(found: dict[str, Any]) -> list[int]:
+    """Every comment on the PR, whoever's it is and wherever it is."""
+    notes = [note for thread in found["reviewThreads"]["nodes"] for note in thread["comments"]["nodes"]]
+    return [node["databaseId"] for node in [*found["reviews"]["nodes"], *found["comments"]["nodes"], *notes]]
+
+
+def thread_of(found: dict[str, Any], comment: int | None) -> str:
+    """The thread a draft reply answers: `pr` for the PR itself, else the thread's first comment. Empty if it's in none."""
+    if comment is None:
+        return "pr"
+    for thread in found["reviewThreads"]["nodes"]:
+        notes = thread["comments"]["nodes"]
+        if any(note["databaseId"] == comment for note in notes):
+            return str(notes[0]["databaseId"])
+    return ""
+
+
+def waiting(said: dict[str, Any], me: str, entry: dict[str, Any]) -> dict[str, list[int]]:
+    """The trusted comments no reply has been started for, by thread. Yours never count, as workshop posts under your login."""
+    seen, held = set(entry.get("seen", [])), entry.get("held", {})
+    # An approval's words ask for nothing. The brief still shows them.
+    on_pr = [*(review for review in said["reviews"] if review["state"] != "APPROVED"), *said["comments"]]
+    found = {}
+    for thread, notes in [("pr", on_pr), *((str(t["key"]), t["notes"]) for t in said["threads"])]:
+        new = [note["databaseId"] for note in notes if note["databaseId"] not in seen and (note["author"] or {}).get("login") != me]
+        if new and thread not in held:
+            found[thread] = new
+    return found
+
+
+def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts, waiting: dict[str, list[int]] | None = None) -> tuple[str, str]:
+    """`conflict` or `ci` to start that fix, `reply` to answer the waiting comments, `stop` to end the watch, with why, `spent` for an issue that's back after its last push, `held` for a thread that's had its replies, or nothing."""
     if health["state"] != "OPEN":
         return "stop", health["state"].lower()
     if not facts.on:
@@ -56,7 +88,13 @@ def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts) -> tuple
         return "", ""
     # A conflict goes first, as CI may not run on a PR that has one.
     issue = "conflict" if health["mergeable"] == "CONFLICTING" else "ci" if checks == "failed" else ""
-    if not issue or entry["tried"].get(issue) == health["head"]:
+    if not issue:
+        # A reply waits for a PR with neither, as a fix can change what the comments are about.
+        for thread in waiting or {}:
+            if entry.get("tries", {}).get(thread, 0) >= REPLIES:
+                return "held", thread
+        return "reply" if waiting and not facts.replying else "", ""
+    if entry["tried"].get(issue) == health["head"]:
         return "", ""
     if len(entry["pushes"].get(issue, [])) >= PUSHES:
         return "spent", issue
