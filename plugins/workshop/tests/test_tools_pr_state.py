@@ -86,6 +86,15 @@ class Rerun(unittest.TestCase):
             Tools().rerun_checks(Path("/w"), [self.RUN + "5/job/6", self.RUN + "5/job/7", self.RUN + "8"])
         self.assertEqual(called.call_args_list, [mock.call("gh", "run", "rerun", n, "--failed", cwd=Path("/w")) for n in ("5", "8")])
 
+    def test_each_azure_build_is_retried_once(self):
+        build = "https://dev.azure.com/org/proj/_build/results?buildId="
+        with mock.patch("workshop.tools.run") as called:
+            Tools().rerun_checks(Path("/w"), [build + "9", build + "9&view=logs&jobId=x", self.RUN + "5"])
+        self.assertEqual(called.call_args_list, [
+            mock.call("gh", "run", "rerun", "5", "--failed", cwd=Path("/w")),
+            mock.call("az", "devops", "invoke", "--org", "https://dev.azure.com/org", "--area", "build", "--resource", "builds", "--route-parameters", "project=proj", "buildId=9", "--http-method", "PATCH", "--query-parameters", "retry=true", "--api-version", "7.1", "-o", "none", cwd=Path("/w")),
+        ])
+
     def test_a_check_from_elsewhere_reruns_nothing(self):
         for link in ("https://ci.test/1", ""):
             with mock.patch("workshop.tools.run") as called, self.assertRaises(ToolError):

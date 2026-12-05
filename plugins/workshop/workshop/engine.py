@@ -1838,8 +1838,8 @@ class Engine:
         return True
 
     def _rerun_red(self, run: Run, head: str, checks: list[dict[str, str]], deadline: float) -> bool:
-        """The agent's token can't rerun GitHub Actions, so workshop does. Another CI's checks are the agent's to rerun. Whether the step goes on waiting."""
-        links = [c["link"] for c in checks if c["state"] in FAILED_CHECKS and "/actions/runs/" in c["link"]]
+        """The agent can't rerun GitHub Actions or Azure Pipelines, so workshop does. Another CI's checks are the agent's to rerun. Whether the step goes on waiting."""
+        links = [c["link"] for c in checks if c["state"] in FAILED_CHECKS and re.search(r"/actions/runs/|//dev\.azure\.com/.*buildId=", c["link"])]
         if run.rerun_red != head or not links:  # a push since it asked starts the checks afresh
             run.rerun_red = ""
             return False
