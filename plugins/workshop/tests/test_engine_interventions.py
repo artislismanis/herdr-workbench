@@ -1,0 +1,326 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop.engine import Engine, Park  # noqa: E402
+from workshop.pipeline import load  # noqa: E402
+from workshop.sources import Comment  # noqa: E402
+from workshop.store import Run  # noqa: E402
+from fakes import Case, acted, to_draft  # noqa: E402
+
+
+class Concluding(Case):
+    def parked_after_rounds(self):
+        run = self.to_verify()
+        for attempt in (1, 2):
+            run = self.finish_agent(run, f"ws-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+            run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-3", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "ai-review"))
+        return run
+
+    def test_a_talk_opens_beside_the_stopped_run_and_leaves_it_stopped(self):
+        run = self.parked_after_rounds()
+        self.assertEqual(self.engine.talk(run), "p2")
+        pane, files, text = self.tools.talks[-1]
+        self.assertIn(str(files / "ai-review.md"), text)
+        self.assertIn("Don't commit, push or post", text)
+        self.assertEqual(self.tools.focused, "p2")
+        self.assertEqual(self.engine.store.load(run.repo, run.key).status, "parked")
+
+    def test_a_talk_without_its_workspace_opens_one(self):
+        run = self.parked_after_rounds()
+        self.tools.lost.add(run.pane)
+        self.assertEqual(self.engine.talk(run), "w9:p1")
+
+    def test_a_running_run_has_nothing_to_talk_through(self):
+        with self.assertRaises(Park):
+            self.engine.talk(self.to_verify())
+
+    def test_retry_with_guidance_gets_fresh_rounds_and_the_note_is_kept(self):
+        run = self.engine.retry(self.parked_after_rounds(), "Use v2")
+        self.assertEqual(run.status, "running")
+        self.assertNotIn("ai-review", run.loops)
+        self.assertIn("A: Use v2", (self.kept() / "answers.md").read_text(encoding="utf-8"))
+        self.assertIn("[ai] Retrying ai-review. Use v2", self.source.reports)
+        run = self.finish_agent(run, "ws-de-1-ai-review-4", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+
+    def test_retry_without_a_note_runs_the_step_again(self):
+        run = self.engine.retry(self.parked_after_rounds())
+        self.assertEqual((run.status, run.phase), ("running", "prompted"))
+
+    def test_pass_moves_on_past_a_reviewer(self):
+        run = self.engine.accept(self.parked_after_rounds(), "Fine by me")
+        self.assertEqual(run.status, "done")
+        self.assertIn("[ai] Passed ai-review by hand. Fine by me", self.source.reports)
+
+    def test_pass_refuses_a_gate(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        with self.assertRaisesRegex(KeyError, "no stopped step"):
+            self.engine.accept(run)
+
+    def test_drop_ends_the_run_and_keeps_it_on_record(self):
+        run = self.engine.drop(self.parked_after_rounds(), "Not needed")
+        self.assertEqual((run.status, run.landed, run.reason, run.blocked_at, self.source.moves[-1]), ("done", "dropped", "Not needed", 0.0, "dropped"))
+        self.assertIn("[ai] Dropped. Not needed", self.source.reports)
+
+    def test_a_running_run_cant_be_concluded(self):
+        run = self.start()
+        for action in (self.engine.retry, self.engine.accept, self.engine.drop):
+            with self.assertRaisesRegex(KeyError, "isn't stopped"):
+                action(run)
+
+    def test_my_ticket_comment_can_drop_and_pass(self):
+        run = self.parked_after_rounds()
+        self.source.said = [Comment(run.blocked_at + 1, True, "me", "/ai drop No longer needed")]
+        self.assertEqual(self.engine.unblock(run).landed, "dropped")
+
+    def test_someone_elses_command_does_nothing(self):
+        run = self.parked_after_rounds()
+        self.source.said = [Comment(run.blocked_at + 1, False, "them", "/ai drop now")]
+        self.assertEqual(self.engine.unblock(run).status, "parked")
+
+    def test_closing_the_ticket_drops_a_stopped_run(self):
+        run = self.parked_after_rounds()
+        self.source.is_closed = True
+        self.assertEqual(self.engine.unblock(run).landed, "dropped")
+
+    def gate(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
+        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+
+    def test_a_command_can_put_its_note_on_the_next_line(self):
+        self.assertEqual(self.engine._ticket_action("/ai drop\nNo longer needed"), ("drop", "No longer needed"))
+
+    def test_gate_decisions_leave_a_record_on_the_ticket(self):
+        self.engine.approve(self.gate())
+        self.assertIn("[ai] Approved.", self.source.reports)
+
+    def test_a_gate_can_be_dropped(self):
+        self.assertEqual(self.engine.drop(self.gate()).landed, "dropped")
+
+    def test_the_command_follows_the_prefix(self):
+        engine = Engine(self.tools, self.engine.store, lambda run: self.source, self.throttle, lambda: self.now, "[bot]")
+        self.assertEqual(engine.command, "/bot")
+
+class Resume(Case):
+    def test_a_new_process_carries_on_from_the_saved_state(self):
+        self.to_verify()
+        self.engine = self.fresh_engine()
+        run = self.engine.store.find("DE-1")
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(run.status, "done")
+        self.assertEqual(self.tools.worktrees, 1)
+
+    def test_a_failed_commit_parks_and_resume_finishes_without_rerunning_agents(self):
+        self.tools.commit_fails = True
+        run = self.to_verify()
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(run.status, "parked")
+        self.assertIn("empty ident name", run.reason)
+        prompts = len(self.tools.prompts)
+        self.tools.commit_fails = False
+        run = self.engine.resume(run)
+        self.assertEqual(run.status, "done")
+        self.assertEqual(len([p for p in self.tools.prompts if "self-review" not in p[1]]), prompts)
+
+    def test_a_resume_moves_the_ticket_back_from_blocked(self):
+        self.tools.commit_fails = True
+        run = self.to_verify()
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(self.source.moves[-1], "blocked")
+        self.tools.commit_fails = False
+        moves = len(self.source.moves)
+        self.engine.resume(run)
+        self.assertEqual(self.source.moves[moves], "working")
+
+    def test_resume_doesnt_open_a_second_pr(self):
+        self.tools.pr = "https://example.test/pr/9"
+        run = self.to_verify()
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(self.tools.created, 0)
+        self.assertEqual(run.pr, "https://example.test/pr/9")
+
+    def test_resume_checks_a_live_agent_instead_of_prompting_it_again(self):
+        run = self.start()
+        run.status, run.reason = "parked", "herdr not found"
+        prompts = len(self.tools.prompts)
+        (self.kept() / "tasks.md").write_text("VERDICT: READY\n", encoding="utf-8")
+        self.tools.statuses["ws-de-1"] = "idle"
+        run = self.engine.resume(run)
+        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(len(self.tools.prompts), prompts + 1)
+        self.assertNotIn("`brief.md`", self.tools.prompts[-1][1])
+
+    def test_resume_starts_the_step_again_when_its_agent_has_gone(self):
+        run = self.start()
+        run.status = "parked"
+        self.tools.statuses.pop("ws-de-1")
+        run = self.engine.resume(run)
+        self.assertEqual(self.tools.started.count("ws-de-1"), 2)
+
+    def test_a_step_started_again_opens_a_new_pane_when_you_closed_its_own(self):
+        run = self.start()
+        run.status, run.pane = "parked", "w9:pW"
+        self.tools.lost = {"w9:pW"}
+        self.tools.statuses.pop("ws-de-1")
+        run = self.engine.resume(run)
+        self.assertEqual(run.pane, "p1")
+
+    def test_a_new_pane_for_a_shared_checkout_leaves_the_pane_of_the_other_run_alone(self):
+        run = self.start()
+        self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", status="done"))
+        run.status, run.pane = "parked", "w9:pW"
+        self.tools.lost = {"w9:pW"}
+        self.tools.statuses.pop("ws-de-1")
+        run = self.engine.resume(run)
+        self.assertEqual(run.pane, "p2")
+
+    def test_a_pane_another_run_holds_is_no_pane_for_this_one(self):
+        run = self.start()
+        self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", status="done"))
+        run.status = "parked"
+        self.tools.statuses.pop("ws-de-1")
+        run = self.engine.resume(run)
+        self.assertEqual(run.pane, "p2")
+
+    def test_a_read_only_breach_reruns_the_step_on_resume(self):
+        self.tools.changed = [" M src/a.py"]
+        run = self.start()
+        self.tools.changed = ["MM src/a.py"]
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.tools.changed = [" M src/a.py"]
+        prompts = len(self.tools.prompts)
+        run = self.engine.resume(run)
+        self.assertEqual(len(self.tools.prompts), prompts + 1)
+        self.assertEqual(run.current["id"], "tasks")
+
+    def test_only_a_parked_run_can_be_resumed(self):
+        with self.assertRaises(KeyError):
+            self.engine.resume(self.start())
+
+class Interventions(Case):
+    def gate(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
+        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+
+    def asked(self):
+        run = self.start()
+        (self.kept() / "ask.md").write_text("Which API?", encoding="utf-8")
+        self.tools.statuses["ws-de-1"] = "idle"
+        return self.engine.advance(run)
+
+    def parked(self):
+        return self.park_gone(self.start())
+
+    def delivered(self):
+        return self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+
+    def test_a_plain_start_is_none(self):
+        self.start()
+        self.assertEqual(acted(self.engine), [])
+
+    def test_override_and_restart_count_one_each(self):
+        self.start()
+        self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, override=True, restart=True)
+        self.assertEqual(acted(self.engine), [("override", ""), ("restart", "")])
+
+    def test_each_gate_answer_names_the_gate_it_was_given_at(self):
+        for what, args in (("approve", ()), ("reject", ("No",)), ("drop", ())):
+            self.setUp()
+            getattr(self.engine, what)(self.gate(), *args)
+            self.assertEqual(acted(self.engine), [(what, "approve")])
+
+    def test_retrying_a_rejected_gate_counts(self):
+        run = self.gate()
+        run.current.pop("then", None)  # with nowhere to send it back, a rejection stops the run at the gate
+        self.engine.retry(self.engine.reject(run, "No"))
+        self.assertEqual(acted(self.engine), [("reject", "approve"), ("retry", "approve")])
+        self.assertEqual(self.engine.store.history()[-1]["type"], "waiting")  # so your next answer's wait is timed
+
+    def test_logged_before_the_run_moves_on_to_its_next_stop(self):
+        self.engine.reject(self.gate(), "No")
+        seen = [e["type"] for e in self.engine.store.history()]
+        self.assertLess(seen.index("intervened"), seen.index("rejected"))
+
+    def test_a_refused_action_is_none(self):
+        run = self.start()
+        for action in (self.engine.approve, self.engine.retry, self.engine.accept, self.engine.drop, lambda run: self.engine.resume(run, person=True), lambda run: self.engine.answer(run, "x"), lambda run: self.engine.reject(run, "x")):
+            with self.assertRaises(KeyError):
+                action(run)
+        with self.assertRaises(Park):
+            self.engine.talk(run)
+        self.assertEqual(acted(self.engine), [])
+
+    def test_answer_pass_resume_and_talk(self):
+        for what, method, args in (("answer", "answer", ("v2",)), ("pass", "accept", ()), ("resume", "resume", ()), ("talk", "talk", ())):
+            self.setUp()
+            run = self.parked()
+            getattr(self.engine, method)(run, *args, **({"person": True} if method == "resume" else {}))
+            self.assertEqual(acted(self.engine), [(what, "tasks")])
+
+    def test_a_retry_with_a_note_or_without_is_one(self):
+        for note in ("Use v2", ""):
+            self.setUp()
+            self.engine.retry(self.parked(), note)
+            self.assertEqual(acted(self.engine), [("retry", "tasks")])
+
+    def test_an_answer_in_the_pane(self):
+        run = self.asked()
+        self.engine.answered_in_pane(run)
+        self.assertEqual(acted(self.engine), [])
+        (self.kept() / "ask.md").unlink()
+        self.engine.answered_in_pane(run)
+        self.assertEqual(acted(self.engine), [("answer", "tasks")])
+
+    def test_your_comment_counts_once_whatever_it_does(self):
+        for stop, text, what in ((self.asked, "Use v2", "answer"), (self.parked, "Try again", "answer"), (self.parked, "/ai retry Use v2", "retry"), (self.parked, "/ai pass", "pass"), (self.parked, "/ai drop", "drop")):
+            self.setUp()
+            run = stop()
+            self.source.said = [Comment(run.blocked_at + 1, True, "me", text)]
+            self.engine.unblock(run)
+            self.assertEqual(acted(self.engine), [(what, "tasks")], text)
+
+    def test_a_resume_from_a_comment_on_a_stopped_command_counts_once(self):
+        run = self.parked()
+        run.pipeline["steps"][0]["kind"] = "command"
+        self.source.said = [Comment(run.blocked_at + 1, True, "me", "Try again")]
+        self.engine.unblock(run)
+        self.assertEqual(acted(self.engine), [("answer", "tasks")])
+
+    def test_a_closed_tickets_drop_is_none(self):
+        run = self.parked()
+        self.source.is_closed = True
+        self.engine.unblock(run)
+        self.assertEqual(acted(self.engine), [])
+
+    def test_self_review_counts_once_each_handover(self):
+        run = self.delivered()
+        self.assertEqual(acted(self.engine), [])  # the hunk workshop opened itself
+        self.engine.self_review(run)
+        self.engine.self_review(self.engine.store.load(run.repo, run.key))
+        self.engine.push_fixes(run)
+        self.engine.ready(run)
+        self.assertEqual(acted(self.engine), [("self-review", "")])
+        (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        run = self.engine.rework(run)
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(acted(self.engine), [("self-review", "")])
+        self.engine.self_review(run)
+        self.assertEqual(acted(self.engine), [("self-review", "")] * 2)
+
+    def test_a_push_or_a_rework_is_a_self_review_you_opened_another_way(self):
+        for method in ("push_fixes", "rework"):
+            self.setUp()
+            run = self.delivered()
+            (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+            getattr(self.engine, method)(run)
+            self.assertEqual(acted(self.engine), [("self-review", "")])
+
+if __name__ == "__main__":
+    unittest.main()

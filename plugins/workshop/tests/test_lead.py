@@ -8,7 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from test_engine import Case  # noqa: E402
+from fakes import Case  # noqa: E402
 
 from workshop import lead  # noqa: E402
 
