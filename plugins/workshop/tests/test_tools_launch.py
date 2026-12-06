@@ -1,0 +1,88 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workshop.pipeline import blocks  # noqa: E402
+from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, token_env  # noqa: E402
+
+WORK = Path("/w/t")
+DENY = f"Edit(/{WORK}/**)"
+
+
+def flag_file():
+    return Path(tempfile.mkdtemp()) / "agent-settings" / "a.json"
+
+
+def repo():
+    work = Path(tempfile.mkdtemp())
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    return work
+
+
+class Profile(unittest.TestCase):
+    def test_a_review_gets_its_tools_and_nothing_else(self):
+        args, settings = launch_profile(blocks()["ai-review"], WORK, skills=False)
+        tools = args[args.index("--tools") + 1].split(",")
+        self.assertIn("Edit", tools)
+        self.assertEqual(args[0], "--strict-mcp-config")
+        self.assertIn("--disable-slash-commands", args)
+        self.assertEqual(settings["autoMemoryEnabled"], False)
+        self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
+        self.assertNotIn("permissions", settings)  # a reviewer tries a finding by changing the code for a moment
+
+    def test_a_read_only_step_without_edit_cannot_write_in_the_checkout(self):
+        args, settings = launch_profile(blocks()["tasks"], WORK, skills=True)
+        self.assertNotIn("Edit", args[args.index("--tools") + 1].split(","))
+        self.assertIn("Write", args[args.index("--tools") + 1].split(","))
+        self.assertEqual(settings["permissions"], {"deny": [DENY]})
+        self.assertNotIn("--disable-slash-commands", args)
+
+    def test_a_builder_keeps_the_default_tools(self):
+        args, settings = launch_profile(blocks()["implement"], WORK, skills=False)
+        self.assertNotIn("--tools", args)
+        self.assertIn("--strict-mcp-config", args)
+        self.assertEqual((settings["autoMemoryEnabled"], "permissions" in settings), (False, False))
+
+    def test_a_step_that_names_a_server_leaves_connectors_to_the_allowlist(self):
+        args, _ = launch_profile(blocks()["implement"] | {"mcp": ["slack"]}, WORK, skills=True)
+        self.assertNotIn("--strict-mcp-config", args)
+        self.assertEqual(agent_settings(WORK, ["slack"])["allowedMcpServers"], [{"serverName": "slack"}])
+
+    def test_a_step_picks_its_sub_agent_model(self):
+        self.assertEqual(launch_profile({"subagent_model": "haiku"}, WORK, skills=True).settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
+
+
+class Started(unittest.TestCase):
+    def start(self, step, **kwargs):
+        work = repo()
+        launch = launch_profile(step, work, skills=False)
+        with mock.patch("workshop.tools.run") as called:
+            called.side_effect = lambda *a, **k: str(work / ".git") if a[0] == "git" else ""
+            Tools("tok").start_agent("a", "p1", Path("/runs/x"), work=work, launch=launch, flag=(flag := flag_file()), **kwargs)
+        argv = next(c.args for c in called.call_args_list if c.args[0] == "herdr")
+        return argv, json.loads(flag.read_text()), json.loads((work / ".claude" / "settings.local.json").read_text()), work
+
+    def test_flags_go_on_the_command_and_settings_in_both_files(self):
+        argv, flag, local, work = self.start(blocks()["tasks"])
+        self.assertIn("--tools", argv)
+        self.assertIn("--disable-slash-commands", argv)
+        self.assertIn("--strict-mcp-config", argv)
+        for settings in (flag, local):
+            self.assertEqual(settings["autoMemoryEnabled"], False)
+            self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", **token_env("tok")})
+            self.assertIn(f"Edit(/{work}/**)", settings["permissions"]["deny"])
+
+    def test_a_builder_after_a_read_only_round_is_not_locked_out_of_the_code(self):
+        _, _, local, work = self.start(blocks()["tasks"])
+        again = json.loads(keep_on_resume(work, "", "", json.dumps(local), launch=launch_profile(blocks()["implement"], work, skills=False)))
+        self.assertNotIn(f"Edit(/{work}/**)", again["permissions"]["deny"])
+        self.assertEqual(again["autoMemoryEnabled"], False)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -158,7 +158,7 @@ class FakeTools:
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
         self.reruns = []
-        self.efforts, self.ttls, self.kept = {}, {}, []
+        self.efforts, self.ttls, self.kept, self.launches = {}, {}, [], {}
 
 
     def refused(self, work, since):
@@ -368,13 +368,14 @@ class FakeTools:
     def restore_settings(self, work, text):
         self.local = text
 
-    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl=""):
+    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None):
         self.kept.append((before, model, advisor, effort, ttl))
         self.local = json.dumps({"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
         return self.local
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", *, flag):
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, *, flag):
         self.efforts[name], self.ttls[name] = effort, ttl
+        self.launches[name] = launch
         self.befores.append(before)
         self.servers[name], self.bases[name] = servers, base
         self.local = '{"by": "workshop"}'

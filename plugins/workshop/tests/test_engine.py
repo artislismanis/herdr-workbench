@@ -534,6 +534,35 @@ class Steps(Case):
     def start_with(self, pipeline):
         return self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
 
+    def skills_kept(self, pipeline, name="ws-de-1"):
+        self.start_with(pipeline)
+        return "--disable-slash-commands" not in self.tools.launches[name].args
+
+    def test_an_agent_starts_without_skills_nothing_asks_for(self):
+        self.assertFalse(self.skills_kept(self.pipeline()))
+
+    def test_a_prompt_that_opens_with_a_skill_keeps_them(self):
+        (self.root / ".workshop" / "prompts").mkdir(parents=True)
+        (self.root / ".workshop" / "prompts" / "tasks.md").write_text("/plan-it\n\nWrite the tasks.\n")
+        self.assertTrue(self.skills_kept(self.pipeline(fresh=True), "ws-de-1-tasks-1"))
+
+    def test_a_step_a_repo_or_a_workflow_can_ask_for_them(self):
+        self.assertTrue(self.skills_kept(self.pipeline(skills=True)))
+
+    def test_a_repo_with_its_own_skills_keeps_them(self):
+        (self.tools.work / ".claude" / "skills").mkdir(parents=True)
+        self.assertTrue(self.skills_kept(self.pipeline()))
+
+    def test_a_fresh_step_isnt_held_to_what_the_runs_own_agent_is_sent(self):
+        (self.root / ".workshop" / "prompts").mkdir(parents=True)
+        (self.root / ".workshop" / "prompts" / "self-review.md").write_text("/review-chat\n\nTalk.\n")
+        self.assertFalse(self.skills_kept(self.pipeline(fresh=True), "ws-de-1-tasks-1"))
+
+    def test_the_runs_own_agent_keeps_skills_for_the_self_review(self):
+        (self.root / ".workshop" / "prompts").mkdir(parents=True)
+        (self.root / ".workshop" / "prompts" / "self-review.md").write_text("/review-chat\n\nTalk.\n")
+        self.assertTrue(self.skills_kept(self.pipeline()))
+
     def test_a_step_starts_its_agent_on_its_model(self):
         self.start_with(self.pipeline(model="haiku"))
         self.assertEqual(self.tools.models["ws-de-1"], "haiku")
@@ -556,8 +585,17 @@ class Steps(Case):
     def test_a_fresh_step_records_its_setup_tokens(self):
         self.assertEqual(self.spent_event(fresh=True)["setup_tokens"], 900)
 
-    def test_a_shared_agents_first_turn_isnt_a_steps_setup(self):
-        self.assertNotIn("setup_tokens", self.spent_event())
+    def test_a_shared_agents_first_turn_is_the_setup_of_the_round_that_started_it(self):
+        self.assertEqual(self.spent_event()["setup_tokens"], 900)
+
+    def test_a_shared_agents_later_rounds_have_no_setup(self):
+        spent = self.tools.spent
+        self.tools.spent = lambda *window: {**spent(*window), "setup_tokens": 900}
+        run = self.start_with(self.pipeline())
+        self.engine._log_spent(run, run.pipeline["steps"][0])
+        self.engine._log_spent(run, run.pipeline["steps"][0])
+        first, later = [e for e in self.engine.store.events(run) if e["type"] == "spent"]
+        self.assertEqual(("setup_tokens" in first, "setup_tokens" in later, later["launch"]), (True, False, "trimmed"))
 
     def test_a_steps_own_limit_replaces_the_default(self):
         run = self.start_with(self.pipeline(minutes=5))
