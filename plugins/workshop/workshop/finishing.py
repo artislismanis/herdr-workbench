@@ -11,6 +11,7 @@ from typing import Any
 
 from .chat import Chat
 from .engine import STOPS, Engine
+from .engine_base import PR_BODY
 from .launch import chat_of, review_settings, waited
 from .shell import run, run_json
 from .store import Run
@@ -123,12 +124,18 @@ def offer_reply(run: Run, source: Any, chat: Chat | None, started: float) -> Non
             return
     print("Replied.")
 
+def awaits_go(engine: Engine, run: Run) -> bool:
+    """A reply run with its fixes and replies drafted, waiting on your go to send them."""
+    return run.replying and engine.review_ready(run) and not run.replied
+
 def finish_reply(engine: Engine, run: Run, path: str, root: Path) -> int:
     """Shows everything that would leave this machine, then one go for all of it."""
     behind = engine.tools.unpushed(Path(path), run.branch)
     changed = engine.tools.changes(Path(path)) + ([f"{behind} commit(s) not pushed"] if behind else [])
     print(f"{run.repo}/{run.key}  {run.pr}")
     print("\n".join(["Fixes to push:", *changed]) if changed else "No fixes to push.")
+    if (body := engine.store.files(run) / PR_BODY).exists():
+        print(f"\nNew PR description, from {body}:\n{body.read_text(encoding='utf-8').strip()}")
     replies = engine.replies(run)
     print(f"\n{len(replies)} repl{'y' if len(replies) == 1 else 'ies'} to post:")
     for reply in replies:
@@ -158,7 +165,7 @@ def finish(engine: Engine, root: Path, cfg: dict[str, Any]) -> int:
     """Ends a review from the workspace it happened in. Anything that isn't a delivered run is a plain PR review."""
     waited(root, lambda: None)  # a run shows done before its notes reach hunk, and whoever is loading them holds the lock
     path = here()
-    if replying := next((r for r in engine.store.all() if r.worktree == path and r.replying and engine.review_ready(r) and not r.replied), None):
+    if replying := next((r for r in engine.store.all() if r.worktree == path and awaits_go(engine, r)), None):
         return finish_reply(engine, replying, path, root)
     if reviewing := next((r for r in engine.store.all() if r.worktree == path and r.reviewing), None):
         return finish_review(engine, reviewing, path, cfg, root)

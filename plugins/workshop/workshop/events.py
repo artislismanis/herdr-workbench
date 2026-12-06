@@ -112,6 +112,7 @@ EVENTS = {
     "parked": Event("2026-10-31", "A run stopped because something went wrong.", {"reason": REASON}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR."),
+    "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
     "prepared": Event("2026-11-01", "A talk to prepare a ticket ended."),
     "pushed": Event(
         "2026-10-31",

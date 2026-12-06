@@ -942,6 +942,9 @@ class Tools:
     def edit_pr(self, work: Path, pr: str, title: str, body: str) -> None:
         run("gh", "pr", "edit", pr, "--title", title, "--body", body, cwd=work)
 
+    def edit_pr_body(self, work: Path, pr: str, body: str) -> None:
+        run("gh", "pr", "edit", pr, "--body", body, cwd=work)
+
     def create_pr(self, work: Path, branch: str, base: str, title: str, body: str) -> str:
         made = run("gh", "pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body, cwd=work)
         return made.strip().splitlines()[-1]

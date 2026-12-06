@@ -336,6 +336,10 @@ A stopped step was taken as good enough by hand. Since 2026-10-31.
 
 A review was posted to its PR. Since 2026-11-01.
 
+## `pr_body_updated`
+
+A new PR description a reply run drafted went out on your go, before its replies. Since 2026-12-06.
+
 ## `prepared`
 
 A talk to prepare a ticket ended. Since 2026-11-01.
