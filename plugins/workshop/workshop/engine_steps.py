@@ -94,6 +94,7 @@ class Steps:
 
     def _unchanged(self, run: Run, step: dict[str, Any]) -> bool:
         """A review that passed this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
+        run.seen = ""
         if not step.get("read_only") or step.get("interactive") or "PASS" not in step.get("verdict", ()):
             return False
         if run.on_a_pr or run.preparing or run.sweeping or run.merged_by or run.next_prompt:
@@ -320,7 +321,7 @@ class Steps:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
         if step.get("again") and not run.on_a_pr:
-            run.checking = self.tools.snapshot(work)
+            run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         revising = step.get("proposes") and run.revised
         prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and step.get("again")) or step["prompt"]
         if prompt == RED_CI:
