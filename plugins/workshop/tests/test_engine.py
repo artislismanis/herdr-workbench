@@ -558,6 +558,18 @@ class Steps(Case):
         (self.root / ".workshop" / "prompts" / "self-review.md").write_text("/review-chat\n\nTalk.\n")
         self.assertFalse(self.skills_kept(self.pipeline(fresh=True), "ws-de-1-tasks-1"))
 
+    def test_a_rule_sending_work_back_to_an_agent_keeps_its_skills(self):
+        (self.root / ".workshop" / "prompts").mkdir(parents=True)
+        (self.root / ".workshop" / "prompts" / "fix.md").write_text("/fixer\n\nFix it.\n")
+        steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}, {"id": "build", "kind": "agent", "prompt": "implement.md", "fresh": True, "then": {"A": {"goto": "tasks", "max": 1, "prompt": "fix.md"}}}]
+        self.assertTrue(self.skills_kept({"name": "x", "steps": steps}))
+
+    def test_a_rule_sending_work_elsewhere_isnt_held_against_the_sender(self):
+        (self.root / ".workshop" / "prompts").mkdir(parents=True)
+        (self.root / ".workshop" / "prompts" / "fix.md").write_text("/fixer\n\nFix it.\n")
+        steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md", "fresh": True, "verdict": ["A"], "then": {"A": {"goto": "build", "max": 1, "prompt": "fix.md"}}}, {"id": "build", "kind": "agent", "prompt": "implement.md", "fresh": True}]
+        self.assertFalse(self.skills_kept({"name": "x", "steps": steps}, "ws-de-1-tasks-1"))
+
     def test_the_runs_own_agent_keeps_skills_for_the_self_review(self):
         (self.root / ".workshop" / "prompts").mkdir(parents=True)
         (self.root / ".workshop" / "prompts" / "self-review.md").write_text("/review-chat\n\nTalk.\n")
