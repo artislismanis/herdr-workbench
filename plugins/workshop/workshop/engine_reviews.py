@@ -1,0 +1,229 @@
+"""Reviews: of other people's PRs, your self-review of a delivery and its handover, replies to comments, and the shadow verdict."""
+
+from pathlib import Path
+from typing import Any
+
+from . import shadow
+from .engine_base import Park, STOPS, _risk_line
+from .pipeline import approvals_source
+from .review import load_notes, load_replies, place, risk_view, section
+from .store import Run
+from .tools import LOCAL_SETTINGS
+
+
+class Reviews:
+    """The part of the engine that handles reviews and replies."""
+
+    def _catch_up(self, run: Run, reviewed: str) -> None:
+        """Moves the review checkout to the PR's head. Only what the last review left there, so nothing of yours goes."""
+        work = Path(run.worktree)
+        if self.tools.tracked_changes(work) or self.tools.head(work) != reviewed:
+            raise Park(f"{work} has changed since the last review, so it can't follow the PR. Put it back, or remove it and the run.")
+        self.tools.follow_pr(work, run.branch, run.base)
+        if self.tools.head(work) == reviewed:
+            raise Park(f"{run.key} has no new commits since the last review.")
+        # After a force-push the old commit says nothing about what changed, so it's a full review again.
+        run.reviewed = reviewed if self.tools.contains(work, reviewed) else ""
+
+    def claim(self, run: Run) -> Run:
+        """Your go on showing this review as yours."""
+        if not run.reviewing:
+            raise KeyError(f"{run.key} isn't a review")
+        if not run.claimed:
+            self.source_for(run).claim(run.key)
+            run.claimed = True
+            self.store.event(run, "claimed_review")
+            self.save(run)
+        return run
+
+    def watch(self, run: Run) -> Run:
+        """Tells you once when someone gets to a PR you're reviewing silently. The draft stays for you to drop or post."""
+        try:
+            new = [seen for seen in self.source_for(run).activity(run.key, run.begun) if seen not in run.noticed]
+            if new:
+                run.noticed += new
+                self.store.event(run, "noticed", what=new)
+                self.save(run)
+                self.tools.notify(f"Workshop: {run.key} moved on", "; ".join(new))
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=str(failed))
+        return run
+
+    def review(self, run: Run, fresh: bool = False) -> str:
+        """Opens the change in hunk with the reviewer's notes on it."""
+        if not run.pr:
+            raise KeyError(f"{run.key} has no PR to review yet")
+        work, kept = Path(run.worktree), self.store.files(run)
+        if self.tools.review_open(work) and not fresh:  # reloading would drop what's been added since
+            return "Already open in hunk."
+        # A PR shows what GitHub shows: against where it branched, not against wherever its base has got to.
+        files = self.tools.open_review(run.pane, work, self.tools.fork_point(work, run.base), fresh)
+        self.tools.point_review(work, run.step_pane or run.pane)  # your comments go to whoever answers for the change
+        notes = kept / "notes.json"
+        if not notes.exists() and not run.on_a_pr:  # a re-review that stopped leaves only the earlier rounds'. A PR's could be posted again.
+            notes = max(self._numbered(notes).items(), default=(0, notes))[1]
+        placed, outside = place(load_notes(notes), files)
+        self.tools.replace_notes(work, placed)
+        if run.on_a_pr:
+            self.tools.load_threads(work)
+        self.store.event(run, "review", notes=len(placed), outside=len(outside))
+        lines = [f"Loaded {len(placed)} note(s) into hunk. Full report: {self._last_report(run)}"]
+        return "\n".join(lines + [f"  {n['file']}:{n['line']} {n['note']}" for n in outside])
+
+    def self_review(self, run: Run) -> None:
+        """Your look at a delivery counts once each time it's handed to you, however often you reopen it."""
+        if self.delivered(run) and not run.self_reviewed:
+            self._intervened(run, "self-review")
+            run.self_reviewed = True
+            self.save(run)
+
+    def posted(self, run: Run) -> None:
+        run.posted = run.reviewed
+        self.store.event(run, "posted")
+        self.save(run)
+
+    def leave(self, run: Run) -> None:
+        """It went out, so nothing here is needed whatever the verdict. New commits get a fresh checkout on the next review."""
+        if run.worktree:
+            self._tidy(run, self.tools.head(Path(run.worktree)))
+
+    def push_fixes(self, run: Run) -> None:
+        """Your go on what review changed: what's committed, and anything left over, reaches the PR."""
+        if not self.delivered(run):
+            raise KeyError(f"{run.key} has no open PR to push to")
+        work = Path(run.worktree)
+        self._commit(run, work, f"{run.key}: Address review comments")
+        self._push(run, work)
+        self.store.event(run, "pushed")
+        self.self_review(run)
+
+    def ready(self, run: Run) -> Run:
+        """Your go on a finished draft: any fixes go first, then the PR opens to reviewers."""
+        if not self.reviewable(run):
+            raise KeyError(f"{run.key} has no draft PR to mark ready")
+        self.push_fixes(run)
+        self.tools.mark_ready(Path(run.worktree), run.pr)
+        run.opened = True
+        self.store.event(run, "ready")
+        self._post(run, "Marked ready for review.")
+        return self.land(run)
+
+    def _split_quote(self, text: str) -> tuple[str, str]:
+        """A quote at the top, and what follows it."""
+        lines = text.split("\n")
+        count = next((i for i, line in enumerate(lines) if not line.startswith(">")), len(lines))
+        return "\n".join(lines[:count]), "\n".join(lines[count:]).lstrip()
+
+    def _marked(self, text: str) -> str:
+        """The mark goes on our words: in front of a quote it stops being a quote."""
+        quote, words = self._split_quote(text)
+        return f"{quote}\n\n{self.mark}{words}" if quote else self.mark + words
+
+    def replies(self, run: Run) -> list[dict[str, Any]]:
+        """The agent's draft replies. It writes this file by hand, so a bad one means none, not a stop."""
+        return load_replies(self.store.files(run) / "replies.json")
+
+    def send_replies(self, run: Run) -> Run:
+        """Your go: fixes first, so a reply that says fixed is true when it lands. Sent ones are recorded, so a retry doesn't repeat them."""
+        if not run.replying or run.status != "done":
+            raise KeyError(f"{run.key} has no replies waiting")
+        work = Path(run.worktree)
+        self._commit(run, work, f"Address review comments on {run.key.removeprefix('reply-')}")
+        if self.tools.unpushed(work, run.branch):
+            self.tools.push(work, run.branch)
+            self.store.event(run, "pushed")
+        source = self.source_for(run)
+        fix = self.tools.head(work)[:7]
+        for reply in self.replies(run)[run.sent:]:
+            source.reply(run.key, reply["comment"], self._marked(reply["reply"]) + (f"\n\nFixed in {fix}." if reply.get("fixed") else ""))
+            run.sent += 1
+            self.save(run)
+        run.replied = True
+        self.store.event(run, "replied", replies=run.sent)
+        self.save(run)
+        try:
+            self.tools.rerequest(Path(run.repo_path), run.pr.rsplit("/", 1)[-1])
+            self.store.event(run, "rerequested")
+        except STOPS as failed:  # the replies are out either way, and the board offers it
+            self.store.event(run, "rerequest_failed", reason=str(failed))
+        return run
+
+    def handover(self, run: Run, events: list[dict[str, Any]] | None = None) -> str:
+        """What the last report to write one tells the person taking over. The board passes the events it holds, as reading the log again on each redraw is slow."""
+        said: list[str] = []
+        for step in reversed(run.pipeline["steps"]):
+            report = self._report(run, step)
+            if step["kind"] == "agent" and report.exists() and (said := section(report.read_text(encoding="utf-8", errors="replace"), "handover")):
+                break
+        events = self.store.events(run) if events is None else events
+        # From what workshop saw, as an agent's report can leave it out.
+        if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
+            said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
+        # This round's only, and never its verdict: seeing that would colour yours, and the two are compared.
+        rated = next((e for e in reversed(events) if e["type"] in ("claimed", "rework") or e["type"] == "shadow" and e["step"] == "handover"), None)
+        if rated and rated.get("percentile") is not None:  # none until there are enough past runs
+            said = [*said, _risk_line(rated)]
+        if found := next((e for e in reversed(events) if e["type"] == "committed"), None):
+            labels = (("rules", "Sets rules"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
+            said += [f"- {label}: {', '.join(found[name])}" for name, label in labels if found.get(name)]
+        return "\n".join(said)
+
+    def _source_kind(self, run: Run) -> str:
+        """The sweep that filed the ticket, from the log, as a ticket's text can be edited to claim one."""
+        for e in self.store.history():
+            if e["type"] == "created" and e["repo"] == run.repo and e.get("ticket") == run.key and e["key"].startswith("sweep-"):
+                return e["key"].removeprefix("sweep-").rpartition("-")[0]
+        return "ticket"
+
+    def _size(self, run: Run) -> str:
+        """The size chosen at prepare, from the log, as a ticket's label can be changed by others."""
+        return next((e["size"] for e in reversed(self.store.history()) if e["type"] == "sized" and e["repo"] == run.repo and e["key"] == f"prep-{run.key}"), "")
+
+    def _shadow(self, run: Run, step: str) -> None:
+        """Logs what an automatic approval would decide here. Nothing acts on it, so a failure never stops the run."""
+        try:
+            source, size = self._source_kind(run), self._size(run)
+            if step != "handover":
+                verdict, why = shadow.at_gate(source)
+                self.store.event(run, "shadow", step=step, verdict=verdict, why=why, source=source, size=size)
+                return
+            work = Path(run.worktree)
+            files = self.tools.changed_lines(work, run.base)
+            policy = shadow.load_policy(approvals_source(Path(run.repo_path), run.repo))  # the main checkout's, never the run's own
+            past = shadow.past_scores(self.store.history(), run.repo, run.key)
+            score = shadow.score(files, policy)
+            percentile = shadow.percentile(score, past)
+            report = next((self._report(run, s) for s in run.pipeline["steps"] if s["id"] == "ai-review"), None)
+            reviewer = risk_view(report.read_text(encoding="utf-8", errors="replace")) if report and report.exists() else None
+            verdict, why = shadow.decide(policy, files, percentile, source, reviewer, size)
+            self.store.event(
+                run, "shadow", step=step, verdict=verdict, why=why, source=source, size=size, score=score, percentile=percentile, past=len(past), files=len(files),
+                lines=sum((added or 0) + (deleted or 0) for _, added, deleted in files), never_auto=[path for path, _, _ in files if policy.never_auto(path)], reviewer=reviewer, head=self.tools.head(work),
+            )
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"shadow verdict: {failed}")
+
+    def rework(self, run: Run) -> Run:
+        """The plan you agreed in self-review is built, checked and reviewed again before the draft comes back to you."""
+        plan = self.store.files(run) / "rework.md"
+        if not self.delivered(run) or not plan.exists() or "implement" not in [s["id"] for s in run.pipeline["steps"]]:
+            return run
+        if run.opened:  # back to a draft, so reviewers wait and the result comes back to you before it reopens
+            self.tools.mark_draft(Path(run.worktree), run.pr)
+            run.opened = False
+        self.self_review(run)  # the plan came out of it, however you opened it
+        kept = self.store.files(run) / "rework-plan.md"
+        self._keep_earlier(kept)
+        plan.rename(kept)
+        notes = self.store.files(run) / "notes.json"
+        self._keep_earlier(notes)
+        notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
+        self._fresh_rounds(run)
+        run.loops["rework#"] = run.loops.get("rework#", 0) + 1
+        run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""
+        run.next_prompt, run.sent_back = "rework.md", ""
+        self.store.event(run, "rework")
+        self._post(run, "Building the changes agreed in self-review.")
+        self._move(run, "working")
+        self.save(run)
+        return self.advance(run)

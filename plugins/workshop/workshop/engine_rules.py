@@ -1,0 +1,74 @@
+"""Stops a rule can clear: the run tries again and nobody hears of it."""
+
+from pathlib import Path
+from typing import Any
+
+from .engine_base import STOPS
+from .rules import CI, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
+from .store import Run
+from .tools import KILL_GRACE
+
+
+class Rules:
+    """The part of the engine that applies rule retries to a stop."""
+
+    def _stopped(self, run: Run, step: dict[str, Any], reason: str) -> None:
+        """A stop a rule can clear is tried again, and nobody hears of it. Any other parks the run."""
+        if rule := self._rule_for(run, step, reason):
+            try:
+                self._apply_rule(run, step, rule, reason)
+                return
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"{rule.name} rule: {failed}")
+        self._park(run, reason)
+
+    def _rule_for(self, run: Run, step: dict[str, Any], reason: str) -> Rule | None:
+        rule = match(reason)
+        # A gate or a talk is yours, and closing a talk's agent is your choice.
+        if rule is None or step["kind"] == "gate" or step.get("interactive") or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
+            return None
+        # A question is yours to answer, and left behind it would come back as the new agent's.
+        if rule in (GONE, TIME) and self._ask_file(run).exists():
+            return None
+        # A command may leave work half done when it's stopped, and only qa is checked for what it changed.
+        if rule == TIME and step["kind"] == "command" and step["id"] != "qa":
+            return None
+        # The run's own agent may still be working, so a new prompt would queue behind that. One that wrote its report would lose it.
+        if rule == TIME and step["kind"] == "agent" and (not step.get("fresh") or self._report(run, step).exists()):
+            return None
+        if rule == GITHUB and not self._repeats_nothing(run, step):
+            return None
+        return rule
+
+    def _repeats_nothing(self, run: Run, step: dict[str, Any]) -> bool:
+        # Copilot's replies are set aside before they post, so a second go would drop the rest.
+        return step["kind"] in ("draft_pr", "ci") or step["kind"] == "copilot" and run.phase == "asked"
+
+    def _apply_rule(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
+        if step["kind"] == "agent" and run.phase == "prompted":
+            self._log_spent(run, step)  # or the restarted step's cost would never count towards the budget
+        if rule == GONE:
+            self._pane_kept(run)
+        if rule == TIME and step.get("fresh"):
+            self._let_go_of_step(run)
+        if step["kind"] == "agent" and run.prompted_with:
+            # As it was prompted before, or a step sent back would lose the findings it was sent back with.
+            # After what can fail, or a stop would leave the earlier report to pass for this go's.
+            run.next_prompt, run.sent_back, earlier = run.prompted_with
+            if earlier and not (report := self._report(run, step)).exists():
+                Path(earlier).rename(report)  # where the new prompt finds the round before, as the first one did
+        if rule == CI:
+            run.watch_until = self.clock() + WATCH_MORE
+        elif rule != GITHUB:  # that tries the same thing again, from where it was
+            run.phase = ""
+        # A stopped command may clean up until it's killed, which mustn't meet the next one.
+        wait = 2 * KILL_GRACE if rule == TIME and step["kind"] == "command" else rule.wait
+        run.wake_at = max(self.clock() + wait if wait else 0.0, run.resumes_at)
+        self._end_wait(run)
+        self._count_rule(run, step, rule.name)
+        self.store.event(run, "rule_retried", step=step["id"], rule=rule.name, reason=reason, until=run.watch_until if rule == CI else run.wake_at)
+
+    def _count_rule(self, run: Run, step: dict[str, Any], name: str) -> None:
+        # Not in loops, which every retry wipes, so a rule would never run out.
+        key = f"{step['id']}:{name}"
+        run.ruled[key] = run.ruled.get(key, 0) + 1
