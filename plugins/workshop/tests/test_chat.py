@@ -4,6 +4,8 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from unittest import mock
 
@@ -14,7 +16,7 @@ from workshop.chat import CHAT, Chat  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PullRequestSource  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import Tools  # noqa: E402
+from workshop.tools import Tools, UsageLimit  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 
 URL = "https://github.com/o/r/pull/7"
@@ -380,6 +382,19 @@ class TheCall(unittest.TestCase):
     def test_an_error_is_a_failure(self):
         with self.assertRaises(ToolError):
             self.call(json.dumps({"is_error": True, "result": "nope"}))
+
+    def test_the_5h_limit_says_when_it_resets(self):
+        now = datetime(2026, 12, 7, 0, 50, tzinfo=ZoneInfo("Europe/London"))
+        with mock.patch("workshop.tools.time.time", return_value=now.timestamp()), self.assertRaises(UsageLimit) as caught:
+            self.call(json.dumps({"is_error": True, "result": "You've hit your 5-hour limit · resets 4:50am (Europe/London)"}))
+        self.assertEqual(caught.exception.resets, now.replace(hour=4).timestamp())
+
+    def test_another_limit_or_error_stays_a_plain_failure(self):
+        now = datetime(2026, 12, 7, 0, 50, tzinfo=ZoneInfo("Europe/London")).timestamp()
+        for said in ("You've hit your weekly limit · resets Dec 12, 4:50am (Europe/London)", "You've hit your 5-hour limit · resets 4:50am (Nowhere/Land)", "You've hit your 5-hour limit", "nope"):
+            with mock.patch("workshop.tools.time.time", return_value=now), self.assertRaises(ToolError) as caught:
+                self.call(json.dumps({"is_error": True, "result": said}))
+            self.assertNotIsInstance(caught.exception, UsageLimit, said)
 
     def test_nonsense_is_a_failure(self):
         with self.assertRaises(ToolError):

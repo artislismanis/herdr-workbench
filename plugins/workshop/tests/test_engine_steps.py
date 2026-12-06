@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead  # noqa: E402
+from workshop import cost, lead  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -444,6 +445,43 @@ class CutOff(Case):
         self.assertEqual((run.held, run.resumes_at, run.started_at, self.holds(run)[-1]), ("", 0.0, self.now, ""))
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.current["id"], run.cut_step, len(self.tools.prompts)), ("implement", "", 3))
+
+    def transcript(self, notice):
+        """The 267 run's transcript: a reply saying the limit was reached, then Claude Code's own notice, or none."""
+        folder = self.root / "transcripts"
+        folder.mkdir(exist_ok=True)
+        at = lambda seconds: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))  # noqa: E731
+        lines = [{"type": "assistant", "timestamp": at(self.now + 5), "message": {"id": "m1", "content": [{"type": "text", "text": "Your Claude usage limit was reached"}]}}]
+        if notice:
+            lines.append({"type": "system", "subtype": "informational", "timestamp": at(self.now + 6), "content": "Usage limit reached · set to continue automatically at 1:30am"})
+        (folder / "s.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+        self.tools.cut_off = lambda work, since: cost.cut_off(work, since)
+        return mock.patch("workshop.cost.transcripts", lambda work: folder)
+
+    def test_a_cut_off_only_the_notice_shows_waits_then_prompts_once(self):
+        with mock.patch.dict(os.environ, {"TZ": "UTC"}), self.transcript(True):
+            time.tzset()
+            self.addCleanup(time.tzset)
+            run = self.start()
+            self.tools.statuses["ws-de-1"] = "idle"
+            run = self.engine.advance(run)
+            reset = 5400.0  # 1:30am, from the notice at 00:16:46 UTC, as the clock stands in 1970
+            self.assertEqual((run.status, run.cut_step, run.resumes_at), ("running", "tasks", reset + RETRY_AFTER))
+            self.assertEqual(len(self.tools.prompts), 1)  # the step's own prompt
+            self.now = reset + RETRY_AFTER
+            run = self.engine.advance(run)
+            self.assertEqual([p for p in self.tools.prompts if p[1] == CUT_OFF], [("ws-de-1", CUT_OFF)])
+            self.tools.statuses["ws-de-1"] = "idle"
+            run = self.engine.advance(run)
+            self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
+            self.assertEqual(len(self.tools.prompts), 2)
+
+    def test_the_same_end_without_the_notice_parks_at_once(self):
+        with self.transcript(False):
+            run = self.start()
+            self.tools.statuses["ws-de-1"] = "idle"
+            run = self.engine.advance(run)
+            self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
 
     def test_a_fresh_steps_agent_is_kept(self):
         run = self.to_verify()

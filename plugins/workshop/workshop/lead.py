@@ -9,7 +9,9 @@ from typing import Any
 from .engine import CHANGED, REFUSED, REVIEW_CALL, STOPS, Engine
 from .learn import add_decision, decisions
 from .pipeline import workflow_source
+from .engine_base import RETRY_AFTER
 from .store import Run
+from .tools import UsageLimit
 
 LEAD = "lead.json"  # the question the lead agent looked at, and what it said
 MODEL = "claude-opus-5-5"
@@ -131,7 +133,7 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     files = engine.store.files(run)
     step = run.current["id"] if run.current else ""
     earlier = seen_of(files)
-    if earlier.get("question") == reason or step in earlier.get("retried", []) or spent_today(engine) >= settings.get("daily_usd", DAILY_USD):
+    if earlier.get("after", 0) > engine.clock() or earlier.get("question") == reason or step in earlier.get("retried", []) or spent_today(engine) >= settings.get("daily_usd", DAILY_USD):
         return None
     named = re.search(r"See (\S+?)\.?$", reason)
     report = Path(named[1]) if named else files / f"{step}.md"
@@ -144,9 +146,17 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
         fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", reply["result"].strip(), re.DOTALL)
         found = json.loads(fenced[1] if fenced else reply["result"])
         retry, note, seen["suggest"] = found.get("retry") is True, str(found.get("note") or "").strip(), str(found.get("why") or "").strip()
+    except UsageLimit as limited:
+        return put_off(engine, run, files, limited)
     except (*STOPS, TypeError, AttributeError) as failed:
         engine.store.event(run, "check_failed", reason=f"lead agent: {failed}")
     return {"seen": seen, "retry": retry, "note": note, "step": step}
+
+
+def put_off(engine: Engine, run: Run, files: Path, limited: UsageLimit) -> None:
+    """The 5h limit refused the look, so it is made after the reset, not given up. Nothing is recorded as seen."""
+    engine.store.event(run, "check_failed", reason=f"lead agent: {limited}")
+    write(files, seen_of(files) | {"after": limited.resets + RETRY_AFTER})
 
 
 def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
@@ -177,7 +187,8 @@ def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str
     if not asked or settings.get("enabled") is False:
         return None
     files = engine.store.files(run)
-    if seen_of(files).get("question") == asked:
+    earlier = seen_of(files)
+    if earlier.get("after", 0) > engine.clock() or earlier.get("question") == asked:
         return None
     if spent_today(engine) >= settings.get("daily_usd", DAILY_USD):
         return None
@@ -190,6 +201,8 @@ def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str
         reply = engine.tools.claude(ASK.format(question=asked, workflow=workflow or "none", decisions=rules or "None yet.", claude_md=claude_md or "None.", brief=read(files / "brief.md")), settings.get("model", MODEL), ["Read"])
         engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
         seen |= parse(reply["result"])
+    except UsageLimit as limited:
+        return put_off(engine, run, files, limited)
     except (*STOPS, TypeError) as failed:
         engine.store.event(run, "check_failed", reason=f"lead agent: {failed}")
     if seen["answer"] and not (seen["rule"] and seen["rule"] in rules + claude_md):

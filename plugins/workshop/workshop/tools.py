@@ -19,6 +19,7 @@ from typing import Any
 
 from . import cost, prs
 from .shell import ToolError, run, run_json, write_private
+from .throttle import FIVE_HOUR_LIMIT, LENGTHS, reset_time, within
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -102,6 +103,14 @@ def _checks(pr: dict[str, Any]) -> list[dict[str, str]]:
 
 class CommitRefused(ToolError):
     """The repo's own commit checks said no. Their output says why."""
+
+
+class UsageLimit(ToolError):
+    """`claude -p` was refused by the 5h limit. It gives up until `resets`."""
+
+    def __init__(self, message: str, resets: float) -> None:
+        super().__init__(message)
+        self.resets = resets
 
 
 class Conflict(ToolError):
@@ -725,7 +734,11 @@ class Tools:
         except ValueError as bad:
             raise ToolError(f"claude failed: {done.stderr.strip() or bad}") from bad
         if found.get("is_error"):
-            raise ToolError(f"claude failed: {found.get('result', '')}")
+            said = str(found.get("result", ""))
+            limit = FIVE_HOUR_LIMIT.search(said)
+            if limit and (resets := reset_time(limit, time.time())) is not None and within(resets, time.time(), LENGTHS["5h"]):
+                raise UsageLimit(f"claude failed: {said}", resets)
+            raise ToolError(f"claude failed: {said}")
         usage = found["usage"]
         return {
             "result": found["result"],
@@ -934,4 +947,4 @@ class Tools:
         return made.strip().splitlines()[-1]
 
 
-__all__ = ["CommitRefused", "ToolError", "Tools", "slug"]
+__all__ = ["CommitRefused", "ToolError", "Tools", "UsageLimit", "slug"]
