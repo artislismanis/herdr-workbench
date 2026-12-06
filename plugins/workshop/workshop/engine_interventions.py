@@ -18,6 +18,7 @@ class Interventions:
         if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
             return run
         self._intervened(run, "answer")
+        self._post(run, "No longer needed: answered in the agent's pane.")
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self.store.event(run, "answered", where="pane")
         self._move(run, "working")
@@ -51,7 +52,7 @@ class Interventions:
             self.store.event(run, "guided", comments=len(guidance))
             step = run.current
             if step is not None and step["kind"] == "agent":
-                return self.answer(run, "\n\n".join(guidance), person=False)
+                return self.answer(run, "\n\n".join(guidance), person=False, replied=True)
             run.blocked_at = 0.0
             self._move(run, "working")
             return self.resume(run)
@@ -66,7 +67,9 @@ class Interventions:
         return parts[1], parts[2].strip() if len(parts) > 2 else ""
 
     def _act(self, run: Run, word: str, note: str) -> Run:
-        return {"retry": self.retry, "pass": self.accept, "drop": self.drop}[word](run, note)
+        if word == "retry":
+            return self.retry(run, note, replied=True)  # the comment is the reply
+        return {"pass": self.accept, "drop": self.drop}[word](run, note)
 
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
@@ -117,9 +120,10 @@ class Interventions:
             run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
-    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False) -> Run:
+    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False) -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't."""
         self._check(run, "retry")
+        noted = bool(note) and not replied and self._is_question(run)  # answer() leaves the ticket's comment, which carries the note
         self._rearm(run)
         if person:
             self._intervened(run, "retry")
@@ -127,7 +131,8 @@ class Interventions:
                 self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
             self._accept_hooks(run)
-        self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {note}".strip())
+        if not noted:
+            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {note}".strip())
         self.store.event(run, "retried", note=note)
         self._fresh_rounds(run)
         step = run.current
@@ -147,7 +152,7 @@ class Interventions:
             self.save(run)
             return run
         if note and step is not None and step["kind"] == "agent":
-            return self.answer(run, note, person=False)
+            return self.answer(run, note, person=False, replied=replied)
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.phase = "parked", ""
@@ -302,10 +307,17 @@ class Interventions:
         self.save(run)
         return self.advance(run)
 
-    def answer(self, run: Run, text: str, who: str = "A person", person: bool = True) -> Run:
+    def _is_question(self, run: Run) -> bool:
+        """An agent's question: the run waits on an agent step that isn't over budget. The test answered_in_pane uses."""
+        return run.status == "waiting" and not run.over_budget and run.current is not None and run.current["kind"] == "agent"
+
+    def answer(self, run: Run, text: str, who: str = "A person", person: bool = True, replied: bool = False) -> Run:
+        """`replied` says the ticket already has the reply, so the question needs no note under it."""
         step = run.current
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
+        if self._is_question(run) and not replied:
+            self._post(run, f"No longer needed: answered in workshop. The answer: {text}")
         self._rearm(run)
         if person:
             self._intervened(run, "answer")

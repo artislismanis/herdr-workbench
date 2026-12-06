@@ -15,6 +15,7 @@ from workshop import cost, lead  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.sources import Comment, MarkdownSource  # noqa: E402
 from workshop.store import FOCUS, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import CommitRefused, Tools  # noqa: E402
@@ -693,6 +694,52 @@ class Questions(Case):
         self.tools.statuses["ws-de-1"] = "working"
         run = self.engine.advance(self.engine.answered_in_pane(run))
         self.assertEqual((run.status, run.current["id"]), ("running", "tasks"))
+
+    def noted(self):
+        return [r for r in self.source.reports if "No longer needed" in r]
+
+    def test_a_question_answered_on_the_board_gets_one_note_with_the_answer(self):
+        run = self.asked()
+        before = len(self.source.reports)
+        self.engine.retry(run, "Use v2")
+        self.assertEqual(self.source.reports[before:], ["[ai] No longer needed: answered in workshop. The answer: Use v2"])
+
+    def test_a_question_answered_with_workshop_answer_gets_the_note(self):
+        run = self.asked()
+        self.engine.answer(run, "v2")
+        self.assertEqual(self.noted(), ["[ai] No longer needed: answered in workshop. The answer: v2"])
+
+    def test_a_question_answered_on_the_ticket_gets_no_note(self):
+        run = self.asked()
+        self.source.said = [Comment(run.blocked_at + 1, True, "me", "Use v2")]
+        self.assertEqual(self.engine.unblock(run).status, "running")
+        self.assertEqual(self.noted(), [])
+
+    def test_a_retry_comment_on_the_ticket_gets_no_note(self):
+        run = self.asked()
+        self.source.said = [Comment(run.blocked_at + 1, True, "me", "/ai retry Use v2")]
+        self.engine.unblock(run)
+        self.assertEqual(self.noted(), [])
+        self.assertIn("[ai] Retrying tasks. Use v2", self.source.reports)
+
+    def test_a_question_answered_in_the_pane_gets_a_note(self):
+        run = self.asked()
+        (self.kept() / "ask.md").unlink()
+        self.engine.answered_in_pane(run)
+        self.assertEqual(self.noted(), ["[ai] No longer needed: answered in the agent's pane."])
+
+    def test_an_open_question_gets_no_note(self):
+        self.engine.answered_in_pane(self.asked())
+        self.assertEqual(self.noted(), [])
+
+    def test_a_markdown_ticket_gets_the_note_in_its_log(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "DE-1.md").write_text("# A thing\n", encoding="utf-8")
+        self.source = MarkdownSource(folder)
+        run = self.asked()
+        (self.kept() / "ask.md").unlink()
+        self.engine.answered_in_pane(run)
+        self.assertIn("No longer needed: answered in the agent's pane.", (folder / "claimed" / "DE-1.log.md").read_text(encoding="utf-8"))
 
     def test_an_open_question_keeps_waiting(self):
         run = self.asked()
