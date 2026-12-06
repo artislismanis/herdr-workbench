@@ -1,0 +1,349 @@
+"""Before delivery: talks and their sign-off, splitting a design into tickets, the queue, and a sweep's proposals and standing decisions."""
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from . import learn
+from .engine_base import AFTER_BRANCH, AGENT_NAME, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, part
+from .outcomes import merged_prs
+from .pipeline import prompt_dirs, workflow_source
+from .review import decisions
+from .sources import Source
+from .store import SNAPSHOT, Run
+from .tools import slug
+
+
+class Planning:
+    """The part of the engine that prepares and queues work."""
+
+    def _queued_at(self, repo: str, key: str, source: Source) -> float | None:
+        """When the ticket joined the queue, where its source can say. Only a measure, so a failure never stops the start."""
+        ask = getattr(source, "queued_at", None)
+        try:
+            queued = ask(key) if ask else None
+        except STOPS as failed:
+            self.store.note(repo, key, "check_failed", reason=f"queued time: {failed}")
+            return None
+        if queued is None:
+            return None
+        # A label from before the ticket's last merge queued that delivery, not this one.
+        last = max((m.at for m in merged_prs(self.store.history()) if (m.repo, m.key) == (repo, key)), default=0)
+        return queued if queued > last else None
+
+    def _estimating(self, run: Run) -> str:
+        """The design decides how many PRs there are and how big each is, so its talk agrees both."""
+        choices = getattr(self.source_for(run), "estimate_choices", lambda key: [])(run.key)
+        parts = (
+            "\n\nOne ticket builds one PR. Where the design needs more than one, agree the split with them, and write each PR in build order "
+            "as a line that is exactly `PR:` and its title" + (", then ` | ` and its size from the choices below" if choices else "") + ", just before the `QUEUE:` line. "
+            "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` lines. "
+            "Where a PR needs none of the code of the PRs before it, end its line with ` | alone`: its ticket has no blocker, so it starts at once, beside the rest."
+        )
+        if not choices:
+            return parts
+        return parts + (
+            "\n\nAlso agree a size with them, as the team's estimate. Propose one with a line on why, and lean pessimistic: "
+            f"work runs longer than it looks. The choices are: {'; '.join(choices)}. Write the agreed one in the file as a line that is "
+            "exactly `ESTIMATE:` and the choice, word for word, just before the `QUEUE:` line. Where the work splits, that's the size of the first PR."
+        )
+
+    def _sign_off(self, run: Run, step: dict[str, Any]) -> None:
+        """Your go: only now does what you agreed reach the ticket. A failed write stops here, so nothing is lost."""
+        report = self._report(run, run.pipeline["steps"][run.index_of(step.get("report", step["id"]))])
+        text = re.sub(r"^## Decision\n.*?(?=^#|^VERDICT|\Z)", "", report.read_text(encoding="utf-8"), flags=re.MULTILINE | re.DOTALL)  # it's for you, not the ticket
+        text = re.sub(r"^(VERDICT|QUEUE): \w+\s*$", "", text, flags=re.MULTILINE)
+        source = self.source_for(run)
+        parts = [part(line) for line in re.findall(r"^PR: (.+?)\s*$", text, re.MULTILINE)]
+        text = re.sub(r"^PR: .*$", "", text, flags=re.MULTILINE)
+        estimate = re.findall(r"^ESTIMATE: (.+?)\s*$", text, re.MULTILINE)
+        text = re.sub(r"^ESTIMATE: .*$", "", text, flags=re.MULTILINE)
+        if parts and parts[0][1]:
+            estimate = [parts[0][1]]  # this ticket builds the first PR
+        if estimate:
+            getattr(source, "set_estimate", lambda key, value: None)(run.key, estimate[-1])  # before the write, so a size Jira refuses stops it whole
+        handed = re.findall(r"^HANDOFF: (.+?)\s*$", text, re.MULTILINE)
+        text = re.sub(r"^HANDOFF: .*$", "", text, flags=re.MULTILINE)
+        if handed:
+            text = text.rstrip() + "\n\n### Handed on\n\n" + "".join(f"- {key}: {what}\n" for key, what in self._hand_on(run, source, handed))
+        source.publish(run.key, step["section"], text, step["label"])
+        source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
+        self.store.event(run, "signed_off", step=step["id"], section=step["section"])
+        if step["label"] == "designed":
+            self._move(run, "designed")
+        if len(parts) > 1:
+            self._split(run, source, parts)
+
+    def _hand_on(self, run: Run, source: Source, lines: list[str]) -> list[tuple[str, str]]:
+        """Work this ticket gave away lands on the ticket that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""
+        noted = self.store.files(run) / "handoffs.json"
+        done = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else {}
+        handed = []
+        for line in lines:
+            target, *rest = [piece.strip() for piece in line.split("|")]
+            words = target.replace(",", " ").split()  # an agent writes "new, repo" as often as "new repo"
+            fresh = words[:1] == ["new"]
+            if not fresh and not re.fullmatch(r"#?[A-Za-z][\w]*-\d+|#?\d+", target):
+                raise Park(f"A HANDOFF line names {target!r}, which is neither a ticket key nor new. Fix that line in the report, then retry.")
+            what = " | ".join(rest[1:] if fresh else rest)
+            if line not in done:
+                if fresh:
+                    done[line] = source.hand_on_new(run.key, words[1] if len(words) > 1 else "", rest[0], what)
+                else:
+                    source.hand_on(run.key, target, what)
+                    done[line] = target
+                noted.write_text(json.dumps(done), encoding="utf-8")
+            handed.append((done[line], what))
+        return handed
+
+    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]]) -> None:
+        """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice."""
+        noted = self.store.files(run) / "parts.json"
+        filed = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
+        ticket = run.key.removeprefix("prep-")
+        title = source.get(run.key).title
+        keys = [ticket, *filed]
+        for n, (name, size, alone) in list(enumerate(parts, 1))[len(keys) :]:
+            blocker = "" if alone else next(keys[i] for i in range(n - 2, -1, -1) if i == 0 or not parts[i][2])
+            body = (
+                f"### Summary\n\nPart {n} of {len(parts)} of {ticket}, {title}. Build only PR {n}, \"{name}\", from the design of {ticket}. "
+                + ("It needs none of the other parts, so it starts from the base branch. " if alone else f"It builds on {blocker}, and workshop gives it the branch to start from. ")
+                + "This ticket builds one PR, so leave out the other parts the design describes.\n"
+            )
+            key = source.add_part(run.key, blocker, name, body)
+            keys.append(key)
+            noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
+            if size:
+                getattr(source, "set_estimate", lambda key, value: None)(key, size)
+        getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the ticket now builds PR 1 alone, so it takes that name
+        rest = ", ".join(f"PR {n} is {key}" for n, key in enumerate(keys[1:], 2))
+        alone = [key for key, (_, _, by_itself) in zip(keys[1:], parts[1:]) if by_itself]
+        free = f" {', '.join(alone)} {'needs' if len(alone) == 1 else 'need'} none of the others, so {'it starts' if len(alone) == 1 else 'they start'} at once." if alone else ""
+        source.signed(run.key, f"{self.mark}Split into one ticket per PR. This ticket builds PR 1 only, \"{parts[0][0]}\". {rest}. Each is blocked by the one before.{free}")
+        self.store.event(run, "split", parts=keys[1:])
+
+    def in_order(self, repo: str, keys: list[str]) -> list[str]:
+        return sorted(keys, key=lambda key: self.queue_place(repo, key))
+
+    def queue_place(self, repo: str, key: str) -> int:
+        saved = self.store.read(QUEUE).get(repo, [])
+        return saved.index(key) if key in saved else len(saved)
+
+    def _queue_list(self, run: Run) -> str:
+        titles = {item["key"]: item["title"] for item in self.store.read(SNAPSHOT).get("repos", {}).get(run.repo, {}).get("items", [])}
+        keys = self.in_order(run.repo, self.source_for(run).queued())
+        return "\n".join(f"{place}. {key}: {titles.get(key, '')}" for place, key in enumerate(keys, 1)) or "Nothing, so this would be next."
+
+    def _enqueue(self, run: Run, report: str) -> None:
+        """A place in the queue, counted from 1, or out of it, back to designed. Hold leaves things as they are."""
+        found = re.findall(r"^QUEUE: (\d+|out|hold)\s*$", report, re.MULTILINE)
+        if not found or found[-1] == "hold":
+            return
+        ticket, source = run.key.removeprefix("prep-"), self.source_for(run)
+        others = self.in_order(run.repo, [key for key in source.queued() if key != ticket])
+        noted = self.store.files(run) / "parts.json"
+        parts = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []  # they wait on this one, so they go with it
+        others = [key for key in others if key not in parts]
+        if found[-1] == "out":
+            for key in [run.key, *parts]:
+                source.dequeue(key)
+            run.landed_as = "designed"
+        else:
+            for key in [run.key, *parts]:
+                source.enqueue(key)
+            place = max(int(found[-1]) - 1, 0)
+            others[place:place] = [ticket, *parts]
+            run.landed_as = "queued"
+        self.store.write(QUEUE, {**self.store.read(QUEUE), run.repo: others})
+        self.store.event(run, "queued", place=found[-1])
+
+    def _proposals(self, run: Run) -> list[dict[str, Any]]:
+        """Agents write this by hand, so it's checked before anything is asked or done."""
+        proposals = json.loads((self.store.files(run) / "proposals.json").read_text(encoding="utf-8"))
+        if not isinstance(proposals, list):
+            raise ValueError("proposals.json isn't a list")
+        for number, found in enumerate(proposals, 1):
+            needs = PROPOSAL_FIELDS.get(found.get("action")) if isinstance(found, dict) else None
+            if needs is None:
+                raise ValueError(f"proposal {number} isn't create, close, comment, decision or skip")
+            if missing := [name for name in needs if not found.get(name)]:
+                raise ValueError(f"proposal {number} has no {', '.join(missing)}")
+            if found["action"] == "decision":
+                # It goes into a file as one line, and a second could add anything unseen.
+                if not isinstance(found["line"], str) or found["line"].splitlines() != [found["line"]] or not learn.bare(found["line"]):
+                    raise ValueError(f"proposal {number}'s line isn't one line of text")
+                if not isinstance(found.get("remove", False), bool):
+                    raise ValueError(f"proposal {number}'s remove isn't true or false")
+        return proposals
+
+    def _question(self, run: Run) -> str:
+        """Asked one at a time, so there's nothing to remember and no list to mark up."""
+        proposals = self._proposals(run)
+        found = proposals[run.sent]
+        return f"{run.sent + 1} of {len(proposals)}: {self._what(run, found)}?"
+
+    def _what(self, run: Run, found: dict[str, Any]) -> str:
+        name = self._ticket_name(run, found.get("key", ""))
+        decision = f"{'Remove' if found.get('remove') else 'Add'} the standing decision: {found.get('line', '')}"  # in full, as it's what your yes writes
+        return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
+
+    def _ticket_name(self, run: Run, key: str) -> str:
+        """A number alone means nothing to decide on, and the brief lists each ticket's title."""
+        found = re.search(rf"^- {re.escape(key)}: (.+)$", (self.store.files(run) / "brief.md").read_text(encoding="utf-8"), re.MULTILINE)
+        return f"{key}, {found[1]}" if found else key
+
+    def proposal(self, run: Run) -> str:
+        """The one being asked about, in full."""
+        found = self._proposals(run)[run.sent]
+        overview = decisions(self._last_report(run).read_text(encoding="utf-8", errors="replace"))[0]
+        lines = [(label, found.get(name)) for label, name in (("Why", "why"), ("Background", "background"), ("Bottom line", "bottom_line"))]
+        lines.append(("From", learn.cited(self.store, run, found)))
+        lines.append(("Into", self._into(run) if found["action"] == "decision" else ""))
+        return "\n".join([*([f"Overview: {overview}"] if overview else []), *(f"{label}: {text}" for label, text in lines if text)])
+
+    def _into(self, run: Run) -> str:
+        """The file a standing decision goes into, which your yes covers."""
+        repo = Path(run.repo_path)
+        workflow = workflow_source(repo, run.repo)
+        if workflow is None:
+            return "no workflow.md, so you'd add it by hand"
+        shared = dict(prompt_dirs(repo, run.repo))["yours"].parent / "workflow.md"
+        return f"{workflow}{', which every repo reads' if workflow == shared else ''}"
+
+    def _decide(self, run: Run, found: dict[str, Any]) -> None:
+        """Written to the workflow.md in use, and only a line you've said yes to: after your guidance the agent rewrites items you aren't shown. No file is made for the repo, as it would hide the shared one."""
+        workflow = workflow_source(Path(run.repo_path), run.repo)
+        line, remove = learn.bare(found["line"]), bool(found.get("remove"))
+        by_hand = f"{'delete' if remove else 'add'} `- {line}` under {learn.DECISIONS} in {workflow or 'a workflow.md'} by hand"
+        if workflow is None:
+            why = f"there's no workflow.md, so {by_hand}"
+        elif _agreed_as(found) not in run.agreed:
+            why = f"you haven't said yes to this line, so if you want it, {by_hand}"
+        elif remove and not learn.remove_decision(workflow, line):
+            why = f"it isn't one of the standing decisions in {workflow}"
+        else:
+            if not remove:
+                learn.add_decision(workflow, line)
+            self.store.event(run, "decision_kept")
+            return
+        run.left_alone.append(f"{self._what(run, found)}: {why}.")
+        self.store.event(run, "left_alone", ticket="", why=why)
+
+    def _do(self, run: Run, found: dict[str, Any]) -> None:
+        """A ticket with a run that's still going, or that's out of the sweep's reach, is left alone, and the sweep says so."""
+        source = self.source_for(run)
+        key = found.get("key", "")
+        if found["action"] == "decision":  # before the checks on its ticket, as it has none
+            self._decide(run, found)
+        elif found["action"] == "create":
+            seen = learn.cited(self.store, run, found)  # added here, so a learn sweep's ticket can't leave it out
+            body = found["body"] + (f"\n\nSeen in: {seen}" if seen else "")
+            self.store.event(run, "created", ticket=source.create(found["title"], body), title=found["title"])
+        elif found["action"] == "skip":
+            pass
+        elif why := self._blocked(run.repo, key) or source.out_of_reach(key):  # the run first, as a running ticket is claimed, so it's left the backlog
+            run.left_alone.append(f"{self._what(run, found)}: {why}.")
+            self.store.event(run, "left_alone", ticket=key, why=why)
+        elif found["action"] == "close":
+            source.close_ticket(key, self.mark + found["why"])
+        else:
+            source.comment(key, self.mark + found["text"])
+
+    def _blocked(self, repo: str, key: str) -> str:
+        """A finished run, dropped or not, is no longer working on its ticket."""
+        if not self.store.exists(repo, key):
+            return ""
+        found = self.store.load(repo, key)
+        return "" if found.status == "done" else f"it has a run, {found.status}"
+
+    def _settle(self, run: Run, step: dict[str, Any]) -> None:
+        """Your answers are collected first. Guidance is a decision, not a draft, so the agent acts on it and nothing is asked again unless it has a real question."""
+        proposals = self._proposals(run)
+        if run.pipeline["steps"][run.index_of(step["report"])].get("learns"):
+            proposals = self._backed(run, proposals)
+        if run.sent < len(proposals):
+            self._tidy(run)  # its agent has finished, so there's nothing in the workspace for you
+            self._wait(run, self._question(run))
+            return
+        if "guide" in run.decided.values() and not run.revised:
+            run.revised = True
+            run.step, run.phase = run.index_of(step["report"]), ""
+            return
+        for number, found in enumerate(proposals, 1):
+            if run.decided.get(str(number)) != "skip" and number not in run.applied:
+                self._do(run, found)
+                run.applied.append(number)  # so a retry after a failure doesn't repeat it
+                self.save(run)
+        run.step, run.phase = run.step + 1, ""
+
+    def _backed(self, run: Run, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first, and turned into a skip after your guidance."""
+        if not run.revised and (run.sent or run.decided):
+            return proposals
+        why = {place: reason for place, reason in learn.unbacked(proposals, self.store, run, self.clock()).items() if run.decided.get(str(place + 1)) != "skip" and place + 1 not in run.applied}
+        if not why:
+            return proposals
+        for place, reason in why.items():
+            self.store.event(run, "not_asked", what=self._what(run, proposals[place]), why=reason)
+        if run.revised:
+            kept = [{"action": "skip"} if place in why else found for place, found in enumerate(proposals)]
+        else:
+            kept = [found for place, found in enumerate(proposals) if place not in why]
+        (self.store.files(run) / "proposals.json").write_text(json.dumps(kept, indent=2), encoding="utf-8")
+        return kept
+
+    def _decided(self, run: Run, choice: str) -> Run:
+        run.decided[str(run.sent + 1)] = choice
+        run.sent += 1
+        if run.sent < len(self._proposals(run)):
+            run.reason = self._question(run)
+            self.save(run)
+            return run
+        run.status, run.reason = "running", ""
+        self.save(run)
+        return self.advance(run)
+
+    def _answer(self, run: Run, note: str) -> Run:
+        """n says no, and it's remembered so the next sweep doesn't ask again. Anything else is guidance for the agent."""
+        if note.strip().lower() != "n":
+            self._note(run, "feedback.md", f"Proposal {run.sent + 1}: {note}")
+            self.store.event(run, "guided", proposal=run.sent + 1)
+            return self._decided(run, "guide")
+        found = self._proposals(run)[run.sent]
+        seen = self.store.read(SWEEPS)
+        entry = seen.setdefault(f"{run.repo}/{run.sweeping}", {})
+        line = f"{'Removing: ' if found.get('remove') else ''}{found['line']}" if found["action"] == "decision" else ""
+        entry["declined"] = list(dict.fromkeys([*entry.get("declined", []), found.get("title") or line or found.get("why", "")]))
+        self.store.write(SWEEPS, seen)
+        self.store.event(run, "skipped", proposal=run.sent + 1)
+        return self._decided(run, "skip")
+
+    def _prepare(self, run: Run) -> None:
+        # Each part records what it made, so a resume skips what already exists.
+        if run.worktree and not Path(run.worktree).is_dir() and not self._shares_checkout(run):
+            self._regrow(run)
+        if not run.worktree:
+            if run.on_a_pr:
+                path, run.branch = self._pr_checkout(run)
+            else:
+                run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
+                path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
+            run.worktree = str(path)
+            if self.tools.local_settings(path) is None:  # a new checkout, even where an earlier one had this path
+                self._forget_settings(run.worktree)
+            if run.below and not run.below_head:
+                run.below_head = self.tools.fork_point(path, run.base)
+            if run.reviewed and not run.merged_by:  # back for new commits: its branch may be an old local one. After the merge it's a new branch from the base
+                self.tools.follow_pr(path, run.branch, run.base)
+                run.reviewed = run.reviewed if self.tools.contains(path, run.reviewed) else ""
+            self._write_brief(run)
+            self.store.event(run, "worktree", path=run.worktree)
+        if not run.pane:
+            # A fix in the delivery's checkout opens the delivery's workspace, and herdr would relabel it after the fix.
+            owner = next((r.key for r in self.store.all() if r.repo == run.repo and r.key != run.key and r.worktree == run.worktree), run.key)
+            run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), owner)
+            if self._shares_checkout(run):  # that's the delivery's workspace, and its pane holds the delivery's agent
+                run.pane = self.tools.split(run.pane, Path(run.worktree))
+        if not run.agent:
+            run.agent = f"ws-{slug(run.key)}"[:AGENT_NAME]
