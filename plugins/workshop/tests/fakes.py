@@ -482,6 +482,9 @@ class FakeTools:
     def edit_pr(self, work, pr, title, body):
         self.edited = [*getattr(self, "edited", []), (pr, title)]
 
+    def edit_pr_body(self, work, pr, body):
+        self.pr_bodies = [*getattr(self, "pr_bodies", []), (pr, body)]
+
     tips, conflict = {}, False
 
     def tip(self, work, branch):

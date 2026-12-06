@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from . import learn
-from .engine_base import AGENT_NAME, CHANGED, CUT_OFF, FIX_PR, OTHERS, Park, RED_CI, RETRY_AFTER, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CUT_OFF, FIX_PR, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped
 from .review import decisions, review_report, with_needs_you
 from .store import Run
@@ -300,6 +300,7 @@ class Steps:
             self._keep_earlier(self.store.files(run) / "notes.json")
         if run.on_a_pr and run.step == 0:  # the first step drafts the replies, and the steps after it build on them
             self._keep_earlier(self.store.files(run) / "replies.json")
+            self._keep_earlier(self.store.files(run) / PR_BODY)
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
