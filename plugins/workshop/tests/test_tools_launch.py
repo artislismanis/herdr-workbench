@@ -27,7 +27,7 @@ def repo():
 class Profile(unittest.TestCase):
     def test_a_review_gets_its_tools_and_nothing_else(self):
         args, settings = launch_profile(blocks()["ai-review"], WORK, skills=False)
-        tools = args[args.index("--tools") + 1].split(",")
+        tools = next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(",")
         self.assertIn("Edit", tools)
         self.assertEqual(args[0], "--strict-mcp-config")
         self.assertIn("--disable-slash-commands", args)
@@ -37,14 +37,14 @@ class Profile(unittest.TestCase):
 
     def test_a_read_only_step_without_edit_cannot_write_in_the_checkout(self):
         args, settings = launch_profile(blocks()["tasks"], WORK, skills=True)
-        self.assertNotIn("Edit", args[args.index("--tools") + 1].split(","))
-        self.assertIn("Write", args[args.index("--tools") + 1].split(","))
+        self.assertNotIn("Edit", next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(","))
+        self.assertIn("Write", next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(","))
         self.assertEqual(settings["permissions"], {"deny": [DENY]})
         self.assertNotIn("--disable-slash-commands", args)
 
     def test_a_builder_keeps_the_default_tools(self):
         args, settings = launch_profile(blocks()["implement"], WORK, skills=False)
-        self.assertNotIn("--tools", args)
+        self.assertFalse(any(a.startswith("--tools") for a in args))
         self.assertIn("--strict-mcp-config", args)
         self.assertEqual((settings["autoMemoryEnabled"], "permissions" in settings), (False, False))
 
@@ -69,7 +69,7 @@ class Started(unittest.TestCase):
 
     def test_flags_go_on_the_command_and_settings_in_both_files(self):
         argv, flag, local, work = self.start(blocks()["tasks"])
-        self.assertIn("--tools", argv)
+        self.assertTrue(any(a.startswith("--tools=") for a in argv))
         self.assertIn("--disable-slash-commands", argv)
         self.assertIn("--strict-mcp-config", argv)
         for settings in (flag, local):
@@ -82,6 +82,19 @@ class Started(unittest.TestCase):
         again = json.loads(keep_on_resume(work, "", "", json.dumps(local), launch=launch_profile(blocks()["implement"], work, skills=False)))
         self.assertNotIn(f"Edit(/{work}/**)", again["permissions"]["deny"])
         self.assertEqual(again["autoMemoryEnabled"], False)
+
+    def test_a_handover_keeps_neither_the_worktree_deny_nor_the_memory_switch(self):
+        work = repo()
+        launch = launch_profile(blocks()["tasks"], work, skills=False)
+        left = json.loads(keep_on_resume(work, "", "", launch=launch.handed_over()))
+        self.assertNotIn(f"Edit(/{work}/**)", left["permissions"]["deny"])
+        self.assertNotIn("autoMemoryEnabled", left)
+        self.assertEqual(left["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
+
+    def test_a_gone_lead_restarted_at_handover_runs_with_the_deny_but_leaves_none(self):
+        _, flag, local, work = self.start(blocks()["tasks"], handover=True)
+        self.assertIn(f"Edit(/{work}/**)", flag["permissions"]["deny"])
+        self.assertNotIn(f"Edit(/{work}/**)", local["permissions"]["deny"])
 
 
 if __name__ == "__main__":

@@ -16,12 +16,12 @@ from .tools import PREFLIGHT_SECONDS, launch_profile
 class Steps:
     """The part of the engine that runs one step of a run."""
 
-    def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any]) -> None:
+    def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step))
         run.launched_at = self.clock()
-        self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, flag=self.store.root / "agent-settings" / f"{name}.json")
+        self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self.store.root / "agent-settings" / f"{name}.json")
 
     def _keeps_skills(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether this agent starts with skills, which `--disable-slash-commands` takes away. Any prompt it can get that opens with one, a step, a repo or a workflow that relies on them keeps them."""
@@ -509,19 +509,19 @@ class Steps:
         return next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), None) or blocks()["tasks"]
 
     def _keep_lead(self, run: Run) -> None:
-        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them."""
+        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. Only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
         step = self._lead_step(run)
         self._restore_settings(run)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step))
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step)).handed_over()
         wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch))
 
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
         if self.tools.agent_status(run.agent) == "gone":
             self._restore_settings(run)
-            self._start_agent(run, run.agent, run.pane, self._lead_step(run))
+            self._start_agent(run, run.agent, run.pane, self._lead_step(run), handover=True)
             self.tools.point_review(Path(run.worktree), run.pane)
         else:
             self._keep_lead(run)

@@ -675,6 +675,13 @@ class ModelAndEffort(Case):
         self.assertEqual(self.tools.kept[-1], (None, "opus", "", "high", "1h"))
         self.assertEqual(self.engine.store.read("local-settings.json")[run.worktree]["wrote"], self.tools.local)
 
+    def test_a_delivered_worktree_keeps_no_deny_on_its_own_code(self):
+        run = self.to_verify()
+        self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        left = self.tools.kept_launches[-1]
+        self.assertNotIn("permissions", left.settings)
+        self.assertNotIn("autoMemoryEnabled", left.settings)
+
     def test_self_review_with_no_shared_step_runs_as_planning_does(self):
         run = self.run_of("implement", "open-pr")
         run = self.finish_agent(run, run.step_agent, "implement")

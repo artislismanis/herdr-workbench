@@ -201,7 +201,7 @@ Every agent starts trimmed, as each tool, connector and skill it doesn't use is 
 - Skills and slash commands are off (`--disable-slash-commands`), unless the step sets `skills = true`, a prompt it can get opens with a `/skill`, the repo has `.claude/skills` or `.claude/commands`, or a `workflow.md` applies. For the run's own agent that covers every prompt of every step that isn't `fresh`, and `self-review.md`.
 - Auto-memory is off, and `subagent_model` (default `sonnet`) is the model the agent's own sub-agents run on.
 
-Settings survive a restart, as they're in `.claude/settings.local.json`, and the flags don't: a resumed agent keeps its tools' deny rule, no auto-memory and its sub-agent model, but loses `--tools`, `--strict-mcp-config` and `--disable-slash-commands`. `workshop doctor` starts a real agent with all of them.
+Settings survive a restart, as they're in `.claude/settings.local.json`, and the flags don't: a resumed agent keeps its tools' deny rule, no auto-memory and its sub-agent model, but loses `--tools`, `--strict-mcp-config` and `--disable-slash-commands`. Once a draft is handed over, the worktree keeps only the sub-agent model: a deny on editing its code, or no memory, would bind your own Claude sessions there, so a resumed lead loses those too. `workshop doctor` starts a real agent with all of them.
 
 The prompt cache follows from the step. A `fresh` step that isn't `interactive` gets the 5-minute cache. A talk, the shared agent, and the reviewer of someone else's PR, which stays beside hunk to answer you, get the 1-hour one, so a pause while you think doesn't rewrite it.
 

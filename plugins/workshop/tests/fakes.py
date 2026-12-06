@@ -159,6 +159,7 @@ class FakeTools:
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
         self.reruns = []
         self.efforts, self.ttls, self.kept, self.launches = {}, {}, [], {}
+        self.kept_launches = []
 
 
     def refused(self, work, since):
@@ -369,11 +370,13 @@ class FakeTools:
         self.local = text
 
     def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None):
+        self.kept_launches.append(launch)
         self.kept.append((before, model, advisor, effort, ttl))
         self.local = json.dumps({"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
         return self.local
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, *, flag):
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, handover=False, *, flag):
+        self.handovers = [*getattr(self, "handovers", []), handover]
         self.efforts[name], self.ttls[name] = effort, ttl
         self.launches[name] = launch
         self.befores.append(before)
