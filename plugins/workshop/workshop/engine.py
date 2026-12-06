@@ -51,13 +51,15 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 raise Park(str(missing)) from missing
         # Read now, as origin's base moving on while the fix is checked mustn't stop it.
         base_tip = self.tools.tip(repo_path, base) if resolving else ""
+        old = self.store.load(repo, key) if restart and self.store.exists(repo, key) else None
+        below_head = self._onto_new_base(old, base, below) if old and below else ""
         # Asked before the claim, which takes the label off.
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip)
-        if restart and self.store.exists(repo, key):
+        if old:
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
-            old = self.store.load(repo, key)
+            run.below_head = below_head
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
@@ -76,6 +78,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
+        if old and below and below != old.below and run.worktree:
+            self._write_brief(run)  # its branch starts from somewhere new
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
         if override:
             self._intervened(run, "override", "")

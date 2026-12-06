@@ -319,6 +319,17 @@ class Planning:
         self.store.event(run, "skipped", proposal=run.sent + 1)
         return self._decided(run, "skip")
 
+    def _onto_new_base(self, old: Run, base: str, below: str) -> str:
+        """Where a restarted branch sits on the PR below it. A restart that brings a new PR below moves the branch onto it, but only while the branch holds no commits of its own."""
+        if below == old.below or not old.worktree or not Path(old.worktree).is_dir():
+            return old.below_head if below == old.below else ""
+        work = Path(old.worktree)
+        if not self.tools.contains(work, self.tools.tip(work, base)):  # moved by hand already, or by a restart that stopped part way
+            if self.tools.own_commits(work, old.below_head or f"origin/{old.base}"):
+                raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {base} for {below}. Move it by hand, or drop the run and start it again.")
+            self.tools.reset_onto(work, base)
+        return self.tools.fork_point(work, base)
+
     def _prepare(self, run: Run) -> None:
         # Each part records what it made, so a resume skips what already exists.
         if run.worktree and not Path(run.worktree).is_dir() and not self._shares_checkout(run):
