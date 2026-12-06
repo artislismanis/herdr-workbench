@@ -15,6 +15,7 @@ from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PullRequestSource  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 
 URL = "https://github.com/o/r/pull/7"
 NOTHING = {"failing": False, "copilot": 0}
@@ -156,7 +157,7 @@ class Checking(Case):
         self.engine.throttle.working.return_value = True
         self.engine.throttle.hold_new.return_value = ""
         self.cfg = {"chat": SETTINGS, "repos": {}}
-        for patch in (mock.patch.object(cli, "chat_of", return_value=self.chat), mock.patch.object(cli, "repo_of", return_value=("r", "7"))):
+        for patch in (cli_patch("chat_of", return_value=self.chat), cli_patch("repo_of", return_value=("r", "7"))):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -191,7 +192,7 @@ class Checking(Case):
         self.assertIn(URL, self.store.read(CHAT)["found"])
 
     def test_no_table_no_chat(self):
-        with mock.patch.object(cli, "chat_of", return_value=None):
+        with cli_patch("chat_of", return_value=None):
             cli.check_chat(self.engine, {"repos": {}})
         self.assertEqual(self.asked, [])
 
@@ -332,7 +333,7 @@ class Finishing(unittest.TestCase):
         engine.source_for.return_value.action = "none"
         engine.source_for.return_value.standing.return_value = standing
         out = io.StringIO()
-        with mock.patch.object(cli, "post_review", return_value=1) as post, contextlib.redirect_stdout(out):
+        with cli_patch("post_review", return_value=1) as post, contextlib.redirect_stdout(out):
             cli.finish_review(engine, mock.Mock(repo="r", key="pr-7", pr=URL, claimed=True), "/w", cfg, Path("/x"))
         return post.call_args.args, out.getvalue()
 
