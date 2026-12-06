@@ -23,6 +23,7 @@ from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource, Ticket  # noqa: E402
 from workshop.store import SIZING, Run, Store  # noqa: E402
+from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
 
 
 class Merge(unittest.TestCase):
@@ -36,7 +37,7 @@ class Merge(unittest.TestCase):
         engine.tools.checks.return_value = ("head", self.checks)
         engine.tools.open_threads.return_value = self.threads
         engine.store.all.return_value = []
-        with mock.patch.object(cli, "repo_of", return_value=("r", "9")):
+        with cli_patch("repo_of", return_value=("r", "9")):
             return engine, cli.merge(engine, {"repos": {"r": table}}, self.URL)
 
     def test_an_unapproved_pr_waits_unless_the_repo_merges_as_admin(self):
@@ -66,7 +67,7 @@ class Merge(unittest.TestCase):
         engine.tools.pr_state.return_value = {"reviewDecision": "APPROVED"}
         engine.tools.checks.return_value = ("head", self.checks)
         engine.store.all.return_value = [mock.Mock(pr=self.URL, below="", merge_after="DE-1 has built in both targets.", repo="r", key="DE-2")]
-        with mock.patch.object(cli, "repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "DE-2 merges only after: DE-1 has built"):
+        with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "DE-2 merges only after: DE-1 has built"):
             cli.merge(engine, {"repos": {"r": {}}}, self.URL)
         engine.tools.merge.assert_not_called()
 
@@ -74,7 +75,7 @@ class Merge(unittest.TestCase):
         engine = mock.Mock()
         engine.tools.checks.return_value = ("head", self.checks)
         engine.store.all.return_value = [mock.Mock(pr=self.URL, below="DE-0")]
-        with mock.patch.object(cli, "repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "Merge that one first"):
+        with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "Merge that one first"):
             cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL)
         engine.tools.merge.assert_not_called()
 
@@ -124,7 +125,7 @@ class MergeListed(unittest.TestCase):
         engine.tools.checks.return_value = ("head", [])
         engine.tools.open_threads.return_value = 0
         run = mock.Mock(key="DE-1")
-        with mock.patch.object(cli, "repo_of", return_value=("r", "9")):
+        with cli_patch("repo_of", return_value=("r", "9")):
             said = cli.merge_listed(engine, {"repos": {"r": {}}}, run)
         return engine, run, said, folder
 
@@ -225,16 +226,16 @@ class Filling(unittest.TestCase):
         source.guard.return_value = ""
         source.held.return_value = []
         with (
-            mock.patch.object(cli, "read_limits"),
-            mock.patch.object(cli, "advance_all"),
-            mock.patch.object(cli, "ask_lead"),
-            mock.patch.object(cli, "check_tickets"),
-            mock.patch.object(cli, "check_outcomes"),
-            mock.patch.object(cli, "poll"),
-            mock.patch.object(cli, "save_skipped"),
-            mock.patch.object(cli, "make_source", return_value=source),
-            mock.patch.object(cli, "running", side_effect=lambda _: started),
-            mock.patch.object(cli, "begin", side_effect=lambda _e, _c, _n, key, below=None: started.append(key)),
+            cli_patch("read_limits"),
+            cli_patch("advance_all"),
+            cli_patch("ask_lead"),
+            cli_patch("check_tickets"),
+            cli_patch("check_outcomes"),
+            cli_patch("poll"),
+            cli_patch("save_skipped"),
+            cli_patch("make_source", return_value=source),
+            cli_patch("running", side_effect=lambda _: started),
+            cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None: started.append(key)),
         ):
             cli.tick(engine, {"repos": {"r": {}}, "max_active": max_active, "max_waiting": max_waiting})
         return started
@@ -268,7 +269,7 @@ class SweepByHand(unittest.TestCase):
         engine.store.read.return_value = {}
         engine.store.all.return_value = runs
         engine.store.exists.return_value = exists
-        with mock.patch.object(cli, "make_source"), mock.patch.object(cli, "load"):
+        with cli_patch("make_source"), cli_patch("load"):
             cli.begin_sweep(engine, {"repos": {"r": {"path": "/x"}}}, "r", "docs")
         return engine.start.call_args.kwargs
 
@@ -283,7 +284,7 @@ class SweepByHand(unittest.TestCase):
 class SweepBrief(unittest.TestCase):
     def test_what_you_declined_reaches_the_next_sweeps_brief(self):
         state = tempfile.mkdtemp()
-        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}), mock.patch.object(cli, "make_source") as tickets:
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}), cli_patch("make_source") as tickets:
             tickets.return_value.backlog.return_value = []
             store = cli.Store(cli.state_root())
             store.write(cli.SWEEPS, {"r/docs": {"declined": ["Add docs"]}})
@@ -301,7 +302,7 @@ class Sweeping(unittest.TestCase):
         self.engine.store.read.return_value = {}
         self.engine.store.all.return_value = []
         self.engine.throttle.hold_new.return_value = ""
-        self.begin = mock.patch.object(cli, "begin_sweep").start()
+        self.begin = cli_patch("begin_sweep").start()
         self.addCleanup(mock.patch.stopall)
 
     def due(self, last=0.0, every="weekly", max_active=2):
@@ -351,7 +352,7 @@ class Preparing(unittest.TestCase):
         self.source.in_queue.return_value = False
         self.source.size.return_value = ""
         self.source.guard.return_value = ""
-        patches = [mock.patch.object(cli, "make_source"), mock.patch.object(cli, "PrepareSource", return_value=self.source), mock.patch.object(cli, "load", return_value=load("prepare"))]
+        patches = [cli_patch("make_source"), cli_patch("PrepareSource", return_value=self.source), cli_patch("load", return_value=load("prepare"))]
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -371,14 +372,14 @@ class Preparing(unittest.TestCase):
 
     def test_words_are_an_idea_that_becomes_a_ticket_first(self):
         self.source.create.return_value = "12"
-        with mock.patch.object(cli, "make_source") as tickets:
+        with cli_patch("make_source") as tickets:
             tickets.return_value.create.return_value = "12"
             call = self.begin("Let people greet a team")
         tickets.return_value.create.assert_called_once_with("Let people greet a team", "Let people greet a team")
         self.assertEqual(call.args[:2], ("r", "prep-12"))
 
     def test_a_long_idea_makes_a_short_title(self):
-        with mock.patch.object(cli, "make_source") as tickets:
+        with cli_patch("make_source") as tickets:
             tickets.return_value.create.return_value = "12"
             self.begin("Greet a team. It should work for any size of team, and read names from a file if asked.")
         title, body = tickets.return_value.create.call_args.args
@@ -386,7 +387,7 @@ class Preparing(unittest.TestCase):
         self.assertIn("read names from a file", body)
 
     def test_an_idea_can_name_its_repo(self):
-        with mock.patch.object(cli, "make_source") as tickets:
+        with cli_patch("make_source") as tickets:
             tickets.return_value.create.return_value = "12"
             call = self.begin("b/Greet a team", ("a", "b"))
         self.assertEqual(call.args[0], "b")
@@ -395,7 +396,7 @@ class Preparing(unittest.TestCase):
         self.assertEqual(self.begin("AB-12").args[1], "prep-AB-12")
 
     def test_an_idea_with_a_slash_in_it_stays_whole(self):
-        with mock.patch.object(cli, "make_source") as tickets:
+        with cli_patch("make_source") as tickets:
             tickets.return_value.create.return_value = "12"
             self.begin("Support and/or in filters")
         self.assertEqual(tickets.return_value.create.call_args.args[0], "Support and/or in filters")
@@ -456,7 +457,7 @@ class Sized(unittest.TestCase):
         self.inner.closed.return_value = False
         self.inner.get.return_value = Ticket("7", "Fix a typo", "In the README.")
         self.inner.create.return_value = "12"
-        patch = mock.patch.object(cli, "make_source", return_value=self.inner)
+        patch = cli_patch("make_source", return_value=self.inner)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -510,7 +511,7 @@ class PreparingBySize(Sized):
         self.assertEqual(self.engine.start.call_args.args[4]["name"], "prepare-medium")
 
     def test_a_repo_can_name_its_own_medium_pipeline(self):
-        with mock.patch.object(cli, "load", return_value=load("prepare-medium")) as loaded:
+        with cli_patch("load", return_value=load("prepare-medium")) as loaded:
             cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "mine"}}}, "r/7", "M")
         self.assertEqual(loaded.call_args.args[0], "mine")
 
@@ -575,7 +576,7 @@ class PreparingBySize(Sized):
     def test_the_command_takes_a_flag_and_goes_nowhere_with_no_run(self):
         (self.root / "config.toml").write_text('[repos.r]\npath = "/x"\n')
         env = {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root)}
-        with mock.patch.dict(os.environ, env), mock.patch.object(cli, "begin_prepare", return_value=None) as begin, mock.patch.object(cli, "take_me_to") as go:
+        with mock.patch.dict(os.environ, env), cli_patch("begin_prepare", return_value=None) as begin, cli_patch("take_me_to") as go:
             self.assertEqual(main(["prepare", "r/7", "--small"]), 0)
         self.assertEqual(begin.call_args.args[2:], ("r/7", "S"))
         go.assert_not_called()
@@ -634,7 +635,7 @@ class SizingATicket(Sized):
         folder = self.root / "intents"
         folder.mkdir()
         self.engine.tools.claude.return_value = self.ANSWER
-        with mock.patch.object(cli, "make_source", return_value=MarkdownSource(folder)), contextlib.redirect_stdout(io.StringIO()):
+        with cli_patch("make_source", return_value=MarkdownSource(folder)), contextlib.redirect_stdout(io.StringIO()):
             cli.size_ticket(self.engine, self.CFG, "Greet a team. Read names from a file.", self.root)
             [saved] = self.engine.store.read(SIZING).values()
             cli.begin_prepare(self.engine, self.CFG, saved["ticket"], "M")
@@ -700,7 +701,7 @@ class Lock(unittest.TestCase):
     def test_a_persons_command_says_it_waits_then_why_it_gave_up(self):
         self.held()
         said = io.StringIO()
-        with mock.patch("workshop.__main__.PATIENCE", 0.3), contextlib.redirect_stderr(said), self.assertRaisesRegex(ToolError, "stayed busy"):
+        with cli_patch("PATIENCE", 0.3), contextlib.redirect_stderr(said), self.assertRaisesRegex(ToolError, "stayed busy"):
             waited(self.root, lambda: None)
         self.assertIn("runs as soon as it's free", said.getvalue())
 
@@ -715,7 +716,7 @@ class Lock(unittest.TestCase):
 
 class FinishWaits(unittest.TestCase):
     def test_nothing_posts_while_something_holds_the_lock(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("workshop.__main__.PATIENCE", 0.3), mock.patch("workshop.__main__.here") as here, mock.patch("workshop.__main__.post_review") as post:
+        with tempfile.TemporaryDirectory() as tmp, cli_patch("PATIENCE", 0.3), cli_patch("here") as here, cli_patch("post_review") as post:
             lock = (Path(tmp) / "lock").open("w")
             self.addCleanup(lock.close)
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -778,7 +779,7 @@ class Watching(unittest.TestCase):
         lookups.start()
         self.addCleanup(lookups.stop)
         for name, kind in (("begin_fix_ci", "ci"), ("begin_fix_conflict", "conflict"), ("begin_reply", "reply")):
-            patch = mock.patch.object(cli, name, side_effect=lambda engine, cfg, url, kind=kind: self.started.append((kind, url)))
+            patch = cli_patch(name, side_effect=lambda engine, cfg, url, kind=kind: self.started.append((kind, url)))
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -858,7 +859,7 @@ class Watching(unittest.TestCase):
         self.engine.store.write(APPROVALS, {self.URL: {"repo": "r", "key": "7", "had": [], "at": 0.0, "lost": ["ana"], **entry}})
 
     def ask_again(self):
-        with mock.patch.object(cli, "repo_of", return_value=("r", "7")):
+        with cli_patch("repo_of", return_value=("r", "7")):
             cli.rerequest(self.engine, {"repos": {"r": {"path": str(self.root)}}}, self.URL)
 
     def test_asking_again_includes_those_a_push_cost_an_approval_and_clears_them(self):
@@ -938,13 +939,13 @@ class Watching(unittest.TestCase):
     def test_each_start_takes_a_slot_the_next_pr_sees(self):
         self.save("8", pr=self.URL[:-1] + "8")
         self.cfg["max_active"] = 1
-        with mock.patch.object(cli, "begin_fix_ci", side_effect=lambda engine, cfg, url: (self.started.append(url), self.save("ci-7", status="running", fixing=True))):
+        with cli_patch("begin_fix_ci", side_effect=lambda engine, cfg, url: (self.started.append(url), self.save("ci-7", status="running", fixing=True))):
             self.assertEqual(self.look(), [self.URL])
 
     def test_a_start_that_fails_says_why_goes_on_and_isnt_tried_again(self):
         other = self.URL[:-1] + "8"
         self.save("8", pr=other)
-        with mock.patch.object(cli, "begin_fix_ci", side_effect=ToolError("gh is down")) as start:
+        with cli_patch("begin_fix_ci", side_effect=ToolError("gh is down")) as start:
             self.look()
             self.look()
         self.assertEqual(start.call_count, 2)
@@ -1073,7 +1074,7 @@ class DroppedReply(unittest.TestCase):
             engine.store.exists.return_value = run is not None
             engine.store.load.return_value = run
             engine.review_ready.return_value = False
-            with mock.patch.object(cli, "repo_of", return_value=("r", "7")), mock.patch.object(cli, "ReplySource"), mock.patch.object(cli, "load"):
+            with cli_patch("repo_of", return_value=("r", "7")), cli_patch("ReplySource"), cli_patch("load"):
                 cli.begin_reply(engine, {"repos": {"r": {"path": "/x"}}}, "u")
             self.assertEqual(engine.start.call_args.kwargs["restart"], restart)
 
@@ -1115,7 +1116,7 @@ class CheckOutcomes(unittest.TestCase):
 
     def look(self, later=True):
         self.now += 6 * 3600 if later else 60
-        with mock.patch.object(cli, "make_source", return_value=self.source):
+        with cli_patch("make_source", return_value=self.source):
             cli.check_outcomes(self.engine, self.cfg)
 
     def logged(self, *kinds):
@@ -1173,7 +1174,7 @@ class CheckOutcomes(unittest.TestCase):
 
     def tick(self):
         quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
-        with mock.patch.multiple(cli, **{name: mock.DEFAULT for name in quiet}), mock.patch.object(cli, "make_source", return_value=self.source):
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source):
             cli.timed_tick(self.engine, self.cfg, self.root)
 
     def test_a_tick_reads_with_the_lock_free_and_logs_what_it_read(self):
@@ -1189,7 +1190,7 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual([kind for kind, *_ in self.logged("reverted")], ["reverted"])
 
     def test_a_look_a_busy_lock_dropped_is_made_again_by_the_next_tick(self):
-        with mock.patch.object(cli, "locked", return_value=False):
+        with cli_patch("locked", return_value=False):
             self.tick()
         self.assertEqual(self.logged(), [])
         self.now += 60
@@ -1197,7 +1198,7 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual((self.tools.base_log.call_count, len(self.logged("reverted"))), (2, 1))
 
     def test_giving_a_look_back_leaves_a_later_one_alone(self):
-        with mock.patch.object(cli, "make_source", return_value=self.source):
+        with cli_patch("make_source", return_value=self.source):
             first = cli.look_outcomes(self.engine, self.cfg)
             self.now += 6 * 3600
             cli.look_outcomes(self.engine, self.cfg)
@@ -1242,7 +1243,7 @@ class ReviewSettings(unittest.TestCase):
 class Delivering(unittest.TestCase):
     def steps(self, cfg):
         engine = mock.Mock()
-        with mock.patch.object(cli, "make_source"):
+        with cli_patch("make_source"):
             cli.begin(engine, {"repos": {"r": {"path": "/x"}}} | cfg, "r", "7")
         return [step["id"] for step in engine.start.call_args.args[4]["steps"]]
 
@@ -1273,7 +1274,7 @@ class Counting(unittest.TestCase):
     def run_main(self, engine, argv, config="[repos]\n"):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "config.toml").write_text(config, encoding="utf-8")
-            with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), mock.patch.object(cli, "Engine", return_value=engine), contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(io.StringIO()):
                 return main(argv)
 
     def test_opening_a_review_counts_as_your_self_review(self):
@@ -1287,7 +1288,7 @@ class Counting(unittest.TestCase):
         engine.explain.return_value = ""
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "config.toml").write_text("[repos]\n", encoding="utf-8")
-            with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), mock.patch.object(cli, "Engine", return_value=engine) as built, contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=engine) as built, contextlib.redirect_stdout(io.StringIO()):
                 main(["resume", "7"])
                 self.assertEqual(built.call_args.args[3].root, cli.state_root())
 
@@ -1298,7 +1299,7 @@ class Counting(unittest.TestCase):
         engine.resume.assert_called_once_with(engine.store.find.return_value, person=True)
 
     def test_stats_counts_waits_in_your_hours(self):
-        with mock.patch.object(cli, "stats", return_value="") as shown:
+        with cli_patch("stats", return_value="") as shown:
             self.run_main(mock.Mock(), ["stats"], '[repos]\n[throttle]\nwork_hours = [9, 17]\nwork_days = ["mon"]\n')
         self.assertEqual(shown.call_args.args[1], {"mon": (9, 17)})
 
@@ -1385,7 +1386,7 @@ class Cli(unittest.TestCase):
             self.assertEqual(cli.agent_token(cfg), token)
         engine = mock.Mock()
         engine.explain.return_value = ""
-        with mock.patch.object(cli, "Engine", return_value=engine) as built, contextlib.redirect_stdout(io.StringIO()):
+        with cli_patch("Engine", return_value=engine) as built, contextlib.redirect_stdout(io.StringIO()):
             main(["resume", "7"])
         self.assertEqual(built.call_args.args[0].agent_token, "agent-token-for-tests")
         self.assertEqual({name: os.environ.get(name) for name in ("GH_TOKEN", "GITHUB_TOKEN")}, {name: before.get(name) for name in ("GH_TOKEN", "GITHUB_TOKEN")})
@@ -1442,7 +1443,7 @@ class QueueHeld(unittest.TestCase):
     def test_a_ticket_labelled_in_jira_leaves_backlog(self):
         source = mock.Mock()
         source.held.return_value = ["DE-9"]
-        with mock.patch.object(cli, "make_source", return_value=source), contextlib.redirect_stdout(io.StringIO()):
+        with cli_patch("make_source", return_value=source), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.queue_held({"repos": {"r": {}}}), {})
         source.move.assert_called_once_with("DE-9", "queued")
 
@@ -1450,11 +1451,11 @@ class QueueHeld(unittest.TestCase):
         source = mock.Mock()
         source.held.return_value = ["DE-9"]
         source.move.side_effect = ValueError("DE-9 has no route to To Do")
-        with mock.patch.object(cli, "make_source", return_value=source):
+        with cli_patch("make_source", return_value=source):
             self.assertIn("no route to To Do", cli.queue_held({"repos": {"r": {}}})["r/DE-9"])
 
     def test_a_source_with_no_statuses_is_left_alone(self):
-        with mock.patch.object(cli, "make_source", return_value=object()):
+        with cli_patch("make_source", return_value=object()):
             self.assertEqual(cli.queue_held({"repos": {"r": {}}}), {})
 
 
@@ -1466,7 +1467,7 @@ class FollowUp(unittest.TestCase):
             jira, engine = mock.Mock(label="ai"), mock.Mock()
             jira.hand_on_new.return_value = "DE-9"
             run = Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[])
-            with mock.patch.object(cli, "make_source", return_value=jira):
+            with cli_patch("make_source", return_value=jira):
                 self.assertEqual(cli.follow_up(engine, {"repos": {"r": {}}}, run, str(note)), "DE-9")
         origin, repo, title, body, drop = jira.hand_on_new.call_args.args
         self.assertEqual((origin, repo, title, body), ("DE-1", "", "Fix the postcode descriptions", "They name the wrong sources."))
@@ -1479,7 +1480,7 @@ class FollowUp(unittest.TestCase):
             note.write_text("# Protect the raw copies\nparent: none\nsize: X-Small (1 Day)\nlabels: platform, dbt\n\nOne tag turns on every guard.\n", encoding="utf-8")
             jira = mock.Mock(label="ai")
             jira.hand_on_new.return_value = "DE-9"
-            with mock.patch.object(cli, "make_source", return_value=jira):
+            with cli_patch("make_source", return_value=jira):
                 cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         self.assertEqual(jira.hand_on_new.call_args.args[3], "One tag turns on every guard.")
         self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt"]})
@@ -1489,7 +1490,7 @@ class FollowUp(unittest.TestCase):
             note = Path(folder) / "follow-up.md"
             note.write_text("\n", encoding="utf-8")
             jira = mock.Mock()
-            with mock.patch.object(cli, "make_source", return_value=jira), self.assertRaises(KeyError):
+            with cli_patch("make_source", return_value=jira), self.assertRaises(KeyError):
                 cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         jira.hand_on_new.assert_not_called()
 

@@ -14,6 +14,7 @@ from workshop.chat import CHAT  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import GitHubSource, Item, JiraSource  # noqa: E402
 from workshop.store import Store  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 
 
 def item(*labels, queued=False):
@@ -126,7 +127,7 @@ class Tick(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             free = []
-            with mock.patch.object(cli, "poll", side_effect=lambda *a: free.append(cli.locked(root, lambda: None))) as polled, mock.patch.object(cli, "read_limits"), mock.patch.object(cli, "warm_tickets"), mock.patch.object(cli, "look_outcomes", return_value=[]):
+            with cli_patch("poll", side_effect=lambda *a: free.append(cli.locked(root, lambda: None))) as polled, cli_patch("read_limits"), cli_patch("warm_tickets"), cli_patch("look_outcomes", return_value=[]):
                 cli.timed_tick(engine, {"repos": {}, "max_active": 1}, root)
         polled.assert_called_once()
         self.assertEqual(free, [True])

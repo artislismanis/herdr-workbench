@@ -27,6 +27,7 @@ from workshop.sources import Comment, Item, PrepareSource, PullRequestSource, Sw
 from workshop.store import FOCUS, Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import CommitRefused, Conflict, Tools, last_pane  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 
 
 class FakeSource:
@@ -2183,7 +2184,7 @@ class Replies(unittest.TestCase):
     def test_the_popup_lists_fixes_the_agent_committed(self):
         run = self.finished()
         out = io.StringIO()
-        with redirect_stdout(out), mock.patch("workshop.__main__.pick", return_value="n"):
+        with redirect_stdout(out), cli_patch("pick", return_value="n"):
             finish_reply(self.engine, run, run.worktree, self.root)
         self.assertIn("Fixes to push:\n1 commit(s) not pushed", out.getvalue())
 
