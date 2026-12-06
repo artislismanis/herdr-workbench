@@ -264,6 +264,15 @@ class FakeTools:
         self.followed += 1
         self.heads.pop(0)
 
+    own = 0  # commits the branch holds past its base
+
+    def own_commits(self, work, since):
+        self.counted_since = since
+        return self.own
+
+    def reset_onto(self, work, base):
+        self.reset = [*getattr(self, "reset", []), base]
+
     def contains(self, work, commit):
         return self.ancestor
 
