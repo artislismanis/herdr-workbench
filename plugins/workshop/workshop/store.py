@@ -64,6 +64,8 @@ class Run:
     sent: int = 0  # how many replies have, should a send stop halfway
     reviewed: str = ""  # what the last review looked at, a commit on a PR, otherwise a snapshot
     checking: str = ""  # the snapshot this review is looking at
+    passed: dict[str, list[str]] = field(default_factory=dict)  # by step id, the [tree, head] it last returned PASS on
+    seen: str = ""  # the snapshot the running read-only step was prompted on
     begun: float = 0.0
     claimed: bool = False  # others can see this review is yours
     noticed: list[str] = field(default_factory=list)  # what others did on the PR, once told

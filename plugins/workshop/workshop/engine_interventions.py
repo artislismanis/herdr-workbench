@@ -131,6 +131,8 @@ class Interventions:
         self.store.event(run, "retried", note=note)
         self._fresh_rounds(run)
         step = run.current
+        if step is not None:
+            run.passed.pop(step["id"], None)  # a retry is a deliberate request to look again
         if step is not None and step.get("proposals"):
             try:
                 self._proposals(run)
