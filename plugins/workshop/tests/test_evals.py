@@ -19,7 +19,7 @@ from workshop.engine import Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
-from test_engine import FakeSource, FakeThrottle, FakeTools  # noqa: E402
+from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
 
 EVALS = Path(__file__).resolve().parents[1] / "evals"
 CASES = EVALS / "ai-review"

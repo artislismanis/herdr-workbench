@@ -1,0 +1,1639 @@
+import collections
+import curses
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop.backlog import SNAPSHOT  # noqa: E402
+from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, RELEASE_WAIT, REVIEW, WHEEL, Ask, Board  # noqa: E402
+from workshop.boardview import backlog, waiting, columns, deliveries, drill, refs  # noqa: E402
+from workshop.engine import APPROVALS, Engine  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.store import FOCUS, SIZING, Run, Store  # noqa: E402
+from board_fakes import PIPELINE, Pasted, WIDE, joined, pr, run, texts  # noqa: E402
+
+
+class Backlog(unittest.TestCase):
+    snapshot = {"repos": {"r": {"polled_at": 1.0, "error": "", "items": [
+        {"key": "1", "title": "New one", "url": "", "column": "new"},
+        {"key": "2", "title": "Ready", "url": "", "column": "designed"},
+        {"key": "3", "title": "Queued", "url": "", "column": "queued"},
+        {"key": "4", "title": "Started", "url": "", "column": "queued"},
+    ]}}}
+
+    def test_counts_by_stage_and_leaves_out_started_tickets(self):
+        lines = joined(backlog(self.snapshot, {}, lambda repo, key: key == "4", WIDE))
+        self.assertIn("Queued 1", lines)
+        self.assertIn("Planned 0", lines)
+        self.assertNotIn("Started", lines)
+
+    def test_a_wide_window_shows_columns_side_by_side(self):
+        lines = texts(backlog(self.snapshot, {}, lambda repo, key: False, WIDE))
+        self.assertTrue(any("r/1" in line and "r/2" in line for line in lines))
+
+    def test_a_narrow_one_stacks_them(self):
+        lines = texts(backlog(self.snapshot, {}, lambda repo, key: False, 60))
+        self.assertFalse(any("r/1" in line and "r/2" in line for line in lines))
+        self.assertTrue(any("r/2" in line and "Ready" in line for line in lines))
+
+    def test_shows_why_a_queued_ticket_was_skipped(self):
+        for width in (WIDE, 60):
+            self.assertIn("skipped: last edited", joined(backlog(self.snapshot, {"r/3": "last edited by them"}, lambda repo, key: False, width)))
+
+    def test_a_ticket_being_prepared_shows_what_it_needs_and_opens_the_run(self):
+        talk = run("prep-2", preparing=True, your_turn=True)
+        lines = backlog(self.snapshot, {}, lambda repo, key: False, WIDE, preparing={"r/2": talk})
+        self.assertIn("decide", joined(lines))
+        self.assertIn(("r", "prep-2"), [ref for line in lines for _, ref in refs(line)])
+
+    def test_a_ticket_being_prepared_waits_on_the_backlog_tab(self):
+        talk = run("prep-2", preparing=True, your_turn=True)
+        self.assertEqual([w.tab for w in waiting([talk], [], lambda r: False, [])], ["Backlog"])
+
+    def test_shows_a_failed_source(self):
+        snapshot = {"repos": {"r": {"polled_at": 1.0, "error": "gh failed", "items": []}}}
+        self.assertEqual(backlog(snapshot, {}, lambda repo, key: False)[0].style, "red")
+
+    def test_says_so_before_the_first_poll(self):
+        self.assertIn("Press r", backlog({}, {}, lambda repo, key: False)[0].text)
+
+    def test_each_card_can_be_selected_wide_or_narrow(self):
+        for width in (WIDE, 60):
+            found = {ref for line in backlog(self.snapshot, {}, lambda repo, key: False, width) for _, ref in refs(line)}
+            self.assertEqual(found, {("#ticket", f"r/{n}") for n in "1234"})
+
+    def test_a_filter_keeps_matching_cards(self):
+        lines = joined(backlog(self.snapshot, {}, lambda repo, key: False, WIDE, keep="read"))
+        self.assertIn("Ready", lines)
+        self.assertNotIn("New one", lines)
+
+class Screen:
+    """Enough of a curses window to draw on."""
+
+    def __init__(self, width=120):
+        self.width, self.marked = width, []
+
+    def getmaxyx(self):
+        return 30, self.width
+
+    def erase(self):
+        pass
+
+    def refresh(self):
+        pass
+
+    def addnstr(self, y, x, text, size, attr):
+        pass
+
+    def chgat(self, y, x, size, attr):
+        self.marked.append((y, x, size))
+
+class Reach(Screen):
+    """Remembers the furthest column anything was drawn to."""
+
+    reach = 0
+
+    def addnstr(self, y, x, text, size, attr):
+        self.reach = max(self.reach, x + min(columns(text), size))
+
+class Keys(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Store(Path(tmp.name))
+        for key in ("1", "2"):
+            self.store.save(run(key, pane=f"w{key}:p1"))
+            self.store.event(run(key), "claimed", override=False, restart=False)
+        self.tools = mock.Mock()
+        engine = mock.Mock(store=self.store, tools=self.tools, **{"queue_place.return_value": 0, "reviewable.return_value": False, "review_ready.return_value": False, "delivered.return_value": False, "handover.return_value": "", "budget.return_value": None})
+        engine.throttle.hold_new.return_value = ""
+        engine.throttle.pace.return_value = {"5h": (10, 3600)}
+        engine.choices = lambda found: Engine.choices(engine, found)
+        self.board = Board(engine, {"repos": {}}, lambda: 500.0)
+
+    def tap(self, x, y, width):
+        self.board.mouse(x, y, curses.BUTTON1_PRESSED, width)
+        return self.board.mouse(x, y, curses.BUTTON1_RELEASED, width)
+
+    def drag(self, start, end, width=119):
+        self.board.mouse(*start, curses.BUTTON1_PRESSED, width)
+        self.board.mouse(*end, curses.REPORT_MOUSE_POSITION, width)
+        return self.board.mouse(*end, curses.BUTTON1_RELEASED, width)
+
+    def drawn(self, width=120):
+        self.board.draw(Screen(width), collections.defaultdict(int))
+
+    def spot(self, wanted):
+        return next((left, top) for top, left, _, action in self.board.regions if action == wanted)
+
+    def test_a_budget_stop_shows_the_spend_not_the_finished_report(self):
+        found = run("1", status="waiting", over_budget=True, reason="It has spent $23.10 of its $20.00 budget: plan $23.10.", pane="w1:p1")
+        self.store.save(found)
+        report = self.store.files(found) / f"{found.current['id']}.md"
+        report.write_text("## Needs you\n\n- Something from the report\n", encoding="utf-8")
+        self.board.engine.budget.return_value = (23.1, 20.0)
+        self.board.reload()
+        text = joined(self.board.detail((found.repo, found.key), 100))
+        self.assertIn("It has spent $23.10 of its $20.00 budget", text)
+        self.assertIn("$23.10 of $20.00 budget", text.replace("It has spent $23.10 of its $20.00 budget", ""))
+        self.board.engine.budget_for.return_value = 20
+        [card] = self.board.cards(found)
+        self.assertEqual((card.question, card.context, card.options[0]), (found.reason, (), ("Carry on, with another $20.00", "pass", "")))
+        self.assertEqual(self.board.stop_report(found), ("", ""))
+
+    def notified(self, key, at):
+        self.store.save(run(key, status="waiting", reason="Ask: which?"))
+        self.store.write(FOCUS, {"ref": ["r", key], "at": at})
+        self.board.reload()
+
+    def test_the_board_opens_on_what_the_notification_was_about(self):
+        self.board.tab = BACKLOG
+        self.notified("2", 1.0)
+        self.assertEqual((self.board.tab, self.board.picked), (0, ("r", "2")))
+
+    def test_it_opens_there_once(self):
+        self.notified("2", 1.0)
+        self.board.press(curses.KEY_UP)
+        self.board.tab = BACKLOG
+        self.store.event(run("1"), "claimed", override=False, restart=False)
+        self.board.reload()
+        self.assertEqual(self.board.tab, BACKLOG)
+
+    def test_a_card_half_answered_stays_put(self):
+        self.board.asking = Ask("1", "?", (), (), "", "")
+        self.notified("2", 1.0)
+        self.assertIsNone(self.board.picked)
+
+    def test_enter_opens_the_selected_run_and_esc_goes_back(self):
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(10)
+        self.assertEqual(self.board.open, ("r", "2"))
+        self.assertIn("Workflow", joined(self.board.lines(100)))
+        self.board.press(27)
+        self.assertIsNone(self.board.open)
+
+    def test_q_backs_out_of_a_run_then_leaves(self):
+        self.board.press(10)
+        self.assertTrue(self.board.press(ord("q")))
+        self.assertFalse(self.board.press(ord("q")))
+
+    def test_it_opens_on_now_with_tabs_in_workflow_order(self):
+        self.assertEqual(self.board.tab, 0)
+        self.assertLess(self.board.header().text.index("Backlog"), self.board.header().text.index("Delivery"))
+        self.assertLess(self.board.header().text.index("Delivery"), self.board.header().text.index("Review"))
+
+    def test_w_draws_the_board_phone_wide_and_back(self):
+        screen = Reach(200)
+        self.board.draw(screen, collections.defaultdict(int))
+        self.assertTrue(self.board.edge)
+        self.board.press(ord("w"))
+        screen.reach = 0
+        self.board.draw(screen, collections.defaultdict(int))
+        self.assertEqual(self.board.edge, 0)
+        self.assertLessEqual(screen.reach, 56)
+        self.assertIn("w wide", joined(self.board.note(56)))
+        self.board.press(ord("w"))
+        self.board.draw(screen, collections.defaultdict(int))
+        self.assertTrue(self.board.edge)
+
+    def test_a_narrow_status_line_folds_and_keeps_every_part(self):
+        self.board.press(ord("w"))
+        screen = Reach(200)
+        self.board.draw(screen, collections.defaultdict(int))
+        self.assertLessEqual(screen.reach, 56)
+        bottom = [" ".join(text for _, text in self.board.painted[y]) for y in (28, 29)]
+        self.assertIn("RAM", bottom[0])
+        self.assertIn("not updated yet", bottom[1])
+
+    def test_a_narrow_header_names_only_the_current_tab(self):
+        self.assertIn("Backlog", self.board.header(120).text)
+        narrow = self.board.header(40).text
+        self.assertIn("Now", narrow)
+        self.assertNotIn("Backlog", narrow)
+        self.assertLessEqual(columns(narrow), 40)
+
+    def test_the_keys_fold_onto_rows_that_fit(self):
+        rows = self.board.note(30)
+        self.assertGreater(len(rows), 1)
+        self.assertTrue(all(columns(row.text) <= 30 for row in rows))
+        keys = [span.text for row in rows for span in row.spans if span.text.strip()]
+        self.assertEqual(keys, [span.text for span in self.board.footer(30).spans if span.text.strip()])
+
+    def test_backlog_is_where_nothing_opens(self):
+        self.board.press(ord("\t"))
+        self.board.press(10)
+        self.assertEqual((self.board.tab, self.board.open), (1, None))
+
+    def test_shift_tab_goes_back_and_wraps_round(self):
+        self.board.press(curses.KEY_BTAB)
+        self.assertEqual(self.board.tab, 5)
+        self.board.press(curses.KEY_BTAB)
+        self.assertEqual(self.board.tab, 4)
+
+    def test_a_pr_opens_and_g_finds_its_run(self):
+        self.store.save(run("1", pane="w1:p1", pr="u"))
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 200.0, "error": "", "items": [pr()]}})
+        self.board.reload()
+        self.board.tab = DELIVERY
+        self.board.press(ord("\t"))
+        self.assertIn("updated 5m ago", self.board.status().text)
+        self.board.press(10)
+        self.assertEqual(self.board.open, ("#pr", "u"))
+        self.assertIn("Reviews", joined(self.board.lines(100)))
+        self.board.press(ord("g"))
+        self.tools.focus.assert_called_once_with("w1:p1")
+
+    def test_the_selection_follows_the_run_when_rows_reorder(self):
+        self.board.press(curses.KEY_DOWN)
+        self.store.save(run("1", "parked", pane="w1:p1"))
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual(self.board.selected(self.board.lines(100)), ("r", "2"))
+
+    def test_g_goes_to_the_run_and_reports_a_lost_workspace(self):
+        self.board.press(ord("g"))
+        self.tools.focus.assert_called_once_with("w1:p1")
+        self.tools.focus.side_effect = ToolError("gone")
+        self.board.press(ord("g"))
+        self.assertIn("no workspace", self.board.footer().text)
+        self.board.press(curses.ERR)
+        self.assertIn("no workspace", self.board.footer().text)
+        self.board.press(curses.KEY_DOWN)
+        self.assertNotIn("no workspace", self.board.footer().text)
+
+    def test_a_new_file_shows_on_the_next_reload_and_opening_makes_no_calls(self):
+        self.assertIn("not updated yet", self.board.status().text)
+        self.store.write(SNAPSHOT, {"repos": {"r": {"polled_at": 200.0, "error": "", "items": []}}})
+        self.board.reload()
+        self.assertIn("updated 5m ago", self.board.status().text)
+        self.tools.assert_not_called()
+
+    def test_what_a_step_was_told_stays_off_the_board(self):
+        found = run("1", "parked")
+        self.store.save(found)
+        for name in ("build.md", "prompt-build.md"):
+            (self.store.files(found) / name).write_text("x", encoding="utf-8")
+        self.assertEqual([Path(p).name for p in self.board.reports(found)], ["build.md"])
+
+    def test_tabs_show_what_needs_attention(self):
+        self.store.save(run("1", "parked"))
+        self.board.seen = None
+        self.board.reload()
+        self.assertIn(" ▸ Delivery 1 ", self.board.header().text)
+
+    def test_preparing_is_not_delivery(self):
+        self.store.save(run("prep-2", preparing=True, your_turn=True))
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual([r.key for r in self.board.building() if r.preparing], [])
+
+    def test_r_refreshes_once_at_a_time(self):
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("r"))
+            self.board.press(ord("r"))
+            self.assertEqual(thread.call_count, 1)
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("refresh")
+        self.assertFalse(self.board.refreshing)
+
+    def test_capital_l_opens_the_lead_chat(self):
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("L"))
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("lead")
+
+    def stopped(self, status="parked", step=0):
+        self.store.save(run("1", status, step=step, reason="Stuck", pane="w1:p1"))
+        self.board.seen = None
+        self.board.reload()
+
+    def type_in(self, text):
+        for letter in text:
+            self.board.press(ord(letter))
+
+    def sent(self):
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(10)
+            thread.call_args.kwargs["target"]()
+        return self.tools.workshop.call_args.args
+
+    def test_a_running_run_offers_no_actions(self):
+        self.assertNotIn("drop", self.board.footer().text)
+        self.board.press(ord("d"))
+        self.assertIsNone(self.board.asking)
+
+    def test_a_stopped_run_offers_answer_and_drop(self):
+        self.stopped()
+        footer = self.board.footer().text
+        self.assertIn("a answer", footer)
+        self.assertIn("d drop", footer)
+        self.assertEqual(self.board.run_actions(self.board.runs[0]), {ord("a"): "a answer", ord("d"): "d drop"})
+
+    def test_a_blank_answer_on_a_stop_runs_it_again(self):
+        self.stopped()
+        self.board.press(ord("a"))
+        self.assertIn("› Run it again", joined(self.board.note(80)))
+        self.assertEqual(self.sent(), ("retry", "1"))
+
+    def test_a_run_that_lists_prs_offers_to_approve_and_merge_them(self):
+        self.stopped(status="waiting")
+        (self.store.files(self.board.runs[0]) / "merges.md").write_text("https://github.com/o/r/pull/1\nhttps://github.com/o/r/pull/2\n", encoding="utf-8")
+        self.board.press(ord("a"))
+        self.assertEqual(self.board.asking.options[0][:2], ("Approve and merge the 2 PRs listed", "merge-listed"))
+        self.assertEqual(self.sent(), ("merge-listed", "1"))
+
+    def answered_with_lead(self, left):
+        self.stopped(status="waiting")
+        self.board.press(ord("a"))
+        self.type_in("Use dev")
+        with mock.patch("workshop.board.question", return_value="Stuck"), mock.patch("workshop.board.left", return_value=left):
+            sent = self.sent()
+        self.board.carry_on()
+        return sent
+
+    def test_an_answer_becomes_a_standing_decision_only_on_a_yes(self):
+        self.answered_with_lead(True)
+        self.assertEqual(self.board.asking.command, "keep")
+        self.assertEqual(self.sent(), ("keep", "1", "Use dev"))
+
+    def test_no_offer_to_keep_an_answer_the_lead_agent_never_saw(self):
+        self.answered_with_lead(False)
+        self.assertNotEqual(getattr(self.board.asking, "command", ""), "keep")
+
+    def test_a_stop_offers_a_talk_and_it_leaves_the_card_for_later(self):
+        self.stopped()
+        self.board.press(ord("a"))
+        self.assertIn("Talk it through", joined(self.board.note(80)))
+        while self.board.asking.options[self.board.choice][1] != "talk":
+            self.board.press(curses.KEY_DOWN)
+        self.assertEqual(self.sent(), ("talk", "1"))
+        self.assertIsNone(self.board.asking)
+        self.assertEqual(self.board.follow, "")
+
+    def test_a_talk_is_never_the_default(self):
+        self.board.begin_note(Ask("1", "Which API?", (), (("Talk it through with Claude first", "talk", ""),), "Answer", "answer"))
+        self.assertEqual(self.board.choice, 1)
+
+    def test_the_status_line_says_which_repo_the_pile_is_in(self):
+        self.store.save(run("3", "parked"))
+        self.store.save(Run(repo="q", key="9", repo_path="/", base="main", pipeline=PIPELINE, status="parked"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = 0
+        chips = [span for line in self.board.listing(WIDE)[:1] for span in line.spans if span.action]
+        self.assertEqual(sorted(span.text.split()[0] for span in chips), ["q", "r"])
+        self.board.click_action(chips[0].action)
+        self.assertEqual(self.board.filter, chips[0].text.split()[0])
+        self.assertNotIn("waiting:", self.board.status().text)
+
+    def test_words_on_a_stop_steer_the_next_try(self):
+        self.stopped()
+        self.board.press(ord("a"))
+        self.type_in("use q and r")
+        self.assertEqual(self.sent(), ("retry", "1", "use q and r"))
+
+    def noted(self, text, width=40):
+        self.stopped()
+        self.board.press(ord("a"))
+        self.type_in(text)
+        return texts(self.board.note(width))
+
+    def test_a_long_note_wraps_and_stays_in_view(self):
+        shown = self.noted("word " * 30)
+        self.assertGreater(len(shown), 3)
+        self.assertTrue(all(columns(line) <= 40 for line in shown))
+        self.assertIn("▌", "".join(shown))
+
+    def test_a_very_long_note_stops_growing_and_follows_the_cursor(self):
+        shown = self.noted("word " * 200)
+        self.assertLessEqual(len(shown), NOTE_ROWS + 8)
+        self.assertIn("▌", "".join(shown))
+        for _ in range(900):
+            self.board.press(curses.KEY_LEFT)
+        self.assertIn("▌", joined(self.board.note(40)))
+
+    def test_a_note_keeps_the_report_in_view(self):
+        self.noted("short")
+        self.assertLess(len(self.board.note(100)), NOTE_ROWS + 3)
+
+    def test_the_cursor_moves_and_typing_goes_there(self):
+        self.noted("helo")
+        self.board.press(curses.KEY_LEFT)
+        self.type_in("l")
+        self.assertEqual(self.board.typed, "hello")
+        self.board.press(curses.KEY_HOME)
+        self.type_in("o")
+        self.board.press(curses.KEY_END)
+        self.type_in("!")
+        self.assertEqual(self.board.typed, "ohello!")
+
+    def test_delete_takes_the_next_letter(self):
+        self.noted("abc")
+        self.board.press(curses.KEY_HOME)
+        self.board.press(curses.KEY_DC)
+        self.assertEqual(self.board.typed, "bc")
+
+    def test_backspace_works_mid_note(self):
+        self.noted("abc")
+        self.board.press(curses.KEY_LEFT)
+        self.board.press(127)
+        self.assertEqual(self.board.typed, "ac")
+
+    def test_ctrl_w_takes_a_word_and_ctrl_u_the_rest(self):
+        self.noted("one two three")
+        self.board.press(23)
+        self.assertEqual(self.board.typed, "one two ")
+        self.board.press(21)
+        self.assertEqual(self.board.typed, "")
+
+    def test_esc_keeps_a_draft_for_that_key_and_run(self):
+        self.noted("half a thought")
+        self.board.press(27)
+        self.board.press(ord("a"))
+        self.assertEqual(self.board.typed, "half a thought")
+        self.type_in(" done")
+        self.board.press(27)
+        self.board.press(ord("d"))
+        self.assertEqual(self.board.typed, "")
+
+    def test_sending_clears_the_draft(self):
+        self.noted("words")
+        self.assertEqual(self.sent(), ("retry", "1", "words"))
+        self.board.press(ord("a"))
+        self.assertEqual(self.board.typed, "")
+
+    def test_a_paste_goes_in_whole_even_with_line_breaks(self):
+        self.noted("start ")
+        self.board.paste(Pasted(b"[200~one\r\ntwo\xc2\xa3\033[201~"))
+        self.assertEqual(self.board.typed, "start one\ntwo£")
+        self.assertIsNotNone(self.board.asking)
+
+    def test_a_pasted_note_shows_its_lines(self):
+        self.noted("")
+        self.board.paste(Pasted(b"[200~one\ntwo\033[201~"))
+        self.assertIn("   one", texts(self.board.note(80)))
+
+    def test_a_plain_escape_is_still_an_escape(self):
+        self.noted("x")
+        with mock.patch("workshop.board.curses.ungetch"):
+            self.assertEqual(self.board.paste(Pasted(b"")), 27)
+
+    def test_keys_after_an_escape_arent_lost(self):
+        self.noted("x")
+        with mock.patch("workshop.board.curses.ungetch") as back:
+            self.assertEqual(self.board.paste(Pasted(b"ab")), 27)
+        self.assertEqual([c.args[0] for c in back.call_args_list], [ord("b"), ord("a")])
+
+    def test_a_failure_stays_until_a_key_and_shows_in_full(self):
+        self.tools.workshop.side_effect = ToolError("word " * 40)
+        self.stopped()
+        self.board.press(ord("d"))
+        self.sent()
+        self.board.clock = lambda: 5000.0
+        self.assertGreater(len(self.board.note(40)), 3)
+        self.assertEqual(joined(self.board.note(40)).count("word"), 40)
+        self.board.press(ord("j"))
+        self.assertNotIn("word", joined(self.board.note(40)))
+
+    def test_typing_takes_backspace_and_esc_cancels(self):
+        self.stopped()
+        self.board.press(ord("a"))
+        self.type_in("ab")
+        self.board.press(127)
+        self.assertEqual(self.board.typed, "a")
+        self.board.press(27)
+        self.assertIsNone(self.board.asking)
+        self.tools.workshop.assert_not_called()
+
+    def test_enter_during_another_command_queues_your_words_behind_it(self):
+        self.stopped()
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("r"))
+            self.board.press(ord("a"))
+            self.type_in("keep me")
+            self.board.press(10)
+            self.assertIsNone(self.board.asking)
+            self.assertIn("1 queued", "".join(span.text for span in self.board.footer().spans))
+            thread.call_args.kwargs["target"]()
+        self.assertEqual(self.tools.workshop.call_args_list[:2], [mock.call("refresh"), mock.call("retry", "1", "keep me")])
+        self.assertFalse(self.board.refreshing)
+
+    def reported(self):
+        self.board.press(10)
+        path = self.store.files(run("1")) / "plan.md"
+        path.write_text("Line one\n\nLine two\n", encoding="utf-8")
+        return str(path)
+
+    def test_a_report_opens_and_esc_returns_to_the_run(self):
+        path = self.reported()
+        self.assertIn("plan.md", joined(self.board.lines(100)))
+        self.board.press(10)
+        self.assertEqual(self.board.viewing, path)
+        self.assertIn("Line two", joined(self.board.lines(100)))
+        self.board.press(27)
+        self.assertEqual((self.board.viewing, self.board.open), ("", ("r", "1")))
+
+    def test_clicking_a_report_opens_it(self):
+        path = self.reported()
+        self.drawn()
+        x, y = self.spot(("#file", path))
+        self.tap(x + 3, y, 119)
+        self.assertEqual(self.board.viewing, path)
+
+    def test_the_status_follows_the_title_and_pr(self):
+        lines = texts(drill(run(status="done", opened=True, pr="http://p/1"), [], "T", "", "/f", 90, handover="- New flag\nRecommendation: approve"))
+        self.assertTrue(lines[1].startswith("PR:"))
+        self.assertIn("waiting", lines[2])
+        self.assertLess(2, next(i for i, t in enumerate(lines) if "Recommendation" in t))
+
+    def draft(self):
+        self.board.engine.reviewable.return_value = self.board.engine.review_ready.return_value = True
+        self.store.save(run("7", status="done", pr="http://p/7", pane="w1:p1"))
+        self.board.picked = ("r", "7")
+        self.board.seen = None
+        self.board.reload()
+
+    def test_a_draft_only_offers_the_review(self):
+        self.draft()
+        self.assertIn("g review", self.board.footer().text)
+        self.assertNotIn("ready", self.board.footer().text)
+        self.board.press(ord("m"))
+        self.assertIsNone(self.board.asking)
+
+    def test_g_on_a_draft_goes_there_then_reopens_the_review(self):
+        self.draft()
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("g"))
+            self.tools.focus.assert_called_once_with("w1:p1")
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("review", "7")
+
+    def on_pr(self, **fields):
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 200.0, "error": "", "items": [pr(**fields)]}})
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = REVIEW
+        self.board.picked = ("#pr", self.board.snapshot["prs"]["items"][0]["url"])
+
+    def test_a_key_starts_an_ai_review_of_the_selected_pr(self):
+        self.on_pr()
+        self.assertIn("a ai review", self.board.footer().text)
+        url = self.board.picked[1]
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("a"))
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("pr", url)
+
+    def test_a_pr_with_a_run_or_merged_offers_no_ai_review(self):
+        self.on_pr(move="done")
+        self.assertNotIn("a ai review", self.board.footer().text)
+        self.on_pr()
+        self.store.save(run("pr-7", pr=self.board.picked[1]))
+        self.board.seen = None
+        self.board.reload()
+        self.assertNotIn("a ai review", self.board.footer().text)
+        self.board.press(ord("a"))
+        self.tools.workshop.assert_not_called()
+
+    def test_a_capital_key_uses_the_other_mode_and_m_claims(self):
+        self.on_pr()
+        url = self.board.picked[1]
+        self.assertIn("A ai review, claimed", self.board.footer().text)
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("A"))
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("pr", url, "--claimed")
+        self.tools.workshop.reset_mock()
+        self.store.save(run("pr-7", status="done", pr=url, reviewing=True))
+        self.board.seen = None
+        self.board.reload()
+        self.assertIn("m claim", self.board.footer().text)
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("m"))
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("claim", "pr-7")
+
+    def test_a_review_shows_on_review_and_not_on_delivery(self):
+        self.on_pr()
+        self.store.save(run("pr-7", status="running", pr=self.board.picked[1], reviewing=True))
+        self.board.seen = None
+        self.board.reload()
+        self.assertIn("working", joined(self.board.listing(WIDE)))
+        self.board.tab = DELIVERY
+        self.assertNotIn("pr-7", joined(self.board.listing(WIDE)))
+
+    def test_the_detail_gives_the_recommendation(self):
+        self.on_pr()
+        self.store.save(run("pr-7", status="done", pr=self.board.picked[1], reviewing=True))
+        self.board.engine.handover.return_value = "Intent: x\nRecommendation: approve. It only adds a file."
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual(self.board.advice(self.board.run_of(self.board.picked)), "AI: approve")
+        self.assertIn(" check ", joined(self.board.detail(self.board.picked, WIDE)))
+
+    def test_a_delivered_draft_is_drafted_until_you_let_it_go(self):
+        draft = run("5", "done", pr="u")
+        self.assertEqual(draft.label, "drafted")
+        self.assertIn("Needs you", joined(deliveries([draft], [], lambda r: "", WIDE)))
+        draft.opened = True
+        self.assertEqual(draft.label, "in review")
+
+    def test_a_talk_waiting_for_you_needs_you(self):
+        talking = run("prep-5", "running", your_turn=True, preparing=True)
+        text = joined(deliveries([talking], [], lambda r: "", WIDE))
+        self.assertIn("Needs you 1", text)
+        self.assertNotIn("With agents", text)
+
+    def test_a_merge_moves_a_ticket_to_operate(self):
+        self.store.save(run("8", status="done", pr="u", deployed="preprod"))
+        self.store.save(run("9", status="done", pr="v", landed="merged"))
+        self.store.save(run("sweep-docs-1", status="waiting", sweeping="docs"))
+        self.store.save(run("3", status="waiting"))
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual({"3", "8", "9", "sweep-docs-1"} & {r.key for r in self.board.building()}, {"3"})
+        self.board.tab = OPERATE
+        text = joined(self.board.listing(WIDE))
+        self.assertIn("r/8", text)
+        self.assertIn("r/sweep-docs-1", text)
+        self.assertEqual(len(self.board.piles()[OPERATE]), 1)
+
+    def test_a_delivered_draft_stays_on_delivery_until_you_let_it_go(self):
+        self.on_pr()
+        self.store.save(run("9", status="done", pr=self.board.picked[1]))
+        self.board.engine.reviewable.return_value = True
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual(self.board.pr_items(), [])
+
+    def test_drafts_arent_in_review_unless_a_run_is_on_one(self):
+        self.on_pr(state="draft")
+        self.assertEqual(self.board.pr_items(), [])
+        self.store.save(run("pr-7", status="running", pr=self.board.picked[1], reviewing=True))
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual(len(self.board.pr_items()), 1)
+
+    def test_a_draft_you_opened_yourself_is_in_review(self):
+        self.on_pr(state="draft", mine=True)
+        self.assertEqual(len(self.board.pr_items()), 1)
+        self.assertIn("draft", joined(self.board.listing(WIDE)))
+
+    def test_o_passes_on_the_selected_prs_link(self):
+        self.on_pr()
+        self.board.engine.tools.open_link.return_value = "Link copied"
+        self.assertIn("o link", self.board.footer().text)
+        self.board.press(ord("o"))
+        self.board.engine.tools.open_link.assert_called_once_with(self.board.picked[1])
+        self.assertEqual(self.board.message, "Link copied")
+
+    def test_a_row_without_a_pr_has_no_link(self):
+        self.store.save(run("7"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = DELIVERY
+        self.assertNotIn("o link", self.board.footer().text)
+
+    def test_now_lists_runs_and_prs_in_one_order_and_each_once(self):
+        self.store.save(run("3", "parked", pr="u"))
+        self.store.save(run("4", "waiting"))
+        self.store.save(run("5", "done", pr="z"))
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 200.0, "error": "", "items": [pr("u"), pr("v"), pr("w", mine=True, state="approved")]}})
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = 0
+        rows = self.board.choices(self.board.listing(WIDE))
+        self.assertEqual(rows.count(("#pr", "u")), 1)
+        self.assertEqual(rows[0], ("#pr", "u"))
+        self.assertLess(rows.index(("r", "4")), rows.index(("r", "5")))
+        self.assertLess(rows.index(("r", "5")), rows.index(("#pr", "w")))
+        self.assertLess(rows.index(("#pr", "w")), rows.index(("#pr", "v")))
+
+    def test_now_rows_say_which_tab_they_belong_to(self):
+        self.store.save(run("4", "waiting"))
+        self.store.save(run("6", "waiting", sweeping="docs"))
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 200.0, "error": "", "items": [pr("u")]}})
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = 0
+        kinds = {line.ref: line.text.split()[0] for line in self.board.listing(WIDE) if line.ref}
+        self.assertEqual([kinds[ref] for ref in (("r", "4"), ("r", "6"), ("#pr", "u"))], ["▸", "⟳", "⌕"])
+
+    def test_now_with_nothing_says_so(self):
+        self.board.tab = 0
+        self.assertIn("Nothing needs you", joined(self.board.listing(WIDE)))
+
+    def test_your_own_pr_has_no_ai_review(self):
+        for state in ("approved", "checks failing", "awaiting review"):
+            self.on_pr(mine=True, state=state)
+            self.assertNotIn("ai review", self.board.footer().text)
+
+    def test_dealing_with_a_row_selects_the_next(self):
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 1.0, "error": "", "items": [pr("a"), pr("b")]}})
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab, self.board.picked = REVIEW, ("#pr", "b")
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 2.0, "error": "", "items": [pr("a"), pr("b", "others", state="waiting for fixes")]}})
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual(self.board.selected(self.board.listing(WIDE)), ("#pr", "a"))
+
+    def test_a_row_that_didnt_need_you_keeps_its_selection(self):
+        items = [pr("a"), pr("b", "others")]
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 1.0, "error": "", "items": items}})
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab, self.board.picked = REVIEW, ("#pr", "b")
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 2.0, "error": "", "items": items}})
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual(self.board.picked, ("#pr", "b"))
+
+    def test_a_used_up_limit_backs_off(self):
+        self.board.snapshot = {"prs": {"error": "API rate limit already exceeded"}}
+        self.board.caught = 400.0
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.catch_up()
+        thread.assert_not_called()
+
+    def test_an_action_refreshes_once_and_quietly(self):
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.catch_up()
+            thread.return_value.start.assert_called_once()
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("refresh")
+        self.assertFalse(self.board.refreshing)
+
+    def test_a_paste_with_no_box_open_goes_nowhere(self):
+        self.assertEqual(self.board.paste(Pasted(b"[200~one\033[201~")), curses.ERR)
+
+    def test_a_claimed_review_offers_no_claim(self):
+        self.on_pr()
+        self.store.save(run("pr-7", status="done", pr=self.board.picked[1], reviewing=True, claimed=True))
+        self.board.seen = None
+        self.board.reload()
+        self.assertNotIn("m claim", self.board.footer().text)
+
+    def test_a_fixed_pr_offers_asking_for_re_review_and_nothing_else(self):
+        self.on_pr(mine=True, state="re-review")
+        footer = self.board.footer().text
+        self.assertIn("a re-review", footer)
+        self.assertNotIn("ai re", footer)
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("a"))
+            thread.call_args.kwargs["target"]()
+        self.assertEqual(self.tools.workshop.call_args_list[0].args, ("rerequest", self.board.picked[1]))
+
+    def test_your_pr_that_lost_an_approval_offers_asking_again_and_says_why(self):
+        self.store.write(APPROVALS, {"u": {"repo": "r", "key": "7", "had": [], "at": 0.0, "lost": ["ana"]}})
+        self.on_pr(mine=True, move="others", state="awaiting review")
+        self.assertIn("a re-review", self.board.footer().text)
+        self.assertIn("A push took away ana's approval.", joined(self.board.pull_context(self.board.pr_items()[0], WIDE)))
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("a"))
+            thread.call_args.kwargs["target"]()
+        self.assertEqual(self.tools.workshop.call_args_list[0].args, ("rerequest", "u"))
+
+    def test_an_approval_given_again_or_failing_ci_leaves_asking_again_off(self):
+        self.store.write(APPROVALS, {"u": {"repo": "r", "key": "7", "had": [], "at": 0.0, "lost": ["ana"]}})
+        for fields in ({"reviews": {"ana": "APPROVED"}}, {"checks": "FAILURE"}):
+            with self.subTest(**fields):
+                self.on_pr(mine=True, move="others", state="awaiting review", **fields)
+                self.assertNotIn("a re-review", self.board.footer().text)
+
+    def test_comments_on_your_pr_offer_an_ai_reply(self):
+        self.on_pr(mine=True, state="comments to address")
+        self.assertIn("a ai reply", self.board.footer().text)
+        self.assertNotIn("a ai review", self.board.footer().text)
+        url = self.board.picked[1]
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("a"))
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("reply", url)
+
+    def test_failing_ci_on_your_pr_offers_a_fix_before_a_reply(self):
+        self.on_pr(mine=True, state="checks failing", checks="FAILURE", threads=2)
+        self.assertIn("a fix CI", self.board.footer().text)
+        url = self.board.picked[1]
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("a"))
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("fix-ci", url)
+
+    def test_your_approved_pr_merges_after_you_confirm(self):
+        self.on_pr(mine=True, state="approved")
+        self.assertIn("M merge", self.board.footer().text)
+        url = self.board.picked[1]
+        self.board.press(ord("M"))
+        self.assertTrue(self.board.asking.question.startswith("Merge #"))
+        self.assertNotIn("admin", self.board.asking.question)
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(10)
+            thread.call_args.kwargs["target"]()
+        self.tools.workshop.assert_called_once_with("merge", url)
+
+    def test_a_draft_or_someone_elses_pr_offers_no_merge(self):
+        for fields in ({"mine": True, "state": "draft"}, {"mine": False, "state": "approved"}):
+            self.on_pr(**fields)
+            self.assertNotIn("M merge", self.board.footer().text)
+
+    def test_a_repo_set_to_admin_says_so_before_the_merge(self):
+        self.on_pr(mine=True, state="review")
+        self.board.cfg = {"repos": {self.board.picked[1].split("/pull/")[0].rsplit("/", 1)[-1]: {"merge": "admin"}}}
+        self.board.press(ord("M"))
+        self.assertIn("with admin override", self.board.asking.question)
+
+    def test_a_fix_under_way_offers_no_second_one(self):
+        self.on_pr(mine=True, state="checks failing", checks="FAILURE")
+        self.store.save(run("ci-7", pr=self.board.picked[1], fixing=True))
+        self.board.seen = None
+        self.board.reload()
+        self.assertNotIn("a fix CI", self.board.footer().text)
+
+    def test_a_delivered_draft_with_failing_ci_offers_a_fix_from_delivery(self):
+        self.on_pr(url="https://example.test/pr/9", mine=True, state="draft", checks="ERROR")
+        self.store.save(run("9", status="done", pr="https://example.test/pr/9"))
+        self.board.engine.delivered.return_value = True
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab, self.board.picked = DELIVERY, ("r", "9")
+        self.assertIn("a fix CI", self.board.footer().text)
+
+    def test_a_reply_under_way_offers_no_second_one(self):
+        self.on_pr(mine=True, state="changes requested")
+        self.store.save(run("reply-7", pr=self.board.picked[1], replying=True))
+        self.board.seen = None
+        self.board.reload()
+        self.assertNotIn("a ai reply", self.board.footer().text)
+
+    def test_new_commits_offer_another_ai_review(self):
+        self.board.engine.review_ready.return_value = True
+        self.on_pr(state="re-review")
+        url = self.board.picked[1]
+        self.store.save(run("pr-7", status="done", pr=url))
+        self.board.seen = None
+        self.board.reload()
+        self.assertIn("a ai review", self.board.footer().text)
+        self.on_pr(state="waiting for fixes")
+        self.assertNotIn("a ai review", self.board.footer().text)
+
+    def test_a_message_clears_by_itself(self):
+        now = [500.0]
+        self.board.clock = lambda: now[0]
+        self.board.say("Hello")
+        self.assertIn("Hello", self.board.footer().text)
+        now[0] += 6
+        self.assertIn("g workspace", self.board.footer().text)
+
+    def test_a_failed_command_shows_why(self):
+        self.tools.workshop.side_effect = ToolError("no such run")
+        self.stopped()
+        self.board.press(ord("d"))
+        self.sent()
+        self.assertIn("no such run", self.board.footer().text)
+
+    def test_enter_on_a_sweep_runs_it_now_after_a_yes(self):
+        self.board.cfg = {"repos": {"r": {"sweeps": {"docs": "manual"}}}}
+        self.board.tab = OPERATE
+        self.assertIn("enter run now", self.board.footer(WIDE).text)
+        self.board.press(10, WIDE)
+        self.assertIn("Run the docs sweep on r now?", joined(self.board.note(100)))
+        self.assertEqual(self.sent(), ("sweep", "r", "docs"))
+
+    def test_p_on_the_backlog_asks_which_ticket_to_prepare(self):
+        self.board.tab = BACKLOG
+        self.assertIn("p prepare", self.board.footer().text)
+        self.board.press(ord("p"))
+        self.assertIn("idea", joined(self.board.note(100)))
+        self.type_in("7")
+        self.assertEqual(self.sent(), ("size", "7"))
+
+    def test_with_several_repos_p_asks_which_one_first(self):
+        self.board.cfg = {"repos": {"one": {}, "two": {}}}
+        self.board.tab = BACKLOG
+        self.board.press(ord("p"))
+        self.assertEqual([label for label, _, _ in self.board.asking.options], ["one", "two"])
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(10)
+        self.assertEqual(self.board.typed, "")
+        self.assertIn("in two?", joined(self.board.note(100)))
+        self.type_in("7")
+        self.assertEqual(self.sent(), ("size", "two/7"))
+
+    def on_backlog(self):
+        self.store.write(SNAPSHOT, {"repos": {"b": Backlog.snapshot["repos"]["r"]}})  # r has runs 1 and 2, so its cards would be started
+        self.board.cfg = {"repos": {"b": {}}}
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = BACKLOG
+
+    def test_backlog_cards_are_chosen_down_each_column_then_across(self):
+        self.on_backlog()
+        lines = self.board.lines(WIDE)
+        self.assertEqual(self.board.choices(lines), [("#ticket", f"b/{n}") for n in "1234"])
+        at = lambda: self.board.selected(self.board.lines(WIDE))[1]  # noqa: E731
+        self.board.press(curses.KEY_DOWN, WIDE)
+        self.assertEqual(at(), "b/1")  # New has one card, so down stays
+        self.board.press(curses.KEY_RIGHT, WIDE)
+        self.assertEqual(at(), "b/2")  # Planned is empty, so right goes on to Designed
+        self.board.press(curses.KEY_RIGHT, WIDE)
+        self.board.press(curses.KEY_DOWN, WIDE)
+        self.assertEqual(at(), "b/4")
+        self.board.press(curses.KEY_UP, WIDE)
+        self.assertEqual(at(), "b/3")
+
+    def test_enter_opens_a_card_and_p_prepares_it(self):
+        self.on_backlog()
+        self.board.press(curses.KEY_RIGHT, WIDE)
+        self.board.press(10, WIDE)
+        self.assertIn("p starts the next Prepare talk", joined(self.board.lines(WIDE)))
+        self.board.press(ord("p"), WIDE)
+        self.assertEqual(self.board.asking.options[0][0], "b/2  Ready")
+        self.assertEqual(self.sent(), ("size", "b/2"))
+
+    def test_a_new_card_says_p_asks_its_size_first(self):
+        self.on_backlog()
+        self.board.press(10, WIDE)
+        self.assertIn("p asks its size first", joined(self.board.lines(WIDE)))
+
+    def asked_for_size(self, **entry):
+        """You chose a ticket to prepare, and the size command has finished."""
+        self.board.tab = BACKLOG
+        self.board.press(ord("p"))
+        self.type_in("7")
+        self.sent()
+        self.board.refreshing = False  # the thread was stubbed, so nothing else clears it
+        self.board.pending.clear()
+        if entry:
+            self.store.write(SIZING, {"7": {"ticket": "r/7", "size": "", "why": "", "label": False, "ask": True} | entry})
+
+    def sizes(self):
+        return [label.split()[0] for label, _, _ in self.board.asking.options]
+
+    def test_the_size_is_asked_with_the_suggestion_first_and_why(self):
+        self.asked_for_size(size="L", why="Several parts.")
+        self.board.carry_on()
+        self.assertEqual(self.sizes(), ["L", "S", "M"])
+        self.assertIn("Suggested L: Several parts.", joined(self.board.note(100)))
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--large"))
+
+    def test_a_labelled_size_is_first_and_says_so(self):
+        self.asked_for_size(size="S", label=True)
+        self.board.carry_on()
+        self.assertIn("It's labelled S.", joined(self.board.note(100)))
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--small"))
+
+    def test_with_no_suggestion_medium_is_first(self):
+        self.asked_for_size(size="")
+        self.board.carry_on()
+        self.assertEqual(self.sizes(), ["M", "S", "L"])
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--medium"))
+
+    def test_the_size_question_takes_no_words_of_your_own(self):
+        self.asked_for_size(size="")
+        self.board.carry_on()
+        self.type_in("huge")
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(curses.KEY_DOWN)
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--large"))
+
+    def test_a_ticket_past_new_is_prepared_at_once(self):
+        self.asked_for_size(ask=False)
+        with mock.patch("workshop.board.threading.Thread"):
+            self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+        self.assertEqual(self.board.pending, [("prepare", "r/7")])
+
+    def test_the_size_waits_for_the_command(self):
+        self.asked_for_size(size="S")
+        self.board.refreshing = True
+        self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+        self.board.refreshing = False
+        self.board.carry_on()
+        self.assertEqual(self.board.asking.key, "r/7")
+
+    def test_the_size_never_replaces_a_question_youre_answering(self):
+        self.asked_for_size(size="S")
+        self.board.press(ord("p"))
+        asking = self.board.asking
+        self.board.carry_on()
+        self.assertIs(self.board.asking, asking)
+        self.board.press(27)
+        self.board.carry_on()
+        self.assertEqual(self.board.asking.key, "r/7")
+
+    def test_a_size_command_that_failed_asks_nothing(self):
+        self.asked_for_size(size="S")
+        self.board.failed = True
+        self.board.carry_on()
+        self.assertEqual((self.board.asking, self.board.sizing), (None, []))
+
+    def test_with_nothing_saved_the_board_stops_waiting(self):
+        self.asked_for_size()
+        self.board.carry_on()
+        self.assertEqual((self.board.asking, self.board.sizing), (None, []))
+
+    def test_p_on_a_card_still_takes_an_idea(self):
+        self.on_backlog()
+        self.board.press(ord("p"), WIDE)
+        self.type_in("a dark mode")
+        self.assertEqual(self.sent(), ("size", "b/a dark mode"))
+
+    def test_a_filter_narrows_the_list_and_its_keys_are_only_typing(self):
+        self.board.tab = DELIVERY
+        self.store.save(run("2", "parked", pane="w2:p1"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("/"))
+        for key in "r/1":
+            self.board.press(ord(key))
+        self.board.press(ord("d"))
+        self.assertIsNone(self.board.asking)
+        self.board.press(curses.KEY_BACKSPACE)
+        self.board.press(10)
+        self.assertEqual([line.run.key for line in self.board.lines(WIDE) if line.run], ["1"])
+        self.assertIn("esc clear /r/1", self.board.footer().text)
+        self.board.press(27)
+        self.assertEqual(len([line for line in self.board.lines(WIDE) if line.run]), 2)
+
+    def test_a_review_run_and_its_pr_wait_on_you_once(self):
+        self.store.save(run("pr-7", "done", pr="u", reviewing=True))
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 1.0, "error": "", "items": [pr()]}})
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual([w.ref for w in self.board.waiting()], [("#pr", "u")])
+
+    def test_a_tab_gets_a_dot_when_something_new_needs_you_there(self):
+        new = lambda: [self.board.header().spans[n - 1].text.split()[1] for n, span in enumerate(self.board.header().spans) if span.style == "row-yellow"]  # noqa: E731
+        self.assertEqual(new(), [])
+        self.store.save(run("3", "parked"))
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual(new(), ["Delivery"])
+        self.assertIn("Delivery 1", self.board.header().text)
+        self.board.tab = DELIVERY
+        self.board.header()
+        self.assertEqual(new(), [])
+
+    def test_a_pr_opened_to_the_team_leaves_delivery_for_review(self):
+        self.store.save(run("5", "done", pr="u", opened=True))
+        self.store.save(run("6", "done", pr="d"))
+        self.board.seen = None
+        self.board.reload()
+        self.assertEqual({r.key for r in self.board.building()} & {"5", "6"}, {"6"})
+
+    def test_no_prepare_key_away_from_the_backlog(self):
+        self.board.tab = REVIEW
+        self.assertNotIn("p prepare", self.board.footer().text)
+
+    def test_your_turn_counts_as_waiting_on_you_and_can_be_dropped(self):
+        self.store.save(Run(repo="r", key="prep-7", repo_path="/", base="main", pipeline=PIPELINE, preparing=True, your_turn=True))
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = BACKLOG
+        self.assertEqual((len(self.board.piles()[BACKLOG]), len(self.board.piles()[DELIVERY])), (1, 0))
+        self.assertEqual(list(self.board.run_actions(self.board.runs[-1]).values()), ["d drop"])
+
+    def at_gate(self):
+        steps = [{"id": "tasks", "kind": "agent"}, {"id": "approve", "kind": "gate", "report": "tasks", "ask": "Are these the right tasks?", "go": "Start building"}]
+        found = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason="Are these the right tasks?")
+        self.store.save(found)
+        (self.store.files(found) / "tasks.md").write_text("Add the flag in main.\n\nVERDICT: READY\n", encoding="utf-8")
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = DELIVERY
+        return found
+
+    def test_a_gate_shows_what_youre_deciding(self):
+        found = self.at_gate()
+        text = joined(self.board.detail((found.repo, found.key), 100))
+        self.assertIn("Are these the right tasks?", text)
+        self.assertIn("Add the flag in main.", text)
+        self.assertNotIn("VERDICT", text)
+
+    def test_a_gate_says_what_the_work_is_for(self):
+        found = self.at_gate()
+        (self.store.files(found) / "brief.md").write_text("# 1: A title\n\nPeople can't greet a team.\n", encoding="utf-8")
+        lines = texts(self.board.detail((found.repo, found.key), 100))
+        self.assertLess(next(i for i, t in enumerate(lines) if "can't greet" in t), next(i for i, t in enumerate(lines) if "right tasks" in t))
+
+    def test_a_long_ticket_is_cut_and_says_where_the_rest_is(self):
+        found = self.at_gate()
+        (self.store.files(found) / "brief.md").write_text("# 1: A title\n\n" + "line\n" * 30, encoding="utf-8")
+        text = joined(self.board.detail((found.repo, found.key), 100))
+        self.assertIn("more in brief.md", text)
+        self.assertLess(text.count("│ line"), 10)
+
+    def test_a_sweep_has_no_ticket_to_show(self):
+        found = self.at_gate()
+        found.sweeping = "docs"
+        self.store.save(found)
+        (self.store.files(found) / "brief.md").write_text("# k\n\nOpen tickets:\n- 1: One\n", encoding="utf-8")
+        self.board.seen = None
+        self.board.reload()
+        self.assertNotIn("The ticket", joined(self.board.detail((found.repo, found.key), 100)))
+
+    def test_a_gates_report_shows_once(self):
+        found = self.at_gate()
+        self.assertEqual(joined(self.board.detail((found.repo, found.key), 100)).count("Add the flag in main."), 1)
+
+    def test_the_question_and_its_context_live_with_the_answer(self):
+        self.at_gate()
+        self.board.press(ord("a"))
+        card = texts(self.board.note(100))
+        self.assertLess(next(i for i, t in enumerate(card) if "right tasks" in t), next(i for i, t in enumerate(card) if "Start building" in t))
+
+    DECISION = "## Decision\n\nWhat: Add a flag\nWhy: People asked\nBackground: Nothing parses arguments yet\nBottom line: Use argparse\nAsk: Build it this way?\n\n## Tasks\n\nLong version.\n"
+
+    def test_the_card_is_the_brief_and_nothing_else(self):
+        found = self.at_gate()
+        (self.store.files(found) / "tasks.md").write_text(self.DECISION, encoding="utf-8")
+        self.board.press(ord("a"))
+        text = joined(self.board.note(100))
+        self.assertEqual(self.board.asking.question, "Build it this way?")
+        for line in ("What: Add a flag", "Why: People asked", "Background: Nothing parses", "Bottom line: Use argparse"):
+            self.assertIn(line, text)
+        self.assertNotIn("Long version", text)
+
+    def test_a_brief_line_that_runs_on_is_cut(self):
+        found = self.at_gate()
+        (self.store.files(found) / "tasks.md").write_text("## Decision\n\nWhat: " + "word " * 200 + "\nAsk: Go?\n", encoding="utf-8")
+        self.board.press(ord("a"))
+        self.assertLess(joined(self.board.note(100)).count("word"), 45)
+
+    def test_no_brief_means_no_wall_of_text(self):
+        found = self.at_gate()
+        (self.store.files(found) / "tasks.md").write_text("step\n" * 30, encoding="utf-8")
+        self.board.press(ord("a"))
+        text = joined(self.board.note(100))
+        self.assertNotIn("step", text)
+        self.assertIn("full report is above", text)
+
+    MANY = "## Decision\n\nOverview: Two calls before building\n\nWhat: The name\nAsk: Call it --whisper?\nWhat: The short form\nAsk: Add -w?\n\n## Tasks\n\nLong.\n"
+
+    def many(self):
+        found = self.at_gate()
+        (self.store.files(found) / "tasks.md").write_text(self.MANY, encoding="utf-8")
+        self.board.press(ord("a"))
+        return found
+
+    def test_several_decisions_get_a_card_each_with_how_they_fit(self):
+        self.many()
+        self.assertEqual(self.board.asking.question, "1 of 2: Call it --whisper?")
+        self.assertIn("Overview: Two calls before building", joined(self.board.note(100)))
+        self.board.press(10)
+        self.assertEqual(self.board.asking.question, "2 of 2: Add -w?")
+        self.tools.workshop.assert_not_called()
+
+    def test_agreeing_with_them_all_is_one_go(self):
+        self.many()
+        self.board.press(10)
+        self.assertEqual(self.sent(), ("approve", "1"))
+
+    def test_your_words_on_any_of_them_go_back_together(self):
+        self.many()
+        self.board.press(10)
+        self.type_in("no short form")
+        self.assertEqual(self.sent(), ("reject", "1", "Add -w? no short form"))
+
+    def test_esc_keeps_your_place_in_a_series(self):
+        self.many()
+        self.board.press(10)
+        self.board.press(27)
+        self.board.press(ord("a"))
+        self.assertEqual(self.board.asking.question, "2 of 2: Add -w?")
+
+    def asked(self, reason):
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}, status="waiting", reason=reason))
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+
+    def test_an_agents_recommendation_can_be_agreed_with(self):
+        self.asked("plan asks: What: Two APIs\nBottom line: Use v2\nAsk: Which one?")
+        self.assertIn("› Agree", joined(self.board.note(100)))
+        self.assertEqual(self.sent(), ("retry", "1", "Agreed, go with your recommendation"))
+
+    def test_the_reviews_call_offers_its_recommendation_or_a_pass(self):
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "ai-review", "kind": "agent"}]}, status="parked", reason="The AI review needs your call. See /ai-review.md."))
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+        card = joined(self.board.note(100))
+        self.assertIn("› Go with its recommendation", card)
+        self.assertIn("Pass it as it is", card)
+        self.assertNotIn("Run it again", card)
+        self.assertEqual(self.sent(), ("retry", "1", "Agreed, go with your recommendation"))
+
+    def test_several_questions_go_back_numbered(self):
+        self.asked("plan asks: Overview: Two\nWhat: A\nBottom line: X\nAsk: One?\nWhat: B\nBottom line: Y\nAsk: Two?")
+        self.board.press(10)
+        self.type_in("no")
+        self.assertEqual(self.sent(), ("retry", "1", "One? Agreed, go with your recommendation\nTwo? no"))
+
+    def test_a_question_with_no_recommendation_still_needs_words(self):
+        self.asked("Which one?")
+        self.assertNotIn("Agree", joined(self.board.note(100)))
+
+    def test_a_question_from_an_agent_can_be_a_brief(self):
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}, status="waiting", reason="plan asks: What: Two APIs\nAsk: Which one?"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+        self.assertEqual(self.board.asking.question, "Which one?")
+        self.assertIn("What: Two APIs", joined(self.board.note(100)))
+
+    def test_up_and_down_choose_and_typing_chooses_your_own_words(self):
+        self.at_gate()
+        self.board.press(ord("a"))
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(curses.KEY_DOWN)
+        self.assertIn("› Say what to change", joined(self.board.note(100)))
+        self.board.press(curses.KEY_UP)
+        self.board.press(curses.KEY_UP)
+        self.assertIn("› Start building", joined(self.board.note(100)))
+        self.type_in("rename it")
+        self.assertIn("› Say what to change", joined(self.board.note(100)))
+
+    def test_your_own_words_need_words(self):
+        self.at_gate()
+        self.board.press(ord("a"))
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(10)
+        self.assertIsNotNone(self.board.asking)
+
+    def test_a_proposal_offers_do_skip_or_your_words(self):
+        steps = [{"id": "sweep", "kind": "agent"}, {"id": "decide", "kind": "gate", "report": "sweep", "proposals": True, "go": "Do it", "change": "Tell the agent what to do instead"}]
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason="1 of 2: Close 3?"))
+        self.board.engine.proposal.return_value = "Why: Already done."
+        self.board.engine._proposals.return_value = [{"action": "close", "key": "3", "why": "Already done."}]
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+        text = joined(self.board.note(100))
+        self.assertIn("1 of 2: Close 3?", text)
+        self.assertIn("Already done.", text)
+        self.assertIn("Close it", text)
+        self.assertIn("Skip it", text)
+        self.board.press(curses.KEY_DOWN)
+        self.assertEqual(self.sent(), ("reject", "1", "n"))
+
+    def test_a_learned_proposals_card_shows_the_runs_it_comes_from(self):
+        self.question()
+        self.board.engine.proposal.return_value = "Why: It keeps failing.\nFrom: 11, 12, 13"
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+        self.assertIn("From: 11, 12, 13", joined(self.board.note(100)))
+
+    def question(self, reason="1 of 2: Close 3?"):
+        steps = [{"id": "sweep", "kind": "agent"}, {"id": "decide", "kind": "gate", "report": "sweep", "proposals": True}]
+        found = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason=reason)
+        self.store.save(found)
+        self.board.engine.proposal.return_value = "Why: It's done."
+        self.board.engine._proposals.return_value = [{"action": "close", "key": "3", "why": "Why."}] * 2
+        self.board.seen = None
+        self.board.reload()
+        return found
+
+    def test_the_next_question_opens_by_itself(self):
+        self.question()
+        self.board.press(ord("a"))
+        self.sent()
+        self.question("2 of 2: Close 4?")
+        self.board.carry_on()
+        self.assertEqual(self.board.asking.question, "2 of 2: Close 4?")
+        self.assertEqual(self.board.typed, "")
+
+    def test_it_waits_for_the_command_to_finish(self):
+        self.question()
+        self.board.press(ord("a"))
+        self.sent()
+        self.board.refreshing = True
+        self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+        self.assertEqual(self.board.follow, "1")
+
+    def test_a_run_thats_done_says_so_and_moves_to_what_needs_you(self):
+        self.question()
+        self.board.press(ord("a"))
+        self.sent()
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline=PIPELINE, status="done", landed="swept"))
+        self.store.save(Run(repo="r", key="2", repo_path="/", base="main", pipeline=PIPELINE, status="waiting", reason="Next"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+        self.assertEqual(self.board.picked, ("r", "2"))
+        self.assertIn("swept", self.board.footer().text)
+
+    def test_a_failed_answer_stays_on_screen_rather_than_asking_on(self):
+        self.question()
+        self.tools.workshop.side_effect = ToolError("gh down")
+        self.board.press(ord("a"))
+        self.sent()
+        self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+        self.assertIn("gh down", joined(self.board.note(80)))
+
+    def test_the_card_names_the_run_and_doesnt_dim_what_you_read(self):
+        self.question()
+        self.board.press(ord("a"))
+        card = self.board.note(80)
+        self.assertTrue(card[0].text.startswith("─ 1 "))
+        self.assertEqual(next(line for line in card if "It's done" in line.text).style, "")
+
+    def test_no_workspace_means_no_g(self):
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline=PIPELINE, status="waiting", reason="x"))
+        self.board.seen = None
+        self.board.reload()
+        self.assertNotIn("g workspace", self.board.footer().text)
+
+    def test_a_blank_answer_at_a_gate_does_what_the_box_says(self):
+        self.at_gate()
+        self.board.press(ord("a"))
+        self.assertIn("› Start building", joined(self.board.note(80)))
+        self.assertEqual(self.sent(), ("approve", "1"))
+
+    def test_words_at_a_gate_send_it_back(self):
+        self.at_gate()
+        self.board.press(ord("a"))
+        self.type_in("call it --whisper")
+        self.assertEqual(self.sent(), ("reject", "1", "call it --whisper"))
+
+    def test_a_question_needs_words(self):
+        steps = [{"id": "plan", "kind": "agent"}]
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", reason="Which one?"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+        self.assertIn("› Your answer", joined(self.board.note(80)))
+        self.board.press(10)
+        self.assertIsNotNone(self.board.asking)
+        self.type_in("the first")
+        self.assertEqual(self.sent(), ("retry", "1", "the first"))
+
+    def test_a_drop_needs_no_reason(self):
+        self.stopped()
+        self.board.press(ord("d"))
+        self.assertEqual(self.sent(), ("drop", "1"))
+
+class Mouse(Keys):
+    def test_a_drag_catches_up_in_one_go(self):
+        self.board.grab = (1, 1)
+        events = iter([(0, x, 5, 0, curses.REPORT_MOUSE_POSITION) for x in range(2, 40)])
+        screen = Pasted(bytes())
+        screen.data = [curses.KEY_MOUSE] * 38
+        with mock.patch("workshop.board.curses.getmouse", side_effect=lambda: next(events)):
+            self.board.drain(screen, 120)
+        self.assertEqual(self.board.reach, (39, 5))
+
+    def test_every_queued_wheel_notch_scrolls_before_the_one_redraw(self):
+        screen = Pasted(bytes())
+        screen.data = [curses.KEY_MOUSE] * 3
+        with mock.patch("workshop.board.curses.getmouse", return_value=(0, 5, 5, 0, curses.BUTTON5_PRESSED)), mock.patch.object(self.board, "wheel") as wheel:
+            self.board.drain(screen, 120)
+        self.assertEqual(wheel.call_count, 3)
+
+    def test_a_press_on_a_row_waits_for_its_release_before_the_redraw(self):
+        self.board.grab = (1, 1)
+        screen = Pasted(bytes())
+        with mock.patch.object(screen, "timeout") as waited:
+            self.board.drain(screen, 120)
+        self.assertEqual(waited.call_args_list[0], mock.call(RELEASE_WAIT))
+
+    def test_a_frame_builds_its_list_once(self):
+        with mock.patch.object(self.board, "build", wraps=self.board.build) as built:
+            self.drawn()
+        self.assertEqual(built.call_count, len({c.args[0] for c in built.call_args_list}))
+        self.assertIsNone(self.board.framed)
+
+    def test_a_key_during_a_drag_isnt_lost(self):
+        self.board.grab = (1, 1)
+        screen = Pasted(b"j")
+        with mock.patch("workshop.board.curses.ungetch") as back:
+            self.board.drain(screen, 120)
+        back.assert_called_once_with(ord("j"))
+
+    def test_letting_go_during_a_drag_still_copies(self):
+        self.board.grab = (1, 1)
+        screen = Pasted(b"")
+        screen.data = [curses.KEY_MOUSE]
+        with mock.patch("workshop.board.curses.getmouse", return_value=(0, 30, 5, 0, curses.BUTTON1_RELEASED)), mock.patch.object(self.board, "copy_selection") as copied:
+            self.board.drain(screen, 120)
+        copied.assert_called_once()
+
+    def test_a_selected_row_keeps_its_colour_on_the_selection_background(self):
+        drawn = []
+        screen = mock.Mock(addnstr=lambda y, x, text, size, attr: drawn.append((text, attr)))
+        line = next(line for line in deliveries([run()], [], lambda r: "", 150) if line.run)
+        self.board.put(screen, 3, line, collections.defaultdict(int, {"row-": 1, "row-dim": 2}), 200, True)
+        self.assertTrue(any(attr == 2 for text, attr in drawn))
+        self.assertEqual(drawn[-1][1], 1)
+
+    def test_the_header_sits_below_a_gap(self):
+        self.drawn()
+        self.assertEqual(self.spot("tab:0")[1], 1)
+
+    def test_the_status_line_is_the_bottom_row_under_the_keys(self):
+        self.drawn()
+        rows = {y: "".join(text for _, text in parts) for y, parts in self.board.painted.items()}
+        self.assertIn("not updated yet", rows[29])
+        self.assertIn("q quit", rows[27])
+        self.assertNotIn(28, rows)  # a gap between the keys and the status line
+        self.assertNotIn(2, rows)  # the gap under the tabs stays blank
+
+    def test_clicking_a_tab_switches_to_it_even_from_a_run(self):
+        self.board.press(10)
+        self.drawn()
+        x, y = self.spot("tab:2")
+        self.tap(x + 1, y, 119)
+        self.assertEqual((self.board.tab, self.board.open), (2, None))
+
+    def test_a_tab_switches_on_the_press_even_if_the_release_lands_elsewhere(self):
+        self.drawn()
+        x, y = self.spot("tab:3")
+        self.board.mouse(x + 1, y, curses.BUTTON1_PRESSED, 119)
+        self.assertEqual(self.board.tab, 3)
+        self.board.mouse(x + 6, y + 1, curses.BUTTON1_RELEASED, 119)
+        self.assertEqual(self.board.tab, 3)
+        self.tools.copy.assert_not_called()
+
+    def test_clicking_a_row_opens_it(self):
+        self.drawn()
+        x, y = self.spot(("r", "2"))
+        self.tap(x + 40, y, 119)
+        self.assertEqual(self.board.open, ("r", "2"))
+
+    def test_a_button_does_what_its_key_does(self):
+        self.board.press(10)
+        self.drawn()
+        x, y = self.spot("key:27")
+        self.tap(x, y, 119)
+        self.assertIsNone(self.board.open)
+
+    def test_the_quit_button_leaves(self):
+        self.drawn()
+        x, y = self.spot(f"key:{ord('q')}")
+        self.assertFalse(self.tap(x, y, 119))
+
+    def test_clicking_nothing_does_nothing(self):
+        self.drawn()
+        self.assertTrue(self.tap(100, 20, 119))
+        self.assertIsNone(self.board.open)
+
+    def test_the_wheel_moves_through_rows(self):
+        self.board.mouse(0, 0, curses.BUTTON5_PRESSED, 119)
+        self.assertEqual(self.board.selected(self.board.lines(149)), ("r", "2"))
+        self.board.mouse(0, 0, curses.BUTTON4_PRESSED, 119)
+        self.assertEqual(self.board.selected(self.board.lines(149)), ("r", "1"))
+
+    def test_arrows_and_the_wheel_scroll_a_detail_opened_full_width(self):
+        self.board.open = ("r", "1")
+        self.board.press(curses.KEY_DOWN, 119)
+        self.board.mouse(0, 0, curses.BUTTON5_PRESSED, 119)
+        self.assertEqual(self.board.offset, 1 + WHEEL)
+        self.board.press(curses.KEY_UP, 119)
+        self.assertEqual(self.board.offset, WHEEL)
+
+class Selecting(Keys):
+    def paint(self, width=170):
+        self.board.draw(Screen(width), collections.defaultdict(int))
+        return width - 1
+
+    def test_a_drag_copies_what_was_dragged_over_and_doesnt_click(self):
+        self.paint(120)
+        self.board.painted[6] = [(0, "hello world")]
+        self.drag((0, 6), (4, 6))
+        self.tools.copy.assert_called_once_with("hello")
+        self.assertIsNone(self.board.open)
+        self.assertIn("Copied 5", self.board.footer().text)
+
+    def test_a_drag_across_rows_takes_the_whole_rows_between(self):
+        self.paint(120)
+        self.board.painted.update({6: [(0, "first line")], 7: [(0, "middle")], 8: [(0, "last line")]})
+        self.drag((6, 6), (3, 8))
+        self.tools.copy.assert_called_once_with("line\nmiddle\nlast")
+
+    def test_wide_letters_take_two_cells(self):
+        self.paint(120)
+        self.board.painted[6] = [(0, "日本 ok"), (8, "next")]
+        self.drag((0, 6), (11, 6))
+        self.tools.copy.assert_called_once_with("日本 ok next")
+
+    def test_a_drag_upwards_works_too(self):
+        self.paint(120)
+        self.board.painted[6] = [(0, "hello")]
+        self.drag((4, 6), (0, 6))
+        self.tools.copy.assert_called_once_with("hello")
+
+    def test_a_drag_stays_in_the_column_it_began_in(self):
+        self.paint()
+        edge = self.board.edge
+        self.board.painted[6] = [(0, "list side"), (edge + 2, "panel side")]
+        self.drag((edge + 11, 6), (0, 6), 169)
+        self.tools.copy.assert_called_once_with("panel side")
+
+    def test_the_drag_shows_as_it_goes(self):
+        screen = Screen(120)
+        self.board.draw(screen, collections.defaultdict(int))
+        self.board.mouse(0, 6, curses.BUTTON1_PRESSED, 119)
+        self.board.mouse(9, 6, curses.REPORT_MOUSE_POSITION, 119)
+        self.board.draw(screen, collections.defaultdict(int))
+        self.assertEqual(screen.marked, [(6, 0, 10)])
+
+    def test_a_shaky_click_is_still_a_click(self):
+        self.paint(120)
+        x, y = self.spot(("r", "2"))
+        self.board.mouse(x + 5, y, curses.BUTTON1_PRESSED, 119)
+        self.board.mouse(x + 6, y, curses.BUTTON1_RELEASED, 119)
+        self.assertEqual(self.board.open, ("r", "2"))
+        self.tools.copy.assert_not_called()
+
+    def test_dragging_over_nothing_copies_nothing(self):
+        self.paint(120)
+        self.board.painted = {}
+        self.drag((0, 20), (5, 20))
+        self.tools.copy.assert_not_called()
+
+    def test_a_failed_copy_says_why(self):
+        self.tools.copy.side_effect = ToolError("wl-copy failed")
+        self.paint(120)
+        self.board.painted[6] = [(0, "hello")]
+        self.drag((0, 6), (4, 6))
+        self.assertIn("wl-copy failed", self.board.footer().text)
+
+class Panel(Mouse):
+    def wide(self):
+        self.drawn(170)
+        return 169
+
+    def test_the_selected_item_shows_beside_the_list(self):
+        self.assertIn("Workflow", joined(self.board.panel(self.wide())))
+
+    def test_a_stopped_run_explains_itself_with_no_click(self):
+        self.store.save(run("1", "parked", pane="w1:p1", reason="Stuck"))
+        (self.store.files(run("1")) / "plan.md").write_text("The real reason\n", encoding="utf-8")
+        self.board.seen = None
+        self.board.reload()
+        self.assertIn("The real reason", joined(self.board.panel(self.wide())))
+
+    def test_a_narrow_window_keeps_one_column(self):
+        self.assertFalse(self.board.panelled(120))
+
+    def test_backlog_has_no_panel(self):
+        self.board.press(curses.KEY_BTAB)
+        self.assertFalse(self.board.panelled(169))
+
+    def test_a_click_selects_rather_than_opens(self):
+        width = self.wide()
+        x, y = self.spot(("r", "2"))
+        self.tap(x + 5, y, width)
+        self.assertEqual((self.board.picked, self.board.open), (("r", "2"), None))
+
+    def test_a_stopped_run_has_its_buttons_on_the_bottom_row_only(self):
+        self.store.save(run("1", "parked", pane="w1:p1"))
+        self.board.seen = None
+        self.board.reload()
+        width = self.wide()
+        self.assertNotIn("d drop", joined(self.board.panel(width)))
+        self.assertIn("d drop", self.board.footer(width).text)
+        spots = [region for region in self.board.regions if region[3] == f"key:{ord('d')}"]
+        self.tap(spots[0][1], spots[0][0], width)
+        self.assertEqual(self.board.asking.command, "drop")
+
+    def test_a_report_shows_in_the_panel_and_esc_closes_it(self):
+        path = self.store.files(run("1")) / "plan.md"
+        path.write_text("The plan\n", encoding="utf-8")
+        width = self.wide()
+        x, y = self.spot(("#file", str(path)))
+        self.tap(x, y, width)
+        self.assertIn("The plan", joined(self.board.panel(width)))
+        self.assertIn("r/1", joined(self.board.lines(width)))
+        self.board.press(27, width)
+        self.assertEqual(self.board.viewing, "")
+
+    def test_tab_leaves_the_report(self):
+        self.board.viewing = "x"
+        self.board.press(ord("\t"), 169)
+        self.assertEqual(self.board.viewing, "")
+
+    def test_moving_on_leaves_the_report(self):
+        self.board.viewing = "x"
+        self.board.press(curses.KEY_DOWN, 169)
+        self.assertEqual(self.board.viewing, "")
+
+    def test_the_wheel_over_the_panel_scrolls_it(self):
+        width = self.wide()
+        self.board.mouse(160, 10, curses.BUTTON5_PRESSED, width)
+        self.assertEqual((self.board.side, self.board.selected(self.board.lines(width))), (3, ("r", "1")))
+
+if __name__ == "__main__":
+    unittest.main()

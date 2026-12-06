@@ -1,0 +1,542 @@
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workshop import __main__ as cli  # noqa: E402
+from fakes import FakeThrottle, FakeTools  # noqa: E402
+from workshop.engine import APPROVALS, WATCH, Engine  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
+from workshop.store import Store  # noqa: E402
+from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
+
+
+class Filling(unittest.TestCase):
+    def tick(self, ready, max_active=2, held=lambda active: "", max_waiting=0, pile=()):
+        started = []
+        engine = mock.Mock()
+        engine.store.all.return_value = list(pile)
+        engine.store.read.return_value = {}
+        engine.store.exists.return_value = False
+        engine.in_order.side_effect = lambda repo, keys: keys
+        engine.throttle.hold_new.side_effect = held
+        source = mock.Mock()
+        source.ready.return_value = ready
+        source.guard.return_value = ""
+        source.held.return_value = []
+        with (
+            cli_patch("read_limits"),
+            cli_patch("advance_all"),
+            cli_patch("ask_lead"),
+            cli_patch("check_tickets"),
+            cli_patch("check_outcomes"),
+            cli_patch("poll"),
+            cli_patch("save_skipped"),
+            cli_patch("make_source", return_value=source),
+            cli_patch("running", side_effect=lambda _: started),
+            cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None: started.append(key)),
+        ):
+            cli.tick(engine, {"repos": {"r": {}}, "max_active": max_active, "max_waiting": max_waiting})
+        return started
+
+    def test_one_tick_fills_every_free_slot_and_no_more(self):
+        self.assertEqual(self.tick(["1", "2", "3"]), ["1", "2"])
+
+    def test_a_full_pile_starts_nothing_until_it_clears(self):
+        stopped = mock.Mock(status="parked", pr="u", preparing=False)
+        self.assertEqual(self.tick(["1"], max_waiting=1, pile=[stopped]), [])
+        self.assertEqual(self.tick(["1"], max_waiting=2, pile=[stopped]), ["1"])
+
+    def test_limits_are_checked_before_each_start(self):
+        self.assertEqual(self.tick(["1", "2"], held=lambda active: "held" if active else ""), ["1"])
+
+class Refresh(unittest.TestCase):
+    def test_a_talk_whose_agent_has_gone_is_noticed(self):
+        talk = mock.Mock(status="running", phase="prompted", current={"interactive": True})
+        working = mock.Mock(status="running", phase="prompted", current={"interactive": False})
+        engine = mock.Mock()
+        engine.store.all.return_value = [talk, working]
+        cli.advance_talks(engine)
+        engine.advance.assert_called_once_with(talk)
+
+class CheckingTickets(unittest.TestCase):
+    def test_a_run_that_landing_another_ended_isnt_acted_on_from_the_older_list(self):
+        store = Store(Path(tempfile.mkdtemp()))
+        runs = [cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status=status, blocked_at=blocked) for key, status, blocked in (("7", "done", 0.0), ("ci-7", "parked", 1.0))]
+        for run in runs:
+            store.save(run)
+        engine = mock.Mock(store=store)
+        engine.land.side_effect = lambda run: store.save(cli.Run(**{**vars(runs[1]), "status": "done", "landed": "merged", "blocked_at": 0.0}))
+        cli.check_tickets(engine)
+        engine.unblock.assert_not_called()
+        self.assertEqual(engine.land.call_count, 1)
+
+class Watching(unittest.TestCase):
+    URL = "https://github.com/o/r/pull/7"
+    RED = [{"name": "test", "state": "FAILURE", "link": ""}]
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.now, self.throttle = FakeTools(self.root), 1000.0, FakeThrottle()
+        self.throttle.hold_new = lambda active: ""
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: mock.Mock(), self.throttle, clock=lambda: self.now)
+        self.tools.behind, self.tools.ci = 0, self.RED
+        self.cfg = {"repos": {"r": {"watch": True}}}
+        self.save("7")
+        self.started, self.said = [], ""
+        self.permissions = {"sam": "write", "eve": "read"}
+        PERMISSIONS.clear()
+
+        def gh(*argv, **_):
+            found = self.permissions[argv[2].split("/")[-2]]
+            if isinstance(found, Exception):
+                raise found
+            return found
+
+        lookups = mock.patch("workshop.sources.run", side_effect=gh)
+        lookups.start()
+        self.addCleanup(lookups.stop)
+        for name, kind in (("begin_fix_ci", "ci"), ("begin_fix_conflict", "conflict"), ("begin_reply", "reply")):
+            patch = cli_patch(name, side_effect=lambda engine, cfg, url, kind=kind: self.started.append((kind, url)))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def save(self, key, **fields):
+        self.engine.store.save(cli.Run(**{"repo": "r", "key": key, "repo_path": str(self.root), "base": "main", "pipeline": {"steps": []}, "status": "done", "pr": self.URL, "worktree": str(self.root), "branch": f"workshop/{key}", "agent": f"ws-{key}", **fields}))
+
+    def look(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.watch_prs(self.engine, self.cfg)
+        self.said += out.getvalue()
+        return self.started
+
+    def entry(self):
+        return self.engine.store.read(WATCH).get(self.URL)
+
+    def logged(self):
+        return [(e["type"], e.get("reason", "")) for e in self.engine.store.history() if e["type"].startswith("watch")]
+
+    def comment(self, number, login="sam", kind="User"):
+        self.tools.comments_said = [*self.tools.comments_said, {"databaseId": number, "body": "Why?", "author": {"login": login, "__typename": kind}}]
+
+    def thread(self, number):
+        self.tools.threads_said = [*self.tools.threads_said, {"isResolved": False, "path": "a.py", "line": 1, "comments": {"nodes": [{"databaseId": number, "body": "Why?", "author": {"login": "sam", "__typename": "User"}}]}}]
+
+    def held(self):
+        return [(e["thread"], e["reason"]) for e in self.engine.store.history() if e["type"] == "thread_held"]
+
+    def test_a_red_pr_gets_one_fix_for_each_head(self):
+        self.look()
+        self.assertEqual(self.look(), [("ci", self.URL)])
+        self.tools.heads = ["newer"]
+        self.assertEqual(len(self.look()), 2)
+        self.assertEqual(self.logged(), [("watching", "")])
+
+    def test_a_dropped_fix_isnt_started_again_until_the_pr_moves(self):
+        self.look()
+        self.tools.heads = ["pushed"]  # by the fix, which then stopped for you
+        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        self.engine.drop(self.engine.store.load("r", "ci-7"))
+        self.assertEqual(len(self.look()), 1)
+        self.tools.mergeable = "CONFLICTING"
+        self.assertEqual(len(self.look()), 1)
+        self.tools.heads = ["theirs"]
+        self.assertEqual(len(self.look()), 2)
+
+    def test_a_fix_is_dropped_even_if_the_prs_head_cant_be_read(self):
+        self.look()
+        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        with mock.patch.object(self.tools, "checks", side_effect=ToolError("gh is down")):
+            self.assertEqual(self.engine.drop(self.engine.store.load("r", "ci-7")).landed, "dropped")
+
+    def test_an_issue_back_after_its_third_push_tells_you_once(self):
+        self.look()
+        pushes = [{"commit": sha, "said": [], "red": []} for sha in ("aaa", "bbb", "ccc")]
+        self.engine.keep_watched(self.URL, self.entry() | {"pushes": {"ci": pushes}, "heads": ["ccc"], "tried": {"ci": "bbb"}})
+        self.tools.heads = ["ccc"]  # the third push passed, and now a check fails again
+        self.look()
+        self.look()
+        self.assertEqual((len(self.started), self.tools.notes), (1, ["Workshop: 7 needs you"]))  # only the first look's fix
+        self.assertIn("CI is red again after three pushes (aaa, bbb, ccc)", self.tools.bodies[-1])
+
+    def test_a_conflict_gets_its_own_fix(self):
+        self.tools.mergeable = "CONFLICTING"
+        self.assertEqual(self.look(), [("conflict", self.URL)])
+
+    def test_nothing_is_watched_unless_the_repo_says_so(self):
+        for repo in ({}, {"watch": False}):
+            self.cfg = {"repos": {"r": repo}}
+            self.assertEqual((self.look(), self.entry()), ([], None))
+
+    def test_a_stacked_delivery_with_red_ci_gets_the_ci_fix(self):
+        self.save("7", below="6")
+        self.look()
+        self.assertEqual(self.started, [("ci", self.URL)])
+
+    def lost(self, **entry):
+        self.engine.store.write(APPROVALS, {self.URL: {"repo": "r", "key": "7", "had": [], "at": 0.0, "lost": ["ana"], **entry}})
+
+    def ask_again(self):
+        with cli_patch("repo_of", return_value=("r", "7")):
+            cli.rerequest(self.engine, {"repos": {"r": {"path": str(self.root)}}}, self.URL)
+
+    def test_asking_again_includes_those_a_push_cost_an_approval_and_clears_them(self):
+        self.lost()
+        self.ask_again()
+        self.assertEqual((self.tools.rerequested, self.tools.also), ([f"{self.root}#7"], ["ana"]))
+        self.assertEqual(self.engine.store.read(APPROVALS), {})
+        self.assertEqual([(e["type"], e["key"]) for e in self.engine.store.history()], [("rerequested", "7")])
+
+    def test_asking_again_keeps_a_snapshot_still_to_be_compared(self):
+        self.lost(had=["bo"])
+        self.ask_again()
+        found = self.engine.store.read(APPROVALS)[self.URL]
+        self.assertEqual((found["had"], found["lost"]), (["bo"], []))
+
+    def test_a_request_that_fails_leaves_the_loss_listed(self):
+        self.lost()
+        with mock.patch.object(self.tools, "rerequest", side_effect=ToolError("gh is down")), self.assertRaises(ToolError):
+            self.ask_again()
+        self.assertEqual(self.engine.store.read(APPROVALS)[self.URL]["lost"], ["ana"])
+
+    def test_a_second_loss_adds_to_the_one_waiting_for_your_go(self):
+        self.lost(had=["bo", "cy"])
+        self.tools.standing = {self.URL: ["cy"]}
+        cli.check_approvals(self.engine)
+        self.assertEqual(self.engine.store.read(APPROVALS)[self.URL]["lost"], ["ana", "bo"])
+
+    def test_only_an_open_delivery_is_watched(self):
+        for fields in ({"status": "running"}, {"landed": "merged"}, {"merged_by": "me"}, {"replying": True}):
+            with self.subTest(**fields):
+                self.save("7", **fields)
+                self.assertEqual((self.look(), self.entry()), ([], None))
+
+    def test_it_leaves_alone_what_someone_is_working_on(self):
+        def working():
+            self.tools.statuses["ws-7"] = "working"
+
+        def rework():
+            (self.engine.store.files(self.engine.store.load("r", "7")) / "rework.md").write_text("plan")
+
+        def uncommitted():
+            self.tools.tracked = [" M a.py"]
+
+        def unpushed():
+            self.tools.behind = 1
+
+        def another():
+            self.save("reply-7", status="running", replying=True)
+
+        for guard in (working, rework, uncommitted, unpushed, another):
+            with self.subTest(guard.__name__):
+                self.setUp()
+                guard()
+                self.assertEqual(self.look(), [])
+
+    def test_a_checkout_behind_someone_elses_push_gets_no_fix_until_it_catches_up(self):
+        self.tools.ci_head = "theirs"
+        self.assertEqual(self.look(), [])
+        self.tools.heads = ["theirs"]
+        self.assertEqual(len(self.look()), 1)
+
+    def test_a_reply_that_waits_for_nothing_but_you_doesnt_hold_it(self):
+        self.save("reply-7", replying=True)
+        self.assertEqual(len(self.look()), 1)
+
+    def test_full_slots_or_a_held_throttle_start_nothing_but_a_full_pile_does(self):
+        self.save("8", status="running", pr="")
+        self.cfg["max_active"] = 1
+        self.assertEqual(self.look(), [])
+        self.cfg |= {"max_active": 2, "max_waiting": 1}
+        self.throttle.hold_new = lambda active: "held"
+        self.assertEqual(self.look(), [])
+        self.throttle.hold_new = lambda active: ""
+        self.save("9", status="parked", pr="other")
+        self.assertEqual(len(self.look()), 1)
+
+    def test_each_start_takes_a_slot_the_next_pr_sees(self):
+        self.save("8", pr=self.URL[:-1] + "8")
+        self.cfg["max_active"] = 1
+        with cli_patch("begin_fix_ci", side_effect=lambda engine, cfg, url: (self.started.append(url), self.save("ci-7", status="running", fixing=True))):
+            self.assertEqual(self.look(), [self.URL])
+
+    def test_a_start_that_fails_says_why_goes_on_and_isnt_tried_again(self):
+        other = self.URL[:-1] + "8"
+        self.save("8", pr=other)
+        with cli_patch("begin_fix_ci", side_effect=ToolError("gh is down")) as start:
+            self.look()
+            self.look()
+        self.assertEqual(start.call_count, 2)
+        self.assertIn(f"the ci fix on {self.URL} didn't start: gh is down", self.said)
+        self.assertEqual(self.tools.notes, ["Workshop: 7's ci fix didn't start", "Workshop: 8's ci fix didn't start"])
+        self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"], ["The ci fix didn't start: gh is down"] * 2)
+
+    def test_it_ends_at_the_day_limit_and_tells_you_once(self):
+        self.tools.ci = []
+        self.cfg["repos"]["r"]["watch_days"] = 2
+        self.look()
+        self.now += 2 * 86400
+        self.look()
+        self.tools.ci = self.RED
+        self.assertEqual(self.look(), [])
+        self.assertEqual((self.entry()["ended"], self.tools.notes), ("days up", ["Workshop: 7 is no longer watched"]))
+        self.assertEqual(self.logged(), [("watching", ""), ("watch_stopped", "days up")])
+
+    def test_turning_it_off_ends_it_and_on_again_keeps_the_pushes(self):
+        self.tools.ci = []
+        self.look()
+        self.engine.keep_watched(self.URL, self.entry() | {"pushes": {"ci": [{}]}, "heads": ["one"]})
+        self.cfg["repos"]["r"]["watch"] = False
+        self.look()
+        self.look()
+        self.assertEqual(self.entry()["ended"], "turned off")
+        self.cfg["repos"]["r"]["watch"] = True
+        self.now += 8 * 86400
+        self.look()
+        self.assertEqual((self.entry()["ended"], len(self.entry()["pushes"]["ci"])), ("", 1))
+        self.assertEqual([kind for kind, _ in self.logged()], ["watching", "watch_stopped", "watching"])
+
+    def test_a_landed_prs_entry_is_logged_and_forgotten(self):
+        self.look()
+        self.save("7", landed="merged")
+        self.look()
+        self.assertEqual((self.entry(), self.logged()[-1]), (None, ("watch_stopped", "merged")))
+
+    def test_a_pr_github_says_is_closed_ends_the_watch(self):
+        self.tools.pr = {"state": "CLOSED"}
+        self.assertEqual(self.look(), [])
+        self.assertEqual(self.entry()["ended"], "closed")
+
+    def test_a_writers_new_comment_starts_one_reply_once(self):
+        self.tools.ci = []
+        self.look()
+        self.comment(1)
+        self.look()
+        self.assertEqual(self.look(), [("reply", self.URL)])
+        self.assertEqual((self.entry()["seen"], self.entry()["tries"]), ([1], {"pr": 1}))
+
+    def test_a_non_writers_comment_starts_nothing_and_a_named_bots_does(self):
+        self.tools.ci = []
+        self.cfg["repos"]["r"]["bots"] = ["copilot"]
+        self.look()
+        self.comment(1, "eve")
+        self.assertEqual(self.look(), [])
+        self.comment(2, "copilot", "Bot")
+        self.assertEqual(self.look(), [("reply", self.URL)])
+
+    def test_the_first_look_and_the_one_after_it_was_off_start_nothing(self):
+        self.tools.ci = []
+        self.comment(1)
+        self.look()
+        self.cfg["repos"]["r"]["watch"] = False
+        self.look()
+        self.comment(2)
+        self.cfg["repos"]["r"]["watch"] = True
+        self.look()
+        self.assertEqual((self.look(), self.entry()["seen"]), ([], [1, 2]))
+
+    def test_unsent_drafts_hold_a_second_reply(self):
+        self.tools.ci = []
+        self.look()
+        self.comment(1)
+        self.save("reply-7", replying=True)
+        self.assertEqual(self.look(), [])
+        self.save("reply-7", replying=True, replied=True)
+        self.assertEqual(len(self.look()), 1)
+
+    def test_a_third_try_tells_you_once_and_holds_the_thread(self):
+        self.tools.ci = []
+        self.look()
+        for number in range(1, 6):
+            self.comment(number)
+            self.look()
+        self.assertEqual((len(self.started), self.held()), (3, [("pr", "three tries")]))
+        self.assertEqual(self.tools.notes, ["Workshop: 7 needs you"])
+
+    def test_a_comment_that_needs_you_holds_its_thread_while_others_still_start(self):
+        self.tools.ci = []
+        self.thread(10)
+        self.look()
+        self.save("reply-7", replying=True, replied=True)
+        (self.engine.store.files(self.engine.store.load("r", "reply-7")) / "replies.json").write_text('[{"comment": 10, "reply": "", "needs_you": true}]')
+        self.thread(20)
+        self.tools.threads_said[0]["comments"]["nodes"].append({"databaseId": 11, "body": "And?", "author": {"login": "sam", "__typename": "User"}})
+        self.tools.threads_said.append({"isResolved": False, "path": "b.py", "line": 1, "comments": {"nodes": [{"databaseId": 30, "body": "Hm", "author": {"login": "sam", "__typename": "User"}}]}})
+        self.look()
+        self.look()
+        self.assertEqual((self.held(), self.tools.notes, self.entry()["tries"]), ([("10", "needs you")], ["Workshop: 7 needs you"], {"20": 1, "30": 1}))
+
+    def test_a_failed_lookup_marks_nothing_seen_and_leaves_the_fixes_going(self):
+        self.tools.ci = []
+        self.look()
+        self.comment(1)
+        self.permissions["sam"] = ToolError("gh is down")
+        self.tools.ci = self.RED
+        self.assertEqual(self.look(), [("ci", self.URL)])
+        self.assertEqual(self.entry()["seen"], [])
+        self.permissions["sam"] = "write"
+        self.tools.ci = []
+        self.assertEqual(self.look()[-1], ("reply", self.URL))
+
+    def test_the_read_made_before_the_lock_is_only_for_watched_prs(self):
+        self.save("8", pr="building", status="running")
+        engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
+        cli.warm_watched(engine, self.cfg)
+        self.assertEqual([c.args for c in engine.tools.warm.call_args_list], [("health", self.URL), ("conversation", self.URL)])
+
+class WarmTickets(unittest.TestCase):
+    def test_a_merges_own_record_is_read_before_the_lock_only_until_its_logged(self):
+        runs = [cli.Run("r", key, "/r", "main", {"steps": []}, status="done", pr=key, merged_by=by) for key, by in (("new", ""), ("logged", "me"))]
+        engine = mock.Mock(prod_due=lambda run: True)
+        engine.store.all.return_value = runs
+        engine.tools.warm.return_value = {"state": "MERGED", "baseRefName": "main"}
+        cli.warm_tickets(engine)
+        self.assertEqual([c.args for c in engine.tools.warm.call_args_list], [("pr_state", "new"), ("timeline", "new"), ("pr_state", "logged")])
+
+class CheckOutcomes(unittest.TestCase):
+    """What's logged about a merged PR in the two weeks after."""
+
+    URL = "https://github.com/o/r/pull/9"
+    AT = datetime(2026, 11, 2, tzinfo=UTC).timestamp()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.now = self.AT + 86400
+        self.tools, self.source = mock.Mock(), mock.Mock(spec=["closed"])
+        self.tools.base_log.return_value = [("r1", self.AT + 60, "Revert\n\nThis reverts commit m9.")]
+        fix = {"title": "Fix it", "pull_request": {"html_url": "https://github.com/o/r/pull/11", "merged_at": "2026-11-02T10:00:00Z"}}
+        self.tools.timeline.return_value = [{"event": "cross-referenced", "source": {"issue": fix}}]
+        self.source.closed.return_value = True
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
+        self.cfg = {"repos": {"r": {"path": str(self.root), "base": "dev", "source": "github"}}}
+        self.merged("7")
+
+    def merged(self, key, number=9, repo="r"):
+        self.engine.store.note(repo, key, "claimed", override=False, restart=False)
+        self.engine.store.note(repo, key, "finished", pr=f"https://github.com/o/r/pull/{number}")
+        self.engine.store.note(repo, key, "merged", by="me", approved=True, merged_at=self.AT, commit=f"m{number}")
+
+    def look(self, later=True):
+        self.now += 6 * 3600 if later else 60
+        with cli_patch("make_source", return_value=self.source):
+            cli.check_outcomes(self.engine, self.cfg)
+
+    def logged(self, *kinds):
+        return [(e["type"], e["key"], e["pr"], e.get("commit") or e.get("fix", "")) for e in self.engine.store.history() if e["type"] in (kinds or ("reverted", "followed_up", "reopened"))]
+
+    def failures(self):
+        return [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+
+    def test_each_thing_is_logged_once_over_two_looks(self):
+        self.look()
+        self.look()
+        self.assertEqual(self.logged(), [("reverted", "7", self.URL, "r1"), ("followed_up", "7", self.URL, "https://github.com/o/r/pull/11")])
+        self.assertEqual(self.tools.base_log.call_args.args, (self.root, "dev", self.AT))
+
+    def test_it_looks_at_most_every_six_hours_even_after_a_failure(self):
+        self.tools.base_log.side_effect = ToolError("git fetch failed")
+        self.look()
+        self.look(later=False)
+        self.assertEqual(self.tools.base_log.call_count, 1)
+        self.look()
+        self.assertEqual(self.tools.base_log.call_count, 2)
+
+    def test_a_failure_is_said_and_the_rest_carry_on(self):
+        self.merged("8", 10)
+        self.source.closed.side_effect = [ToolError("no ticket"), True]
+        self.tools.base_log.side_effect = ToolError("git fetch failed")
+        self.look()
+        self.assertEqual(self.failures(), [f"reverts of {self.URL}: git fetch failed", f"ticket of {self.URL}: no ticket", "reverts of https://github.com/o/r/pull/10: git fetch failed"])
+        self.assertEqual([key for _, key, _, _ in self.logged()], ["7", "8"])  # both fixes still found
+        self.tools.base_log.assert_called_once()  # once for the repo, however many PRs
+
+    def test_a_ticket_is_reopened_only_after_it_was_seen_closed(self):
+        self.source.closed.return_value = False
+        self.look()
+        self.assertEqual(self.logged("reopened"), [])
+        for closed in (True, None, False, False):
+            self.source.closed.side_effect = ToolError("gh failed") if closed is None else None
+            self.source.closed.return_value = closed
+            self.look()
+        self.assertEqual(self.logged("reopened"), [("reopened", "7", self.URL, "")])
+
+    def reopened_between(self, closed_day, open_day):
+        for day, closed in ((closed_day, True), (open_day, False)):
+            self.now, self.source.closed.return_value = self.AT + day * 86400, closed
+            self.look(later=False)
+        return len(self.logged("reopened"))
+
+    def test_a_ticket_last_seen_closed_inside_the_window_counts_though_seen_open_after_it(self):
+        self.assertEqual(self.reopened_between(13.75, 14.1), 1)
+
+    def test_a_ticket_last_seen_closed_after_the_window_was_reopened_too_late(self):
+        self.now = self.AT + 13 * 86400
+        self.look(later=False)  # closed then too, but the later sighting is the one that counts
+        self.assertEqual(self.reopened_between(14.5, 14.9), 0)
+
+    def tick(self):
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source):
+            cli.timed_tick(self.engine, self.cfg, self.root)
+
+    def test_a_tick_reads_with_the_lock_free_and_logs_what_it_read(self):
+        commits, free = self.tools.base_log.return_value, []
+
+        def read(*args):
+            free.append(cli.locked(self.root, lambda: None))
+            return commits
+
+        self.tools.base_log.side_effect = read
+        self.tick()
+        self.assertEqual(free, [True])  # once, so what was read isn't read again under the lock
+        self.assertEqual([kind for kind, *_ in self.logged("reverted")], ["reverted"])
+
+    def test_a_look_a_busy_lock_dropped_is_made_again_by_the_next_tick(self):
+        with cli_patch("locked", return_value=False):
+            self.tick()
+        self.assertEqual(self.logged(), [])
+        self.now += 60
+        self.tick()
+        self.assertEqual((self.tools.base_log.call_count, len(self.logged("reverted"))), (2, 1))
+
+    def test_giving_a_look_back_leaves_a_later_one_alone(self):
+        with cli_patch("make_source", return_value=self.source):
+            first = cli.look_outcomes(self.engine, self.cfg)
+            self.now += 6 * 3600
+            cli.look_outcomes(self.engine, self.cfg)
+        cli.look_again(self.engine, 0, first)
+        self.assertEqual(self.engine.store.read("outcomes.json")["looked"], self.now)
+
+    def test_a_markdown_ticket_never_reads_as_reopened(self):
+        self.source = MarkdownSource(self.root)
+        self.look()
+        self.look()
+        self.assertEqual(self.logged("reopened"), [])
+
+    def test_a_githubs_tickets_own_page_is_read_for_fixes_too(self):
+        self.source = mock.Mock(spec=["closed", "timeline"])
+        self.source.timeline.return_value, self.tools.timeline.return_value = self.tools.timeline.return_value, []
+        self.look()
+        self.source.timeline.assert_called_once_with("7")
+        self.assertEqual(len(self.logged("followed_up")), 1)
+
+    def test_a_repo_no_longer_set_up_or_a_pr_past_the_window_is_left(self):
+        self.cfg = {"repos": {}}
+        self.look()
+        self.cfg = {"repos": {"r": {"path": str(self.root)}}}
+        self.now = self.AT + 16 * 86400
+        self.look()
+        self.tools.base_log.assert_not_called()
+
+if __name__ == "__main__":
+    unittest.main()

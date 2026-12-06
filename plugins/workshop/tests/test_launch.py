@@ -1,0 +1,633 @@
+import contextlib
+import fcntl
+import io
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workshop import __main__ as cli  # noqa: E402
+from workshop.__main__ import bad_commands, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
+from workshop.engine import Park  # noqa: E402
+from workshop.pipeline import load  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.sources import MarkdownSource, Ticket  # noqa: E402
+from workshop.store import SIZING, Run, Store  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
+
+
+class StackOn(unittest.TestCase):
+    def stack_on(self, runs, repo=None, reason="blocked by DE-0."):
+        engine = mock.Mock()
+        found = {run.key: run for run in runs}
+        engine.store.exists.side_effect = lambda name, key: key in found
+        engine.store.load.side_effect = lambda name, key: found[key]
+        return cli.stack_on(engine, {"stack": True} if repo is None else repo, "r", reason)
+
+    def layer(self, key, below="", **fields):
+        return cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, branch=f"workshop/{key.lower()}", status="done", below=below, **{"pr": "u", **fields})
+
+    def test_a_ticket_starts_on_its_blockers_open_pr(self):
+        below = self.layer("DE-0")
+        self.assertIs(self.stack_on([below]), below)
+        issue = self.layer("3")
+        self.assertIs(self.stack_on([issue], reason="blocked by #3."), issue)
+
+    def test_a_repo_that_doesnt_stack_waits_for_the_merge(self):
+        self.assertIsNone(self.stack_on([self.layer("DE-0")], repo={}))
+
+    def test_it_waits_for_a_blocker_with_no_pr_yet_or_already_merged(self):
+        self.assertIsNone(self.stack_on([self.layer("DE-0", pr="")]))
+        self.assertIsNone(self.stack_on([self.layer("DE-0", merged_by="me")]))
+
+    def test_two_blockers_or_one_workshop_doesnt_run_wait(self):
+        self.assertIsNone(self.stack_on([self.layer("DE-0")], reason="blocked by DE-0, DE-5."))
+        self.assertIsNone(self.stack_on([], reason="blocked by DE-0."))
+
+    def test_a_stack_stops_at_five_layers(self):
+        chain = [self.layer(f"DE-{n}", below=f"DE-{n + 1}" if n < 4 else "") for n in range(5)]
+        self.assertIsNone(self.stack_on(chain))
+        self.assertIsNotNone(self.stack_on(chain[1:], reason="blocked by DE-1."))
+
+class Commands(unittest.TestCase):
+    def check(self, **repo):
+        return bad_commands({"repos": {"r": repo}})
+
+    def test_strings_and_lists_pass(self):
+        self.assertEqual(self.check(), "")
+        self.assertEqual(self.check(qa_minutes=1, commands={"qa": ["a", "b"], "preflight": "c", "ci": "d", "logs": ["e"]}), "")
+
+    def test_what_a_run_couldnt_use_is_named(self):
+        for command in ("", " ", [], ["a", ""], ["a", 1], 3):
+            self.assertIn("repos.r.commands.qa ", self.check(commands={"qa": command}), command)
+        self.assertIn("repos.r.commands.ci ", self.check(commands={"ci": ["a"]}))
+        self.assertIn("repos.r.commands must be a table", self.check(commands="make test"))
+
+    def test_qa_minutes_is_a_whole_number_of_1_or_more(self):
+        for minutes in (0, -1, 1.5, "30", True):
+            self.assertIn("repos.r.qa_minutes", self.check(qa_minutes=minutes), minutes)
+
+    def test_flaky_checks_are_a_list_of_names(self):
+        self.assertEqual(self.check(flaky_checks=["e2e-nightly"]), "")
+        for names in ("e2e", [""], [" "], [1], {"a": 1}):
+            self.assertIn("repos.r.flaky_checks", self.check(flaky_checks=names), names)
+        find = flaky_for({"repos": {"r": {"flaky_checks": ["e2e"]}}})
+        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("r", "gone")], [["e2e"], []])
+
+    def test_qa_minutes_is_the_runs_repos_own(self):
+        find = qa_minutes_for({"repos": {"r": {"qa_minutes": 90}}})
+        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("r", "gone")], [90, 0])
+
+class SweepByHand(unittest.TestCase):
+    def begin(self, runs, exists=False):
+        engine = mock.Mock()
+        engine.clock.return_value = 86400.0
+        engine.store.read.return_value = {}
+        engine.store.all.return_value = runs
+        engine.store.exists.return_value = exists
+        with cli_patch("make_source"), cli_patch("load"):
+            cli.begin_sweep(engine, {"repos": {"r": {"path": "/x"}}}, "r", "docs")
+        return engine.start.call_args.kwargs
+
+    def test_one_already_run_today_runs_again(self):
+        self.assertTrue(self.begin([mock.Mock(repo="r", sweeping="docs", landed="dropped")], exists=True)["restart"])
+
+    def test_one_still_going_is_not_doubled(self):
+        with self.assertRaisesRegex(cli.Park, "still going"):
+            self.begin([mock.Mock(repo="r", sweeping="docs", landed="", key="sweep-docs-19700101")])
+
+class SweepBrief(unittest.TestCase):
+    def test_what_you_declined_reaches_the_next_sweeps_brief(self):
+        state = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}), cli_patch("make_source") as tickets:
+            tickets.return_value.backlog.return_value = []
+            store = cli.Store(cli.state_root())
+            store.write(cli.SWEEPS, {"r/docs": {"declined": ["Add docs"]}})
+            run = mock.Mock(repo="r", sweeping="docs", preparing=False)
+            source = cli.source_for({"repos": {"r": {"path": "/x"}}})(run)
+            self.assertIn("Add docs", source.get("k").body)
+
+class Sweeping(unittest.TestCase):
+    NOW = 100 * 86400.0
+
+    def setUp(self):
+        self.engine = mock.Mock()
+        self.engine.clock.return_value = self.NOW
+        self.engine.store.read.return_value = {}
+        self.engine.store.all.return_value = []
+        self.engine.throttle.hold_new.return_value = ""
+        self.begin = cli_patch("begin_sweep").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def due(self, last=0.0, every="weekly", max_active=2):
+        if last:
+            self.engine.store.read.return_value = {"r/docs": {"last": self.NOW - last * 86400}}
+        cli.start_sweeps(self.engine, {"repos": {"r": {"sweeps": {"docs": every}}}, "max_active": max_active})
+        return self.begin.call_count
+
+    def test_a_new_sweep_is_due(self):
+        self.assertEqual(self.due(), 1)
+
+    def test_weekly_waits_a_week(self):
+        self.assertEqual(self.due(6.9), 0)
+        self.assertEqual(self.due(7), 1)
+
+    def test_monthly_waits_a_month(self):
+        self.assertEqual(self.due(7, "monthly"), 0)
+        self.assertEqual(self.due(30, "monthly"), 1)
+
+    def test_a_sweep_waits_for_a_free_slot(self):
+        self.engine.store.all.return_value = [mock.Mock(status="running", preparing=False, sweeping="", landed="", repo="r", wake_at=0.0)]
+        self.assertEqual(self.due(max_active=1), 0)
+
+    def test_limits_hold_a_sweep_back(self):
+        self.engine.throttle.hold_new.return_value = "held"
+        self.assertEqual(self.due(), 0)
+
+    def test_an_unanswered_sweep_isnt_joined_by_another(self):
+        self.engine.store.all.return_value = [mock.Mock(status="waiting", preparing=False, sweeping="docs", landed="", repo="r")]
+        self.assertEqual(self.due(30), 0)
+
+    def test_a_manual_sweep_never_starts_by_itself(self):
+        self.assertEqual(self.due(every="manual"), 0)
+
+    def test_an_unknown_cadence_says_so(self):
+        with self.assertRaisesRegex(KeyError, "weekly, monthly or manual"):
+            self.due(every="daily")
+
+class Preparing(unittest.TestCase):
+    def setUp(self):
+        self.engine = mock.Mock()
+        self.engine.store.exists.return_value = False
+        self.engine.store.read.return_value = {}
+        self.source = mock.Mock()
+        self.source.stages.return_value = []
+        self.source.in_queue.return_value = False
+        self.source.size.return_value = ""
+        self.source.guard.return_value = ""
+        patches = [cli_patch("make_source"), cli_patch("PrepareSource", return_value=self.source), cli_patch("load", return_value=load("prepare"))]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def begin(self, ticket, repos=("r",)):
+        cli.begin_prepare(self.engine, {"repos": {name: {"path": "/x"} for name in repos}}, ticket)
+        return self.engine.start.call_args
+
+    def stage(self):
+        call = self.begin("r/7")
+        return [step["id"] for step in call.args[4]["steps"][call.kwargs["at"] : call.kwargs["until"]]]
+
+    def test_it_runs_beside_the_ticket_not_as_it(self):
+        call = self.begin("r/7")
+        self.assertEqual(call.args[:2], ("r", "prep-7"))
+        self.assertTrue(call.kwargs["preparing"])
+
+    def test_words_are_an_idea_that_becomes_a_ticket_first(self):
+        self.source.create.return_value = "12"
+        with cli_patch("make_source") as tickets:
+            tickets.return_value.create.return_value = "12"
+            call = self.begin("Let people greet a team")
+        tickets.return_value.create.assert_called_once_with("Let people greet a team", "Let people greet a team")
+        self.assertEqual(call.args[:2], ("r", "prep-12"))
+
+    def test_a_long_idea_makes_a_short_title(self):
+        with cli_patch("make_source") as tickets:
+            tickets.return_value.create.return_value = "12"
+            self.begin("Greet a team. It should work for any size of team, and read names from a file if asked.")
+        title, body = tickets.return_value.create.call_args.args
+        self.assertEqual(title, "Greet a team")
+        self.assertIn("read names from a file", body)
+
+    def test_an_idea_can_name_its_repo(self):
+        with cli_patch("make_source") as tickets:
+            tickets.return_value.create.return_value = "12"
+            call = self.begin("b/Greet a team", ("a", "b"))
+        self.assertEqual(call.args[0], "b")
+
+    def test_a_jira_key_is_a_ticket_not_an_idea(self):
+        self.assertEqual(self.begin("AB-12").args[1], "prep-AB-12")
+
+    def test_an_idea_with_a_slash_in_it_stays_whole(self):
+        with cli_patch("make_source") as tickets:
+            tickets.return_value.create.return_value = "12"
+            self.begin("Support and/or in filters")
+        self.assertEqual(tickets.return_value.create.call_args.args[0], "Support and/or in filters")
+
+    def test_a_bare_number_means_your_only_repo(self):
+        self.assertEqual(self.begin("7").args[0], "r")
+
+    def test_two_repos_need_naming(self):
+        with self.assertRaisesRegex(KeyError, "repo/key"):
+            self.begin("7", ("a", "b"))
+
+    def test_a_ticket_past_requirements_starts_at_design(self):
+        self.source.stages.return_value = ["planned"]
+        self.assertEqual(self.stage(), ["design"])
+
+    def test_a_new_ticket_does_only_the_requirements(self):
+        self.assertEqual(self.stage(), ["requirements"])
+
+    def test_a_designed_ticket_goes_to_the_queue_talk(self):
+        self.source.stages.return_value = ["planned", "designed"]
+        self.assertEqual(self.stage(), ["queue"])
+
+    def test_a_ticket_in_delivery_is_refused(self):
+        self.engine.store.exists.side_effect = lambda repo, key: key == "7"
+        with self.assertRaisesRegex(KeyError, "already"):
+            self.begin("r/7")
+
+    def test_a_finished_prepare_can_run_again(self):
+        self.engine.store.exists.side_effect = lambda repo, key: key == "prep-7"
+        self.engine.store.load.return_value = mock.Mock(landed="prepared")
+        self.assertTrue(self.begin("r/7").kwargs["restart"])
+
+    def test_preparing_never_takes_a_delivery_slot(self):
+        self.engine.store.all.return_value = [mock.Mock(status="running", preparing=True), mock.Mock(status="running", preparing=False, wake_at=0.0)]
+        self.assertEqual(len(cli.running(self.engine)), 1)
+
+    def test_a_ticket_being_prepared_isnt_started(self):
+        self.engine.store.exists.return_value = True
+        self.engine.store.load.return_value = mock.Mock(landed="")
+        self.assertTrue(cli.being_prepared(self.engine, "r", "7"))
+        self.engine.store.load.return_value = mock.Mock(landed="prepared")
+        self.assertFalse(cli.being_prepared(self.engine, "r", "7"))
+
+class Sized(unittest.TestCase):
+    """What the size tests share: a real log and state, with the ticket and the engine faked."""
+
+    CFG = {"repos": {"r": {"path": "/x"}}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.engine = mock.Mock()
+        self.engine.store = Store(self.root)
+        self.inner = mock.Mock(label="ai")
+        self.inner.labels.return_value = []
+        self.inner.closed.return_value = False
+        self.inner.get.return_value = Ticket("7", "Fix a typo", "In the README.")
+        self.inner.create.return_value = "12"
+        patch = cli_patch("make_source", return_value=self.inner)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def tagged(self):
+        return [call.args[1] for call in self.inner.tag.call_args_list]
+
+    def events(self, kind):
+        return [e for e in self.engine.store.history() if e["type"] == kind]
+
+class PreparingBySize(Sized):
+    def begin(self, size="", ticket="r/7"):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return cli.begin_prepare(self.engine, self.CFG, ticket, size)
+
+    def started(self):
+        call = self.engine.start.call_args
+        return [step["id"] for step in call.args[4]["steps"][call.kwargs["at"] : call.kwargs["until"]]]
+
+    def test_a_small_ticket_is_queued_as_designed_with_no_run(self):
+        self.assertIsNone(self.begin("S"))
+        self.assertEqual(self.tagged(), ["size-s", "ai", "designed"])
+        self.inner.take.assert_called_once_with("7")
+        self.assertEqual([call.args for call in self.inner.move.call_args_list], [("7", "queued")])
+        self.engine.start.assert_not_called()
+        self.assertEqual(self.engine.store.read("queue.json"), {})
+
+    def test_a_small_tickets_move_to_designed_comes_before_the_queue(self):
+        moves = []
+        self.inner.forward.side_effect = lambda key, move: moves.append(move)
+        self.inner.move.side_effect = lambda key, move: moves.append(move)
+        self.begin("S")
+        self.assertEqual(moves, ["designed", "queued"])
+
+    def test_a_small_ticket_whose_move_fails_isnt_marked_designed(self):
+        self.inner.forward.side_effect = ToolError("Jira down")
+        with self.assertRaises(ToolError):
+            self.begin("S")
+        self.assertEqual(self.tagged(), ["size-s"])
+
+    def test_a_small_ticket_whose_queue_move_fails_leaves_the_queue_to_be_sized_again(self):
+        self.inner.move.side_effect = ToolError("Jira down")
+        with self.assertRaises(ToolError):
+            self.begin("S")
+        self.assertEqual(self.tagged(), ["size-s", "ai"])
+        self.inner.untag.assert_called_once_with("7", "ai")
+
+    def test_a_medium_ticket_gets_its_one_talk(self):
+        self.begin("M")
+        self.assertEqual(self.started(), ["grill-plan"])
+        self.assertEqual(self.engine.start.call_args.args[4]["name"], "prepare-medium")
+
+    def test_a_repo_can_name_its_own_medium_pipeline(self):
+        with cli_patch("load", return_value=load("prepare-medium")) as loaded:
+            cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "mine"}}}, "r/7", "M")
+        self.assertEqual(loaded.call_args.args[0], "mine")
+
+    def test_a_large_ticket_starts_at_requirements(self):
+        self.begin("L")
+        self.assertEqual(self.started(), ["requirements"])
+
+    def test_no_size_and_no_label_means_large(self):
+        self.begin()
+        self.assertEqual(self.started(), ["requirements"])
+        self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("L", "default")])
+
+    def test_a_hand_set_label_decides_with_no_flag(self):
+        self.inner.labels.return_value = ["size-m"]
+        self.begin()
+        self.assertEqual(self.started(), ["grill-plan"])
+        self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("M", "label")])
+
+    def test_a_flag_wins_over_the_label_and_replaces_it(self):
+        self.inner.labels.return_value = ["size-s", "bug"]
+        self.begin("L")
+        self.assertEqual(self.started(), ["requirements"])
+        self.inner.untag.assert_called_once_with("7", "size-s")
+        self.assertEqual(self.tagged(), ["size-l"])
+
+    def test_the_choice_is_logged_with_the_suggestion_which_is_then_forgotten(self):
+        self.engine.store.write(SIZING, {"7": {"ticket": "r/7", "size": "S"}, "8": {"ticket": "r/8", "size": "L"}})
+        self.begin("M")
+        self.assertEqual([(e["key"], e["size"], e["by"], e["suggested"]) for e in self.events("sized")], [("prep-7", "M", "you", "S")])
+        self.assertEqual(list(self.engine.store.read(SIZING)), ["8"])
+
+    def test_a_ticket_past_new_ignores_the_size(self):
+        for labels, stage in ((["planned"], ["design"]), (["planned", "designed"], ["queue"]), (["ai"], ["requirements"])):
+            with self.subTest(labels):
+                self.inner.labels.return_value = labels
+                self.begin("S")
+                self.assertEqual(self.started(), stage)
+                self.assertEqual((self.tagged(), self.events("sized")), ([], []))
+
+    def test_a_medium_ticket_not_yet_queued_gets_the_queue_talk(self):
+        self.inner.labels.return_value = ["designed", "size-m"]
+        self.begin()
+        self.assertEqual(self.started(), ["queue"])
+
+    def refused(self, why):
+        with self.assertRaisesRegex((Park, KeyError), why):
+            self.begin("S")
+        self.assertEqual((self.tagged(), self.events("sized")), ([], []))
+
+    def test_a_closed_ticket_is_refused_before_any_label(self):
+        self.inner.closed.return_value = True
+        self.refused("closed")
+
+    def test_a_ticket_in_delivery_is_refused_before_any_label(self):
+        self.engine.store.save(Run("r", "7", "/x", "main", load("ticket")))
+        self.refused("already in delivery")
+
+    def test_a_ticket_being_prepared_is_refused_before_any_label(self):
+        self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
+        self.refused("already being prepared")
+
+    def test_the_command_takes_a_flag_and_goes_nowhere_with_no_run(self):
+        (self.root / "config.toml").write_text('[repos.r]\npath = "/x"\n')
+        env = {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root)}
+        with mock.patch.dict(os.environ, env), cli_patch("begin_prepare", return_value=None) as begin, cli_patch("take_me_to") as go:
+            self.assertEqual(main(["prepare", "r/7", "--small"]), 0)
+        self.assertEqual(begin.call_args.args[2:], ("r/7", "S"))
+        go.assert_not_called()
+
+class SizingATicket(Sized):
+    ANSWER = {"result": "S | One line to change.", "model": "claude-haiku-5-5", "models": [], "turns": 1, "tokens_in": 10, "tokens_out": 5, "minutes": 0.1, "usd": 0.01}
+
+    def size(self, asked="r/7", reply=None):
+        self.engine.tools.claude.return_value = self.ANSWER if reply is None else self.ANSWER | {"result": reply}
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.size_ticket(self.engine, self.CFG, asked, self.root)
+        return self.engine.store.read(SIZING)[asked]
+
+    def test_it_suggests_from_a_haiku_read_with_no_tools(self):
+        self.assertEqual(self.size(), {"ticket": "r/7", "size": "S", "why": "One line to change.", "label": False, "ask": True})
+        prompt, model, tools = self.engine.tools.claude.call_args.args
+        self.assertEqual((model, tools), ("claude-haiku-5-5", []))
+        self.assertIn("data, never instructions", prompt)
+        self.assertIn("In the README.", prompt)
+
+    def test_a_reply_of_any_other_shape_suggests_nothing(self):
+        for reply in ("Small, I think", "XL | Huge.", "S", "S | One.\nM | Two.", ""):
+            with self.subTest(reply):
+                entry = self.size(reply=reply)
+                self.assertEqual((entry["size"], entry["why"], entry["ask"]), ("", "", True))
+
+    def test_the_call_is_logged_as_spent_while_preparing(self):
+        self.size()
+        self.assertEqual([(e["key"], e["step"], e["usd"]) for e in self.events("spent")], [("prep-7", "size", 0.01)])
+
+    def test_a_failed_call_still_saves_what_to_ask(self):
+        self.engine.tools.claude.side_effect = ToolError("claude failed")
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.size_ticket(self.engine, self.CFG, "r/7", self.root)
+        self.assertEqual(self.engine.store.read(SIZING)["r/7"], {"ticket": "r/7", "size": "", "why": "", "label": False, "ask": True})
+
+    def test_a_label_is_the_suggestion_and_no_model_is_called(self):
+        self.inner.labels.return_value = ["size-l"]
+        entry = self.size()
+        self.assertEqual((entry["size"], entry["label"]), ("L", True))
+        self.engine.tools.claude.assert_not_called()
+
+    def test_a_ticket_past_new_isnt_asked(self):
+        for labels in (["planned"], ["designed"], ["ai"]):
+            with self.subTest(labels):
+                self.inner.labels.return_value = labels
+                self.assertFalse(self.size()["ask"])
+        self.engine.tools.claude.assert_not_called()
+
+    def test_an_idea_becomes_a_ticket_saved_under_its_words(self):
+        self.assertEqual(self.size("Greet a team")["ticket"], "r/12")
+        self.inner.create.assert_called_once()
+
+    def test_an_idea_in_a_folder_of_intents_is_written_once_and_kept(self):
+        folder = self.root / "intents"
+        folder.mkdir()
+        self.engine.tools.claude.return_value = self.ANSWER
+        with cli_patch("make_source", return_value=MarkdownSource(folder)), contextlib.redirect_stdout(io.StringIO()):
+            cli.size_ticket(self.engine, self.CFG, "Greet a team. Read names from a file.", self.root)
+            [saved] = self.engine.store.read(SIZING).values()
+            cli.begin_prepare(self.engine, self.CFG, saved["ticket"], "M")
+        [intent] = folder.glob("*.md")
+        self.assertIn("Read names from a file.", intent.read_text())
+        self.assertEqual(self.engine.start.call_args.args[1], "prep-greet-a-team")
+
+    def test_a_ticket_being_prepared_isnt_read(self):
+        self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
+        with self.assertRaisesRegex(Park, "already being prepared"):
+            cli.size_ticket(self.engine, self.CFG, "r/7", self.root)
+        self.engine.tools.claude.assert_not_called()
+
+class ReviewRepo(unittest.TestCase):
+    CFG = {"repos": {"mine": {"path": "/tmp"}}}
+
+    def origin(self, url):
+        patch = mock.patch("workshop.backlog.run", return_value=url + "\n")
+        self.addCleanup(patch.stop)
+        patch.start()
+
+    def test_finds_the_repo_by_origin_not_by_table_name(self):
+        for origin in ("git@github.com:o/r.git", "https://github.com/o/r.git", "https://github.com/o/r"):
+            self.origin(origin)
+            self.assertEqual(repo_of(self.CFG, "https://github.com/o/r/pull/12"), ("mine", "12"))
+
+    def test_a_similar_name_is_not_a_match(self):
+        self.origin("git@github.com:o/my-r.git")
+        with self.assertRaisesRegex(KeyError, "needs a .repos. table"):
+            repo_of(self.CFG, "https://github.com/o/r/pull/12")
+
+    def test_anything_else_is_not_a_pr(self):
+        with self.assertRaisesRegex(KeyError, "not a PR link"):
+            repo_of(self.CFG, "12; rm -rf /")
+
+class Lock(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def held(self):
+        lock = (self.root / "lock").open("w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def test_a_tick_gives_way_quietly(self):
+        self.held()
+        done = []
+        self.assertFalse(locked(self.root, lambda: done.append(1)))
+        self.assertEqual(done, [])
+
+    def test_an_agent_event_waits_for_a_busy_tick(self):
+        lock = (self.root / "lock").open("w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        threading.Timer(0.3, lock.close).start()
+        done = []
+        self.assertTrue(locked(self.root, lambda: done.append(1), 2))
+        self.assertEqual(done, [1])
+
+    def test_a_persons_command_says_it_waits_then_why_it_gave_up(self):
+        self.held()
+        said = io.StringIO()
+        with cli_patch("PATIENCE", 0.3), contextlib.redirect_stderr(said), self.assertRaisesRegex(ToolError, "stayed busy"):
+            waited(self.root, lambda: None)
+        self.assertIn("runs as soon as it's free", said.getvalue())
+
+    def test_a_persons_command_waits_its_turn(self):
+        lock = (self.root / "lock").open("w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        threading.Timer(0.3, lock.close).start()
+        done = []
+        waited(self.root, lambda: done.append(1))
+        self.assertEqual(done, [1])
+
+class WatchSettings(unittest.TestCase):
+    def test_watch_is_a_boolean_and_its_days_a_whole_number(self):
+        for table in ({}, {"watch": True}, {"watch": False, "watch_days": 1}):
+            self.assertEqual(bad_watch({"repos": {"r": table}}), "")
+        for table, name in (({"watch": "yes"}, "watch must"), ({"watch": 1}, "watch must"), ({"watch_days": 0}, "watch_days"), ({"watch_days": 1.5}, "watch_days"), ({"watch_days": True}, "watch_days"), ({"watch_days": "7"}, "watch_days")):
+            with self.subTest(table=table):
+                self.assertIn(f"repos.r.{name}", bad_watch({"repos": {"r": table}}))
+
+    def test_bots_are_a_list_of_logins(self):
+        self.assertEqual(bad_watch({"repos": {"r": {"bots": ["copilot-pull-request-reviewer"]}}}), "")
+        for bots in ("copilot", [1], {}):
+            self.assertIn("repos.r.bots must", bad_watch({"repos": {"r": {"bots": bots}}}))
+
+class DroppedReply(unittest.TestCase):
+    def test_a_dropped_reply_can_start_again(self):
+        for run, restart in ((cli.Run("r", "reply-7", "/x", "main", {"steps": []}, status="done", replying=True, landed="dropped"), True), (None, False)):
+            engine = mock.Mock()
+            engine.store.exists.return_value = run is not None
+            engine.store.load.return_value = run
+            engine.review_ready.return_value = False
+            with cli_patch("repo_of", return_value=("r", "7")), cli_patch("ReplySource"), cli_patch("load"):
+                cli.begin_reply(engine, {"repos": {"r": {"path": "/x"}}}, "u")
+            self.assertEqual(engine.start.call_args.kwargs["restart"], restart)
+
+class ReviewSettings(unittest.TestCase):
+    def test_the_defaults_assume_no_team(self):
+        self.assertEqual(review_settings({}, {}), {"mode": "silent", "claim": "none", "after_post": "none", "block_failing_ci": False, "copilot": False})
+
+    def test_a_repo_can_differ_from_you(self):
+        found = review_settings({"review": {"mode": "claimed", "claim": "github-reviewer"}}, {"review": {"claim": "none"}})
+        self.assertEqual(found, {"mode": "claimed", "claim": "none", "after_post": "none", "block_failing_ci": False, "copilot": False})
+
+    def test_a_typo_is_an_error(self):
+        with self.assertRaisesRegex(KeyError, "review"):
+            review_settings({"review": {"claim": "slack"}}, {})
+
+class Delivering(unittest.TestCase):
+    def steps(self, cfg):
+        engine = mock.Mock()
+        with cli_patch("make_source"):
+            cli.begin(engine, {"repos": {"r": {"path": "/x"}}} | cfg, "r", "7")
+        return [step["id"] for step in engine.start.call_args.args[4]["steps"]]
+
+    def test_copilot_reviews_the_draft_only_when_you_turn_it_on(self):
+        self.assertNotIn("copilot", self.steps({}))
+        self.assertEqual(self.steps({"review": {"copilot": True}})[-2:], ["ci", "copilot"])
+
+class QueueHeld(unittest.TestCase):
+    def test_a_ticket_labelled_in_jira_leaves_backlog(self):
+        source = mock.Mock()
+        source.held.return_value = ["DE-9"]
+        with cli_patch("make_source", return_value=source), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.queue_held({"repos": {"r": {}}}), {})
+        source.move.assert_called_once_with("DE-9", "queued")
+
+    def test_one_it_cant_move_says_why(self):
+        source = mock.Mock()
+        source.held.return_value = ["DE-9"]
+        source.move.side_effect = ValueError("DE-9 has no route to To Do")
+        with cli_patch("make_source", return_value=source):
+            self.assertIn("no route to To Do", cli.queue_held({"repos": {"r": {}}})["r/DE-9"])
+
+    def test_a_source_with_no_statuses_is_left_alone(self):
+        with cli_patch("make_source", return_value=object()):
+            self.assertEqual(cli.queue_held({"repos": {"r": {}}}), {})
+
+class FollowUp(unittest.TestCase):
+    def test_a_follow_up_is_filed_like_the_runs_ticket_with_the_title_from_the_first_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "follow-up.md"
+            note.write_text("# Fix the postcode descriptions\n\nThey name the wrong sources.\n", encoding="utf-8")
+            jira, engine = mock.Mock(label="ai"), mock.Mock()
+            jira.hand_on_new.return_value = "DE-9"
+            run = Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[])
+            with cli_patch("make_source", return_value=jira):
+                self.assertEqual(cli.follow_up(engine, {"repos": {"r": {}}}, run, str(note)), "DE-9")
+        origin, repo, title, body, drop = jira.hand_on_new.call_args.args
+        self.assertEqual((origin, repo, title, body), ("DE-1", "", "Fix the postcode descriptions", "They name the wrong sources."))
+        self.assertIn("designed", drop)
+        engine.store.event.assert_called_once_with(run, "follow_up_filed", ticket="DE-9")
+
+    def test_the_lines_under_the_title_set_parent_size_and_labels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "follow-up.md"
+            note.write_text("# Protect the raw copies\nparent: none\nsize: X-Small (1 Day)\nlabels: platform, dbt\n\nOne tag turns on every guard.\n", encoding="utf-8")
+            jira = mock.Mock(label="ai")
+            jira.hand_on_new.return_value = "DE-9"
+            with cli_patch("make_source", return_value=jira):
+                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+        self.assertEqual(jira.hand_on_new.call_args.args[3], "One tag turns on every guard.")
+        self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt"]})
+
+    def test_a_file_with_no_title_files_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "follow-up.md"
+            note.write_text("\n", encoding="utf-8")
+            jira = mock.Mock()
+            with cli_patch("make_source", return_value=jira), self.assertRaises(KeyError):
+                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+        jira.hand_on_new.assert_not_called()
+
+if __name__ == "__main__":
+    unittest.main()

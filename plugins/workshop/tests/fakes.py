@@ -1,0 +1,536 @@
+"""Shared by the tests split out of test_engine.py: fakes and helpers, never tests of their own."""
+
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop.engine import CI_SETTLE, Engine  # noqa: E402
+from workshop.pipeline import load  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.sources import Ticket  # noqa: E402
+from workshop.store import Store  # noqa: E402
+from workshop.tools import Conflict  # noqa: E402
+
+
+class FakeSource:
+    def __init__(self):
+        self.claimed, self.reports, self.finished, self.moves, self.said = [], [], [], [], []
+        self.is_closed = False
+        self.closed_asked, self.closed_fails = 0, False
+        self.guard_reason = ""
+
+    def get(self, key):
+        return Ticket(key, "Title", "Body")
+
+    def claim(self, key):
+        self.claimed.append(key)
+
+    def report(self, key, text):
+        self.reports.append(text)
+
+    def finish(self, key):
+        self.finished.append(key)
+
+    def guard(self, key, below=""):
+        self.guarded_below = below
+        return self.guard_reason
+
+    def move(self, key, stage):
+        self.moves.append(stage)
+
+    def comments(self, key, since):
+        return self.said
+
+    def closed(self, key):
+        self.closed_asked += 1
+        if self.closed_fails:
+            raise ToolError("no answer")
+        return self.is_closed
+
+class FakeTickets(FakeSource):
+    """A ticket that can be read and written, as Prepare needs."""
+
+    def __init__(self):
+        super().__init__()
+        self.text, self.tags, self.labelled = "Body", [], []
+        self.label, self.queue = "", []
+
+    def ready(self):
+        return self.queue
+
+    def body(self, key):
+        return self.text
+
+    def rewrite(self, key, text):
+        self.text = text
+
+    def tag(self, key, label):
+        self.tags.append(label)
+
+    def untag(self, key, label):
+        self.tags.remove(label)
+
+    def labels(self, key):
+        return self.labelled
+
+class OnAPr(unittest.TestCase):
+    """A run that fixes your own PR, whose checks a test sets."""
+
+    URL = "https://example.test/o/r/pull/7"
+    RED = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
+    GREEN = [{"name": "test", "state": "SUCCESS", "link": "https://ci.test/2"}, {"name": "lint", "state": "SKIPPED", "link": ""}]
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = FakeTools(self.root), mock.Mock()
+        self.source.get.return_value = Ticket("ci-7", "Mine", "Adds a thing", self.URL)
+        self.source.queued_at.return_value = None
+        self.source.guard.return_value = ""
+        self.source.closed.return_value = False  # a Mock's answer is truthy, and would drop a delivery in the way
+        self.source.queued_at.return_value = None
+        self.tools.behind, self.tools.pr = 1, {"isDraft": True}
+        self.now = 1000.0
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
+
+    def later(self, run, seconds=CI_SETTLE + 1):
+        self.now += seconds
+        return self.engine.advance(run)
+
+def acted(engine):
+    return [(e["what"], e["step"]) for e in engine.store.history() if e["type"] == "intervened"]
+
+class FakeThrottle:
+    def __init__(self):
+        self.held = ""
+
+    def hold_steps(self):
+        return self.held
+
+    def snapshot(self):
+        return {"5h": 10, "7d": 20}
+
+def to_draft(*kept):
+    """The ticket pipeline up to its draft PR, plus any of the steps named that it leaves out. TicketCi, TicketCopilot and PrText cover those."""
+    pipeline = load("ticket")
+    return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] != "pr-text") or s["id"] in kept]}
+
+class FakeTools:
+    """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
+
+    def __init__(self, root):
+        self.root, self.work = root, root / "wt"
+        self.identity = True
+        self.statuses = {}
+        self.screens = {}
+        self.models = {}
+        self.advisors = {}
+        self.notes = []
+        self.reviews, self.review_notes, self.open_already = [], None, False
+        self.prompts, self.lines, self.started, self.closed = [], [], [], []
+        self.commands, self.stopped, self.limits = [], [], []
+        self.touched_files, self.touched_between = [], ()
+        self.changed, self.commits, self.pushes = [], [], 0
+        self.commit_fails = False
+        self.pr = ""
+        self.created = 0
+        self.ahead_count = 1
+        self.worktrees = 0
+        self.tracked = []
+        self.reloads, self.threads_loaded, self.followed = [], 0, 0
+        self.snapshots = 0
+        self.removed, self.closed_workspaces, self.remove_fails = [], [], False
+        self.lost, self.boards, self.rerequested = set(), [], []
+        self.denied = []
+        self.heads, self.ancestor = ["one", "two"], True
+        self.ci, self.ci_head = [], ""
+        self.marked = {}
+        self.talks, self.focused = [], ""
+        self.behind, self.ci_started = 0, []
+        self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
+        self.copilot_on = True
+        self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
+        self.files_on_disk, self.files_at = {}, {}
+        self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.reruns = []
+        self.efforts, self.ttls, self.kept = {}, {}, []
+
+
+    def refused(self, work, since):
+        return list(self.denied)
+    def mark(self, pane, label):
+        self.marked[pane] = label
+
+    def start_ci(self, command, work, branch):
+        self.ci_started.append((command, branch))
+
+    def pr_context(self, url, work):
+        thread = lambda resolved, body: {"isResolved": resolved, "isOutdated": False, "path": "a.py", "line": 3, "comments": {"nodes": [{"body": body, "author": {"login": "copilot"}}]}}  # noqa: E731
+        return {"state": "OPEN", "isDraft": True, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "", "headRefOid": "abcdef12", "baseRefName": "dev",
+                "checks": [{"name": "build", "state": "SUCCESS", "link": ""}], "reviewThreads": {"nodes": [thread(True, "fixed"), thread(False, "still\nopen")]},
+                "reviews": {"nodes": []}, "comments": {"nodes": [{"body": "/azp run", "author": None}]}}
+
+    def ci_status(self, command, work, branch):
+        return f"run for {branch}"
+
+    def rerun_checks(self, work, links):
+        self.reruns.append(links)
+
+    def ask_copilot(self, work, pr):
+        self.copilot_asked += 1
+        return self.copilot_on
+
+    def copilot(self, work, pr, since):
+        return self.copilot_reviewed, [t for t in self.copilot_threads if t["id"] not in self.answered_threads]
+
+    def answer_thread(self, work, pr, comment, thread, body):
+        self.answered_threads[thread] = (comment, body)
+
+    def start_command(self, command, work, output, finished, then="", limit=0, stack_dump=0):
+        self.commands.append(command)
+        self.then = then
+        self.limits.append((limit, stack_dump))
+        return 4242
+
+    def stop_command(self, pid):
+        self.stopped.append(pid)
+
+    def touched(self, work, before, after):
+        self.touched_between = (before, after)
+        return self.touched_files
+    def identity_ok(self, repo):
+        return self.identity
+
+    def pr_worktree(self, repo, number, base):
+        self.work.mkdir(exist_ok=True)
+        return self.work, "their-branch"
+
+    def fork_point(self, work, base):
+        return "abc123"
+
+    since: int | Exception | None = 0  # lines changed since the handover
+    timeline_events: list | Exception = []
+
+    def changed_since(self, repo, url, base, fork, handed, merge_commit, head):
+        self.measured = [*getattr(self, "measured", []), (url, base, fork, handed, merge_commit, head)]
+        if isinstance(self.since, Exception):
+            raise self.since
+        return self.since
+
+    def timeline(self, url):
+        if isinstance(self.timeline_events, Exception):
+            raise self.timeline_events
+        return self.timeline_events
+
+    def remove_worktree(self, repo, work):
+        if self.remove_fails:
+            raise ToolError("wt: worktree has uncommitted changes")
+        self.removed.append(work)
+
+    def back_to_board(self, pane):
+        self.boards.append(pane)
+
+    def rerequest(self, repo, number, also=()):
+        self.rerequested.append(f"{repo}#{number}")
+        self.also = list(also)
+
+    standing = {}  # by PR URL: who approves it
+
+    def approvers(self, url):
+        return list(self.standing.get(url, []))
+
+    def close_workspace(self, pane):
+        self.closed_workspaces.append(pane)
+
+    def unpushed(self, work, branch):
+        return self.behind
+
+    def snapshot(self, work):
+        self.snapshots += 1
+        return f"tree{self.snapshots}"
+
+    def load_threads(self, work):
+        self.threads_loaded += 1
+
+    def head(self, work):
+        return self.heads[0]
+
+    def follow_pr(self, work, branch, base):
+        self.followed += 1
+        self.heads.pop(0)
+
+    def contains(self, work, commit):
+        return self.ancestor
+
+    def tracked_changes(self, work):
+        return list(self.tracked)
+
+    def worktree(self, repo, branch, base):
+        self.worktrees += 1
+        self.work.mkdir(exist_ok=True)
+        return self.work
+
+    def linked(self, repo, path, label):
+        self.labels = [*getattr(self, "labels", []), label]
+        return "p1"
+
+    def split(self, pane, path):
+        return "p2"
+
+    def workspace(self, path, label):
+        return "w9:p1"
+
+    def talk(self, pane, files, text):
+        self.talks.append((pane, files, text))
+
+    def focus(self, pane):
+        self.focused = pane
+
+    def pane_alive(self, pane):
+        return pane not in self.lost
+
+    def open_review(self, pane, work, base, reload=False):
+        self.reviews.append((pane, base))
+        self.reloads.append(reload)
+        return [{"path": "a.py", "hunks": [{"newRange": [1, 5]}]}]
+
+    def replace_notes(self, work, notes):
+        self.review_notes = notes
+
+    def notify(self, title, body):
+        self.notes.append(title)
+        self.bodies = [*getattr(self, "bodies", []), body]
+
+    def pr_state(self, url):
+        return {"state": "OPEN", "isDraft": True} | (self.pr if isinstance(self.pr, dict) else {})
+
+    in_merge = False
+
+    def merging(self, work):
+        return self.in_merge
+
+    def undo(self, work, old):
+        return [f"git revert -m 1 {self.head(work)}"]
+
+    def checks(self, url):
+        return self.ci_head or self.heads[0], list(self.ci)
+
+    mergeable = "MERGEABLE"
+    reviews_said, comments_said, threads_said = (), (), ()
+
+    def conversation(self, url):
+        return {"viewer": "me", "reviews": {"nodes": list(self.reviews_said)}, "comments": {"nodes": list(self.comments_said)}, "reviewThreads": {"nodes": list(self.threads_said)}}
+
+    def health(self, url):
+        head, checks = self.checks(url)
+        return {"mergeable": self.mergeable, "head": head, "checks": checks, "state": self.pr_state(url)["state"], "draft": self.pr_state(url)["isDraft"]}
+
+    reaches = False
+
+    def reached(self, repo, pr, commit, branches):
+        self.asked_reach = [*getattr(self, "asked_reach", []), (repo, pr, commit, branches)]
+        return self.reaches
+
+    def background(self, work, since):
+        return getattr(self, "pending", set())
+
+    resets = 0.0  # when the limit that cut the last turn off resets
+
+    def cut_off(self, work, since):
+        return self.resets
+
+    def spent(self, work, since, until):
+        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
+
+    def close_pane(self, pane):
+        self.closed.append(pane)
+
+    def title(self, pane, label):
+        self.titles = {**getattr(self, "titles", {}), pane: label}
+
+    def point_review(self, work, pane):
+        self.pointed = [*getattr(self, "pointed", []), pane]
+
+    def agent_status(self, name):
+        return self.statuses.get(name, "gone")
+
+    def screen(self, pane):
+        return self.screens.get(pane, "")
+
+    def local_settings(self, work):
+        return self.local
+
+    def restore_settings(self, work, text):
+        self.local = text
+
+    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl=""):
+        self.kept.append((before, model, advisor, effort, ttl))
+        self.local = json.dumps({"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
+        return self.local
+
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", *, flag):
+        self.efforts[name], self.ttls[name] = effort, ttl
+        self.befores.append(before)
+        self.servers[name], self.bases[name] = servers, base
+        self.local = '{"by": "workshop"}'
+        if wrote:
+            wrote(self.local)
+        if self.start_fails:
+            raise ToolError("herdr agent failed: agent_pane_not_found")
+        self.started.append(name)
+        self.files = files
+        self.models[name] = model
+        self.advisors[name] = advisor
+        self.statuses[name] = "idle"
+
+    def prompt(self, name, text):
+        # A step sends a line pointing at its prompt file: keep the line and what it points at, as the agent reads both.
+        pointed = re.search(r"read `([^`]+)` and follow it\.$", text, re.IGNORECASE)
+        self.lines.append(text)
+        self.prompts.append((name, text + "\n\n" + Path(pointed[1]).read_text(encoding="utf-8") if pointed else text))
+        self.statuses[name] = "working"
+
+    def changes(self, work):
+        return list(self.changed)
+
+    def remote_tip(self, work, branch):
+        return self.tips.get(branch, "")
+
+    def made_here(self, work, commit):
+        return commit in self.made
+
+    def branch_secrets(self, work, base):
+        return list(self.in_branch)
+
+    def secrets_committed(self, work, since, base):
+        self.secret_checks.append((since, base))
+        return list(self.secrets)
+
+    def rule_changes(self, work, base):
+        return list(self.rules)
+
+    def read_file(self, path):
+        return self.files_on_disk.get(path)
+
+    def file_at(self, work, ref, path):
+        return self.files_at.get(ref)
+
+    diff: list = []
+
+    def changed_lines(self, work, base):
+        if isinstance(self.diff, Exception):
+            raise self.diff
+        return list(self.diff)
+
+    def commit_all(self, work, message):
+        if self.commit_fails:
+            raise ToolError("git commit failed: empty ident name")
+        self.commits.append(message)
+        self.tracked = []  # committed, so nothing is left in the checkout
+        return list(self.held)
+
+    def ahead(self, work, base):
+        return self.ahead_count
+
+    def mark_ready(self, work, pr):
+        self.readied = pr
+
+    def mark_draft(self, work, pr):
+        self.drafted = pr
+
+    def review_open(self, work):
+        return self.open_already
+
+    def push(self, work, branch):
+        self.pushes += 1
+
+    def current_branch(self, work):
+        return getattr(self, "on_branch", "")
+
+    branch_kept = True
+
+    def has_branch(self, repo, branch):
+        return self.branch_kept
+
+    def discard(self, work, paths):
+        self.discarded = [*getattr(self, "discarded", []), *paths]
+        self.changed = [line for line in self.changed if line[3:] not in paths]
+
+    def find_pr(self, work, branch):
+        return self.pr
+
+    def create_pr(self, work, branch, base, title, body):
+        self.created += 1
+        self.created_with = (title, body)
+        self.pr = "https://example.test/pr/1"
+        return self.pr
+
+    def edit_pr(self, work, pr, title, body):
+        self.edited = [*getattr(self, "edited", []), (pr, title)]
+
+    tips, conflict = {}, False
+
+    def tip(self, work, branch):
+        return self.tips.get(branch, self.heads[0])
+
+    def move_onto(self, work, base, old):
+        if self.conflict:
+            raise Conflict("moving onto x hit a conflict")
+        self.moved = [*getattr(self, "moved", []), (base, old)]
+
+    def force_push(self, work, branch, lease=""):
+        self.forced = [*getattr(self, "forced", []), branch]
+        self.leases = [*getattr(self, "leases", []), lease]
+
+    def retarget(self, work, pr, base):
+        self.retargeted = (pr, base)
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.tools = FakeTools(self.root)
+        self.source = FakeSource()
+        self.now = 1000.0
+        self.throttle = FakeThrottle()
+        self.engine = self.fresh_engine()
+
+    def fresh_engine(self):
+        # A new engine on the same state folder: what a crash and restart leaves.
+        return Engine(self.tools, Store(self.root / "state"), lambda run: self.source, self.throttle, lambda: self.now)
+
+    def kept(self):
+        path = self.engine.store.root / "runs" / "repo--DE-1"
+        path.mkdir(exist_ok=True)
+        return path
+
+    def start(self):
+        return self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
+
+    def finish_agent(self, run, agent, step, text="done"):
+        (self.kept() / f"{step}.md").write_text(f"## Decision\n\nWhat: A\nAsk: B?\n\n{text}", encoding="utf-8")
+        self.tools.statuses[agent] = "idle"
+        return self.engine.advance(run)
+
+    def to_verify(self):
+        run = self.start()
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(run, run.step_agent, "implement")
+
+    def park_gone(self, run):
+        """A gone agent starts again once, so it takes two goes to stop the run."""
+        for _ in range(2):
+            self.tools.statuses[run.step_agent or run.agent] = "gone"
+            run = self.engine.advance(run)
+        self.assertEqual(run.status, "parked")
+        return run
+
+TEMPLATE = "## Description\n<!-- what and why -->\n\n## Related Issue\n<!-- the ticket -->\n"
+
+HOOKS = '{"hooks": {"Stop": ["x"]}}'
