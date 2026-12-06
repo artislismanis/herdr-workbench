@@ -286,6 +286,13 @@ class Tools:
         run("git", "fetch", "origin", base, branch, cwd=work)
         run("git", "reset", "--keep", f"origin/{branch}", cwd=work)
 
+    def own_commits(self, work: Path, since: str) -> int:
+        return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
+
+    def reset_onto(self, work: Path, base: str) -> None:
+        run("git", "fetch", "origin", base, cwd=work)
+        run("git", "reset", "--keep", f"origin/{base}", cwd=work)
+
     def head(self, work: Path) -> str:
         return run("git", "rev-parse", "HEAD", cwd=work).strip()
 

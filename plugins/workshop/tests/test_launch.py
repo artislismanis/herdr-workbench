@@ -56,6 +56,27 @@ class StackOn(unittest.TestCase):
         self.assertIsNone(self.stack_on(chain))
         self.assertIsNotNone(self.stack_on(chain[1:], reason="blocked by DE-1."))
 
+class StartOnAStack(unittest.TestCase):
+    """A start by hand stacks a blocked ticket as the tick does."""
+
+    def begin(self, reason, stack=True, **kwargs):
+        engine = mock.Mock()
+        below = cli.Run(repo="r", key="DE-0", repo_path="/x", base="main", pipeline={"steps": []}, branch="workshop/de-0", pr="u")
+        engine.store.exists.side_effect = lambda name, key: key == "DE-0"
+        engine.store.load.return_value = below
+        with cli_patch("make_source") as tickets, cli_patch("load"):
+            tickets.return_value.guard.return_value = reason
+            cli.begin(engine, {"repos": {"r": {"path": "/x", "stack": stack}}}, "r", "DE-1", **kwargs)
+        return engine.start.call_args
+
+    def test_a_ticket_blocked_by_an_open_pr_starts_on_its_branch(self):
+        call = self.begin("blocked by DE-0.", override=True, restart=True)
+        self.assertEqual((call.args[3], call.kwargs["below"]), ("workshop/de-0", "DE-0"))
+
+    def test_otherwise_it_starts_on_the_base(self):
+        for call in (self.begin(""), self.begin("blocked by DE-0.", stack=False), self.begin("blocked by DE-0, DE-5.")):
+            self.assertEqual((call.args[3], call.kwargs["below"]), ("main", ""))
+
 class Commands(unittest.TestCase):
     def check(self, **repo):
         return bad_commands({"repos": {"r": repo}})
