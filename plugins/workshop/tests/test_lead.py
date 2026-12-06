@@ -11,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fakes import Case  # noqa: E402
 
 from workshop import lead  # noqa: E402
+from workshop.engine import RETRY_AFTER  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.tools import UsageLimit  # noqa: E402
 
 DECIDED = "- Databricks profile: `dev`, for every command and check."
 
@@ -88,6 +91,62 @@ class Lead(Case):
         self.assertEqual(lead.unsettled(self.engine, run), run.reason)
         lead.remember(run, lead.unsettled(self.engine, run), "Use `dev`.")
         self.assertTrue(self.workflow.read_text(encoding="utf-8").endswith(f"{DECIDED}\n- Which Databricks profile? Use `dev`.\n"))
+
+
+class LeadOnTheLimit(Lead):
+    """A look the 5h limit refuses is made after the reset, not given up."""
+
+    RESET = 9000.0
+
+    def refusing(self, error):
+        self.limited = [error]
+
+        def claude(prompt, model, tools):
+            if self.limited:
+                raise self.limited[0]
+            return self.claude(prompt, model, tools)
+
+        self.tools.claude = claude
+
+    def after(self, run):
+        return json.loads((self.engine.store.files(run) / lead.LEAD).read_text(encoding="utf-8")).get("after")
+
+    def left_for_you(self):
+        return "lead_left" in [e["type"] for e in self.engine.store.history()]
+
+    def test_a_stop_it_could_not_look_at_waits_for_the_reset(self):
+        self.refusing(UsageLimit("limit", self.RESET))
+        run = self.park_gone(self.start())
+        run = lead.look_stopped(self.engine, run, {})
+        self.assertEqual((run.status, self.left_for_you(), self.after(run)), ("parked", False, self.RESET + RETRY_AFTER))
+        self.assertEqual(lead.suggestion(self.engine, run), "")
+        self.now = self.RESET
+        lead.look_stopped(self.engine, run, {})
+        self.limited.clear()
+        self.assertEqual(self.calls, [])  # no look before the reset, so none made
+        self.now = self.RESET + RETRY_AFTER
+        self.reply = {"retry": True, "note": "", "why": "Gone."}
+        run = lead.look_stopped(self.engine, run, {})
+        self.assertEqual((len(self.calls), run.status), (1, "running"))
+
+    def test_a_question_it_could_not_look_at_waits_for_the_reset(self):
+        self.tools.claude = self.claude
+        run = self.asking()
+        self.refusing(UsageLimit("limit", self.RESET))
+        run = lead.look(self.engine, run, {})
+        self.assertEqual((run.status, self.left_for_you(), self.after(run)), ("waiting", False, self.RESET + RETRY_AFTER))
+        self.now = self.RESET
+        lead.look(self.engine, run, {})
+        self.limited.clear()
+        self.assertEqual(self.calls, [])
+        self.now = self.RESET + RETRY_AFTER
+        run = lead.look(self.engine, run, {})
+        self.assertEqual((len(self.calls), run.status), (1, "running"))
+
+    def test_another_failure_is_left_for_you_as_before(self):
+        self.refusing(ToolError("claude failed: nope"))
+        run = lead.look_stopped(self.engine, self.park_gone(self.start()), {})
+        self.assertEqual((self.left_for_you(), self.after(run)), (True, None))
 
 
 class LeadOnStops(Lead):
