@@ -1,0 +1,379 @@
+"""What the command line and the tick both use: the config, the run lock, and starting a run."""
+
+import fcntl
+import json
+import os
+import re
+import sys
+import time
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .backlog import SNAPSHOT, github_repo
+from .boardview import Work, full_pile
+from .chat import Chat
+from .engine import STOPS, SWEEPS, Engine, Park
+from .keep import WATCH_DAYS
+from .pipeline import load
+from .shell import ToolError
+from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
+from .store import SIZING, Run, Store
+from .throttle import hours_of
+from .tools import Tools
+
+
+PATIENCE = 15 * 60  # seconds a person's command waits its turn, as what you ask for no later tick picks up
+
+TICKET_KEY = re.compile(r"\d+|[A-Z][A-Z0-9]*-\d+")
+
+TITLE = 72
+
+STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
+
+def config_path() -> Path:
+    return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
+
+def config() -> dict[str, Any]:
+    return tomllib.loads(config_path().read_text(encoding="utf-8"))
+
+def state_root() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "workshop"
+
+def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]:
+    """Yours, and a repo's can differ. The defaults assume nothing about how a team claims reviews."""
+    found = {"mode": "silent", "claim": "none", "after_post": "none", "block_failing_ci": False, "copilot": False} | cfg.get("review", {}) | repo.get("review", {})
+    if found["mode"] not in ("silent", "claimed") or found["claim"] not in CLAIMS or found["after_post"] not in ("none", "chat-reply"):
+        raise KeyError(f"[review] takes mode silent or claimed, claim {', '.join(CLAIMS)}, and after_post none or chat-reply")
+    if "chat" in (found["claim"].split("-")[0], found["after_post"].split("-")[0]) and "chat" not in cfg:
+        raise KeyError("a chat claim or reply needs a [chat] table")
+    return found
+
+def agent_token(cfg: dict[str, Any]) -> str:
+    """The token agents get as GH_TOKEN, or "" with none set. One that's set and can't be read raises, as agents would quietly get your login instead."""
+    github = cfg.get("github", {})
+    if not isinstance(github, dict):
+        raise ValueError("github must be a table")
+    if "agent_token_file" not in github:
+        return ""
+    named = github["agent_token_file"]
+    if not isinstance(named, str) or not (path := Path(named).expanduser()).is_absolute():
+        raise ValueError("github.agent_token_file must be a full path, or one from ~")
+    try:
+        found = path.read_text(encoding="utf-8").split()
+    except UnicodeError:
+        raise ValueError(f"github.agent_token_file: {path} isn't text") from None
+    except OSError as failed:
+        raise ValueError(f"github.agent_token_file: can't read {path}: {failed.strerror}") from None
+    if len(found) != 1:
+        raise ValueError(f"github.agent_token_file: {path} must hold one token and nothing else")
+    return found[0]
+
+def chat_of(cfg: dict[str, Any]) -> Chat | None:
+    return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg)).claude) if "chat" in cfg else None
+
+def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
+    def find(run: Run) -> Source:
+        repo = cfg["repos"][run.repo]
+        path = Path(repo["path"]).expanduser()
+        if run.preparing:
+            return PrepareSource(make_source(run.repo, repo, cfg.get("jira", {})), cfg.get("backlog", {}))
+        if run.sweeping:
+            declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
+            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined)
+        if run.replying:
+            return ReplySource(path, repo.get("bots", []))
+        if run.fixing:
+            return CiSource(path)
+        return PullRequestSource(path, review_settings(cfg, repo)["claim"], chat_of(cfg)) if run.reviewing else make_source(run.repo, repo, cfg.get("jira", {}))
+
+    return find
+
+FOLLOW_UP_FIELDS = ("parent", "size", "labels")
+
+def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
+    """Work the person leaves out of this run, filed like its ticket but not prepared or queued. Workshop holds the Jira token, so an agent files it without seeing the token."""
+    title, _, body = Path(path).read_text(encoding="utf-8").strip().partition("\n")
+    if not (title := title.lstrip("# ").strip()):
+        raise KeyError(f"{path} needs the title on its first line")
+    lines, fields = body.strip().split("\n"), {}
+    while lines and (name := lines[0].partition(":")[0].strip().lower()) in FOLLOW_UP_FIELDS:
+        fields[name] = lines.pop(0).partition(":")[2].strip()
+    if "labels" in fields:
+        fields["labels"] = [label.strip() for label in fields["labels"].split(",") if label.strip()]
+    source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
+    key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
+    engine.store.event(run, "follow_up_filed", ticket=key)
+    return key
+
+def budget_for(cfg: dict[str, Any]) -> Callable[[Run], float]:
+    """A repo's max_usd beats the top level's, and 0 turns it off. A run whose repo has left the config has none."""
+
+    def find(run: Run) -> float:
+        repo = cfg.get("repos", {}).get(run.repo)
+        return 0 if repo is None else repo.get("max_usd", cfg.get("max_usd", 0))
+
+    return find
+
+def bad_budget(cfg: dict[str, Any]) -> bool:
+    """Checked at startup, as a wrong type would only fail once a step ends, outside what stops a run cleanly."""
+    found = [table["max_usd"] for table in (cfg, *cfg.get("repos", {}).values()) if "max_usd" in table]
+    return any(isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0 for value in found)
+
+def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
+    """The repo's own time limit for qa, or 0 to keep the step's."""
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("qa_minutes", 0)
+
+def flaky_for(cfg: dict[str, Any]) -> Callable[[Run], list[str]]:
+    """The names of the repo's checks that get one rerun when they fail."""
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("flaky_checks", [])
+
+def bad_commands(cfg: dict[str, Any]) -> str:
+    """What's wrong with a repo's commands, qa_minutes or flaky_checks, if anything. Checked at startup, as it would otherwise only fail once a run reaches it."""
+    for name, repo in cfg.get("repos", {}).items():
+        minutes = repo.get("qa_minutes", 1)
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
+            return f"repos.{name}.qa_minutes must be a whole number, 1 or more"
+        flaky = repo.get("flaky_checks", [])
+        if not isinstance(flaky, list) or not all(isinstance(one, str) and one.strip() for one in flaky):
+            return f"repos.{name}.flaky_checks must be a list of check names, none of them empty"
+        commands = repo.get("commands", {})
+        if not isinstance(commands, dict):
+            return f"repos.{name}.commands must be a table"
+        for step, command in commands.items():
+            single = step in ("ci", "ci_by_hand", "ci_status")
+            steps = command if isinstance(command, list) and not single else [command]
+            if not steps or not all(isinstance(one, str) and one.strip() for one in steps):
+                return f"repos.{name}.commands.{step} must be a command" + ("" if single else " or a list of commands") + ", none of them empty"
+    return ""
+
+def bad_watch(cfg: dict[str, Any]) -> str:
+    for name, repo in cfg.get("repos", {}).items():
+        if not isinstance(repo.get("watch", False), bool):
+            return f"repos.{name}.watch must be true or false"
+        days = repo.get("watch_days", WATCH_DAYS)
+        if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+            return f"repos.{name}.watch_days must be a whole number, 1 or more"
+        bots = repo.get("bots", [])
+        if not isinstance(bots, list) or not all(isinstance(bot, str) for bot in bots):
+            return f"repos.{name}.bots must be a list of logins"
+    return ""
+
+def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
+    repo = cfg["repos"][name]
+    source = make_source(name, repo, cfg.get("jira", {}))
+    path = Path(repo["path"]).expanduser()
+    pipeline = load(repo.get("pipeline", "ticket"), path, name)
+    if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
+        pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
+    base = below.branch if below else repo.get("base", "main")
+    return engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "")
+
+def repo_of(cfg: dict[str, Any], url: str) -> tuple[str, str]:
+    """The configured repo and number of a PR. Matched on origin, because a repo's table can have any name."""
+    found = re.fullmatch(r"https://[^/]+/([^/]+)/([^/]+)/pull/(\d+)/?", url)
+    if found is None:
+        raise KeyError(f"not a PR link: {url}")
+    for name, repo in cfg["repos"].items():
+        path = Path(repo["path"]).expanduser()
+        if github_repo(path) == f"{found[1]}/{found[2]}":
+            return name, found[3]
+    raise KeyError(f"{found[1]}/{found[2]} needs a [repos] table with its path before workshop can review its PRs")
+
+def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") -> Run:
+    name, number = repo_of(cfg, url)
+    repo = cfg["repos"][name]
+    path = Path(repo["path"]).expanduser()
+    settings = review_settings(cfg, repo)
+    claimed = (mode or settings["mode"]) == "claimed"
+    source = PullRequestSource(path, settings["claim"] if claimed else "none", chat_of(cfg))
+    key = f"pr-{number}"
+    again = engine.store.exists(name, key) and engine.review_ready(engine.store.load(name, key))
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), claimed=claimed)
+
+def begin_reply(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
+    name, number = repo_of(cfg, url)
+    repo = cfg["repos"][name]
+    path = Path(repo["path"]).expanduser()
+    source = ReplySource(path, repo.get("bots", []))
+    key = f"reply-{number}"
+    old = engine.store.load(name, key) if engine.store.exists(name, key) else None
+    again = old is not None and (engine.review_ready(old) or old.landed == "dropped")
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("reply_pipeline", "reply"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), replying=True)
+
+def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
+    name, number = repo_of(cfg, url)
+    repo = cfg["repos"][name]
+    path = Path(repo["path"]).expanduser()
+    source = CiSource(path)
+    key = f"ci-{number}"
+    again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True)
+
+def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
+    name, number = repo_of(cfg, url)
+    repo = cfg["repos"][name]
+    path = Path(repo["path"]).expanduser()
+    source = CiSource(path)
+    key = f"conflict-{number}"
+    again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("conflict_pipeline", "fix-conflict"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True, resolving=True)
+
+def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, str]:
+    """The repo and key. A ticket's key, or words, which you've just typed, so they become the ticket being prepared."""
+    first, slash, rest = ticket.partition("/")
+    name, key = (first, rest.strip()) if slash and first in cfg["repos"] else ("", ticket.strip())
+    if not name:
+        if len(cfg["repos"]) != 1:
+            raise KeyError(f"say which repo, as repo/key: {', '.join(cfg['repos'])}")
+        name = next(iter(cfg["repos"]))
+    if not TICKET_KEY.fullmatch(key):
+        tickets = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
+        # An intent file's key is its name, and creating it again would write over it.
+        if not (isinstance(tickets, MarkdownSource) and tickets.has(key)):
+            title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
+            key = tickets.create(title, key)
+    if engine.store.exists(name, key):
+        raise KeyError(f"{key} is already in delivery, so preparing it would change what's being built")
+    return name, key
+
+def prepare_source(cfg: dict[str, Any], name: str) -> PrepareSource:
+    return PrepareSource(make_source(name, cfg["repos"][name], cfg.get("jira", {})), cfg.get("backlog", {}))
+
+def take_suggestion(engine: Engine, ticket: str) -> str:
+    """The size suggested for a ticket, removing what was saved to ask about it."""
+    saved = engine.store.read(SIZING)
+    used = [asked for asked, entry in saved.items() if entry["ticket"] == ticket]
+    if not used:
+        return ""
+    found = [saved.pop(asked)["size"] for asked in used]
+    engine.store.write(SIZING, saved)
+    return found[-1]
+
+def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "") -> Run | None:
+    """A new ticket gets as much preparing as its size says: L, or none given, is every talk, M is one, and S goes straight to the queue with no run."""
+    name, key = find_ticket(engine, cfg, ticket)
+    repo = cfg["repos"][name]
+    path = Path(repo["path"]).expanduser()
+    source, prep = prepare_source(cfg, name), f"prep-{key}"
+    suggested = take_suggestion(engine, f"{name}/{key}")
+    stages = source.stages(prep)
+    new = not stages and not source.in_queue(prep)
+    chosen, by = "", ""
+    if new:
+        # Both before any label changes, so a refusal writes nothing.
+        if being_prepared(engine, name, key):
+            raise Park(f"{key} is already being prepared.")
+        if reason := source.guard(prep):
+            raise Park(f"{key} can't be prepared: {reason}")
+        held = "" if size else source.size(prep)
+        chosen, by = size or held or "L", "you" if size else "label" if held else "default"
+    which = ("medium_pipeline", "prepare-medium") if chosen == "M" else ("prepare_pipeline", "prepare")
+    pipeline = None if chosen == "S" else load(repo.get(*which), path, name)  # before the label, as a broken file stops here
+    if chosen:
+        source.set_size(prep, chosen)
+        engine.store.note(name, prep, "sized", size=chosen, by=by, suggested=suggested)
+    if pipeline is None:
+        source.move(prep, "designed")
+        try:
+            source.enqueue(prep)
+        except Exception:
+            source.dequeue(prep)  # it labels before it moves, and a queued ticket isn't asked its size
+            raise
+        source.sign(prep, "designed")  # last, so a move that fails leaves a ticket you can size again
+        print(f"{name}/{key} is small, so it's queued with no talk. Delivery's tasks step plans it.")
+        return None
+    # One stage at a time, whichever the ticket has reached, so each talk can wait for its moment. Past the last, you want to go again.
+    gates = [i for i, step in enumerate(pipeline["steps"]) if step.get("label") in stages]
+    at = gates[-1] + 1 if gates else 0
+    at = 0 if at == len(pipeline["steps"]) else at
+    until = max(i for i, step in enumerate(pipeline["steps"]) if step.get("stage") == pipeline["steps"][at].get("stage")) + 1
+    again = engine.store.exists(name, prep) and bool(engine.store.load(name, prep).landed)
+    return engine.start(name, prep, path, repo.get("base", "main"), pipeline, source, restart=again, preparing=True, at=at, until=until)
+
+def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> Run:
+    repo = cfg["repos"][name]
+    if going := next((r for r in engine.store.all() if r.repo == name and r.sweeping == sweep and not r.landed), None):
+        raise Park(f"The {sweep} sweep on {name} is still going, as {going.key}.")
+    seen = engine.store.read(SWEEPS)
+    entry = seen.setdefault(f"{name}/{sweep}", {})
+    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [])
+    entry["last"] = engine.clock()  # before it starts, so one that can't doesn't try again every tick
+    engine.store.write(SWEEPS, seen)
+    key = f"sweep-{sweep}-{time.strftime('%Y%m%d', time.gmtime(engine.clock()))}"
+    # A second one the same day takes the finished one's key.
+    return engine.start(name, key, Path(repo["path"]).expanduser(), repo.get("base", "main"), load(f"sweep-{sweep}", Path(repo["path"]).expanduser(), name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), sweeping=sweep)
+
+def being_prepared(engine: Engine, name: str, key: str) -> bool:
+    prep = f"prep-{key}"
+    return engine.store.exists(name, prep) and not engine.store.load(name, prep).landed
+
+def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str) -> Run | None:
+    """The run a blocked ticket can start on top of: its one blocker's, with a PR open, in a repo that stacks."""
+    blocker = re.fullmatch(r"blocked by #?([\w.-]+)\.", reason)
+    if not repo.get("stack") or not blocker or not engine.store.exists(name, blocker[1]):
+        return None
+    below = engine.store.load(name, blocker[1])
+    if not below.pr or below.landed or below.merged_by or below.on_a_pr:
+        return None
+    depth, layer = 1, below
+    while layer.below and engine.store.exists(name, layer.below):
+        depth, layer = depth + 1, engine.store.load(name, layer.below)
+    return below if depth < STACK_DEPTH else None
+
+def running(engine: Engine) -> list[Run]:
+    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at]  # a talk waits on you, so it takes no slot
+
+def work_of(cfg: dict[str, Any]) -> Work:
+    """Your hours, which any wait on you is counted in."""
+    return hours_of(cfg.get("throttle", {}))
+
+def read_limits(engine: Engine) -> None:
+    engine.throttle.update(engine.tools.claude_usage())
+
+def your_pile(engine: Engine, cfg: dict[str, Any]) -> str:
+    limit = cfg.get("max_waiting", 0)
+    return full_pile(engine.store.all(), engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), limit) if limit else ""
+
+def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
+    active = running(engine)
+    return len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or your_pile(engine, cfg))
+
+def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
+    """Makes the move q makes, for a ticket labelled in Jira itself. One it can't move says why under status."""
+    stuck: dict[str, str] = {}
+    for name, repo in cfg["repos"].items():
+        source = make_source(name, repo, cfg.get("jira", {}))
+        for key in source.held() if hasattr(source, "held") else []:
+            try:
+                source.move(key, "queued")
+                print(f"{name}: moved {key} out of a status the timer skips")
+            except STOPS as failed:
+                stuck[f"{name}/{key}"] = f"Queued, but held in a status the timer skips: {failed}"
+    return stuck
+
+def save_skipped(skipped: dict[str, str]) -> None:
+    (state_root() / "skipped.json").write_text(json.dumps(skipped, indent=2), encoding="utf-8")
+
+def locked(root: Path, work: Callable[[], None], patience: float = 0) -> bool:
+    deadline = time.monotonic() + patience
+    with (root / "lock").open("w") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    return False  # another tick has this; the next one catches up
+                time.sleep(0.2)
+        work()
+        return True
+
+def waited(root: Path, work: Callable[[], None]) -> None:
+    """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up."""
+    if locked(root, work):
+        return
+    print("Workshop is busy. This runs as soon as it's free.", file=sys.stderr, flush=True)
+    if not locked(root, work, PATIENCE):
+        raise ToolError(f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")
