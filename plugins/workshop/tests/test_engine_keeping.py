@@ -475,6 +475,67 @@ class TicketCi(Case):
         self.now += seconds
         return self.engine.advance(run)
 
+    def red_then_fixed(self, run, says="VERDICT: RERUN\n"):
+        """Red CI sends the run to implement, which says `says` and changes nothing."""
+        self.tools.ci = self.RED
+        run = self.later(run)
+        self.assertEqual(run.current["id"], "implement")
+        return self.finish_agent(run, run.step_agent or "ws-de-1", "implement", says)
+
+    def at_ci_on_one_tree(self):
+        self.tools.tree = "same"
+        return self.at_ci()
+
+    def reviews_started(self):
+        return [a for a, _ in self.tools.prompts if "ai-review" in a]
+
+    def test_a_ci_rerun_with_no_change_skips_the_second_review(self):
+        run = self.red_then_fixed(self.at_ci_on_one_tree())
+        self.assertEqual(self.reviews_started(), ["ws-de-1-ai-review-1"])
+        self.assertEqual(run.current["id"], "ci")
+        skipped = [e for e in self.engine.store.events(run) if e["type"] == "review_skipped"]
+        self.assertEqual([(e["step"], e["head"]) for e in skipped], [("ai-review", "one")])
+        self.assertIn("PASS", (self.kept() / "ai-review.md").read_text())
+
+    def test_a_changed_tree_runs_the_review_again(self):
+        run = self.at_ci_on_one_tree()
+        self.tools.tree = "other"
+        run = self.red_then_fixed(run, "VERDICT: FIXED\n")
+        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-2"))
+
+    def test_a_head_that_left_the_branch_runs_the_review_again(self):
+        run = self.at_ci_on_one_tree()
+        self.tools.ancestor = False
+        run = self.red_then_fixed(run)
+        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-2"))
+
+    def test_only_a_pass_is_remembered(self):
+        run = self.at_ci_on_one_tree()
+        run.passed.pop("ai-review")  # as after a review that asked for changes
+        run = self.red_then_fixed(run)
+        self.assertEqual(run.current["id"], "ai-review")
+
+    def test_a_retry_runs_the_review_again(self):
+        run = self.at_ci_on_one_tree()
+        run.step, run.phase = run.index_of("ai-review"), ""
+        run.status, run.reason = "parked", "stopped"
+        run = self.engine.retry(run)
+        self.assertEqual((run.passed, run.current["id"], run.step_agent), ({}, "ai-review", "ws-de-1-ai-review-2"))
+
+    def test_a_run_on_a_pr_never_skips_a_review(self):
+        run = self.at_ci_on_one_tree()
+        step = run.pipeline["steps"][run.index_of("ai-review")]
+        self.assertTrue(self.engine._unchanged(run, step))
+        run.phase = ""
+        run.replying = True
+        self.assertFalse(self.engine._unchanged(run, step))
+
+    def test_a_prompt_of_its_own_runs_the_review(self):
+        run = self.at_ci_on_one_tree()
+        step = run.pipeline["steps"][run.index_of("ai-review")]
+        run.next_prompt = "fix-ci.md"
+        self.assertFalse(self.engine._unchanged(run, step))
+
     def test_the_draft_is_yours_once_ci_is_green(self):
         run = self.at_ci()
         self.tools.ci = self.GREEN

@@ -143,7 +143,7 @@ class FakeTools:
         self.worktrees = 0
         self.tracked = []
         self.reloads, self.threads_loaded, self.followed = [], 0, 0
-        self.snapshots = 0
+        self.snapshots, self.tree = 0, None  # a tree set here is every snapshot's, as with no change
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denied = []
@@ -252,7 +252,7 @@ class FakeTools:
 
     def snapshot(self, work):
         self.snapshots += 1
-        return f"tree{self.snapshots}"
+        return self.tree or f"tree{self.snapshots}"
 
     def load_threads(self, work):
         self.threads_loaded += 1

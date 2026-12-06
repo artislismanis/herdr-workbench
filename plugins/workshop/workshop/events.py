@@ -138,6 +138,11 @@ EVENTS = {
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL"), "commit": Field("the first commit that reverts it")}),
     "refused": Event("2026-12-03", "An agent asked a question after the settings refused it a command.", {"step": Field("the step that asked"), "commands": Field("the first line of each refused command")}),
     "rework": Event("2026-11-22", "Changes agreed in your self-review sent the run back to build."),
+    "review_skipped": Event(
+        "2026-12-06",
+        "A read-only step was skipped, as nothing had changed since it last passed.",
+        {"step": STEP, "head": Field("the commit it would have reviewed")},
+    ),
     "rule_retried": Event(
         "2026-11-30",
         "A retry rule took a step's stop, or reran its flaky checks, so it didn't reach you or the lead agent.",

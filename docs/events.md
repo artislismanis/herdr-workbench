@@ -461,6 +461,15 @@ hunk couldn't be opened or loaded. Since 2026-10-31.
 |---|---|---|---|
 | `reason` | always |  | why, as text |
 
+## `review_skipped`
+
+A read-only step was skipped, as nothing had changed since it last passed. Since 2026-12-06.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `head` | always |  | the commit it would have reviewed |
+
 ## `rework`
 
 Changes agreed in your self-review sent the run back to build. Since 2026-11-22.
