@@ -343,6 +343,11 @@ class Facts(Case):
         self.assertEqual((facts["why"], facts["next"]), (run.reason, self.engine.next_action(run)))
         self.assertEqual(set(facts["cost"]), {"rounds", "total"})
 
+    def test_your_turn_sends_you_to_herdr_not_to_the_board(self):
+        run = self.start()
+        run.your_turn = True
+        self.assertEqual(self.engine.next_action(run), "It's waiting for you in herdr workspace DE-1")
+
     def test_a_running_run_has_nothing_to_answer(self):
         facts = self.engine.facts(self.start())
         self.assertEqual(set(facts), FACTS)

@@ -365,6 +365,8 @@ class Interventions:
 
     def next_action(self, run: Run) -> str:
         """What a person does now, for a run that's waiting on one."""
+        if run.your_turn:  # an interactive step is still running, so there's nothing to answer
+            return f"It's waiting for you in herdr workspace {run.key}"
         if run.deployed == "preprod":
             return "In preprod. It lands when it reaches prod"
         if run.on_a_pr and not run.fixing:
