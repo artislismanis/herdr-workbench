@@ -379,7 +379,10 @@ class Stats(unittest.TestCase):
     def test_cache_writes_and_setup_cover_only_rounds_that_record_them(self):
         new = {**spent("1", "ai-review"), "cache_write_5m": 10, "cache_write_1h": 30, "setup_tokens": 20_000}
         text = stats([spent("1", "ai-review"), new, {**new, "setup_tokens": 22_000}, spent("1", "build")])
-        self.assertIn("Cache writes by step:\n  ai-review: 40% of input (5m 10%, 1h 30%)\nSetup tokens by step:\n  ai-review: 21,000 tokens, average of 2", text)
+        self.assertIn("Cache writes by step:\n  ai-review: 40% of input (5m 10%, 1h 30%)\nSetup tokens by step:\n  ai-review: 21,000 before (2)", text)
+        after = {**new, "setup_tokens": 12_000, "launch": "trimmed"}
+        self.assertIn("  ai-review: 21,000 before (2), 12,000 after (1)", stats([new, {**new, "setup_tokens": 22_000}, after]))
+        self.assertIn("  ai-review: 12,000 after (1)", stats([after]))
         old = stats([spent("1", "build")])
         self.assertNotIn("Cache writes", old)
         self.assertNotIn("Setup tokens", old)

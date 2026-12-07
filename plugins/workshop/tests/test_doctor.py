@@ -14,12 +14,18 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, probe_run, pipelines, preflight, prompts, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
-from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pipelines, preflight, probe_run, prompts, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.pipeline import blocks  # noqa: E402
+from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
 
 
 def flag_file():
     return Path(tempfile.mkdtemp()) / "agent-settings" / "a.json"
+
+
+def trimmed():
+    """What a launched agent holds of settings: the deny list, and the tasks step's launch profile."""
+    return with_launch(agent_settings(Path("/w"), base="main"), launch_profile(blocks()["tasks"], Path("/w"), skills=False))
 
 
 def given(argv):
@@ -32,7 +38,7 @@ class Launch(unittest.TestCase):
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.workspace.return_value = "p1"
-        full = agent_settings(Path("/w"), base="main")
+        full = trimmed()
         tools.launched_settings.return_value = full
         tools.local_settings.return_value = json.dumps(full)
         tools.offered_tools.return_value = ["WebFetch"]
@@ -44,7 +50,7 @@ class Launch(unittest.TestCase):
         self.assertEqual((kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), (Path("/w"), "main", "medium", "1h"))
 
     def launch(self, process=None, local=None, offered=(), unread=(([], []),), status=(), token=""):
-        full = agent_settings(Path("/w"), base="main")
+        full = trimmed()
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.workspace.return_value = "p1"
@@ -97,14 +103,14 @@ class Launch(unittest.TestCase):
 
     def test_fails_without_the_deny_list_on_the_process_or_in_the_file(self):
         for gone in ("Bash(git reset --hard*)", "Bash(git push * HEAD:main)"):
-            short = {"permissions": {"deny": [r for r in agent_settings(Path("/w"), base="main")["permissions"]["deny"] if r != gone]}}
+            short = {"permissions": {"deny": [r for r in trimmed()["permissions"]["deny"] if r != gone]}, "autoMemoryEnabled": False}
             for found, where in ((self.launch(process={}), "its process"), (self.launch(local=short), "settings.local.json")):
                 self.assertFalse(found.ok)
                 self.assertIn(where, found.detail)
             self.assertIn(gone, self.launch(local=short).detail)
 
     def test_with_a_token_fails_where_the_agent_didnt_get_it(self):
-        full = agent_settings(Path("/w"), base="main")
+        full = trimmed()
         holding = full | {"env": {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}}
         self.assertTrue(self.launch(process=holding, local=holding, token=TOKEN).ok)
         self.assertEqual(self.started_with.call_args_list.count(mock.call(TOKEN)), 1)
@@ -114,6 +120,14 @@ class Launch(unittest.TestCase):
             self.assertIn("the agent token is missing from", found.detail)
             self.assertIn(where, found.detail)
             self.assertNotIn(TOKEN, found.detail)
+
+    def test_fails_without_the_trim_in_the_process_or_the_file(self):
+        full = trimmed()
+        for stripped, where in (({k: v for k, v in full.items() if k != "autoMemoryEnabled"}, "auto-memory"), (full | {"permissions": {"deny": [r for r in full["permissions"]["deny"] if not r.startswith("Edit(//w/")]}}, "deny list")):
+            for process, local in ((stripped, full), (full, stripped)):
+                found = self.launch(process=process, local=local)
+                self.assertFalse(found.ok)
+                self.assertIn(where, found.detail)
 
     def test_fails_when_the_first_turn_carried_a_connector(self):
         found = self.launch(offered=["WebFetch", "mcp__claude_ai_Slack__slack_send_message"])

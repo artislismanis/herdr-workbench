@@ -18,10 +18,10 @@ from urllib.parse import quote
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
-from .pipeline import EFFORT, PipelineError, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Tools, agent_settings, claude_settings, script, slug, token_env
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, token_env
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
@@ -69,11 +69,12 @@ def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
-        Tools(token).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", flag=settings / f"{agent}.json")  # the flags a run's own agent gets
+        launch = launch_profile(blocks()["tasks"], path, skills=False)
+        Tools(token).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", launch=launch, flag=settings / f"{agent}.json")  # the flags a run's own agent gets, the trimmed launch too, so a flag Claude Code refuses fails here
         run("herdr", "agent", "prompt", agent, LAUNCH_PROMPT, "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
-        if problem := unguarded(path, pane, started, base, token):
+        if problem := unguarded(path, pane, started, base, token, launch):
             return Result(title, False, problem)
         missing, unseen = transcript_gaps(path, started)
         if Tools().agent_status(agent) == "blocked":
@@ -161,13 +162,15 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         flag.unlink(missing_ok=True)
 
 
-def unguarded(work: Path, pane: str, since: float, base: str, token: str = "") -> str:
+def unguarded(work: Path, pane: str, since: float, base: str, token: str = "", launch: Launch | None = None) -> str:
     """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
-    wanted = set(agent_settings(work, base=base)["permissions"]["deny"])
+    wanted = set(agent_settings(work, base=base)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
     kept = json.loads(Tools().local_settings(work) or "{}")
     for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
         if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):
             return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
+        if launch and settings.get("autoMemoryEnabled") is not False:
+            return f"auto-memory isn't turned off in {where}, so the agent would load its memory"
         if any(settings.get("env", {}).get(key) != value for key, value in token_env(token).items()):
             return f"the agent token is missing from {where}, so the agent would use your gh login"
     offered = Tools().offered_tools(work, since)
