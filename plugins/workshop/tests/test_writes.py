@@ -1,6 +1,7 @@
 import unittest
 from unittest import mock
 
+from cli_patch import cli_patch
 from fakes import Case
 
 from workshop.engine_base import PENDING
@@ -36,7 +37,8 @@ class Pending(Case):
         self.source.move_fails = False
         self.now += 300
         self.throttle.hold_new, self.throttle.working = lambda active: "", lambda: False
-        tick(self.engine, CFG)
+        with cli_patch("save_skipped"):
+            tick(self.engine, CFG)
         self.assertEqual(self.source.moves, ["working"])
         self.assertEqual(self.waiting(), [])
         self.assertEqual(len(self.logged("write_retried")), 1)
