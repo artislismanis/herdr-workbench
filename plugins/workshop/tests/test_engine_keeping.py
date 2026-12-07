@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -509,11 +510,55 @@ class TicketCi(Case):
         run = self.red_then_fixed(run)
         self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-2"))
 
-    def test_only_a_pass_is_remembered(self):
-        run = self.at_ci_on_one_tree()
-        run.passed.pop("ai-review")  # as after a review that asked for changes
+    def at_ci_with_pr_text(self):
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")})  # the shipped pipeline, not yours
+        env.start()
+        self.addCleanup(env.stop)
+        self.tools.tree = "same"
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("ci", "pr-text"), self.source)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\nWhy.", encoding="utf-8")
+        run = self.finish_agent(run, "ws-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
+        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
+        return run
+
+    def test_a_ci_rerun_with_no_change_skips_both_ai_review_and_pr_text(self):
+        run = self.at_ci_with_pr_text()
+        text = (self.kept() / "pr.md").read_bytes()
         run = self.red_then_fixed(run)
-        self.assertEqual(run.current["id"], "ai-review")
+        self.assertEqual([a for a, _ in self.tools.prompts if "ai-review" in a or "pr-text" in a], ["ws-de-1-ai-review-1", "ws-de-1-pr-text-1"])
+        events = self.engine.store.events(run)
+        self.assertEqual([(e["step"], e["head"]) for e in events if e["type"] == "review_skipped"], [("ai-review", "one"), ("pr-text", "one")])
+        done = [e for e in events if e["type"] == "step" and e["step"] == "pr-text" and e["state"] == "done"]
+        self.assertEqual(done[-1]["verdict"], "READY")
+        self.assertEqual((self.kept() / "pr.md").read_bytes(), text)
+        self.assertEqual(run.current["id"], "ci")
+
+    def test_a_changed_file_runs_both_again(self):
+        run = self.at_ci_with_pr_text()
+        self.tools.tree = "other"
+        run = self.red_then_fixed(run, "VERDICT: FIXED\n")
+        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-2"))
+        run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        self.assertEqual((run.current["id"], run.step_agent), ("pr-text", "ws-de-1-pr-text-2"))
+
+    def test_a_later_verdict_that_is_not_a_pass_forgets_the_pass(self):
+        for verdict in ("CHANGES_NEEDED", "NEEDS_YOU"):
+            with self.subTest(verdict=verdict):
+                self.setUp()  # a fresh run for each verdict
+                run = self.at_ci_on_one_tree()
+                self.tools.tree = "other"
+                run = self.red_then_fixed(run, "VERDICT: FIXED\n")
+                self.assertEqual(run.step_agent, "ws-de-1-ai-review-2")
+                run = self.finish_agent(run, run.step_agent, "ai-review", f"VERDICT: {verdict}\n")
+                self.assertNotIn("ai-review", run.passed)
+                if verdict == "CHANGES_NEEDED":
+                    self.assertEqual(run.current["id"], "implement")
+                    self.tools.tree = "same"  # the very files the first PASS was on
+                    run = self.finish_agent(run, run.step_agent or "ws-de-1", "implement")
+                    self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-3"))
 
     def test_a_retry_runs_the_review_again(self):
         run = self.at_ci_on_one_tree()

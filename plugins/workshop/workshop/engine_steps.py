@@ -13,6 +13,12 @@ from .store import Run
 from .tools import PREFLIGHT_SECONDS
 
 
+def _kept_verdict(step: dict[str, Any]) -> str:
+    """The verdict a skip keeps: PASS, or READY for a step that can only say READY; else empty."""
+    verdicts = step.get("verdict", ())
+    return "PASS" if "PASS" in verdicts else "READY" if list(verdicts) == ["READY"] else ""
+
+
 class Steps:
     """The part of the engine that runs one step of a run."""
 
@@ -93,9 +99,10 @@ class Steps:
             self._agent_finished(run, step)
 
     def _unchanged(self, run: Run, step: dict[str, Any]) -> bool:
-        """A review that passed this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
+        """A read-only step that passed, or wrote its text for, this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
         run.seen = ""
-        if not step.get("read_only") or step.get("interactive") or "PASS" not in step.get("verdict", ()):
+        kept = _kept_verdict(step)
+        if not kept or not step.get("read_only") or step.get("interactive"):
             return False
         if run.on_a_pr or run.preparing or run.sweeping or run.merged_by or run.next_prompt:
             return False
@@ -106,7 +113,7 @@ class Steps:
             return False
         run.seen = ""  # nothing new was seen, so the record stands
         self.store.event(run, "review_skipped", step=step["id"], head=head)
-        self._step_done(run, step, self._report(run, step), "PASS")
+        self._step_done(run, step, self._report(run, step), kept)
         return True
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
@@ -445,7 +452,7 @@ class Steps:
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
         if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted
-            if verdict == "PASS":
+            if verdict == _kept_verdict(step):
                 run.passed[step["id"]] = [run.seen, run.read_head]
             else:
                 run.passed.pop(step["id"], None)
