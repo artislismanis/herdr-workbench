@@ -207,6 +207,22 @@ class Watching(unittest.TestCase):
             self.ask_again()
         self.assertEqual(self.engine.store.read(APPROVALS)[self.URL]["lost"], ["ana"])
 
+    def test_asking_again_leaves_out_whoever_has_approved_since(self):
+        self.lost(lost=["ana", "bo"])
+        self.tools.standing = {self.URL: ["bo"]}
+        self.ask_again()
+        self.assertEqual(self.tools.also, ["ana"])
+        self.assertEqual(self.engine.store.read(APPROVALS), {})
+        self.assertEqual([(e["type"], e["key"]) for e in self.engine.store.history()], [("rerequested", "7")])
+
+    def test_a_loss_everyone_has_made_good_is_cleared_without_a_note(self):
+        self.lost()
+        self.tools.standing = {self.URL: ["ana"]}
+        self.ask_again()
+        self.assertEqual((self.tools.rerequested, self.tools.also), ([f"{self.root}#7"], []))
+        self.assertEqual(self.engine.store.read(APPROVALS), {})
+        self.assertEqual(self.engine.store.history(), [])
+
     def test_a_second_loss_adds_to_the_one_waiting_for_your_go(self):
         self.lost(had=["bo", "cy"])
         self.tools.standing = {self.URL: ["cy"]}
