@@ -544,7 +544,9 @@ class Steps:
         told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
         sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"
         text = prompt_text("self-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr).replace("{key}", f"{run.repo}/{run.key}")
-        if not gone and run.loops.get("rework#"):
+        if not gone and run.reworked:
             text = f"{self._reworked(run)}\n\n{text}"
+        run.reworked = False
+        self.save(run)
         sent.write_text(text + "\n", encoding="utf-8")
         self.tools.prompt(run.agent, f"Read `{sent}` and follow it.")
