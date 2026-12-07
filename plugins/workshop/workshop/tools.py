@@ -15,9 +15,10 @@ import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import cost, prs
+from .pipeline import SUBAGENT_MODEL
 from .shell import ToolError, run, run_json, write_private
 from .throttle import FIVE_HOUR_LIMIT, LENGTHS, reset_time, within
 
@@ -194,6 +195,41 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
+class Launch(NamedTuple):
+    """What one agent's step adds to how it starts: flags, which a resume loses, and settings, which a resume keeps."""
+
+    args: list[str]
+    settings: dict[str, Any]
+
+    def handed_over(self) -> "Launch":
+        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch."""
+        return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")})
+
+
+def launch_profile(step: dict[str, Any], work: Path, *, skills: bool) -> Launch:
+    """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
+    tools = step.get("tools") or []
+    args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
+    settings: dict[str, Any] = {"autoMemoryEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
+    # Edit rules cover every tool that writes a file, so Write still reaches the run's folder and not the checkout.
+    if step.get("read_only") and tools and "Edit" not in tools:
+        settings["permissions"] = {"deny": [worktree_edit(work)]}
+    return Launch(args, settings)
+
+
+def worktree_edit(work: Path) -> str:
+    return f"Edit(/{work}/**)"
+
+
+def with_launch(settings: dict[str, Any], launch: Launch | None) -> dict[str, Any]:
+    """Settings with a launch profile's added: its deny rules join the list and its env joins the env."""
+    if launch is None:
+        return settings
+    extra = launch.settings
+    deny = [*settings.get("permissions", {}).get("deny", []), *extra.get("permissions", {}).get("deny", [])]
+    return settings | {k: v for k, v in extra.items() if k not in ("env", "permissions")} | {"permissions": settings.get("permissions", {}) | {"deny": deny}, "env": settings.get("env", {}) | extra["env"]}
+
+
 def token_env(token: str) -> dict[str, str]:
     """What gives a process the agent token in place of your gh login, or nothing without one. Both names, so a script that reads the other one gets it too."""
     return {"GH_TOKEN": token, "GITHUB_TOKEN": token} if token else {}
@@ -210,7 +246,7 @@ def settings_file(path: Path, settings: dict[str, Any]) -> str:
     return shlex.quote(str(path))
 
 
-def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", token: str = "") -> str:
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", token: str = "", launch: Launch | None = None) -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
@@ -227,9 +263,10 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = rules.get("deny", [])
     if servers and set(DENY) <= set(kept):  # an earlier agent's file, so its block on every server is workshop's
         kept = [rule for rule in kept if rule != "mcp__*"]
+    kept = [rule for rule in kept if rule != worktree_edit(work)]  # an earlier read-only step's, which would lock a builder out of the code
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
-    found = with_token(found, token)
+    found = with_token(with_launch(found, launch), token)
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the token is never in a file git would pick up.
     if subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
@@ -286,6 +323,13 @@ class Tools:
         run("git", "fetch", "origin", base, branch, cwd=work)
         run("git", "reset", "--keep", f"origin/{branch}", cwd=work)
 
+    def own_commits(self, work: Path, since: str) -> int:
+        return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
+
+    def reset_onto(self, work: Path, base: str) -> None:
+        run("git", "fetch", "origin", base, cwd=work)
+        run("git", "reset", "--keep", f"origin/{base}", cwd=work)
+
     def head(self, work: Path) -> str:
         return run("git", "rev-parse", "HEAD", cwd=work).strip()
 
@@ -317,7 +361,7 @@ class Tools:
 
     def workshop(self, *args: str) -> None:
         # The command, not the engine, so the board takes the same lock as everything else.
-        run(f"{Path.home()}/.local/bin/workshop", *args)
+        run(f"{Path.home()}/.local/bin/workshop", *args, env=os.environ | {"WORKSHOP_VIA": "board"})
 
     def focus(self, pane: str) -> None:
         run("herdr", "workspace", "focus", pane.split(":")[0])
@@ -621,24 +665,24 @@ class Tools:
         return json.loads(done.stdout)["result"]["agent"]["agent_status"]
         return json.loads(done.stdout)["result"]["agent"]["agent_status"]
 
-    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", *, flag: Path) -> None:
+    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path) -> None:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
-        settings = agent_settings(work, servers, base) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
+        settings = with_launch(agent_settings(work, servers, base) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
         write_private(flag, json.dumps(with_token(settings, self.agent_token)))
         if work is not None:
-            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl)
+            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch)
             if wrote:
                 wrote(written)
-        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag))
+        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []))
 
-    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "") -> str:
+    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
-        return keep_on_resume(work, model, advisor, before, servers, base, effort, ttl, self.agent_token)
+        return keep_on_resume(work, model, advisor, before, servers, base, effort, ttl, self.agent_token, launch)
 
     def local_settings(self, work: Path) -> str | None:
         path = work / LOCAL_SETTINGS
@@ -941,6 +985,9 @@ class Tools:
 
     def edit_pr(self, work: Path, pr: str, title: str, body: str) -> None:
         run("gh", "pr", "edit", pr, "--title", title, "--body", body, cwd=work)
+
+    def edit_pr_body(self, work: Path, pr: str, body: str) -> None:
+        run("gh", "pr", "edit", pr, "--body", body, cwd=work)
 
     def create_pr(self, work: Path, branch: str, base: str, title: str, body: str) -> str:
         made = run("gh", "pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body, cwd=work)

@@ -98,7 +98,7 @@ Every sweep also gets the repo's open tickets, so it doesn't propose what's alre
 
 ## From outside the board
 
-On a `fix` or an agent's question, a plain comment of your own on the ticket counts as an answer, and closing the ticket counts as `d`. A running run is also dropped before its next step starts when its ticket is closed, unless its PR has merged. A PR it has already opened stays open. They're read at the next tick, or on `r`. The same actions exist as commands and ticket comments:
+On a `fix` or an agent's question, a plain comment of your own on the ticket counts as an answer, and closing the ticket counts as `d`. A running run is also dropped before its next step starts when its ticket is closed, unless its PR has merged. A PR it has already opened stays open. They're read at the next tick, or on `r`. An agent's question answered anywhere but on the ticket gets a `No longer needed:` comment under it. The same actions exist as commands and ticket comments:
 
 | Key | Terminal | On the ticket |
 |---|---|---|

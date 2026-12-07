@@ -336,6 +336,10 @@ A stopped step was taken as good enough by hand. Since 2026-10-31.
 
 A review was posted to its PR. Since 2026-11-01.
 
+## `pr_body_updated`
+
+A new PR description a reply run drafted went out on your go, before its replies. Since 2026-12-06.
+
 ## `prepared`
 
 A talk to prepare a ticket ended. Since 2026-11-01.
@@ -567,7 +571,8 @@ What a round of an agent step, a lead agent's look or a chat call used. Since 20
 | `asked` | sometimes |  | whether an agent step's round stopped to ask you something |
 | `cache_write_5m` | sometimes | 2026-11-28 | input tokens written to the 5-minute cache |
 | `cache_write_1h` | sometimes | 2026-11-28 | input tokens written to the 1-hour cache |
-| `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a `fresh` step's new agent |
+| `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it |
+| `launch` | sometimes | 2026-12-06 | `trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory |
 | `models` | sometimes | 2026-11-29 | every model a chat call or a lead agent's look used |
 
 ## `split`

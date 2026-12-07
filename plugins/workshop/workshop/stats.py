@@ -103,11 +103,11 @@ def _cache_writes(rounds: list[dict[str, Any]]) -> list[str]:
 
 
 def _setup(rounds: list[dict[str, Any]]) -> list[str]:
-    by_step = defaultdict(list)
+    by_step: dict[str, dict[bool, list[int]]] = defaultdict(lambda: {False: [], True: []})
     for e in rounds:
         if "setup_tokens" in e:
-            by_step[e["step"]].append(e["setup_tokens"])
-    lines = [f"  {name}: {sum(n) / len(n):,.0f} tokens, average of {len(n)}" for name, n in sorted(by_step.items())]
+            by_step[e["step"]][e.get("launch") == "trimmed"].append(e["setup_tokens"])
+    lines = [f"  {name}: " + ", ".join(f"{sum(n) / len(n):,.0f} {label} ({len(n)})" for after, label in ((False, "before"), (True, "after")) if (n := sides[after])) for name, sides in sorted(by_step.items())]
     return ["Setup tokens by step:", *lines] if lines else []
 
 

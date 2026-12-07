@@ -158,7 +158,8 @@ class FakeTools:
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
         self.reruns = []
-        self.efforts, self.ttls, self.kept = {}, {}, []
+        self.efforts, self.ttls, self.kept, self.launches = {}, {}, [], {}
+        self.kept_launches = []
 
 
     def refused(self, work, since):
@@ -264,6 +265,15 @@ class FakeTools:
         self.followed += 1
         self.heads.pop(0)
 
+    own = 0  # commits the branch holds past its base
+
+    def own_commits(self, work, since):
+        self.counted_since = since
+        return self.own
+
+    def reset_onto(self, work, base):
+        self.reset = [*getattr(self, "reset", []), base]
+
     def contains(self, work, commit):
         return self.ancestor
 
@@ -368,13 +378,16 @@ class FakeTools:
     def restore_settings(self, work, text):
         self.local = text
 
-    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl=""):
+    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None):
+        self.kept_launches.append(launch)
         self.kept.append((before, model, advisor, effort, ttl))
         self.local = json.dumps({"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
         return self.local
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", *, flag):
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, handover=False, *, flag):
+        self.handovers = [*getattr(self, "handovers", []), handover]
         self.efforts[name], self.ttls[name] = effort, ttl
+        self.launches[name] = launch
         self.befores.append(before)
         self.servers[name], self.bases[name] = servers, base
         self.local = '{"by": "workshop"}'
@@ -472,6 +485,9 @@ class FakeTools:
 
     def edit_pr(self, work, pr, title, body):
         self.edited = [*getattr(self, "edited", []), (pr, title)]
+
+    def edit_pr_body(self, work, pr, body):
+        self.pr_bodies = [*getattr(self, "pr_bodies", []), (pr, body)]
 
     tips, conflict = {}, False
 

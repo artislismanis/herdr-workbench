@@ -32,11 +32,13 @@ APPROVALS = "approvals.json"  # by PR URL: who approved before a push of worksho
 PUSHES = 3  # pushes for one issue before it's yours, as three failures the same way mean the approach is wrong
 SWEEP_EVERY = {"weekly": 7 * 86400, "monthly": 30 * 86400}
 MANUAL = "manual"  # a sweep only you start, from Operate
+SKILL_LINE = re.compile(r"/[\w:.-]+( .*)?")  # a prompt that opens with this starts a skill
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
 FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
 RED_CI = "fix-ci.md"  # the prompt for failing checks, whichever step it goes to
 PR_TEXT = "pr.md"  # the title on its first line, then the description
+PR_BODY = "pr-body.md"  # a new description a reply run drafts, sent on your go with its replies
 TEMPLATES = (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", "pull_request_template.md", "docs/pull_request_template.md")
 
 

@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list [--json] | doctor [--no-launch] | schedule [<every>|off] | stats [--json] | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -22,7 +22,7 @@ from .boardview import Work, full_pile, heading, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
-from .finishing import DECIDED, SHOWN_SECONDS, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
+from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import FOLLOW_UP_FIELDS, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, agent_token, bad_budget, bad_commands, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, queue_held, read_limits, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
 from .pipeline import PipelineError, load
@@ -95,7 +95,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run) -> str:
             failed.append(f"{url}: {stop}")
     path.unlink()
     text = "\n".join([f"Approved and merged: {', '.join(done) or 'none'}.", *([f"Not merged: {'; '.join(failed)}"] if failed else [])])
-    engine.answer(run, text, who="Workshop, on the person's go,")
+    engine.answer(run, text, who="Workshop, on the person's go,", where="with merge-listed")
     return text
 
 
@@ -201,8 +201,8 @@ def show_refresh(cfg: dict[str, Any], store: Store) -> None:
     print(f"PRs: {snapshot['prs']['error'] or len(snapshot['prs']['items'])}")
 
 
-def show_doctor(cfg: dict[str, Any], launch: bool) -> int:
-    results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg))
+def show_doctor(cfg: dict[str, Any], launch: bool, probe: bool) -> int:
+    results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg), probe)
     for r in results:
         said = r.note if r.ok else r.detail
         print(f"{'ok  ' if r.ok else 'FAIL'} {r.name}{': ' + said if said else ''}")
@@ -214,6 +214,7 @@ ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look i
 
 def main(argv: list[str]) -> int:
     command = argv[0] if argv else ""
+    via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
     as_json = command in JSON_COMMANDS and "--json" in argv[1:]
     if as_json:
         argv = [argv[0], *(word for word in argv[1:] if word != "--json")]
@@ -317,6 +318,8 @@ def main(argv: list[str]) -> int:
             case "finish":
                 return finish(engine, root, cfg)
             case "approve":
+                if awaits_go(engine, run := engine.store.find(argv[1])):
+                    return finish_reply(engine, run, run.worktree, root)  # a reply run has no gate: your go is the finish preview
                 waited(root, lambda: print(engine.explain(engine.approve(engine.store.find(argv[1])))))
             case "reject":
                 waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), argv[2]))))
@@ -329,7 +332,7 @@ def main(argv: list[str]) -> int:
             case "keep":
                 waited(root, lambda: print(keep(engine, engine.store.find(argv[1]), argv[2])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True, where="on the board" if via == "board" else "by retry"))))
             case "pass":
                 waited(root, lambda: print(engine.explain(engine.accept(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "drop":
@@ -337,7 +340,7 @@ def main(argv: list[str]) -> int:
             case "list":
                 show_list(cfg, as_json)
             case "doctor":
-                return show_doctor(cfg, "--no-launch" not in argv)
+                return show_doctor(cfg, "--no-launch" not in argv, "--probe" in argv)
             case "schedule":
                 print(schedule(argv[1:]))
             case "stats":

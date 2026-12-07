@@ -11,3 +11,5 @@ The draft replies are in `{run}/replies.json`. Where what you build differs from
 Write `{out}`: what changed and why, and what the author should look at. Workshop then runs the repo's checks and a fresh AI review.
 
 If only the author can settle something and no safe choice exists, write the one question to `{run}/ask.md` and stop, without a report. If they answer you here in the pane instead, delete `{run}/ask.md` and finish the step. `{run}/answers.md`, if it exists, has their answers and guidance.
+
+Once the fixes and replies are drafted with no plan waiting, only one thing finishes a reply run. The author presses prefix+shift+u in this pane, or runs `workshop finish` in the worktree. That shows them all of it, then on their go pushes the fixes and posts the replies. It also sends `{run}/pr-body.md` as the new PR description, if that file exists. For a new description, write the whole of it there. When they say go, or ask you to push, post or finish, tell them to press prefix+shift+u. They have nothing else to run. To send them, never suggest `gh pr edit`, `workshop approve` or pushing by hand. None of them finish a reply run.

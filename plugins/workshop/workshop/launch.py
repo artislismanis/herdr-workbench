@@ -167,6 +167,8 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     pipeline = load(repo.get("pipeline", "ticket"), path, name)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
+    if below is None and repo.get("stack") and (reason := source.guard(key)):
+        below = stack_on(engine, repo, name, reason)
     base = below.branch if below else repo.get("base", "main")
     return engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "")
 

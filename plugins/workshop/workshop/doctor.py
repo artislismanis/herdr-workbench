@@ -17,11 +17,11 @@ from urllib.parse import quote
 
 from .backlog import github_repo
 from .cost import NOTICE
-from .engine import AFTER_MERGE_STEP, RESTACK_STEP
-from .pipeline import EFFORT, PipelineError, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
+from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
+from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Tools, agent_settings, claude_settings, script, slug, token_env
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, token_env
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
@@ -31,6 +31,7 @@ NOTICE_WAIT = 60  # seconds for a background command's notice, which comes after
 # The background command is there so the transcript holds the fields that say work is still running.
 LAUNCH_PROMPT = "Run `sleep 10` with the Bash tool, with run_in_background set to true. Don't wait for it or check on it: end your turn. When you're told it has finished, reply with the single word ready."
 NOT_PROBED = "stopping a task, background agents and a notice taken up mid-turn aren't checked"
+PROBE_TURN = 180  # seconds a probe's no-op turn may take
 TOKEN_SECONDS = 60  # a call that takes longer is waiting for someone to sign in
 EXPIRY_DAYS = 14
 PROBE_BRANCH = "workshop-doctor-probe"  # only ever named in a dry run, which writes nothing
@@ -68,11 +69,12 @@ def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
-        Tools(token).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", flag=settings / f"{agent}.json")  # the flags a run's own agent gets
+        launch = launch_profile(blocks()["tasks"], path, skills=False)
+        Tools(token).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", launch=launch, flag=settings / f"{agent}.json")  # the flags a run's own agent gets, the trimmed launch too, so a flag Claude Code refuses fails here
         run("herdr", "agent", "prompt", agent, LAUNCH_PROMPT, "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
-        if problem := unguarded(path, pane, started, base, token):
+        if problem := unguarded(path, pane, started, base, token, launch):
             return Result(title, False, problem)
         missing, unseen = transcript_gaps(path, started)
         if Tools().agent_status(agent) == "blocked":
@@ -92,13 +94,85 @@ def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
         shutil.rmtree(settings, ignore_errors=True)
 
 
-def unguarded(work: Path, pane: str, since: float, base: str, token: str = "") -> str:
+def on_screen(text: str) -> str:
+    """What kind of prompt a screen shows, by its wording."""
+    lowered = text.lower()
+    if "trust" in lowered:
+        return "a folder-trust prompt"
+    return "plan mode" if "plan mode" in lowered else "a prompt"
+
+
+def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> Result:
+    """Start one agent exactly as a step does, for one small turn, so what would stop a run nobody watches stops this."""
+    title = f"probe {name}"
+    branch = f"workshop-probe-{slug(name)}"
+    agent = f"ws-probe-{slug(name)}"[:AGENT_NAME]
+    folder = runs / f"{name}--doctor-probe"
+    flag = runs.parent / "agent-settings" / f"{agent}.json"
+    path = None
+    pane = ""
+    try:
+        path = Tools().worktree(repo, branch, base)
+        pane = Tools().linked(repo, path, "doctor probe")
+        folder.mkdir(parents=True, exist_ok=True)
+        prompt_file = folder / "prompt-probe-1.md"
+        prompt_file.write_text("Write OK to probe.md in " + str(folder) + " and stop.\n", encoding="utf-8")
+        effort, ttl = _effort_and_ttl({}, False)
+        step = blocks()["pr-text"]  # a read-only step: it may write in the run folder and not the checkout
+        launch = launch_profile(step, path, skills=bool(step.get("skills")))
+        began = time.monotonic()
+        try:
+            Tools(token).start_agent(agent, pane, folder, model=RANK[0], work=path, base=base, effort=effort, ttl=ttl, launch=launch, flag=flag)
+        except ToolError as stop:
+            seen = Tools().screen(pane)
+            return Result(title, False, f"the agent didn't start, with {on_screen(seen)} on screen: {seen or stop}")
+        if Tools().agent_status(agent) == "blocked":
+            seen = Tools().screen(pane)
+            return Result(title, False, f"{on_screen(seen)} is on screen: {seen}")
+        try:
+            Tools().prompt(agent, f"Read `{prompt_file}` and follow it.")
+        except ToolError as stop:
+            return Result(title, False, f"the agent never started the turn: {stop} {Tools().screen(pane)}".strip())
+        took = time.monotonic() - began
+        turn_began = time.monotonic()
+        while (status := Tools().agent_status(agent)) == "working":
+            if time.monotonic() - turn_began > PROBE_TURN:
+                return Result(title, False, f"the turn didn't finish in {PROBE_TURN} seconds: {Tools().screen(pane)}")
+            time.sleep(2)
+        if status == "blocked":
+            seen = Tools().screen(pane)
+            return Result(title, False, f"{on_screen(seen)} is on screen: {seen}")
+        if status == "gone":
+            return Result(title, False, "herdr lost the agent during the turn")
+        turn = time.monotonic() - turn_began
+        if not (folder / "probe.md").exists():
+            seen = Tools().screen(pane)
+            return Result(title, False, f"the agent ended its turn without writing probe.md, with {on_screen(seen)} on screen: {seen}")
+        return Result(title, True, note=f"took the prompt in {took:.0f}s, turn {turn:.0f}s")
+    except (ToolError, OSError, ValueError) as stop:
+        return Result(title, False, f"{stop} {Tools().screen(pane)}".strip())
+    finally:
+        if pane:
+            try:
+                Tools().close_workspace(pane)
+            except ToolError:
+                pass
+        if path:
+            subprocess.run(["git", "worktree", "remove", "--force", str(path)], cwd=repo, capture_output=True)
+        subprocess.run(["git", "branch", "-D", branch], cwd=repo, capture_output=True)
+        shutil.rmtree(folder, ignore_errors=True)
+        flag.unlink(missing_ok=True)
+
+
+def unguarded(work: Path, pane: str, since: float, base: str, token: str = "", launch: Launch | None = None) -> str:
     """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
-    wanted = set(agent_settings(work, base=base)["permissions"]["deny"])
+    wanted = set(agent_settings(work, base=base)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
     kept = json.loads(Tools().local_settings(work) or "{}")
     for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
         if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):
             return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
+        if launch and settings.get("autoMemoryEnabled") is not False:
+            return f"auto-memory isn't turned off in {where}, so the agent would load its memory"
         if any(settings.get("env", {}).get(key) != value for key, value in token_env(token).items()):
             return f"the agent token is missing from {where}, so the agent would use your gh login"
     offered = Tools().offered_tools(work, since)
@@ -413,19 +487,31 @@ def run_folder(runs: Path) -> Result:
     return Result("run folder trusted", trusted, f"Claude Code will ask before each run's agent may use {runs}, which stops the run. Run the install again, or cd {runs} && claude, accept, then /exit")
 
 
-def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "") -> list[Result]:
+def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str) -> Result:
+    """The probe on the first configured repo, once the tools it needs are known to work."""
+    if broken:
+        return Result("probe", False, f"fix these checks first: {', '.join(broken)}")
+    name, repo = next(iter(cfg["repos"].items()))
+    return probe_run(Path(repo["path"]).expanduser(), name, repo.get("base", "main"), runs, token)
+
+
+def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False) -> list[Result]:
     results = [*_tools(), settings_check("your Claude settings", claude_settings())]
     if token:
         results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))
     if runs:
         results.append(run_folder(runs))
-    if all(r.ok for r in results):
+    broken = [r.name for r in results if not r.ok]
+    if not broken:
         results.append(_try("gh login", "gh", "auth", "status"))
         results.append(_try("herdr server", "herdr", "workspace", "list"))
+        broken = [r.name for r in results[-1:] if not r.ok]
     used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token)
     results += models(used, launch, token)
+    if probe:
+        results.append(_probe(cfg, runs or Path("runs"), broken, token))
     # A command's output or an agent's screen can show the token, and a report mustn't.
     return [replace(r, detail=r.detail.replace(token, "<agent token>"), note=r.note.replace(token, "<agent token>")) for r in results] if token else results
 
