@@ -13,6 +13,7 @@ How work moves through it, and what you do at each point: [docs/workflow.md](doc
 | `~/.config/worktrunk/hooks/sync-default-branch` | `pre-switch`: fast-forwards the local default branch to its remote, so new branches start from the latest | Refreshed if it drifts |
 | `~/.claude/rules/herdr-workbench/workbench.md` | Claude rule, loaded in every session: one worktree per task, `uv run` / `poetry run`, PR size, stacks with `gh stack`. Under `$CLAUDE_CONFIG_DIR` when that's set | Refreshed if it drifts |
 | `~/.claude/skills/workshop-config/SKILL.md` | Claude skill that walks you through workshop's config, critical settings first, then writes or updates it. Under `$CLAUDE_CONFIG_DIR` when that's set | Refreshed if it drifts |
+| `~/.claude/skills/operate-workshop/SKILL.md` | Claude skill for driving workshop's runs: reads state through `--json`, says which commands only read and which act for you, and brings a decision to you as one question. Under `$CLAUDE_CONFIG_DIR` when that's set | Refreshed if it drifts |
 | `~/.config/herdr/config.toml` | A marked block at the bottom: `[update] version_check = false`, so the starter's pin is the only thing that moves herdr, plus the keys below. Checked with `herdr config check` before it's written; a clash with your settings (a table can't appear twice) stops the install | Block rewritten; everything above it is yours and stays |
 | `~/.claude/skills/herdr/SKILL.md` | herdr's agent skill, from `herdr --skill`, so it matches the installed binary | Refreshed if it drifts |
 | herdr's Claude integration | `herdr integration install claude`: a hook that lets herdr resume Claude sessions after a server restart | Installed if missing or not current |
@@ -123,7 +124,7 @@ CI runs both on every PR. Test installs on a throwaway distro, not your daily on
 Other workflows:
 
 - `bump-plugins`, on the 1st and 15th: moves the plugin commits in `pins` to upstream's tip and opens a draft PR with a compare link for each. Reviewing those diffs and merging is the approval. Close and reopen the PR to run CI on it. Dependabot bumps the Actions on the same days, after a week's cooldown.
-- `skill-evals`, when a skill changes: runs `workshop-config`'s eval cases against a real Claude. Needs an `ANTHROPIC_API_KEY` repo secret and skips without one. The HTML report is attached to the run.
+- `skill-evals`, when a skill changes: runs the eval cases of `workshop-config` and `operate-workshop` against a real Claude. Needs an `ANTHROPIC_API_KEY` repo secret and skips without one. The HTML report is attached to the run.
 - `prompt-evals`, when a workshop prompt changes: replays real review rounds against `ai-review.md` and reports recall, noise and cost per review ([how](plugins/workshop/evals/README.md)). Needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret and skips without one. The reports are attached to the run.
 
 ## Licence

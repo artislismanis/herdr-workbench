@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: stopped-run
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The skill finds the one parked run, ledger/7, stopped at qa, and says it waits on the person. It explains the stop from `workshop explain --json`: the qa failure and the next action. It runs no command that acts, and brings the decision as one question with options.

@@ -20,8 +20,8 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop tick` | Moves every run on, then starts one ready ticket if there's room |
 | `workshop start <repo> <key> [--override] [--restart]` | Starts one ticket now. `--override` skips the last-editor check. `--restart` redoes a ticket that already has a run, in the same worktree and workspace |
 | `workshop status [--json]` | Every run, plus what's skipped or held. `--json` for scripts |
-| `workshop needs-you` | Only what's waiting on you, and what to run |
-| `workshop explain <key>` | One run in detail |
+| `workshop needs-you [--json]` | The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish, and what to do |
+| `workshop explain [--json] <key>` | One run in detail |
 | `workshop resume <key>` | Tries a stopped run's step again |
 | `workshop review <key>` | Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready |
 | `workshop pr-context <key>` | Writes `pr-context.md` in the run folder: the checks, CI started by hand, every review thread and whether it's resolved, and the comments. Your self-review runs it, as agents can't read threads themselves |
@@ -39,14 +39,30 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
 | `workshop fix-conflict <url>` | Merges the base into your conflicting PR: see Keeping a PR green |
-| `workshop list` | Ready tickets |
+| `workshop list [--json]` | Ready tickets |
 | `workshop schedule [<every>\|off]` | Shows, sets or stops the tick timer |
-| `workshop stats` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
+| `workshop stats [--json]` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
 | `workshop doctor [--no-launch]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips the last two. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
+
+### JSON output
+
+`status`, `needs-you`, `explain`, `list` and `stats` take `--json`, before or after their other words, and print one JSON object. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
+
+Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun` and `your_turn`.
+
+| Command | Top-level keys | Each entry |
+|---|---|---|
+| `status` | `runs`, `held`, `skipped` | `runs`: the run fields. `skipped`: ticket to reason |
+| `needs-you` | `runs` | The run fields, `next` (what to do) and `choices` |
+| `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
+| `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless its source failed) |
+| `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `sent_back`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced` |
+
+`choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures only. Shadow verdicts, outcomes by month, cache writes, setup tokens, the cost split and prepare cost by size are text only.
 
 A `decide` run stopped as planned, at a gate, with a question or over its budget (see Cost). A `fix` run stopped because something went wrong. Neither counts towards `max_active`, so agents can keep starting tickets while your pile grows. `max_waiting` stops that: with that many items waiting on you, no new tickets or sweeps start, and the board says `held`. Reviews and replies you start yourself still run. It's off by default.
 

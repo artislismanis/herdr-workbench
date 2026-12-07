@@ -28,6 +28,7 @@ toml() {
   [ "$(head -1 "$CONFIG")" = "# >>> herdr-workbench:worktrunk >>>" ]
   cmp "$REPO_ROOT/claude/rules/workbench.md" "$HOME/.claude/rules/herdr-workbench/workbench.md"
   cmp "$REPO_ROOT/claude/skills/workshop-config/SKILL.md" "$HOME/.claude/skills/workshop-config/SKILL.md"
+  cmp "$REPO_ROOT/claude/skills/operate-workshop/SKILL.md" "$HOME/.claude/skills/operate-workshop/SKILL.md"
 }
 
 @test "the Claude rule follows CLAUDE_CONFIG_DIR" {
@@ -118,6 +119,7 @@ assert set(c["projects"]["github.com/acme/app"]) == {"merge"}, c
   "$REPO_ROOT/install.sh" --rollback | bash
   [ ! -e "$HOME/.config/worktrunk/hooks" ]
   [ ! -e "$HOME/.claude/skills/workshop-config" ]
+  [ ! -e "$HOME/.claude/skills/operate-workshop" ]
   ! grep -q herdr-workbench "$CONFIG"
   grep -qx 'squash = false' "$CONFIG"
 }

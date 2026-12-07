@@ -1,6 +1,6 @@
 name: skill-evals
-# The workshop-config skill's eval cases, with a real Claude, when the skill or
-# what it writes changes. It needs a CLAUDE_CODE_OAUTH_TOKEN repo secret (from
+# The skills' eval cases, with a real Claude, when a skill or what it writes
+# changes. It needs a CLAUDE_CODE_OAUTH_TOKEN repo secret (from
 # `claude setup-token`, runs count against that subscription's limits) or an
 # ANTHROPIC_API_KEY (runs cost API credit), and skips without either.
 on:
@@ -44,7 +44,7 @@ jobs:
           ln -s "$PWD/plugins/workshop/bin/workshop" "$HOME/.local/bin/workshop"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Run the evals
+      - name: Run the workshop-config evals
         if: env.HAS_CREDENTIAL == 'true'
         run: |
           claude plugin eval claude/skills/workshop-config \
@@ -53,8 +53,17 @@ jobs:
             --threshold 0.8 --max-cost-usd 5 \
             --no-publish --report eval-report.html
 
+      - name: Run the operate-workshop evals
+        if: ${{ !cancelled() && env.HAS_CREDENTIAL == 'true' }}
+        run: |
+          claude plugin eval claude/skills/operate-workshop \
+            --runs 1 --ablation none --scaffold --trust-plugin \
+            --allow-tools Bash Write Edit \
+            --threshold 0.8 --max-cost-usd 2 \
+            --no-publish --report eval-report-operate.html
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && env.HAS_CREDENTIAL == 'true'
         with:
           name: skill-eval-report
-          path: eval-report.html
+          path: eval-report*.html

@@ -1,0 +1,40 @@
+---
+name: operate-workshop
+description: Drive and check workshop's runs from a session. Reads state through the --json commands, says which commands only read and which act for the person, and brings a stopped run's decision to them as one question. Use when the user asks what needs them, why a run stopped, how the runs are doing, what workshop has spent, or to answer, retry, pass or drop a run.
+---
+
+# Operate workshop
+
+Workshop runs tickets through steps, and stops when it needs the person. This skill is how to read that state and when to act on it. Reading is free. Acting speaks for the person, so it waits for their go.
+
+## Reading state
+
+Always pass `--json`: the text changes its wording, the JSON's field names are stable.
+
+- `workshop status --json`: every run, what is held and what is skipped.
+- `workshop needs-you --json`: the runs the board lists under Needs you. Each has `next` and `choices`.
+- `workshop explain --json <repo>/<key>`: one run. `why` and `next` say the stop and what to do, `choices` the commands that answer it, `report` the file a gate asks the person to read, `files` the brief and each step's report, and `events` the last moves.
+- `workshop list --json`: what is ready to start, with an `error` for a repo whose source failed.
+- `workshop stats --json`: the headline figures: first pass, cost per ticket, send-backs, stops and interventions.
+
+Read the files `explain` names before you say why a run stopped. Never guess.
+
+PRs waiting for the person's review are not runs, so `needs-you` doesn't list them. They are under `prs.items` in `~/.local/state/workshop/board.json`, where `move == "you"`.
+
+## Every command
+
+Read only, free to run: `status`, `needs-you`, `explain`, `list`, `stats`.
+
+Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `pass`, `drop`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-after`, `claim`, `resume`, `start`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule`.
+
+Spends tokens or changes state without speaking for anyone. Leave these to the timer and the board: `refresh`, `size`, `ci`, `pr-context`, `doctor` (without `--no-launch`), `sample`, `tick`, `advance`.
+
+Opens something on the person's screen. Run only when they ask: `talk`, `board`, `open-board`, `lead`.
+
+## Reading a run's pane
+
+`pane` and `step_pane` from `explain --json` are herdr panes. With `HERDR_ENV=1`, and after the same check the herdr skill does, read one with `herdr pane read <pane> --source recent-unwrapped --lines 120`. Only read: never send keys to a run's agent.
+
+## Bringing a decision to the person
+
+Ask one question, as the five lines in `workshop/prompts/decision.md` of the workshop plugin: What, Why, Background, Bottom line, Ask, each under 15 words. Give the options from `choices`, recommended first, and name the command a yes would run, such as `workshop retry <repo>/<key> <note>`. Run it only after they answer.

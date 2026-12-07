@@ -142,6 +142,14 @@ class Run:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)
 
 
+RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn")
+
+
+def run_fields(run: Run) -> dict[str, Any]:
+    """The one shape of a run that status, needs-you and explain print as JSON, so a session reads each the same way. New fields may be added; none are renamed or removed."""
+    return {f: getattr(run, f) for f in RUN_FIELDS[:-1]} | {"step": run.current["id"] if run.current else "", "your_turn": run.your_turn}
+
+
 def run_from(text: str) -> Run:
     """Run files outlive the code that wrote them, so a field that's gone is ignored rather than a board that won't open."""
     known = {f.name for f in fields(Run)}

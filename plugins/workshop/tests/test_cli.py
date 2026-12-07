@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -123,6 +124,9 @@ class StackedMerge(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, "not mergeable"):
             self.merge({"status": "failed", "details": {"message": "not mergeable"}})
 
+RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn"}
+
+
 class Status(unittest.TestCase):
     def test_json_lists_runs_held_and_skipped(self):
         state = tempfile.mkdtemp()
@@ -139,6 +143,84 @@ class Status(unittest.TestCase):
         self.assertEqual(shown["held"], "5h pace")
         self.assertEqual(shown["skipped"], {"r/9": "blocked by #3."})
         self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
+        self.assertEqual(set(shown), {"runs", "held", "skipped"})
+        self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
+
+
+def a_run(key, **fields):
+    return cli.Run("r", key, "/x", "main", {"steps": [{"id": "qa", "kind": "agent"}]}, **fields)
+
+
+class JsonOutput(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config = Path(tmp.name) / "config.toml"
+        env = mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(self.config), "XDG_STATE_HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.config.write_text("[repos.a]\npath = '/'\n[repos.b]\npath = '/'\n", encoding="utf-8")
+
+    def run_main(self, *argv, engine=None):
+        out, err = io.StringIO(), io.StringIO()
+        with cli_patch("Engine", return_value=engine or mock.Mock()), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return main(list(argv)), out.getvalue(), err.getvalue()
+
+    def test_needs_you_lists_what_the_board_does(self):
+        engine = mock.Mock()
+        engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
+        engine.next_action.return_value = "a on the board"
+        engine.choices_data.return_value = {"options": [], "typed": {"label": "Your answer", "command": "retry"}}
+        code, out, _ = self.run_main("needs-you", "--json", engine=engine)
+        shown = json.loads(out)
+        self.assertEqual((code, set(shown)), (0, {"runs"}))
+        self.assertEqual([r["key"] for r in shown["runs"]], ["1", "2", "3"])
+        self.assertTrue(all(set(r) == RUN_KEYS | {"next", "choices"} for r in shown["runs"]))
+        self.assertTrue(shown["runs"][2]["your_turn"])
+        code, text, _ = self.run_main("needs-you", engine=engine)
+        self.assertEqual(re.findall(r"^\S+(?: turn)? +(r/\d)", text, re.M), ["r/1", "r/2", "r/3"])
+
+    def test_list_keeps_going_when_one_source_fails(self):
+        class Source:
+            def __init__(self, name):
+                self.name = name
+
+            def ready(self):
+                if self.name == "b":
+                    raise ToolError("jira is down")
+                return ["A-1", "A-2"]
+
+        with cli_patch("make_source", side_effect=lambda name, repo, jira: Source(name)):
+            code, out, _ = self.run_main("list", "--json")
+            self.assertEqual(json.loads(out), {"repos": {"a": {"ready": ["A-1", "A-2"], "error": ""}, "b": {"ready": [], "error": "jira is down"}}})
+            code, text, err = self.run_main("list")
+        self.assertEqual((code, text.strip(), err), (1, "a A-1 A-2", "workshop: jira is down\n"))
+
+    def test_the_flag_can_come_before_or_after_the_run(self):
+        for argv in (("explain", "--json", "r/9"), ("explain", "r/9", "--json")):
+            engine = mock.Mock()
+            engine.facts.return_value = {"key": "9"}
+            code, out, _ = self.run_main(*argv, engine=engine)
+            engine.store.find.assert_called_once_with("r/9")
+            self.assertEqual((code, json.loads(out)), (0, {"key": "9"}))
+
+    def test_explain_with_only_the_flag_shows_usage(self):
+        code, _, err = self.run_main("explain", "--json")
+        self.assertEqual(code, 2)
+        self.assertIn("Usage: workshop", err)
+
+    def test_stats_json_is_the_stats_data(self):
+        engine = mock.Mock()
+        engine.store.history.return_value = []
+        code, out, _ = self.run_main("stats", "--json", engine=engine)
+        self.assertEqual((code, json.loads(out)["tickets_finished"]), (0, 0))
+
+    def test_a_note_keeps_the_word_json(self):
+        engine = mock.Mock()
+        engine.explain.return_value = ""
+        self.run_main("retry", "r/9", "do", "--json", "later", engine=engine)
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=True)
+
 
 class Counting(unittest.TestCase):
     def run_main(self, engine, argv, config="[repos]\n"):

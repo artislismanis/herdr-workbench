@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list [--json] | doctor [--no-launch] | schedule [<every>|off] | stats [--json] | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -18,7 +18,7 @@ from typing import Any
 from . import lead, outcomes, sizing, tools
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
-from .boardview import Work, full_pile, waiting
+from .boardview import Work, full_pile, heading, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
@@ -31,8 +31,8 @@ from .review import needs_you
 from .schedule import schedule
 from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
-from .stats import stats
-from .store import SIZING, Run, Store
+from .stats import stats, stats_data
+from .store import SIZING, Run, Store, run_fields
 from .system import Meter, agents_open
 from .throttle import Throttle, hours_of, usage_path
 from .tick import APPROVALS_AFTER, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
@@ -40,6 +40,8 @@ from .tools import Tools, temp_folder
 from .usage import sample
 
 
+# Commands that print JSON on --json. Only these take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
+JSON_COMMANDS = {"status", "needs-you", "explain", "list", "stats"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 # Each command and how many arguments it needs.
 COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
@@ -155,9 +157,7 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     found = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
     skipped = {ticket: reason for ticket, reason in found.items() if not engine.store.exists(*ticket.split("/", 1))}
     if as_json:
-        fields = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun")
-        listed = [{f: getattr(run, f) for f in fields} | {"step": run.current["id"] if run.current else ""} for run in runs]
-        print(json.dumps({"runs": listed, "held": held, "skipped": skipped}, indent=2))
+        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped}, indent=2))
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
@@ -168,10 +168,30 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         print(f"skipped  {ticket} {reason}")
 
 
-def show_needs_you(engine: Engine) -> None:
-    for run in engine.store.all():
-        if run.status in ("parked", "waiting"):
-            print(f"{run.label:9} {run.repo}/{run.key} {run.reason}\n          {engine.next_action(run)}")
+def show_needs_you(engine: Engine, as_json: bool = False) -> None:
+    """The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u."""
+    runs = [run for run in engine.store.all() if heading(run) == "Needs you" and not run.landed]
+    if as_json:
+        listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
+        print(json.dumps({"runs": listed}, indent=2))
+        return
+    for run in runs:
+        print(f"{run.label:9} {run.repo}/{run.key} {run.reason}\n          {engine.next_action(run)}")
+
+
+def show_list(cfg: dict[str, Any], as_json: bool) -> None:
+    """What each repo has ready. As JSON, a source that fails shows its error and the others still show."""
+    found: dict[str, dict[str, Any]] = {}
+    for name, repo in cfg["repos"].items():
+        if not as_json:
+            print(name, *make_source(name, repo, cfg.get("jira", {})).ready())
+            continue
+        try:
+            found[name] = {"ready": list(make_source(name, repo, cfg.get("jira", {})).ready()), "error": ""}
+        except ToolError as failed:
+            found[name] = {"ready": [], "error": str(failed)}
+    if as_json:
+        print(json.dumps({"repos": found}, indent=2))
 
 
 def show_refresh(cfg: dict[str, Any], store: Store) -> None:
@@ -194,6 +214,9 @@ ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look i
 
 def main(argv: list[str]) -> int:
     command = argv[0] if argv else ""
+    as_json = command in JSON_COMMANDS and "--json" in argv[1:]
+    if as_json:
+        argv = [argv[0], *(word for word in argv[1:] if word != "--json")]
     if command not in COMMANDS or len(argv) <= COMMANDS[command]:
         print(__doc__, file=sys.stderr)
         return 2
@@ -242,11 +265,12 @@ def main(argv: list[str]) -> int:
             case "start":
                 waited(root, lambda: print(engine.explain(begin(engine, cfg, argv[1], argv[2], "--override" in argv, "--restart" in argv))))
             case "status":
-                show_status(engine, cfg, "--json" in argv)
+                show_status(engine, cfg, as_json)
             case "needs-you":
-                show_needs_you(engine)
+                show_needs_you(engine, as_json)
             case "explain":
-                print(engine.explain(engine.store.find(argv[1])))
+                run = engine.store.find(argv[1])
+                print(json.dumps(engine.facts(run), indent=2) if as_json else engine.explain(run))
             case "resume":
                 waited(root, lambda: print(engine.explain(engine.resume(engine.store.find(argv[1]), person=True))))
             case "pr":
@@ -311,14 +335,14 @@ def main(argv: list[str]) -> int:
             case "drop":
                 waited(root, lambda: print(engine.explain(engine.drop(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "list":
-                for name, repo in cfg["repos"].items():
-                    print(name, *make_source(name, repo, cfg.get("jira", {})).ready())
+                show_list(cfg, as_json)
             case "doctor":
                 return show_doctor(cfg, "--no-launch" not in argv)
             case "schedule":
                 print(schedule(argv[1:]))
             case "stats":
-                print(stats(engine.store.history(), work_of(cfg)))
+                history = engine.store.history()
+                print(json.dumps(stats_data(history, work_of(cfg)), indent=2) if as_json else stats(history, work_of(cfg)))
             case "refresh":
                 read_limits(engine)
                 warm_tickets(engine)
