@@ -147,6 +147,13 @@ class Counting(unittest.TestCase):
             with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(io.StringIO()):
                 return main(argv)
 
+    def test_doctor_passes_the_probe_flag_on(self):
+        for argv, launch, probe in ((["doctor", "--no-launch", "--probe"], False, True), (["doctor"], True, False)):
+            with cli_patch("doctor", return_value=[]) as checked:
+                self.assertEqual(self.run_main(mock.Mock(), argv), 0)
+            self.assertEqual(checked.call_args.args[1], launch)
+            self.assertEqual(checked.call_args.args[4], probe)
+
     def test_opening_a_review_counts_as_your_self_review(self):
         engine = mock.Mock()
         engine.review.return_value = "Loaded"

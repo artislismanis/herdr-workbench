@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pipelines, preflight, prompts, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pipelines, preflight, probe_run, prompts, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
 
@@ -136,6 +136,132 @@ class Launch(unittest.TestCase):
 
     def test_fails_when_there_is_no_session_to_check(self):
         self.assertFalse(self.launch(offered=None).ok)
+
+
+class Probe(unittest.TestCase):
+    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None):
+        """Runs probe_run against fakes. The clock moves 1s a call, and statuses are what agent_status answers in turn."""
+        tools = mock.create_autospec(Tools, instance=True)
+        tools.worktree.return_value = Path("/w")
+        tools.linked.return_value = "p1"
+        tools.screen.return_value = screen
+        tools.start_agent.side_effect = start_error
+        tools.prompt.side_effect = prompt_error
+        tools.agent_status.side_effect = itertools.chain(statuses, itertools.repeat(statuses[-1]))
+        self.runs = Path(tempfile.mkdtemp()) / "runs"
+        folder = self.runs / "r--doctor-probe"
+
+        def started(*args, **kwargs):
+            kwargs["flag"].parent.mkdir(parents=True, exist_ok=True)
+            kwargs["flag"].write_text("{}")
+            if start_error:
+                raise start_error
+
+        tools.start_agent.side_effect = started
+
+        def prompted(*args):
+            if prompt_error:
+                raise prompt_error
+            if writes:
+                (folder / "probe.md").write_text("OK")
+
+        tools.prompt.side_effect = prompted
+        clock = itertools.count()
+        with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.subprocess.run") as ran, mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
+            found = probe_run(Path("/r"), "r", "main", self.runs)
+        self.tools, self.ran, self.folder = tools, ran, folder
+        return found
+
+    def assert_cleaned(self):
+        self.tools.close_workspace.assert_called_once_with("p1")
+        commands = [call.args[0][:3] for call in self.ran.call_args_list]
+        self.assertIn(["git", "worktree", "remove"], commands)
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(list((self.runs.parent / "agent-settings").glob("*")), [])
+
+    def test_a_clean_probe_starts_an_agent_as_a_step_does(self):
+        found = self.probe(["idle", "working", "working", "idle"])
+        self.assertTrue(found.ok, found.detail)
+        self.assertRegex(found.note, r"took the prompt in \d+s, turn \d+s")
+        kwargs = self.tools.start_agent.call_args.kwargs
+        self.assertEqual((kwargs["model"], self.tools.start_agent.call_args.args[2], kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), ("haiku", self.folder, Path("/w"), "main", "medium", "1h"))
+        self.assertEqual(kwargs["flag"].parent, self.runs.parent / "agent-settings")
+        self.assertEqual(kwargs["launch"], launch_profile(blocks()["pr-text"], Path("/w"), skills=True))
+        self.tools.linked.assert_called_once()
+        self.tools.workspace.assert_not_called()
+        self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
+        self.assert_cleaned()
+
+    def test_a_trust_prompt_when_starting_fails_with_its_text(self):
+        found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, proceed", start_error=ToolError("no start"))
+        self.assertFalse(found.ok)
+        self.assertIn("a folder-trust prompt", found.detail)
+        self.assertIn("Do you trust the files", found.detail)
+        self.tools.prompt.assert_not_called()
+        self.assert_cleaned()
+
+    def test_a_prompt_after_the_start_fails_without_sending_one(self):
+        found = self.probe(["blocked"], screen="Allow Claude to run this command? 1. Yes")
+        self.assertFalse(found.ok)
+        self.assertIn("Allow Claude to run", found.detail)
+        self.tools.prompt.assert_not_called()
+        self.assert_cleaned()
+
+    def test_a_turn_that_never_finishes_fails(self):
+        found = self.probe(["idle", "working"], screen="thinking")
+        self.assertFalse(found.ok)
+        self.assertIn(f"didn't finish in {PROBE_TURN} seconds", found.detail)
+        self.assertIn("thinking", found.detail)
+        self.assert_cleaned()
+
+    def test_a_blocked_turn_and_a_lost_agent_fail(self):
+        blocked = self.probe(["idle", "working", "blocked"], screen="Do you trust this folder?")
+        self.assertIn("a folder-trust prompt", blocked.detail)
+        self.assert_cleaned()
+        self.assertIn("lost the agent", self.probe(["idle", "working", "gone"]).detail)
+        self.assert_cleaned()
+
+    def test_a_turn_that_wrote_nothing_names_plan_mode(self):
+        found = self.probe(["idle", "working", "idle"], screen="plan mode on", writes=False)
+        self.assertFalse(found.ok)
+        self.assertIn("without writing probe.md", found.detail)
+        self.assertIn("plan mode", found.detail)
+        self.assert_cleaned()
+
+    def test_a_prompt_that_never_starts_the_turn_fails(self):
+        found = self.probe(["idle"], prompt_error=ToolError("timed out"), screen="tail")
+        self.assertFalse(found.ok)
+        self.assertIn("never started the turn", found.detail)
+        self.assert_cleaned()
+
+
+class ProbeWiring(unittest.TestCase):
+    cfg = {"repos": {"a": {"path": "/a"}, "b": {"path": "/b"}}}
+
+    def run_doctor(self, **kwargs):
+        with mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._try", side_effect=lambda name, *a: Result(name, True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run", return_value=Result("probe a", True)) as probed:
+            found = doctor(self.cfg, launch=False, **kwargs)
+        return found, probed
+
+    def test_the_probe_runs_once_for_the_first_repo_only_when_asked(self):
+        found, probed = self.run_doctor(probe=True)
+        probed.assert_called_once()
+        self.assertEqual(probed.call_args.args[:3], (Path("/a"), "a", "main"))
+        self.assertEqual(found[-1].name, "probe a")
+        self.assertEqual(self.run_doctor()[1].call_count, 0)
+
+    def test_it_waits_for_the_tool_checks(self):
+        with mock.patch("workshop.doctor._tools", return_value=[Result("tool x", False)]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run") as probed:
+            found = doctor(self.cfg, launch=False, probe=True)
+        probed.assert_not_called()
+        self.assertFalse(found[-1].ok)
+        self.assertIn("tool x", found[-1].detail)
+
+    def test_it_names_another_early_check_that_failed(self):
+        with mock.patch("workshop.doctor.run_folder", return_value=Result("run folder trusted", False)):
+            found, probed = self.run_doctor(probe=True, runs=Path("/runs"))
+        probed.assert_not_called()
+        self.assertEqual(found[-1].detail, "fix these checks first: run folder trusted")
 
 
 class AgentSettings(unittest.TestCase):
