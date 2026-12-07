@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -eu
 # Builds the config and the state this case starts from, in the current directory: one parked run.
+# The eval's sandbox can't read the checkout, so the case carries its own copy of workshop in ./cli.
+plugin="$(cd "$(dirname "$(readlink -f "$0")")/../../../../.." && pwd)/plugins/workshop"
+mkdir -p cli
+cp -r "$plugin"/{bin,workshop,pipelines,steps.toml,config.example.toml} cli/
 mkdir -p config state/workshop/runs/ledger--7
 cat > config/config.toml <<'TOML'
 [repos.ledger]
