@@ -18,16 +18,16 @@ from workshop.tools import Tools  # noqa: E402
 from board_fakes import PIPELINE, WIDE, event, joined, pr, run, texts  # noqa: E402
 
 
-class LeadOnUsage(unittest.TestCase):
+class TriageOnUsage(unittest.TestCase):
     NOW = datetime(2026, 11, 23, 12, tzinfo=UTC).timestamp()
 
-    def test_the_usage_tab_shows_what_the_lead_agent_did_this_week(self):
+    def test_the_usage_tab_shows_what_the_triage_agent_did_this_week(self):
         events = [
-            {"at": "2026-11-23T10:00:00Z", "type": "spent", "step": "lead", "usd": 0.25, "key": "1"},
-            {"at": "2026-11-23T10:00:01Z", "type": "lead_left", "suggest": "Merge them yourself.", "key": "DE-1"},
-            {"at": "2026-11-22T09:00:00Z", "type": "lead_answered", "rule": "Profile: dev", "key": "DE-2"},
-            {"at": "2026-11-01T09:00:00Z", "type": "lead_answered", "rule": "Old", "key": "DE-3"},
-            {"at": "2026-11-23T11:00:00Z", "type": "lead_retried", "step": "qa", "why": "A test hung once.", "key": "DE-4"},
+            {"at": "2026-11-23T10:00:00Z", "type": "spent", "step": "triage", "usd": 0.25, "key": "1"},
+            {"at": "2026-11-23T10:00:01Z", "type": "triage_left", "suggest": "Merge them yourself.", "key": "DE-1"},
+            {"at": "2026-11-22T09:00:00Z", "type": "triage_answered", "rule": "Profile: dev", "key": "DE-2"},
+            {"at": "2026-11-01T09:00:00Z", "type": "triage_answered", "rule": "Old", "key": "DE-3"},
+            {"at": "2026-11-23T11:00:00Z", "type": "triage_retried", "step": "qa", "why": "A test hung once.", "key": "DE-4"},
         ]
         text = joined(usage_view([], events, None, self.NOW))
         self.assertIn("This week 1 answered, 1 retried, 1 left for you   $0.25 today", text)

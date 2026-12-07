@@ -203,7 +203,7 @@ class Gathering(unittest.TestCase):
         new = self.gather()[0]
         self.assertIn(f"Standing decisions, in `{workflow}`", new)
         self.assertIn(f"- `ai-review.md`: yours, `{self.mine / 'prompts' / 'ai-review.md'}`", new)
-        self.assertIn("## Decision lines the lead agent answered from, last 90 days\n\n- Use dev.", new)
+        self.assertIn("## Decision lines the triage agent answered from, last 90 days\n\n- Use dev.", new)
         self.assertIn("- 42: Check the tenant", new)
         self.assertNotIn("43", new.split("## Tickets earlier learn sweeps filed")[1])
         self.assertNotIn("My method", new)

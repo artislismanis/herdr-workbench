@@ -1,4 +1,4 @@
-"""The lead agent: answers a run's question from the standing decisions for its repo, and runs a stopped step once more when the cause looks passing, so you only get what needs you."""
+"""The triage agent: answers a run's question from the standing decisions for its repo, and runs a stopped step once more when the cause looks passing, so you only get what needs you."""
 
 import json
 import re
@@ -13,7 +13,8 @@ from .engine_base import RETRY_AFTER
 from .store import Run
 from .tools import UsageLimit
 
-LEAD = "lead.json"  # the question the lead agent looked at, and what it said
+SEEN = "triage.json"  # the question the triage agent looked at, and what it said
+OLD_SEEN = "lead.json"  # its name before 2026-12-07, which older runs still hold
 MODEL = "claude-opus-5-5"
 DAILY_USD = 5.0
 CLAUDE_MD = 20_000  # characters of the repo's CLAUDE.md, enough for its rules
@@ -21,7 +22,7 @@ TAIL = 8_000  # characters from the end of a stopped step's report, where the fa
 # Stops only a person can clear, and loops that ran out of rounds: a retry would hand those a fresh set.
 PERSON = ("Rejected at", "is waiting for an answer in its pane", "someone else has pushed", "is checked out in", "changed tracked files", "still says", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", REVIEW_CALL, "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", "preflight failed", "preflight didn't finish", CHANGED)
 
-ASK = """You are the lead engineer on a team. An agent building a change stopped to ask a person a question. Answer it only if the person's standing decisions, or the repo's own CLAUDE.md, already settle it. Otherwise leave it for the person, with the answer you'd suggest.
+ASK = """You are the triage engineer on a team. An agent building a change stopped to ask a person a question. Answer it only if the person's standing decisions, or the repo's own CLAUDE.md, already settle it. Otherwise leave it for the person, with the answer you'd suggest.
 
 Never answer, whatever the decisions say, a question that:
 - approves a plan or a design,
@@ -50,7 +51,7 @@ Reply with only a JSON object:
 {{"answer": "the answer to give the agent, or empty", "rule": "the line you used, word for word, or empty", "suggest": "your suggested answer when you leave it for the person, or empty"}}"""
 
 
-STOPPED = """You are the lead engineer on a team. A step of a run stopped, and workshop parked the run for a person. Decide whether running the step once more would get it through: a test that hung once, an agent that went away or a check that timed out. Read the files below to see what went wrong.
+STOPPED = """You are the triage engineer on a team. A step of a run stopped, and workshop parked the run for a person. Decide whether running the step once more would get it through: a test that hung once, an agent that went away or a check that timed out. Read the files below to see what went wrong.
 
 Retry only when the cause looks passing, or when a short note to the step would fix it. Leave it for the person when it needs their judgement, when the same failure would come back, or when you can't tell. A retry never merges, posts to people or overrides a reviewer.
 
@@ -90,7 +91,7 @@ def stopped(run: Run) -> str:
 
 def spent_today(engine: Engine) -> float:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
-    return sum(e.get("usd") or 0.0 for e in engine.store.history() if e["type"] == "spent" and e.get("step") == "lead" and e["at"].startswith(today))
+    return sum(e.get("usd") or 0.0 for e in engine.store.history() if e["type"] == "spent" and e.get("step") == "triage" and e["at"].startswith(today))
 
 
 def read(path: Path, limit: int = 0) -> str:
@@ -105,18 +106,18 @@ def parse(text: str) -> dict[str, str]:
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text.strip(), re.DOTALL)
     found = json.loads(fenced[1] if fenced else text)
     if not isinstance(found, dict):
-        raise ValueError("the lead agent gave no object")
+        raise ValueError("the triage agent gave no object")
     return {key: str(found.get(key) or "").strip() for key in ("answer", "rule", "suggest")}
 
 
 def seen_of(files: Path) -> dict[str, Any]:
-    return json.loads(read(files / LEAD) or "{}")
+    return json.loads(read(files / SEEN) or read(files / OLD_SEEN) or "{}")
 
 
 def write(files: Path, seen: dict[str, Any]) -> None:
     """The steps it has retried outlast each look, so it retries each one once a run."""
     retried = seen_of(files).get("retried", []) + seen.pop("also_retried", [])
-    (files / LEAD).write_text(json.dumps(seen | {"retried": retried}), encoding="utf-8")
+    (files / SEEN).write_text(json.dumps(seen | {"retried": retried}), encoding="utf-8")
 
 
 def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
@@ -142,20 +143,20 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     retry, note = False, ""
     try:
         reply = engine.tools.claude(STOPPED.format(step=step, reason=reason, folder=files, files=listing, report=report, tail=read(report)[-TAIL:] or "None."), settings.get("model", MODEL), ["Read", "Grep", "Glob"])
-        engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
+        engine.store.event(run, "spent", step="triage", **{k: v for k, v in reply.items() if k != "result"})
         fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", reply["result"].strip(), re.DOTALL)
         found = json.loads(fenced[1] if fenced else reply["result"])
         retry, note, seen["suggest"] = found.get("retry") is True, str(found.get("note") or "").strip(), str(found.get("why") or "").strip()
     except UsageLimit as limited:
         return put_off(engine, run, files, limited)
     except (*STOPS, TypeError, AttributeError) as failed:
-        engine.store.event(run, "check_failed", reason=f"lead agent: {failed}")
+        engine.store.event(run, "check_failed", reason=f"triage agent: {failed}")
     return {"seen": seen, "retry": retry, "note": note, "step": step}
 
 
 def put_off(engine: Engine, run: Run, files: Path, limited: UsageLimit) -> None:
     """The 5h limit refused the look, so it is made after the reset, not given up. Nothing is recorded as seen."""
-    engine.store.event(run, "check_failed", reason=f"lead agent: {limited}")
+    engine.store.event(run, "check_failed", reason=f"triage agent: {limited}")
     write(files, seen_of(files) | {"after": limited.resets + RETRY_AFTER})
 
 
@@ -164,14 +165,14 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
     files = engine.store.files(run)
     if not retry:
         write(files, seen)
-        engine.store.event(run, "lead_left", suggest=seen["suggest"])
+        engine.store.event(run, "triage_left", suggest=seen["suggest"])
         return run
     write(files, seen | {"also_retried": [step]})
-    engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
+    engine.store.event(run, "triage_retried", step=step, why=seen["suggest"])
     try:
-        return engine.retry(run, " ".join(part for part in (f"The lead agent: {seen['suggest']}", note) if part), person=False)
+        return engine.retry(run, " ".join(part for part in (f"The triage agent: {seen['suggest']}", note) if part), person=False)
     except STOPS as failed:  # one run's retry never stops the tick for the rest
-        engine.store.event(run, "check_failed", reason=f"lead agent retry: {failed}")
+        engine.store.event(run, "check_failed", reason=f"triage agent retry: {failed}")
         return engine.store.load(run.repo, run.key)
 
 
@@ -199,12 +200,12 @@ def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str
     seen = {"question": asked, "answer": "", "rule": "", "suggest": ""}
     try:
         reply = engine.tools.claude(ASK.format(question=asked, workflow=workflow or "none", decisions=rules or "None yet.", claude_md=claude_md or "None.", brief=read(files / "brief.md")), settings.get("model", MODEL), ["Read"])
-        engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
+        engine.store.event(run, "spent", step="triage", **{k: v for k, v in reply.items() if k != "result"})
         seen |= parse(reply["result"])
     except UsageLimit as limited:
         return put_off(engine, run, files, limited)
     except (*STOPS, TypeError) as failed:
-        engine.store.event(run, "check_failed", reason=f"lead agent: {failed}")
+        engine.store.event(run, "check_failed", reason=f"triage agent: {failed}")
     if seen["answer"] and not (seen["rule"] and seen["rule"] in rules + claude_md):
         seen["suggest"], seen["answer"] = seen["suggest"] or seen["answer"], ""  # an answer it can't trace back is only a suggestion
     return seen
@@ -213,16 +214,16 @@ def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str
 def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
     write(engine.store.files(run), seen)
     if not seen["answer"]:
-        engine.store.event(run, "lead_left", suggest=seen["suggest"])
+        engine.store.event(run, "triage_left", suggest=seen["suggest"])
         return run
-    engine.store.event(run, "lead_answered", rule=seen["rule"])
-    engine._post(run, f"The lead agent answered from the standing decisions: {seen['answer']}\n\nFrom: {seen['rule']}")
-    return engine.answer(run, seen["answer"], who="The lead agent, from the standing decisions,", person=False, replied=True)
+    engine.store.event(run, "triage_answered", rule=seen["rule"])
+    engine._post(run, f"The triage agent answered from the standing decisions: {seen['answer']}\n\nFrom: {seen['rule']}")
+    return engine.answer(run, seen["answer"], who="The triage agent, from the standing decisions,", person=False, replied=True)
 
 
 def suggestion(engine: Engine, run: Run) -> str:
-    """What the lead agent would answer, for a question it left with you."""
-    seen = json.loads(read(engine.store.files(run) / LEAD) or "{}")
+    """What the triage agent would answer, for a question it left with you."""
+    seen = seen_of(engine.store.files(run))
     return seen.get("suggest", "") if seen.get("question") == run.reason else ""
 
 
@@ -237,12 +238,12 @@ def remember(run: Run, asked: str, text: str) -> None:
 
 
 def unsettled(engine: Engine, run: Run) -> str:
-    """The question the lead agent last left for you, still known once you've answered it."""
-    seen = json.loads(read(engine.store.files(run) / LEAD) or "{}")
+    """The question the triage agent last left for you, still known once you've answered it."""
+    seen = seen_of(engine.store.files(run))
     return "" if seen.get("answer") else seen.get("question", "")
 
 
 def left(engine: Engine, run: Run) -> bool:
-    """The lead agent looked at this question and left it for you."""
-    seen = json.loads(read(engine.store.files(run) / LEAD) or "{}")
+    """The triage agent looked at this question and left it for you."""
+    seen = seen_of(engine.store.files(run))
     return seen.get("question") == run.reason and not seen.get("answer")

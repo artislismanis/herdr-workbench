@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import lead, outcomes, sizing, tools
+from . import outcomes, sizing, tools, triage
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import Work, full_pile, waiting
@@ -35,7 +35,7 @@ from .stats import stats
 from .store import SIZING, Run, Store
 from .system import Meter, agents_open
 from .throttle import Throttle, hours_of, usage_path
-from .tick import APPROVALS_AFTER, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
+from .tick import APPROVALS_AFTER, Look, advance_all, advance_talks, ask_triage, check_approvals, check_chat, check_outcomes, check_tickets, consult_triage, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
 from .tools import Tools, temp_folder
 from .usage import sample
 
@@ -140,10 +140,10 @@ def self_review(engine: Engine, run: Run) -> str:
 
 def keep(engine: Engine, run: Run, text: str) -> str:
     """An answer joins the repo's standing decisions only when you say it's a rule. Most answers are for one run."""
-    asked = lead.unsettled(engine, run)
+    asked = triage.unsettled(engine, run)
     if not asked or not text.strip():
-        raise ToolError(f"{run.key} has no question the lead agent left for you.")
-    lead.remember(run, asked, text)
+        raise ToolError(f"{run.key} has no question the triage agent left for you.")
+    triage.remember(run, asked, text)
     engine.store.event(run, "decision_kept")
     return f"Kept as a standing decision for {run.repo}."
 
@@ -189,7 +189,7 @@ def show_doctor(cfg: dict[str, Any], launch: bool, probe: bool) -> int:
     return 0 if all(r.ok for r in results) else 1
 
 
-ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look included
+ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the triage agent's look included
 
 
 def main(argv: list[str]) -> int:

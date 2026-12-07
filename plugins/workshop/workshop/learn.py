@@ -1,4 +1,4 @@
-"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only pipeline and store, as lead imports the engine and the engine imports this."""
+"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only pipeline and store, as triage imports the engine and the engine imports this."""
 
 import json
 import re
@@ -182,14 +182,14 @@ def _about(store: Store, run: Run, history: list[dict[str, Any]], floor: float) 
         if (where := prompt_source(name, repo, run.repo)) != "workshop":
             replaced.append(f"- `{name}`: {where}, `{dict(prompt_dirs(repo, run.repo))[where] / name}`")
     ours = [e for e in history if e["repo"] == run.repo]
-    rules = list(dict.fromkeys(f"- {e['rule']}" for e in ours if e["type"] == "lead_answered" and _seconds(e["at"]) >= floor))
+    rules = list(dict.fromkeys(f"- {e['rule']}" for e in ours if e["type"] == "triage_answered" and _seconds(e["at"]) >= floor))
     filed = [f"- {e['ticket']}" + (f": {e['title']}" if e.get("title") else "") for e in ours if e["type"] == "created" and re.fullmatch(rf"sweep-{re.escape(run.sweeping)}-\d+", e["key"])]
     standing = decisions(workflow)
     return "\n\n".join(
         [
             _listed(f"Standing decisions, in {f'`{workflow}`' if workflow else 'no workflow.md'}", [standing] if standing else []),
             _listed("Prompts that are replaced", replaced),
-            _listed("Decision lines the lead agent answered from, last 90 days", rules),
+            _listed("Decision lines the triage agent answered from, last 90 days", rules),
             _listed("Tickets earlier learn sweeps filed", filed),
         ]
     )

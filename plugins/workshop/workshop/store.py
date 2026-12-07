@@ -151,6 +151,16 @@ def run_from(text: str) -> Run:
     return Run(**{name: value for name, value in json.loads(text).items() if name in known})
 
 
+OLD_TYPES = {"lead_answered": "triage_answered", "lead_left": "triage_left", "lead_retried": "triage_retried"}  # the triage agent was the lead agent before 2026-12-07
+
+
+def renamed(e: dict[str, Any]) -> dict[str, Any]:
+    """An older line under today's names, so every reader of the log sees one set."""
+    if e.get("type") == "spent" and e.get("step") == "lead":
+        return e | {"step": "triage"}
+    return e | {"type": OLD_TYPES[e["type"]]} if e.get("type") in OLD_TYPES else e
+
+
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -216,7 +226,7 @@ class Store:
         found = []
         for line in log.read_text(encoding="utf-8").splitlines() if log.exists() else []:
             try:
-                found.append(json.loads(line))
+                found.append(renamed(json.loads(line)))
             except json.JSONDecodeError:
                 continue  # a reader can catch a line still being written
         return found

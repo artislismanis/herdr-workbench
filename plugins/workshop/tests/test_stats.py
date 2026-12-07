@@ -81,7 +81,7 @@ class Interventions(unittest.TestCase):
             at("finished", "3", 7, 10),
             acted("3", 7, 12),  # a Saturday
             at("parked", "4", 9, 9, reason="x"),
-            at("lead_retried", "4", 9, 9, 5),
+            at("triage_retried", "4", 9, 9, 5),
             acted("4", 9, 16),
             at("finished", "5", 9, 9),
             at("landed", "5", 9, 10),

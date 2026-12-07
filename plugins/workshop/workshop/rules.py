@@ -1,4 +1,4 @@
-"""Stops that need no judgement, as trying again almost always clears them. The engine asks here before a run parks, so the lead agent and you get only what's left."""
+"""Stops that need no judgement, as trying again almost always clears them. The engine asks here before a run parks, so the triage agent and you get only what's left."""
 
 import re
 from dataclasses import dataclass

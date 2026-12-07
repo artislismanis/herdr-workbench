@@ -35,7 +35,7 @@ class Filling(unittest.TestCase):
         with (
             cli_patch("read_limits"),
             cli_patch("advance_all"),
-            cli_patch("ask_lead"),
+            cli_patch("ask_triage"),
             cli_patch("check_tickets"),
             cli_patch("check_outcomes"),
             cli_patch("poll"),
@@ -485,7 +485,7 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual(self.reopened_between(14.5, 14.9), 0)
 
     def tick(self):
-        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_triage", "check_chat", "poll", "advance_all", "ask_triage", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
         with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source):
             cli.timed_tick(self.engine, self.cfg, self.root)
 

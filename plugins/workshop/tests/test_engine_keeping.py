@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead, rules  # noqa: E402
+from workshop import rules, triage  # noqa: E402
 from workshop.__main__ import check_approvals  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
@@ -270,7 +270,7 @@ class ThreePushes(OnAPr):
         report = (self.engine.store.files(run) / "ci.md").read_text()
         for number, said in enumerate(("Fixed the typo", "Pinned the version", "Raised the timeout"), 1):
             self.assertIn(f"- Try {number}, commit one. Stayed red: test.\n  - {said}", report)
-        self.assertEqual(lead.stopped(run), "")
+        self.assertEqual(triage.stopped(run), "")
 
     def test_a_fourth_push_is_refused_whatever_got_it_there(self):
         self.stuck()
@@ -388,7 +388,7 @@ class FixingConflicts(OnAPr):
         self.assertEqual((run.status, self.tools.pushes, self.tools.commits), ("parked", 0, []))
         self.assertIn("A conflict needs your call", run.reason)
         self.assertIn("main has `retry(3)`, this branch `retry(5)`", (self.engine.store.files(run) / "fix-conflict.md").read_text())
-        self.assertEqual(lead.stopped(run), "")
+        self.assertEqual(triage.stopped(run), "")
 
     def test_the_next_conflict_gets_nothing_that_was_said_or_found_about_the_last(self):
         run = self.agent_says(self.start(), "NEEDS_YOU", self.SIDES)
@@ -420,7 +420,7 @@ class FixingConflicts(OnAPr):
                     run = self.engine.accept(run)
                 self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
                 self.assertIn("origin/main isn't merged into this branch", run.reason)
-                self.assertEqual(lead.stopped(run), "")
+                self.assertEqual(triage.stopped(run), "")
         self.tools.ancestor = True  # merged by hand
         self.assertEqual(self.engine.retry(run).current["id"], "ci")
         self.assertEqual(self.tools.pushes, 1)
@@ -759,7 +759,7 @@ class RetryRules(Case):
     def parks(self, run, words):
         self.assertEqual(run.status, "parked")
         self.assertIn(words, run.reason)
-        self.assertEqual((self.tools.notes[-1], self.source.moves[-1], lead.stopped(run)), ("Workshop: DE-1 needs you", "blocked", run.reason))
+        self.assertEqual((self.tools.notes[-1], self.source.moves[-1], triage.stopped(run)), ("Workshop: DE-1 needs you", "blocked", run.reason))
 
     def later(self, run, seconds):
         self.now += seconds
@@ -782,7 +782,7 @@ class RetryRules(Case):
         self.gone(self.start())
         self.assertEqual([e["step"] for e in self.engine.store.history() if e["type"] == "spent"], ["tasks"])
 
-    def test_neither_your_retry_nor_the_lead_agents_gives_a_rule_another_go(self):
+    def test_neither_your_retry_nor_the_triage_agents_gives_a_rule_another_go(self):
         for person in (True, False):
             with self.subTest(person=person):
                 self.setUp()

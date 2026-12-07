@@ -346,7 +346,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.board.asking.options[0][:2], ("Approve and merge the 2 PRs listed", "merge-listed"))
         self.assertEqual(self.sent(), ("merge-listed", "1"))
 
-    def answered_with_lead(self, left):
+    def answered_with_triage(self, left):
         self.stopped(status="waiting")
         self.board.press(ord("a"))
         self.type_in("Use dev")
@@ -356,12 +356,12 @@ class Keys(unittest.TestCase):
         return sent
 
     def test_an_answer_becomes_a_standing_decision_only_on_a_yes(self):
-        self.answered_with_lead(True)
+        self.answered_with_triage(True)
         self.assertEqual(self.board.asking.command, "keep")
         self.assertEqual(self.sent(), ("keep", "1", "Use dev"))
 
-    def test_no_offer_to_keep_an_answer_the_lead_agent_never_saw(self):
-        self.answered_with_lead(False)
+    def test_no_offer_to_keep_an_answer_the_triage_agent_never_saw(self):
+        self.answered_with_triage(False)
         self.assertNotEqual(getattr(self.board.asking, "command", ""), "keep")
 
     def test_a_stop_offers_a_talk_and_it_leaves_the_card_for_later(self):

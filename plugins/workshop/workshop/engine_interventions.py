@@ -121,7 +121,7 @@ class Interventions:
         return False
 
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry") -> Run:
-        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't."""
+        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the triage agent's and a ticket comment's don't."""
         self._check(run, "retry")
         question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
