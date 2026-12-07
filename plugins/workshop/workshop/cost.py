@@ -320,11 +320,18 @@ def breakdown(events: list[dict[str, Any]]) -> str:
     return ", ".join(f"{step} ${usd:.2f}" for step, usd in by_step(events).items()) + unpriced
 
 
-def summary(events: Iterable[dict[str, Any]]) -> str:
+ROUND_FIELDS = ("turns", "tokens_in", "tokens_out", "minutes", "usd")
+
+
+def figures(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Every round a run spent and their total, as data. `summary` writes its text from this, so the two can't differ. `usd` is None for a round with no price."""
     rounds = [e for e in events if e["type"] == "spent"]
-    if not rounds:
+    total = {k: sum(e[k] for e in rounds) for k in ROUND_FIELDS[:-1]}
+    total["usd"] = None if any(e["usd"] is None for e in rounds) else sum(e["usd"] for e in rounds)
+    return {"rounds": [{"step": e["step"]} | {k: e[k] for k in ROUND_FIELDS} for e in rounds], "total": total}
+
+
+def summary(events: Iterable[dict[str, Any]]) -> str:
+    if not (found := figures(events))["rounds"]:
         return ""
-    prices = [e["usd"] for e in rounds]
-    total = {k: sum(e[k] for e in rounds) for k in ("turns", "tokens_in", "tokens_out", "minutes")}
-    total["usd"] = None if None in prices else sum(prices)
-    return "\n".join(["Cost (API-equivalent USD):", *(line(e["step"], e) for e in rounds), line("Total", total)])
+    return "\n".join(["Cost (API-equivalent USD):", *(line(e["step"], e) for e in found["rounds"]), line("Total", found["total"])])

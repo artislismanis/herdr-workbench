@@ -4,9 +4,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .cost import summary
+from .cost import figures, summary
 from .engine_base import OTHERS, Park, REVIEW_CALL, STOPS, WAITING, _agreed_as
-from .store import Run
+from .store import Run, run_fields
 
 
 class Interventions:
@@ -378,6 +378,8 @@ class Interventions:
 
     def next_action(self, run: Run) -> str:
         """What a person does now, for a run that's waiting on one."""
+        if run.your_turn:  # an interactive step is still running, so there's nothing to answer
+            return f"It's waiting for you in herdr workspace {run.key}"
         if run.deployed == "preprod":
             return "In preprod. It lands when it reaches prod"
         if run.on_a_pr and not run.fixing:
@@ -390,25 +392,54 @@ class Interventions:
         options, typed, _ = self.choices(run)
         return "a on the board to answer: " + ", ".join([*(label for label, _, _ in options), typed]) + ". d drops it"
 
+    def facts(self, run: Run) -> dict[str, Any]:
+        """Everything `explain` says about a run, as data. `explain` writes its text from this, so the two can't drift."""
+        stopped = run.status in ("parked", "waiting")
+        events = self.store.events(run)
+        files = self.store.files(run)
+        steps = run.pipeline["steps"]
+        at_gate = stopped and run.current and run.current["kind"] == "gate"
+        return run_fields(run) | {
+            "files": {"folder": str(files), "brief": str(files / "brief.md"), "reports": {s["id"]: str(path) for s in steps if s["kind"] in ("agent", "command") and (path := self._report(run, s)).exists()}},
+            "why": run.reason if stopped else "",
+            "next": self.next_action(run) if stopped else "",
+            "report": str(self._report(run, steps[run.index_of(run.current["report"])])) if at_gate else "",
+            "choices": self.choices_data(run),
+            "left_alone": list(run.left_alone),
+            "pane": run.pane,
+            "agent": run.agent,
+            "step_pane": run.step_pane,
+            "step_agent": run.step_agent,
+            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow")][-8:]],
+            "cost": figures(events),
+        }
+
+    def choices_data(self, run: Run) -> dict[str, Any]:
+        """What `choices` offers, named for a reader: the commands that answer this stop. Empty where nothing is stopped."""
+        if run.status not in ("parked", "waiting"):
+            return {"options": [], "typed": {}}
+        options, typed, command = self.choices(run)
+        return {"options": [{"label": label, "command": cmd, "words": words} for label, cmd, words in options], "typed": {"label": typed, "command": command}}
+
     def explain(self, run: Run) -> str:
+        facts = self.facts(run)
         step = run.current["id"] if run.current else "finished"
         lines = [f"{run.key} on {run.repo}: {run.label} at {step}"]
         if run.status in ("parked", "waiting"):
-            lines += [f"Why: {run.reason}", f"Then: {self.next_action(run)}"]
-            if run.current and run.current["kind"] == "gate":
-                lines.append(f"Read: {self._report(run, run.pipeline['steps'][run.index_of(run.current['report'])])}")
+            lines += [f"Why: {facts['why']}", f"Then: {facts['next']}"]
+            if facts["report"]:
+                lines.append(f"Read: {facts['report']}")
         elif run.your_turn:
             lines.append(f"Your turn: it's waiting for you in herdr workspace {run.key}.")
         elif run.held:
             lines.append(f"Held: {run.held} The next tick after it clears carries on.")
         elif run.phase == "prompted":
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
-        lines += [f"Left alone: {line}" for line in run.left_alone]
+        lines += [f"Left alone: {line}" for line in facts["left_alone"]]
         if run.pr:
             lines.append(f"PR: {run.pr}")
-        events = self.store.events(run)
-        lines += [f"  {e['at']} {e['type']} {e.get('step', '')}".rstrip() for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow")][-8:]]
-        if cost := summary(events):
+        lines += [f"  {e['at']} {e['type']} {e['step']}".rstrip() for e in facts["events"]]
+        if cost := summary(self.store.events(run)):
             lines.append(cost)
         return "\n".join(lines)
 

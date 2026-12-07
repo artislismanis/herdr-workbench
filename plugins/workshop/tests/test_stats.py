@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.stats import stats  # noqa: E402
+from workshop.stats import stats, stats_data  # noqa: E402
 
 
 def spent(key, step, usd=0.5, repo="a"):
@@ -51,6 +51,47 @@ def at(kind, key, day, hour, minute=0, **fields):
 
 def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
+
+
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval"}
+ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
+
+
+class Data(unittest.TestCase):
+    def test_nothing_recorded_has_the_same_keys_with_zeros(self):
+        found = stats_data([])
+        self.assertEqual(set(found), DATA)
+        self.assertEqual((found["tickets_finished"], found["cost_per_ticket"], found["rounds_per_ticket"]), (0, None, None))
+        self.assertEqual((found["sent_back"], found["by_step"], found["stops"]), ({}, {}, {}))
+        self.assertEqual(found["interventions"], {"count": 0, "per_ticket": 0, "where": {}, "median_wait_minutes": None, "stops_measured": 0})
+
+    def test_the_figures_agree_with_the_text(self):
+        found, text = stats_data(LOG), stats(LOG)
+        self.assertEqual(set(found), DATA)
+        self.assertIn(f"First pass: {found['first_pass']} of {found['tickets_finished']}", text)
+        self.assertIn(f"First pass by the machine: {found['first_pass_machine']} of {found['tickets_finished']}", text)
+        self.assertEqual(set(found["cost_per_ticket"]), {"total", "delivery", "prepare"})
+        self.assertIn(f"${found['cost_per_ticket']['total']:.2f} ", text)
+        self.assertIn(f"Rounds per ticket: {found['rounds_per_ticket']:.2f}", text)
+        for who, n in found["sent_back"].items():
+            self.assertIn(f"  {who}: {n}", text)
+        self.assertEqual(found["sent_back"]["you"], 3)
+        build = found["by_step"]["build"]
+        self.assertEqual(set(build), ROWS)
+        self.assertIn(f"build: {build['rounds']} rounds, {build['tokens_in']:,} tokens in", text)
+        self.assertEqual(set(found["by_ticket"]["a/1"]), ROWS)
+
+    def test_an_unpriced_round_is_flagged_not_counted_as_nothing(self):
+        found = stats_data([spent("1", "build", usd=None), spent("1", "build")])
+        self.assertEqual((found["by_step"]["build"]["usd"], found["by_step"]["build"]["unpriced"]), (0.5, True))
+
+    def test_stops_and_interventions_are_counted(self):
+        log = [at("parked", "1", 1, 9, reason="CI hasn't finished"), acted("1", 1, 10), at("rule_retried", "1", 1, 11, rule="lint")]
+        found = stats_data(log)
+        self.assertEqual(found["stops"], {"CI": 1})
+        self.assertEqual(found["retried_by_rule"], {"lint": 1})
+        self.assertEqual(set(found["interventions"]), {"count", "per_ticket", "where", "median_wait_minutes", "stops_measured"})
+        self.assertEqual((found["interventions"]["count"], found["interventions"]["stops_measured"]), (1, 1))
 
 
 class Interventions(unittest.TestCase):

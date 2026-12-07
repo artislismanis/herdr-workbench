@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from datetime import UTC, datetime
 from statistics import median
 from typing import Any
@@ -30,13 +31,18 @@ STOPPED = (
 )
 
 
+def _totals(spent: list[dict[str, Any]]) -> dict[str, Any]:
+    """What some rounds added up to. A round with no price counts as unpriced, not as 0."""
+    priced = [e["usd"] for e in spent if e["usd"] is not None]
+    return {"rounds": len(spent), "tokens_in": sum(e["tokens_in"] for e in spent), "tokens_out": sum(e["tokens_out"] for e in spent), "minutes": sum(e["minutes"] for e in spent), "usd": sum(priced), "unpriced": len(priced) < len(spent)}
+
+
 def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
     lines = [title]
     for name, spent in sorted(rows.items()):
-        priced = [e["usd"] for e in spent if e["usd"] is not None]
-        cost = f"${sum(priced):.2f}" + ("" if len(priced) == len(spent) else " plus unpriced")
-        minutes = sum(e["minutes"] for e in spent)
-        lines.append(f"  {name}: {len(spent)} rounds, {sum(e['tokens_in'] for e in spent):,} tokens in, {sum(e['tokens_out'] for e in spent):,} out, {minutes:.1f} min, {cost}")
+        t = _totals(spent)
+        cost = f"${t['usd']:.2f}" + (" plus unpriced" if t["unpriced"] else "")
+        lines.append(f"  {name}: {t['rounds']} rounds, {t['tokens_in']:,} tokens in, {t['tokens_out']:,} out, {t['minutes']:.1f} min, {cost}")
     return lines
 
 
@@ -126,26 +132,35 @@ def _tickets(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
     return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e["repo"] != "chat"}  # chat checks are no ticket
 
 
-def _interventions(events: list[dict[str, Any]], work: Work) -> list[str]:
+def _intervention_figures(events: list[dict[str, Any]], work: Work) -> tuple[dict[str, Any], int]:
+    """How often you stepped in, where, and how long stops waited for you. Also how many of those waits were wholly out of hours."""
     acted = [e for e in events if e["type"] == "intervened"]
     if not acted:
-        return []
+        return {"count": 0, "per_ticket": 0, "where": {}, "median_wait_minutes": None, "stops_measured": 0}, 0
     # Nothing was recorded before the first one, so tickets that were over by then would only dilute the figure.
     since = events[events.index(acted[0]):]
     tickets = len(_tickets([e for e in since if e["type"] in ("spent", "intervened")]))
-    lines = [f"Interventions per ticket: {len(acted) / tickets:.2f} ({len(acted)} in all)"]
     where = Counter(f"{e['what']} at {e['step']}" if e["step"] else e["what"] for e in acted)
-    lines += ["Where you stepped in:", *(f"  {n} x {what}" for what, n in where.most_common(5))]
-    if waits := _waits(events, work):
-        lines.append(f"Median wait on you: {median(waited for waited, _ in waits) / 60:.0f} min of working time, over {len(waits)} stops, {sum(out for _, out in waits)} of them wholly out of hours")
+    waits = _waits(events, work)
+    found = {"count": len(acted), "per_ticket": len(acted) / tickets, "where": dict(where.most_common()), "median_wait_minutes": median(waited for waited, _ in waits) / 60 if waits else None, "stops_measured": len(waits)}
+    return found, sum(out for _, out in waits)
+
+
+def _interventions(events: list[dict[str, Any]], work: Work) -> list[str]:
+    found, out_of_hours = _intervention_figures(events, work)
+    if not found["count"]:
+        return []
+    lines = [f"Interventions per ticket: {found['per_ticket']:.2f} ({found['count']} in all)"]
+    lines += ["Where you stepped in:", *(f"  {n} x {what}" for what, n in list(found["where"].items())[:5])]
+    if found["stops_measured"]:
+        lines.append(f"Median wait on you: {found['median_wait_minutes']:.0f} min of working time, over {found['stops_measured']} stops, {out_of_hours} of them wholly out of hours")
     return lines
 
 
 def _ruled(events: list[dict[str, Any]]) -> list[str]:
-    rules = Counter(e["rule"] for e in events if e["type"] == "rule_retried")
-    if not rules:
+    if not (rules := _rules(events)):
         return []
-    return [f"Retried by rule, before reaching you: {rules.total()}", *(f"  {n} x {rule}" for rule, n in rules.most_common())]
+    return [f"Retried by rule, before reaching you: {sum(rules.values())}", *(f"  {n} x {rule}" for rule, n in rules.items())]
 
 
 def _skipped(events: list[dict[str, Any]]) -> list[str]:
@@ -291,46 +306,122 @@ def _outcomes(events: list[dict[str, Any]]) -> list[str]:
     return ["Outcomes by month merged:", *lines] if lines else []
 
 
+def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    """The figures over finished tickets, the rounds those tickets spent, and how many finished."""
+    by_run, by_ticket = defaultdict(list), defaultdict(list)
+    for e in spent:
+        by_run[(e["repo"], e["key"])].append(e)
+        by_ticket[f"{e['repo']}/{e['key'].removeprefix('prep-')}"].append(e)  # preparing a ticket is part of what it cost
+    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & set(by_run)
+    found: dict[str, Any] = {"finished": len(done), "first_pass": 0, "first_pass_machine": 0, "cost_per_ticket": None, "rounds_per_ticket": None}
+    ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
+    if done:
+        # A step that ran twice in a ticket means something sent it back. Stopping to ask a question doesn't.
+        found["first_pass"] = sum(max(Counter(e["step"] for e in by_run[run] if not e.get("asked")).values()) == 1 for run in done)
+        # A rejected gate logs sent_back too, so the verdict says whether it was you, whichever step it names.
+        by_machine = {(e["repo"], e["key"]) for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED"}
+        found["first_pass_machine"] = len(done - by_machine)
+        total, prepare = (sum(e["usd"] or 0 for e in some) / len(done) for some in (ticket_rounds, [e for e in ticket_rounds if e["key"].startswith("prep-")]))
+        found["cost_per_ticket"] = {"total": total, "delivery": total - prepare, "prepare": prepare}
+        found["rounds_per_ticket"] = sum(len(by_run[run]) for run in done) / len(done)
+    return found, ticket_rounds, len(done)
+
+
+def _senders(events: list[dict[str, Any]]) -> dict[str, int]:
+    """Who sent work back, most first."""
+    senders = Counter(e["by"] for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED")
+    senders["you"] += sum(e["type"] in ("rejected", "rework") for e in events)  # rework is your self-review's feedback
+    return dict((+senders).most_common())
+
+
+def _stops(events: list[dict[str, Any]]) -> dict[str, int]:
+    """Why runs stopped, most first."""
+    stops = Counter(_kind(e["reason"]) for e in events if e["type"] == "parked" or e["type"] == "waiting" and re.match(f"{ASKED}|{BUDGET}", e["reason"]))
+    return dict(stops.most_common())
+
+
+def _rules(events: list[dict[str, Any]]) -> dict[str, int]:
+    return dict(Counter(e["rule"] for e in events if e["type"] == "rule_retried").most_common())
+
+
+def _unapproved(events: list[dict[str, Any]]) -> dict[str, int]:
+    return dict(sorted(Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")).items()))
+
+
+def _by(spent: list[dict[str, Any]], name: Callable[[dict[str, Any]], str]) -> dict[str, list[dict[str, Any]]]:
+    rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for e in spent:
+        rows[name(e)].append(e)
+    return rows
+
+
+def _step_of(e: dict[str, Any]) -> str:
+    return e["step"]
+
+
+def _model_of(e: dict[str, Any]) -> str:
+    return e.get("model") or "not recorded"
+
+
+def _repo_of(e: dict[str, Any]) -> str:
+    return e["repo"]
+
+
+def _ticket_of(e: dict[str, Any]) -> str:
+    return f"{e['repo']}/{e['key'].removeprefix('prep-')}"  # preparing a ticket is part of what it cost
+
+
+def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    t = _totals(rows)
+    return t | {"usd": round(t["usd"], 4), "minutes": round(t["minutes"], 1)}
+
+
+def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any]:
+    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only."""
+    spent = [e for e in events if e["type"] == "spent"]
+    head, _, _ = _headline(events, spent)
+    interventions, _ = _intervention_figures(events, work)
+    tables = {name: {row: _rounded(rows) for row, rows in sorted(_by(spent, key).items())} for name, key in (("by_step", _step_of), ("by_model", _model_of), ("by_repo", _repo_of), ("by_ticket", _ticket_of))}
+    return {
+        "tickets_finished": head["finished"],
+        "first_pass": head["first_pass"],
+        "first_pass_machine": head["first_pass_machine"],
+        "cost_per_ticket": head["cost_per_ticket"],
+        "rounds_per_ticket": head["rounds_per_ticket"],
+        "sent_back": _senders(events),
+        "interventions": interventions,
+        "retried_by_rule": _rules(events),
+        "stops": _stops(events),
+        **tables,
+        "merged_without_approval": _unapproved(events),
+    }
+
+
 def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     spent = [e for e in events if e["type"] == "spent"]
     if not spent:
         return "Nothing recorded yet."
-    by_step, by_repo, by_run, by_model, by_ticket = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
-    for e in spent:
-        by_step[e["step"]].append(e)
-        by_repo[e["repo"]].append(e)
-        by_run[(e["repo"], e["key"])].append(e)
-        by_model[e.get("model") or "not recorded"].append(e)
-        by_ticket[f"{e['repo']}/{e['key'].removeprefix('prep-')}"].append(e)  # preparing a ticket is part of what it cost
-    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & set(by_run)
-    # A step that ran twice in a ticket means something sent it back. Stopping to ask a question doesn't.
-    first_pass = sum(max(Counter(e["step"] for e in by_run[run] if not e.get("asked")).values()) == 1 for run in done)
-    # A rejected gate logs sent_back too, so the verdict says whether it was you, whichever step it names.
-    machine = [e for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED"]
-    by_machine = {(e["repo"], e["key"]) for e in machine}
-    ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
-    lines = [f"Tickets finished: {len(done)}"]
+    head, ticket_rounds, done = _headline(events, spent)
+    lines = [f"Tickets finished: {head['finished']}"]
     if done:
-        total, prepare = (sum(e["usd"] or 0 for e in some) / len(done) for some in (ticket_rounds, [e for e in ticket_rounds if e["key"].startswith("prep-")]))
+        cost = head["cost_per_ticket"]
         lines += [
-            f"First pass: {first_pass} of {len(done)}",
-            f"First pass by the machine: {len(done - by_machine)} of {len(done)}",
-            f"Average cost per ticket (API-equivalent USD): ${total:.2f} (delivery ${total - prepare:.2f}, prepare ${prepare:.2f})",
-            f"Rounds per ticket: {sum(len(by_run[run]) for run in done) / len(done):.2f}",
+            f"First pass: {head['first_pass']} of {done}",
+            f"First pass by the machine: {head['first_pass_machine']} of {done}",
+            f"Average cost per ticket (API-equivalent USD): ${cost['total']:.2f} (delivery ${cost['delivery']:.2f}, prepare ${cost['prepare']:.2f})",
+            f"Rounds per ticket: {head['rounds_per_ticket']:.2f}",
         ]
-    senders = Counter(e["by"] for e in machine)
-    senders["you"] += sum(e["type"] in ("rejected", "rework") for e in events)  # rework is your self-review's feedback
-    if +senders:
+    if senders := _senders(events):
         tickets = len(_tickets(spent))
-        lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in (+senders).most_common())]
+        lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
     lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _shadow(events) + _outcomes(events)
-    lines += _table("By step:", by_step) + _table("By model:", by_model) + _table("By repo:", by_repo) + _table("By ticket:", by_ticket)
-    if alone := Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")):
-        lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in sorted(alone.items()))]
+    lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
+    if alone := _unapproved(events):
+        lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]
     lines += _by_size(events)
     if done:
-        lines += _split(ticket_rounds, len(done))
+        lines += _split(ticket_rounds, done)
     lines += _cache_writes(spent) + _setup(spent)
-    if stops := Counter(_kind(e["reason"]) for e in events if e["type"] == "parked" or e["type"] == "waiting" and re.match(f"{ASKED}|{BUDGET}", e["reason"])):
-        lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.most_common())]
+    if stops := _stops(events):
+        lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.items())]
     return "\n".join(lines)

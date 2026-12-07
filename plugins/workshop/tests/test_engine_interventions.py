@@ -322,5 +322,62 @@ class Interventions(Case):
             getattr(self.engine, method)(run)
             self.assertEqual(acted(self.engine), [("self-review", "")])
 
+FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "step", "files", "why", "next", "report", "choices", "left_alone", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
+
+
+class Facts(Case):
+    def gate(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
+        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+
+    def test_a_run_at_a_gate_has_its_report_and_the_commands_that_answer_it(self):
+        run = self.gate()
+        facts = self.engine.facts(run)
+        self.assertEqual(set(facts), FACTS)
+        self.assertEqual(set(facts["files"]), {"folder", "brief", "reports"})
+        self.assertEqual(facts["report"], str(self.kept() / "tasks.md"))
+        self.assertEqual(set(facts["choices"]), {"options", "typed"})
+        self.assertEqual([set(o) for o in facts["choices"]["options"]], [{"label", "command", "words"}])
+        self.assertEqual(facts["choices"]["options"][0]["command"], "approve")
+        self.assertEqual(facts["choices"]["typed"]["command"], "reject")
+        self.assertEqual((facts["why"], facts["next"]), (run.reason, self.engine.next_action(run)))
+        self.assertEqual(set(facts["cost"]), {"rounds", "total"})
+
+    def test_your_turn_sends_you_to_herdr_not_to_the_board(self):
+        run = self.start()
+        run.your_turn = True
+        self.assertEqual(self.engine.next_action(run), "It's waiting for you in herdr workspace DE-1")
+
+    def test_a_running_run_has_nothing_to_answer(self):
+        facts = self.engine.facts(self.start())
+        self.assertEqual(set(facts), FACTS)
+        self.assertEqual((facts["why"], facts["next"], facts["report"]), ("", "", ""))
+        self.assertEqual(facts["choices"], {"options": [], "typed": {}})
+        self.assertEqual(facts["status"], "running")
+
+    def test_events_are_the_last_eight_without_spend(self):
+        run = self.gate()
+        for n in range(10):
+            self.engine.store.event(run, "resumed", step=str(n))
+        events = self.engine.facts(run)["events"]
+        self.assertEqual(len(events), 8)
+        self.assertEqual(set(events[0]), {"at", "type", "step"})
+        self.assertEqual(events[-1]["step"], "9")
+
+    def test_a_round_with_no_price_has_a_null_cost(self):
+        run = self.start()
+        self.engine.store.event(run, "spent", step="tasks", turns=2, model="", tokens_in=10, tokens_out=5, minutes=1.0, usd=None)
+        cost = self.engine.facts(run)["cost"]
+        self.assertEqual(set(cost["rounds"][0]), {"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"})
+        self.assertIsNone(cost["rounds"][0]["usd"])
+        self.assertIsNone(cost["total"]["usd"])
+        self.assertIn("unpriced", self.engine.explain(run))
+
+    def test_the_text_comes_from_the_same_facts(self):
+        text = self.engine.explain(self.gate())
+        self.assertIn(f"Read: {self.kept() / 'tasks.md'}", text)
+        self.assertEqual(text.splitlines()[1].startswith("Why: "), True)
+
+
 if __name__ == "__main__":
     unittest.main()
