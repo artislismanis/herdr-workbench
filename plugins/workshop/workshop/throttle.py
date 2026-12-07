@@ -30,7 +30,8 @@ NAMES = {"5h": "5h limit", "7d": "weekly limit"}
 Hours = dict[str, tuple[int, int]]  # your hours, local, by day. A day not listed has none
 RESET_AT = r"(?:(?P<month>\w{3}) (?P<day>\d+), )?(?P<hour>\d+)(?::(?P<minute>\d+))?(?P<half>am|pm)"
 USAGE_LINE = re.compile(rf"^Current (session|week \(all models\)): (\d+)% used\b(?:.*?resets {RESET_AT} \((?P<zone>[^)]+)\))?", re.MULTILINE)  # a window nothing has used yet has no reset
-FIVE_HOUR_LIMIT = re.compile(rf"hit your 5-hour limit · resets {RESET_AT} \((?P<zone>[^)]+)\)")  # what `claude -p` says when it is refused
+HIT = {"5-hour": "5h", "weekly": "7d"}  # a refusal's name for each window
+LIMIT_HIT = re.compile(rf"hit your (?P<limit>5-hour|weekly) limit · resets {RESET_AT} \((?P<zone>[^)]+)\)")  # what `claude -p` says when it is refused
 
 
 def usage_path() -> Path:

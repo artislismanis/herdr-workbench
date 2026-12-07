@@ -95,7 +95,7 @@ class Lead(Case):
 
 
 class LeadOnTheLimit(Lead):
-    """A look the 5h limit refuses is made after the reset, not given up."""
+    """A look a usage limit refuses is made after the reset, not given up."""
 
     RESET = 9000.0
 

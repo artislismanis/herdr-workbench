@@ -414,7 +414,7 @@ class Throttled(Case):
         self.assertEqual([(e["state"], e["usage"]) for e in tasks], [("running", {"5h": 10, "7d": 20}), ("done", {"5h": 10, "7d": 20})])
 
 class CutOff(Case):
-    """A step the 5h limit cut off waits for the reset, then its agent carries on, once."""
+    """A step a usage limit cut off waits for the reset, then its agent carries on, once."""
 
     RESET = 5000.0
 
@@ -447,14 +447,16 @@ class CutOff(Case):
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.current["id"], run.cut_step, len(self.tools.prompts)), ("implement", "", 3))
 
-    def transcript(self, notice):
-        """The 267 run's transcript: a reply saying the limit was reached, then Claude Code's own notice, or none."""
+    def transcript(self, notice, weekly=0.0):
+        """The 267 run's transcript: a reply saying the limit was reached, then Claude Code's own notice, or none. With a weekly reset, the reply is the weekly limit's refusal."""
         folder = self.root / "transcripts"
         folder.mkdir(exist_ok=True)
         at = lambda seconds: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))  # noqa: E731
         lines = [{"type": "assistant", "timestamp": at(self.now + 5), "message": {"id": "m1", "content": [{"type": "text", "text": "Your Claude usage limit was reached"}]}}]
+        if weekly:
+            lines[0] |= {"error": "rate_limit", "apiError": "usage_limit_reached", "apiErrorParams": {"rate_limit_info": {"rateLimitType": "seven_day", "resetsAt": weekly}}}
         if notice:
-            lines.append({"type": "system", "subtype": "informational", "timestamp": at(self.now + 6), "content": "Usage limit reached · set to continue automatically at 1:30am"})
+            lines.append({"type": "system", "subtype": "informational", "timestamp": at(self.now + 6), "content": f"Usage limit reached · set to continue automatically at {'1am' if weekly else '1:30am'}"})
         (folder / "s.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
         self.tools.cut_off = lambda work, since: cost.cut_off(work, since)
         return mock.patch("workshop.cost.transcripts", lambda work: folder)
@@ -476,6 +478,44 @@ class CutOff(Case):
             run = self.engine.advance(run)
             self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
             self.assertEqual(len(self.tools.prompts), 2)
+
+    def weekly_cut_off(self):
+        """A run whose step the weekly limit cut off, with the reset three days on."""
+        run = self.start()
+        self.tools.statuses["ws-de-1"] = "idle"
+        return self.engine.advance(run)
+
+    def test_a_weekly_cut_off_waits_for_its_reset_then_prompts_once(self):
+        reset = 3 * 86400 + 3600.0  # 1am on Sunday 4 January 1970
+        with mock.patch.dict(os.environ, {"TZ": "UTC"}), self.transcript(True, weekly=reset):
+            time.tzset()
+            self.addCleanup(time.tzset)
+            run = self.weekly_cut_off()
+            self.assertEqual((run.status, run.cut_step, run.resumes_at), ("running", "tasks", reset + RETRY_AFTER))
+            self.assertTrue(run.held.endswith("from Sun 01:01."), run.held)
+            self.now = reset
+            run = self.engine.advance(run)
+            self.assertEqual(len(self.tools.prompts), 1)
+            self.now = reset + RETRY_AFTER
+            run = self.engine.advance(run)
+            self.engine.advance(run)
+            self.assertEqual([p for p in self.tools.prompts if p[1] == CUT_OFF], [("ws-de-1", CUT_OFF)])
+
+    def test_a_second_weekly_cut_off_parks(self):
+        reset = 3 * 86400.0
+        with self.transcript(True, weekly=reset):
+            run = self.weekly_cut_off()
+            self.now = reset + RETRY_AFTER
+            run = self.engine.advance(run)
+            self.tools.statuses["ws-de-1"] = "idle"
+            run = self.engine.advance(run)
+            self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
+
+    def test_a_reset_later_today_shows_only_the_time(self):
+        with mock.patch.dict(os.environ, {"TZ": "UTC"}):
+            time.tzset()
+            self.addCleanup(time.tzset)
+            self.assertTrue(self.cut().held.endswith("from 01:24."))
 
     def test_the_same_end_without_the_notice_parks_at_once(self):
         with self.transcript(False):
