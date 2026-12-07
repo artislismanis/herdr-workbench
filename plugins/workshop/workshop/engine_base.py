@@ -13,7 +13,7 @@ from .store import Run
 
 
 STEP_TIMEOUT = 45 * 60
-RETRY_AFTER = 60  # seconds past the 5h limit's reset before a step it cut off goes on, so the new window is open
+RETRY_AFTER = 60  # seconds past a usage limit's reset before a step it cut off goes on, so the new window is open
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours

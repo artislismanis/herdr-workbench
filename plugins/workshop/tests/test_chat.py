@@ -389,9 +389,17 @@ class TheCall(unittest.TestCase):
             self.call(json.dumps({"is_error": True, "result": "You've hit your 5-hour limit · resets 4:50am (Europe/London)"}))
         self.assertEqual(caught.exception.resets, now.replace(hour=4).timestamp())
 
+    def test_the_weekly_limit_says_when_it_resets(self):
+        zone = ZoneInfo("Europe/London")
+        now = datetime(2026, 12, 6, 20, 57, tzinfo=zone)
+        for said, reset in (("1am", datetime(2026, 12, 7, 1, tzinfo=zone)), ("Dec 12, 4:50am", datetime(2026, 12, 12, 4, 50, tzinfo=zone))):
+            with mock.patch("workshop.tools.time.time", return_value=now.timestamp()), self.assertRaises(UsageLimit) as caught:
+                self.call(json.dumps({"is_error": True, "result": f"You've hit your weekly limit · resets {said} (Europe/London)"}))
+            self.assertEqual(caught.exception.resets, reset.timestamp(), said)
+
     def test_another_limit_or_error_stays_a_plain_failure(self):
         now = datetime(2026, 12, 7, 0, 50, tzinfo=ZoneInfo("Europe/London")).timestamp()
-        for said in ("You've hit your weekly limit · resets Dec 12, 4:50am (Europe/London)", "You've hit your 5-hour limit · resets 4:50am (Nowhere/Land)", "You've hit your 5-hour limit", "nope"):
+        for said in ("You've hit your weekly limit · resets Dec 20, 4:50am (Europe/London)", "You've hit your 5-hour limit · resets 4:50am (Nowhere/Land)", "You've hit your 5-hour limit", "nope"):
             with mock.patch("workshop.tools.time.time", return_value=now), self.assertRaises(ToolError) as caught:
                 self.call(json.dumps({"is_error": True, "result": said}))
             self.assertNotIsInstance(caught.exception, UsageLimit, said)

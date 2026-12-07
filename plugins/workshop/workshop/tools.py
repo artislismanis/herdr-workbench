@@ -20,7 +20,7 @@ from typing import Any, NamedTuple
 from . import cost, prs
 from .pipeline import SUBAGENT_MODEL
 from .shell import ToolError, run, run_json, write_private
-from .throttle import FIVE_HOUR_LIMIT, LENGTHS, reset_time, within
+from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -107,7 +107,7 @@ class CommitRefused(ToolError):
 
 
 class UsageLimit(ToolError):
-    """`claude -p` was refused by the 5h limit. It gives up until `resets`."""
+    """`claude -p` was refused by the 5h or weekly limit. It gives up until `resets`."""
 
     def __init__(self, message: str, resets: float) -> None:
         super().__init__(message)
@@ -779,8 +779,8 @@ class Tools:
             raise ToolError(f"claude failed: {done.stderr.strip() or bad}") from bad
         if found.get("is_error"):
             said = str(found.get("result", ""))
-            limit = FIVE_HOUR_LIMIT.search(said)
-            if limit and (resets := reset_time(limit, time.time())) is not None and within(resets, time.time(), LENGTHS["5h"]):
+            limit = LIMIT_HIT.search(said)
+            if limit and (resets := reset_time(limit, time.time())) is not None and within(resets, time.time(), LENGTHS[HIT[limit["limit"]]]):
                 raise UsageLimit(f"claude failed: {said}", resets)
             raise ToolError(f"claude failed: {said}")
         usage = found["usage"]

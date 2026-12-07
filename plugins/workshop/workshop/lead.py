@@ -154,7 +154,7 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
 
 
 def put_off(engine: Engine, run: Run, files: Path, limited: UsageLimit) -> None:
-    """The 5h limit refused the look, so it is made after the reset, not given up. Nothing is recorded as seen."""
+    """The usage limit refused the look, so it is made after the reset, not given up. Nothing is recorded as seen."""
     engine.store.event(run, "check_failed", reason=f"lead agent: {limited}")
     write(files, seen_of(files) | {"after": limited.resets + RETRY_AFTER})
 

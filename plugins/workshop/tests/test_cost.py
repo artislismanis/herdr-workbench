@@ -193,8 +193,11 @@ class CutOff(unittest.TestCase):
     def test_another_rate_limit_doesnt_count(self):
         self.assertEqual(self.found(refused(2, error=None)), 0)
 
-    def test_the_weekly_limit_doesnt_count(self):
-        self.assertEqual(self.found(refused(2, kind="seven_day")), 0)
+    def test_the_weekly_limit_gives_its_reset(self):
+        self.assertEqual(self.found(refused(2, kind="seven_day", resets=START + 3 * 86400)), START + 3 * 86400)
+
+    def test_another_kind_of_limit_doesnt_count(self):
+        self.assertEqual(self.found(refused(2, kind="overage")), 0)
 
     def test_a_subagents_notice_doesnt_count(self):
         (self.folder / "s").mkdir()
@@ -226,8 +229,8 @@ class CutOffByNotice(CutOff):
     def test_a_refusals_own_reset_wins_over_the_text(self):
         self.assertEqual(self.found(refused(2, resets=START + 3600), told(2)), START + 3600)
 
-    def test_a_weekly_refusal_before_it_gives_nothing(self):
-        self.assertEqual(self.found(refused(2, kind="seven_day"), told(2)), 0)
+    def test_a_weekly_refusal_before_it_gives_its_reset(self):
+        self.assertEqual(self.found(refused(2, kind="seven_day", resets=START + 3 * 86400), told(2, "Usage limit reached · set to continue automatically at 1am")), START + 3 * 86400)
 
     def test_a_reply_after_it_cancels_it(self):
         self.assertEqual(self.found(told(2), entry("m2", 3, {})), 0)

@@ -140,7 +140,7 @@ def limit_notice(entry: dict[str, Any]) -> str:
 
 
 def cut_off(work: Path, since: float) -> float:
-    """When the 5h limit resets, if the last thing since then was Claude Code saying it's used up, otherwise 0. A weekly limit can be days off, so it doesn't count."""
+    """When the 5h or weekly limit resets, if the last thing since then was Claude Code saying it's used up, otherwise 0."""
     last: tuple[float, dict[str, Any]] = (since, {})
     reply: dict[str, Any] = {}  # the last assistant line
     for path in transcripts(work).glob("*.jsonl"):  # subagents' sit in folders below
@@ -162,17 +162,17 @@ def cut_off(work: Path, since: float) -> float:
         return refusal(found)
     if reply.get("apiError") == USAGE_LIMIT:  # the refusal before the notice says which limit, and when
         return refusal(reply)
-    # No refusal, and a bare time of day: the next one after the notice, if it fits the 5h window.
+    # No refusal to say which limit, and a bare time of day: the next one after the notice, if it fits the 5h window.
     said = NOTICE_TIME.search(found["content"])
     reset = clock_time(None, None, *said.group("hour", "minute", "half"), None, at) if said else None
     return reset if reset is not None and within(reset, at, LENGTHS["5h"]) else 0
 
 
 def refusal(found: dict[str, Any]) -> float:
-    """The reset a refused reply gives, if it is the 5h limit's."""
+    """The reset a refused reply gives, if it is the 5h or weekly limit's."""
     limit = fields(fields(found.get("apiErrorParams")).get("rate_limit_info"))
     resets = limit.get("resetsAt")
-    if found.get("apiError") != USAGE_LIMIT or limit.get("rateLimitType") != "five_hour" or not isinstance(resets, (int, float)):
+    if found.get("apiError") != USAGE_LIMIT or limit.get("rateLimitType") not in ("five_hour", "seven_day") or not isinstance(resets, (int, float)):
         return 0
     return resets
 

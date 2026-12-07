@@ -138,7 +138,7 @@ class Steps:
         return True
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
-        """A step the 5h limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
+        """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
         report = self._report(run, step)
         if self._ask_file(run).exists() or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
             self._end_wait(run)
@@ -158,7 +158,9 @@ class Steps:
         self._log_spent(run, step)
         run.cut_step, run.resumes_at = step["id"], resets + RETRY_AFTER
         run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again
-        run.held = f"The usage limit cut {step['id']} off, so it goes on after the reset, from {datetime.fromtimestamp(run.resumes_at):%H:%M}."
+        resumes = datetime.fromtimestamp(run.resumes_at)
+        day = "" if resumes.date() == datetime.fromtimestamp(self.clock()).date() else "%a "  # a weekly reset can be days off
+        run.held = f"The usage limit cut {step['id']} off, so it goes on after the reset, from {resumes.strftime(day + '%H:%M')}."
         self.store.event(run, "held", reason=run.held)
         return True
 
