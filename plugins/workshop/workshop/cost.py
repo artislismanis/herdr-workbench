@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .throttle import LENGTHS, clock_time, within
+
 # USD per million tokens: input, 5-minute cache write, 1-hour cache write, cache read, output.
 # From platform.claude.com/docs/en/about-claude/pricing, 2026-10-31. A model not listed shows as unpriced.
 RATES = {
@@ -122,19 +124,30 @@ def background(work: Path, since: float) -> set[str]:
     return started - ended
 
 
-# Claude Code's account of a reply the usage limit refused. Only fields it writes itself: an agent can quote the notice's text.
+# Claude Code's account of a reply the usage limit refused, and its own notice after it. Only fields it writes itself: an agent can quote the text.
 USAGE_LIMIT = "usage_limit_reached"
 LIMIT = ("apiError", "apiErrorParams.rate_limit_info.rateLimitType", "apiErrorParams.rate_limit_info.resetsAt")
+REACHED, RESET = "Usage limit reached", "Usage limit reset"  # how its notices start
+NOTICE_TIME = re.compile(r"\bat (?:(?P<hour>\d+)(?::(?P<minute>\d+))?(?P<half>am|pm))\b")  # "set to continue automatically at 4:50am", in the machine's time
+
+
+def limit_notice(entry: dict[str, Any]) -> str:
+    """Which of Claude Code's own limit notices this line is: REACHED, RESET or neither. Not an agent's quote of one."""
+    said = entry.get("content")
+    if entry.get("type") != "system" or entry.get("subtype") != "informational" or not isinstance(said, str):
+        return ""
+    return next((start for start in (REACHED, RESET) if said.startswith(start)), "")
 
 
 def cut_off(work: Path, since: float) -> float:
-    """When the 5h limit resets, if the last reply since then was Claude Code saying it's used up, otherwise 0. A weekly limit can be days off, so it doesn't count."""
+    """When the 5h limit resets, if the last thing since then was Claude Code saying it's used up, otherwise 0. A weekly limit can be days off, so it doesn't count."""
     last: tuple[float, dict[str, Any]] = (since, {})
+    reply: dict[str, Any] = {}  # the last assistant line
     for path in transcripts(work).glob("*.jsonl"):  # subagents' sit in folders below
         if path.stat().st_mtime < since:
             continue
         for entry in entries(path):
-            if entry.get("type") != "assistant":
+            if entry.get("type") != "assistant" and not limit_notice(entry):
                 continue
             try:
                 at = datetime.fromisoformat(entry["timestamp"]).timestamp()
@@ -142,7 +155,21 @@ def cut_off(work: Path, since: float) -> float:
                 continue
             if at >= last[0]:
                 last = (at, entry)
-    found = last[1]
+                if entry.get("type") == "assistant":
+                    reply = entry
+    at, found = last
+    if limit_notice(found) != REACHED:
+        return refusal(found)
+    if reply.get("apiError") == USAGE_LIMIT:  # the refusal before the notice says which limit, and when
+        return refusal(reply)
+    # No refusal, and a bare time of day: the next one after the notice, if it fits the 5h window.
+    said = NOTICE_TIME.search(found["content"])
+    reset = clock_time(None, None, *said.group("hour", "minute", "half"), None, at) if said else None
+    return reset if reset is not None and within(reset, at, LENGTHS["5h"]) else 0
+
+
+def refusal(found: dict[str, Any]) -> float:
+    """The reset a refused reply gives, if it is the 5h limit's."""
     limit = fields(fields(found.get("apiErrorParams")).get("rate_limit_info"))
     resets = limit.get("resetsAt")
     if found.get("apiError") != USAGE_LIMIT or limit.get("rateLimitType") != "five_hour" or not isinstance(resets, (int, float)):
@@ -152,6 +179,7 @@ def cut_off(work: Path, since: float) -> float:
 
 TASK = "toolUseResult.backgroundTaskId on a user line"
 NOTICE = "a task notification carrying <task-id>"
+NOTICE_LIMIT = "a system line of subtype 'informational' saying 'Usage limit reached'"
 # What every turn must hold. The time is checked through turns(), which also needs to read it.
 TURN = ("message.id", "message.model", *(f"message.usage.{name}" for name in (*INPUT, "output_tokens", "cache_creation.ephemeral_1h_input_tokens")))
 
@@ -170,11 +198,14 @@ def unread(folder: Path, since: float) -> tuple[list[str], list[str]]:
     lines = [entry for path in paths for entry in entries(path)]
     replies = [entry for entry in lines if entry.get("type") == "assistant"]
     if not replies:
-        return ["type 'assistant'"], [TASK, NOTICE, *LIMIT]
+        return ["type 'assistant'"], [TASK, NOTICE, *LIMIT, NOTICE_LIMIT]
     # The limit can't be brought on to look, so its fields are only checked on a launch that happens to meet it.
     refused = [entry for entry in replies if entry.get("error") == "rate_limit"]
     gone = [name for name in LIMIT if refused and not any(holds(entry, name) for entry in refused)]
-    untried = [] if refused else list(LIMIT)
+    # Its notice comes with the refusal, but where no refusal came (as once happened) it can't be told apart from other system lines.
+    told = [entry for entry in lines if limit_notice(entry) == REACHED]
+    gone += [NOTICE_LIMIT] if refused and not told else []
+    untried = [] if refused else [*LIMIT, NOTICE_LIMIT]
     missing = [name for name in TURN if not any(holds(entry, name) for entry in replies)]
     if not any(True for path in paths for _ in turns(path)):
         missing.insert(0, "timestamp")

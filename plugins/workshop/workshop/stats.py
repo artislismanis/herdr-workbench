@@ -148,6 +148,13 @@ def _ruled(events: list[dict[str, Any]]) -> list[str]:
     return [f"Retried by rule, before reaching you: {rules.total()}", *(f"  {n} x {rule}" for rule, n in rules.most_common())]
 
 
+def _skipped(events: list[dict[str, Any]]) -> list[str]:
+    steps = Counter(e["step"] for e in events if e["type"] == "review_skipped")
+    if not steps:
+        return []
+    return [f"Reviews skipped, nothing changed since they passed: {steps.total()}", *(f"  {n} x {step}" for step, n in steps.most_common())]
+
+
 def _outcome(after: list[dict[str, Any]], step: str, head: str) -> str:
     """What you did with what a shadow verdict judged: unchanged, changed, restacked, or nothing yet."""
     if step != "handover":
@@ -316,7 +323,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if +senders:
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in (+senders).most_common())]
-    lines += _interventions(events, work) + _ruled(events) + _shadow(events) + _outcomes(events)
+    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _shadow(events) + _outcomes(events)
     lines += _table("By step:", by_step) + _table("By model:", by_model) + _table("By repo:", by_repo) + _table("By ticket:", by_ticket)
     if alone := Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in sorted(alone.items()))]

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from . import learn
-from .engine_base import AGENT_NAME, CHANGED, CUT_OFF, FIX_PR, OTHERS, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CUT_OFF, FIX_PR, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, workflow_source
 from .review import decisions, review_report, with_needs_you
 from .store import Run
@@ -84,6 +84,8 @@ class Steps:
             self._agent_finished(run, step)
             return
         if run.phase == "":
+            if self._unchanged(run, step):
+                return
             if not self._held(run):
                 self._prompt_agent(run, step)
             return
@@ -110,6 +112,23 @@ class Steps:
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
+
+    def _unchanged(self, run: Run, step: dict[str, Any]) -> bool:
+        """A review that passed this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
+        run.seen = ""
+        if not step.get("read_only") or step.get("interactive") or "PASS" not in step.get("verdict", ()):
+            return False
+        if run.on_a_pr or run.preparing or run.sweeping or run.merged_by or run.next_prompt:
+            return False
+        work = Path(run.worktree)
+        run.seen = tree = self.tools.snapshot(work)
+        tree_then, head = run.passed.get(step["id"], ["", ""])
+        if not head or tree != tree_then or not self.tools.contains(work, head):
+            return False
+        run.seen = ""  # nothing new was seen, so the record stands
+        self.store.event(run, "review_skipped", step=step["id"], head=head)
+        self._step_done(run, step, self._report(run, step), "PASS")
+        return True
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step the 5h limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
@@ -302,6 +321,7 @@ class Steps:
             self._keep_earlier(self.store.files(run) / "notes.json")
         if run.on_a_pr and run.step == 0:  # the first step drafts the replies, and the steps after it build on them
             self._keep_earlier(self.store.files(run) / "replies.json")
+            self._keep_earlier(self.store.files(run) / PR_BODY)
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
@@ -323,7 +343,7 @@ class Steps:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
         if step.get("again") and not run.on_a_pr:
-            run.checking = self.tools.snapshot(work)
+            run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         revising = step.get("proposes") and run.revised
         prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and step.get("again")) or step["prompt"]
         if prompt == RED_CI:
@@ -446,6 +466,12 @@ class Steps:
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
+        if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted
+            if verdict == "PASS":
+                run.passed[step["id"]] = [run.seen, run.read_head]
+            else:
+                run.passed.pop(step["id"], None)
+        run.seen = ""
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
         rule = step.get("then", {}).get(verdict)

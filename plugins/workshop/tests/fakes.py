@@ -143,7 +143,7 @@ class FakeTools:
         self.worktrees = 0
         self.tracked = []
         self.reloads, self.threads_loaded, self.followed = [], 0, 0
-        self.snapshots = 0
+        self.snapshots, self.tree = 0, None  # a tree set here is every snapshot's, as with no change
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denied = []
@@ -253,7 +253,7 @@ class FakeTools:
 
     def snapshot(self, work):
         self.snapshots += 1
-        return f"tree{self.snapshots}"
+        return self.tree or f"tree{self.snapshots}"
 
     def load_threads(self, work):
         self.threads_loaded += 1
@@ -264,6 +264,15 @@ class FakeTools:
     def follow_pr(self, work, branch, base):
         self.followed += 1
         self.heads.pop(0)
+
+    own = 0  # commits the branch holds past its base
+
+    def own_commits(self, work, since):
+        self.counted_since = since
+        return self.own
+
+    def reset_onto(self, work, base):
+        self.reset = [*getattr(self, "reset", []), base]
 
     def contains(self, work, commit):
         return self.ancestor
@@ -476,6 +485,9 @@ class FakeTools:
 
     def edit_pr(self, work, pr, title, body):
         self.edited = [*getattr(self, "edited", []), (pr, title)]
+
+    def edit_pr_body(self, work, pr, body):
+        self.pr_bodies = [*getattr(self, "pr_bodies", []), (pr, body)]
 
     tips, conflict = {}, False
 

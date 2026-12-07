@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import lead  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
+from workshop.finishing import awaits_go  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -610,6 +611,47 @@ class Replies(unittest.TestCase):
         self.source.reply.reset_mock(side_effect=True)
         self.engine.send_replies(self.engine.store.load("r", "reply-7"))
         self.assertEqual([c.args[1] for c in self.source.reply.call_args_list], [None])
+
+    def test_a_drafted_pr_body_goes_out_once_before_the_replies(self):
+        run = self.finished()
+        (self.engine.store.files(run) / "pr-body.md").write_text("New body\n")
+        self.source.reply.side_effect = lambda *args: self.assertEqual(self.tools.pr_bodies, [(self.URL, "New body\n")])
+        self.engine.send_replies(run)
+        self.assertFalse((self.engine.store.files(run) / "pr-body.md").exists())
+        self.assertEqual(self.source.reply.call_count, 2)
+
+    def test_no_pr_body_leaves_the_description_alone(self):
+        self.engine.send_replies(self.finished())
+        self.assertFalse(hasattr(self.tools, "pr_bodies"))
+
+    def test_the_agent_names_the_one_way_to_finish(self):
+        planned = self.engine.reject(self.finished(verdict="REWORK"), "smaller")
+        self.engine.approve(self.answer(planned, "[]", "REWORK"))
+        for said in (self.prompted("reply")[0], self.prompted("reply")[-1], self.prompted("implement")[-1]):
+            self.assertIn("press prefix+shift+u", said)
+            self.assertIn("never suggest `gh pr edit`, `workshop approve` or pushing by hand", said)
+
+    def test_a_new_round_sets_an_old_pr_body_aside(self):
+        files = self.engine.store.files(self.finished())
+        (files / "pr-body.md").write_text("Stale\n")
+        self.start(restart=True)
+        self.assertFalse((files / "pr-body.md").exists())
+
+    def test_drafted_replies_hand_approve_to_the_finish(self):
+        self.assertTrue(awaits_go(self.engine, self.finished()))
+
+    def test_a_plan_waiting_keeps_approve_for_the_plan(self):
+        self.assertFalse(awaits_go(self.engine, self.finished(verdict="REWORK")))
+
+    def test_the_popup_shows_a_new_pr_description(self):
+        run = self.finished()
+        (self.engine.store.files(run) / "pr-body.md").write_text("Better words\n")
+        out = io.StringIO()
+        with redirect_stdout(out), cli_patch("pick", return_value="n"):
+            finish_reply(self.engine, run, run.worktree, self.root)
+        self.assertIn("New PR description", out.getvalue())
+        self.assertIn("Better words", out.getvalue())
+        self.assertEqual(self.tools.commits, [])
 
     def test_no_fixes_means_no_push(self):
         self.tools.behind = 0

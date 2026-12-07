@@ -28,7 +28,9 @@ LENGTHS = {"5h": 5 * 60 * 60, "7d": WEEK}
 SHORT = {"five_hour": "5h", "seven_day": "7d"}
 NAMES = {"5h": "5h limit", "7d": "weekly limit"}
 Hours = dict[str, tuple[int, int]]  # your hours, local, by day. A day not listed has none
-USAGE_LINE = re.compile(r"^Current (session|week \(all models\)): (\d+)% used\b(?:.*?resets (?:(\w{3}) (\d+), )?(\d+)(?::(\d+))?(am|pm) \(([^)]+)\))?", re.MULTILINE)  # a window nothing has used yet has no reset
+RESET_AT = r"(?:(?P<month>\w{3}) (?P<day>\d+), )?(?P<hour>\d+)(?::(?P<minute>\d+))?(?P<half>am|pm)"
+USAGE_LINE = re.compile(rf"^Current (session|week \(all models\)): (\d+)% used\b(?:.*?resets {RESET_AT} \((?P<zone>[^)]+)\))?", re.MULTILINE)  # a window nothing has used yet has no reset
+FIVE_HOUR_LIMIT = re.compile(rf"hit your 5-hour limit · resets {RESET_AT} \((?P<zone>[^)]+)\)")  # what `claude -p` says when it is refused
 
 
 def usage_path() -> Path:
@@ -36,14 +38,18 @@ def usage_path() -> Path:
 
 
 def reset_time(found: re.Match[str], now: float) -> float | None:
-    month, day, hour, minute, half, zone = found.group(3, 4, 5, 6, 7, 8)
+    return clock_time(*found.group("month", "day", "hour", "minute", "half", "zone"), now)
+
+
+def clock_time(month: str | None, day: str | None, hour: str, minute: str | None, half: str, zone: str | None, now: float) -> float | None:
+    """When a time of day read from Claude's text next comes round, in that zone, or the machine's own with none."""
     try:
-        here = datetime.fromtimestamp(now, ZoneInfo(zone))
+        here = datetime.fromtimestamp(now, ZoneInfo(zone) if zone else None)
         clock = datetime.strptime(f"{hour}:{minute or '00'}{half}", "%I:%M%p")
         date = datetime.strptime(f"{month} {day} {here.year}", "%b %d %Y") if month else here
     except (ValueError, ZoneInfoNotFoundError):
         return None
-    reset = date.replace(hour=clock.hour, minute=clock.minute, second=0, microsecond=0, tzinfo=here.tzinfo)
+    reset = date.replace(hour=clock.hour, minute=clock.minute, second=0, microsecond=0, tzinfo=here.tzinfo)  # no tzinfo is the machine's local time
     if reset < here and not month:  # a bare time may be tomorrow
         reset += timedelta(days=1)
     elif reset < here - timedelta(days=180):  # the text gives no year, so January's reset read in December is next year's. One just gone is still this year's
@@ -51,17 +57,22 @@ def reset_time(found: re.Match[str], now: float) -> float | None:
     return reset.timestamp()
 
 
+def within(reset: float, now: float, length: float) -> bool:
+    """A reset further off than the window is long is a misreading."""
+    return reset - now <= length + 3600
+
+
 def live_windows(text: str, now: float) -> dict[str, dict[str, float]]:
     """What Claude's /usage says. It's text for people, so whatever can't be read keeps the saved reading."""
     windows = {}
     for found in USAGE_LINE.finditer(text):
         window, used = WINDOWS[found[1]], int(found[2])
-        if found[5] is None:
+        if found["hour"] is None:
             if used == 0:  # a new window, so whatever was saved has reset
                 windows[window] = {"used_percentage": 0, "resets_at": now}
             continue
         reset = reset_time(found, now)
-        if reset is not None and reset - now <= LENGTHS[SHORT[window]] + 3600:  # a reset further off than the window is long is a misreading
+        if reset is not None and within(reset, now, LENGTHS[SHORT[window]]):
             windows[window] = {"used_percentage": used, "resets_at": reset}
     return windows
 

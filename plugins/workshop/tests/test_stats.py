@@ -108,6 +108,15 @@ class RetriedByRule(unittest.TestCase):
         self.assertNotIn("Retried by rule", stats([spent("1", "qa")]))
 
 
+class SkippedReviews(unittest.TestCase):
+    def test_they_are_counted_by_step(self):
+        events = [spent("1", "qa"), *(at("review_skipped", key, 2, 9, step=step, head="h") for key, step in (("1", "ai-review"), ("2", "security"), ("3", "ai-review")))]
+        self.assertIn("Reviews skipped, nothing changed since they passed: 3\n  2 x ai-review\n  1 x security", stats(events))
+
+    def test_a_log_with_none_says_nothing(self):
+        self.assertNotIn("Reviews skipped", stats([spent("1", "qa")]))
+
+
 def shadow(key, verdict="passes", step="handover", source="ticket", head="h"):
     return {"type": "shadow", "repo": "a", "key": key, "step": step, "verdict": verdict, "source": source, "why": [], **({"head": head} if step == "handover" else {})}
 

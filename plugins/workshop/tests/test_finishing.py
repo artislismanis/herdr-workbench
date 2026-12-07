@@ -1,4 +1,7 @@
+import contextlib
 import fcntl
+import io
+import os
 import sys
 import tempfile
 import unittest
@@ -9,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import finish_choices  # noqa: E402
+from workshop.__main__ import finish_choices, main  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 
@@ -38,6 +41,21 @@ class FinishWaits(unittest.TestCase):
                 cli.finish(mock.Mock(), Path(tmp), {})
             here.assert_not_called()
             post.assert_not_called()
+
+class ApproveAReply(unittest.TestCase):
+    def setUp(self):
+        self.engine = mock.Mock()
+        self.run_ = cli.Run("r", "reply-7", "/x", "main", {"steps": []}, worktree="/w", pr="https://pr/7", replying=True, status="done")
+
+    def test_approve_on_a_drafted_reply_shows_the_finish_preview(self):
+        self.engine.store.find.return_value = self.run_
+        self.engine.review_ready.return_value = True
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "config.toml").write_text("[repos]\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=self.engine), cli_patch("finish_reply", return_value=0) as shown:
+                self.assertEqual(main(["approve", "reply-7"]), 0)
+        shown.assert_called_once_with(self.engine, self.run_, "/w", mock.ANY)
+        self.engine.approve.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

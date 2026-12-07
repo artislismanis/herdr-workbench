@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from . import shadow
-from .engine_base import Park, STOPS, _risk_line
+from .engine_base import PR_BODY, Park, STOPS, _risk_line
 from .pipeline import approvals_source
 from .review import load_notes, load_replies, place, risk_view, section
 from .store import Run
@@ -132,6 +132,10 @@ class Reviews:
         if self.tools.unpushed(work, run.branch):
             self.tools.push(work, run.branch)
             self.store.event(run, "pushed")
+        if (body := self.store.files(run) / PR_BODY).exists():
+            self.tools.edit_pr_body(work, run.pr, body.read_text(encoding="utf-8"))
+            self.store.event(run, "pr_body_updated")
+            self._keep_earlier(body)  # sent once, so a retry or a later round doesn't send it again
         source = self.source_for(run)
         fix = self.tools.head(work)[:7]
         for reply in self.replies(run)[run.sent:]:

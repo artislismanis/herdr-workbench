@@ -112,6 +112,7 @@ EVENTS = {
     "parked": Event("2026-10-31", "A run stopped because something went wrong.", {"reason": REASON}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR."),
+    "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
     "prepared": Event("2026-11-01", "A talk to prepare a ticket ended."),
     "pushed": Event(
         "2026-10-31",
@@ -138,6 +139,11 @@ EVENTS = {
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL"), "commit": Field("the first commit that reverts it")}),
     "refused": Event("2026-12-03", "An agent asked a question after the settings refused it a command.", {"step": Field("the step that asked"), "commands": Field("the first line of each refused command")}),
     "rework": Event("2026-11-22", "Changes agreed in your self-review sent the run back to build."),
+    "review_skipped": Event(
+        "2026-12-06",
+        "A read-only step was skipped, as nothing had changed since it last passed.",
+        {"step": STEP, "head": Field("the commit it would have reviewed")},
+    ),
     "rule_retried": Event(
         "2026-11-30",
         "A retry rule took a step's stop, or reran its flaky checks, so it didn't reach you or the lead agent.",

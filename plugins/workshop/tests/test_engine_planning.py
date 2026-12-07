@@ -13,12 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_learn import DAY, a_run, failed_rounds, log  # noqa: E402
 from workshop import lead, learn  # noqa: E402
-from workshop.engine import PREFIX, STEP_TIMEOUT, Engine  # noqa: E402
+from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Item, PrepareSource, SweepSource  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
-from fakes import FakeThrottle, FakeTickets, FakeTools, acted  # noqa: E402
+from fakes import Case, FakeThrottle, FakeTickets, FakeTools, acted, to_draft  # noqa: E402
 
 
 class Sweeps(unittest.TestCase):
@@ -900,6 +900,52 @@ class Prepare(unittest.TestCase):
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.drop(self.engine.advance(run), "Not worth it")
         self.assertEqual((run.landed, len(self.tools.removed)), ("dropped", 1))
+
+class RestartOnAStack(Case):
+    """A restart that brings a PR below the run moves its branch onto that PR, while the branch holds nothing of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine.save(Run(repo="repo", key="DE-0", repo_path=str(self.root), base="main", pipeline=to_draft(), branch="workshop/de-0", pr="https://example.test/pr/0", status="done"))
+        self.tools.tips = {"workshop/de-0": "abc123"}  # the PR below stays put, so the first restack moves nothing
+        self.tools.ancestor = False
+
+    def restart(self, below="DE-0"):
+        return self.engine.start("repo", "DE-1", self.root, "workshop/de-0" if below else "main", to_draft(), self.source, restart=True, below=below)
+
+    def test_a_branch_with_nothing_of_its_own_moves_onto_the_pr_below(self):
+        self.start()
+        run = self.restart()
+        self.assertEqual((self.tools.counted_since, self.tools.reset, run.base, run.below_head), ("origin/main", ["workshop/de-0"], "workshop/de-0", "abc123"))
+        self.assertIn("the branch of DE-0", (self.kept() / "brief.md").read_text(encoding="utf-8"))
+
+    def test_a_branch_with_commits_of_its_own_stays_where_it_is(self):
+        self.start()
+        self.tools.own = 2
+        with self.assertRaisesRegex(Park, "commits of its own on main"):
+            self.restart()
+        self.assertEqual((self.source.claimed, self.engine.store.load("repo", "DE-1").base), (["DE-1"], "main"))
+        self.assertFalse(hasattr(self.tools, "reset"))
+
+    def test_a_branch_already_on_the_pr_below_stays_put(self):
+        self.start()
+        self.tools.own, self.tools.ancestor = 2, True
+        self.assertEqual(self.restart().below_head, "abc123")
+        self.assertFalse(hasattr(self.tools, "reset"))
+
+    def test_the_same_pr_below_keeps_where_the_branch_sits_on_it(self):
+        run = self.engine.start("repo", "DE-1", self.root, "workshop/de-0", to_draft(), self.source, below="DE-0")
+        run.below_head = "kept"
+        self.engine.save(run)
+        self.tools.tips = {"workshop/de-0": "new"}
+        self.restart()
+        self.assertEqual(self.tools.moved, [("workshop/de-0", "kept")])
+        self.assertFalse(hasattr(self.tools, "reset"))
+
+    def test_a_restart_with_no_pr_below_leaves_the_branch_alone(self):
+        self.start()
+        self.restart(below="")
+        self.assertFalse(hasattr(self.tools, "reset"))
 
 if __name__ == "__main__":
     unittest.main()

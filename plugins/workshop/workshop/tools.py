@@ -20,6 +20,7 @@ from typing import Any, NamedTuple
 from . import cost, prs
 from .pipeline import SUBAGENT_MODEL
 from .shell import ToolError, run, run_json, write_private
+from .throttle import FIVE_HOUR_LIMIT, LENGTHS, reset_time, within
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -103,6 +104,14 @@ def _checks(pr: dict[str, Any]) -> list[dict[str, str]]:
 
 class CommitRefused(ToolError):
     """The repo's own commit checks said no. Their output says why."""
+
+
+class UsageLimit(ToolError):
+    """`claude -p` was refused by the 5h limit. It gives up until `resets`."""
+
+    def __init__(self, message: str, resets: float) -> None:
+        super().__init__(message)
+        self.resets = resets
 
 
 class Conflict(ToolError):
@@ -313,6 +322,13 @@ class Tools:
     def follow_pr(self, work: Path, branch: str, base: str) -> None:
         run("git", "fetch", "origin", base, branch, cwd=work)
         run("git", "reset", "--keep", f"origin/{branch}", cwd=work)
+
+    def own_commits(self, work: Path, since: str) -> int:
+        return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
+
+    def reset_onto(self, work: Path, base: str) -> None:
+        run("git", "fetch", "origin", base, cwd=work)
+        run("git", "reset", "--keep", f"origin/{base}", cwd=work)
 
     def head(self, work: Path) -> str:
         return run("git", "rev-parse", "HEAD", cwd=work).strip()
@@ -762,7 +778,11 @@ class Tools:
         except ValueError as bad:
             raise ToolError(f"claude failed: {done.stderr.strip() or bad}") from bad
         if found.get("is_error"):
-            raise ToolError(f"claude failed: {found.get('result', '')}")
+            said = str(found.get("result", ""))
+            limit = FIVE_HOUR_LIMIT.search(said)
+            if limit and (resets := reset_time(limit, time.time())) is not None and within(resets, time.time(), LENGTHS["5h"]):
+                raise UsageLimit(f"claude failed: {said}", resets)
+            raise ToolError(f"claude failed: {said}")
         usage = found["usage"]
         return {
             "result": found["result"],
@@ -966,9 +986,12 @@ class Tools:
     def edit_pr(self, work: Path, pr: str, title: str, body: str) -> None:
         run("gh", "pr", "edit", pr, "--title", title, "--body", body, cwd=work)
 
+    def edit_pr_body(self, work: Path, pr: str, body: str) -> None:
+        run("gh", "pr", "edit", pr, "--body", body, cwd=work)
+
     def create_pr(self, work: Path, branch: str, base: str, title: str, body: str) -> str:
         made = run("gh", "pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body, cwd=work)
         return made.strip().splitlines()[-1]
 
 
-__all__ = ["CommitRefused", "ToolError", "Tools", "slug"]
+__all__ = ["CommitRefused", "ToolError", "Tools", "UsageLimit", "slug"]

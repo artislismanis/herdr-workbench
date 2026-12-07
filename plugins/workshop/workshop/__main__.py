@@ -22,7 +22,7 @@ from .boardview import Work, full_pile, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
-from .finishing import DECIDED, SHOWN_SECONDS, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
+from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import FOLLOW_UP_FIELDS, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, agent_token, bad_budget, bad_commands, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, queue_held, read_limits, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
 from .pipeline import PipelineError, load
@@ -293,6 +293,8 @@ def main(argv: list[str]) -> int:
             case "finish":
                 return finish(engine, root, cfg)
             case "approve":
+                if awaits_go(engine, run := engine.store.find(argv[1])):
+                    return finish_reply(engine, run, run.worktree, root)  # a reply run has no gate: your go is the finish preview
                 waited(root, lambda: print(engine.explain(engine.approve(engine.store.find(argv[1])))))
             case "reject":
                 waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), argv[2]))))
