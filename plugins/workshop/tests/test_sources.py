@@ -74,6 +74,29 @@ class Prepared(unittest.TestCase):
         self.assertEqual(prepared("", "Requirements", "Do X"), "## Requirements\n\nDo X\n\n## Original ticket\n")
 
 
+class LandedWrites(unittest.TestCase):
+    def jira(self):
+        return JiraSource("repo", "ai", [], {"base_url": "https://x.test", "email": "a@b", "token": "t", "moves": {"review": "In Review"}})
+
+    def test_a_jira_ticket_at_its_target_needs_no_move(self):
+        status = {"fields": {"status": {"name": "In Review"}}}
+        with mock.patch.object(JiraSource, "_call", return_value=status) as call:
+            self.assertTrue(self.jira().at("DE-1", "review"))
+        call.assert_called_once_with("GET", "issue/DE-1?fields=status")
+
+    def test_the_marker_reaches_jira_as_a_plain_line(self):
+        with mock.patch.object(JiraSource, "_call") as call:
+            self.jira().report("DE-1", "[ai] Hello\n\n<!-- workshop:abc123 -->")
+        self.assertTrue(call.call_args.args[2]["body"].endswith("Hello\n\nref abc123"))
+
+    def test_a_github_merge_has_landed_once_the_issue_is_closed(self):
+        source = GitHubSource(mock.Mock(), "ai")
+        with mock.patch.object(source, "labels", return_value=["ai-merged"]), mock.patch.object(source, "closed", side_effect=[False, True]):
+            self.assertEqual([source.at("1", "merged"), source.at("1", "merged")], [False, True])
+        with mock.patch.object(source, "labels", return_value=["ai-working"]):
+            self.assertFalse(source.at("1", "review"))
+
+
 class JiraErrors(unittest.TestCase):
     def source(self):
         return JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t", "moves": {"working": "In Progress"}})

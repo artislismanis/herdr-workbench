@@ -17,6 +17,9 @@ class Writes:
 
     def _send(self, run: Run, kind: str, payload: str) -> None:
         """Written down before it's sent. The ticket's earlier writes go first, and one that fails holds this one back."""
+        # The same move asked again, by a caller that never saved the run, keeps its count, so it still gives up.
+        if kind == "move" and any((e["repo"], e["key"], e.get("move")) == (run.repo, run.key, payload) for e in self._pending()):
+            return
         ident = uuid.uuid4().hex[:8]
         entry: dict[str, Any] = {"id": ident, "repo": run.repo, "key": run.key, "kind": kind, "first_at": self.clock(), "tries": 0, "next_at": 0, "reason": "", "gave_up": False, "told": False}
         if kind == "comment":

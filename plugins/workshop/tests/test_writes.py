@@ -5,7 +5,7 @@ from fakes import Case
 
 from workshop.engine_base import PENDING
 from workshop.shell import ToolError
-from workshop.sources import Comment, GitHubSource, JiraSource
+from workshop.sources import Comment
 from workshop.tick import tick
 
 CFG = {"repos": {}}
@@ -93,6 +93,14 @@ class Pending(Case):
         self.assertEqual(self.source.moves, ["review"])
         self.assertEqual(self.waiting(), [])
 
+    def test_the_same_move_asked_again_keeps_its_count(self):
+        run = self.run_of()
+        self.source.move_fails = True
+        self.engine._move(run, "blocked")
+        run.moved = ""  # as reloaded from a run that was never saved
+        self.engine._move(run, "blocked")
+        self.assertEqual([e["tries"] for e in self.waiting()], [1])
+
     def test_a_later_comment_waits_behind_a_pending_one(self):
         run = self.run_of()
         self.source.report_fails = True
@@ -140,29 +148,6 @@ class Pending(Case):
         self.source.at = lambda key, move: True
         self.later()
         self.assertEqual(self.waiting(), [])
-
-
-class Sources(unittest.TestCase):
-    def jira(self):
-        return JiraSource("repo", "ai", [], {"base_url": "https://j.test", "email": "me@j.test", "token": "t", "moves": {"review": "In Review"}})
-
-    def test_a_jira_ticket_at_its_target_needs_no_move(self):
-        status = {"fields": {"status": {"name": "In Review"}}}
-        with mock.patch.object(JiraSource, "_call", return_value=status) as call:
-            self.assertTrue(self.jira().at("DE-1", "review"))
-        call.assert_called_once_with("GET", "issue/DE-1?fields=status")
-
-    def test_the_marker_reaches_jira_as_a_plain_line(self):
-        with mock.patch.object(JiraSource, "_call") as call:
-            self.jira().report("DE-1", "[ai] Hello\n\n<!-- workshop:abc123 -->")
-        self.assertTrue(call.call_args.args[2]["body"].endswith("Hello\n\nref abc123"))
-
-    def test_a_github_merge_has_landed_once_the_issue_is_closed(self):
-        source = GitHubSource(mock.Mock(), "ai")
-        with mock.patch.object(source, "labels", return_value=["ai-merged"]), mock.patch.object(source, "closed", side_effect=[False, True]):
-            self.assertEqual([source.at("1", "merged"), source.at("1", "merged")], [False, True])
-        with mock.patch.object(source, "labels", return_value=["ai-working"]):
-            self.assertFalse(source.at("1", "review"))
 
 
 if __name__ == "__main__":
