@@ -176,7 +176,8 @@ def show_needs_you(engine: Engine, as_json: bool = False) -> None:
         print(json.dumps({"runs": listed}, indent=2))
         return
     for run in runs:
-        print(f"{run.label:9} {run.repo}/{run.key} {run.reason}\n          {engine.next_action(run)}")
+        why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else run.reason
+        print(f"{run.label:9} {run.repo}/{run.key} {why}\n          {engine.next_action(run)}")
 
 
 def show_list(cfg: dict[str, Any], as_json: bool) -> None:

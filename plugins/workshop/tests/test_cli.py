@@ -187,6 +187,16 @@ class JsonOutput(unittest.TestCase):
         code, text, _ = self.run_main("needs-you", engine=engine)
         self.assertEqual(re.findall(r"^\S+(?: turn)? +(r/\d)", text, re.M), ["r/1", "r/2", "r/3"])
 
+    def test_needs_you_says_a_draft_waits_for_self_review(self):
+        engine = mock.Mock()
+        url = "https://github.com/o/r/pull/7"
+        engine.store.all.return_value = [a_run("1", status="done", pr=url), a_run("2", status="done", pr=url, reviewing=True)]
+        engine.reviewable.side_effect = lambda run: not run.on_a_pr
+        engine.next_action.return_value = "Finish with prefix+shift+u in the workspace"
+        _, text, _ = self.run_main("needs-you", engine=engine)
+        self.assertRegex(text, rf"(?m)^drafted +r/1 A draft PR waits for your self-review: {re.escape(url)}$")
+        self.assertRegex(text, r"(?m)^drafted +r/2 $")
+
     def test_list_keeps_going_when_one_source_fails(self):
         class Source:
             def __init__(self, name):
