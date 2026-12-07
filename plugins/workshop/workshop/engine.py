@@ -17,6 +17,7 @@ from .engine_reviews import Reviews
 from .engine_rules import Rules
 from .engine_safety import Safety
 from .engine_steps import Steps
+from .engine_writes import Writes
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .review import decisions
 from .shell import Offline
@@ -27,7 +28,7 @@ from .tools import CommitRefused, Tools, slug
 
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
-class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety):
+class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes):
     def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: []) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
@@ -417,17 +418,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._post(run, text)
 
     def _post(self, run: Run, text: str) -> None:
-        try:
-            self.source_for(run).report(run.key, self.mark + text)
-        except STOPS as failed:
-            self.store.event(run, "report_failed", reason=str(failed))
+        self._send(run, "comment", self.mark + text)
 
     def _move(self, run: Run, move: str) -> None:
         if move == run.moved:
             return
-        # The board is a view of the run, so a failure here never stops one.
-        try:
-            self.source_for(run).move(run.key, move)
-            run.moved = move
-        except STOPS as failed:
-            self.store.event(run, "move_failed", move=move, reason=str(failed))
+        # The latest move asked for: pending.json says whether it has landed. A failure here never stops a run.
+        run.moved = move
+        self._send(run, "move", move)

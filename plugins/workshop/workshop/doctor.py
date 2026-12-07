@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from .engine_base import PENDING
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
@@ -487,6 +488,22 @@ def run_folder(runs: Path) -> Result:
     return Result("run folder trusted", trusted, f"Claude Code will ask before each run's agent may use {runs}, which stops the run. Run the install again, or cd {runs} && claude, accept, then /exit")
 
 
+def pending_writes(runs: Path) -> Result:
+    """Ticket comments and moves the source hasn't taken yet."""
+    path = runs.parent / PENDING
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))["writes"] if path.exists() else []
+    except (OSError, ValueError, KeyError) as unread:
+        return Result("ticket writes", False, f"{path} can't be read: {unread}")
+
+    def listed(entries: list[dict[str, Any]]) -> str:
+        return "; ".join(f"{e['repo']}/{e['key']} {'a comment' if e['kind'] == 'comment' else 'the move to ' + e['move']}, {e['tries']} tries: {e['reason'] or 'waiting its turn'}" for e in entries)
+
+    if gone := [e for e in found if e["gave_up"]]:
+        return Result("ticket writes", False, f"given up, and tried again with the ticket's next write: {listed(gone)}")
+    return Result("ticket writes", True, note=f"still retrying: {listed(found)}" if found else "")
+
+
 def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str) -> Result:
     """The probe on the first configured repo, once the tools it needs are known to work."""
     if broken:
@@ -506,6 +523,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(_try("gh login", "gh", "auth", "status"))
         results.append(_try("herdr server", "herdr", "workspace", "list"))
         broken = [r.name for r in results[-1:] if not r.ok]
+    if runs:
+        results.append(pending_writes(runs))  # after broken, as a write given up on blocks no other check
     used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token)

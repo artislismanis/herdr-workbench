@@ -53,6 +53,7 @@ class Item:
 SIZE_NAMES = {"S": "small", "M": "medium", "L": "large"}  # what [backlog] calls each size when you rename its label
 TICKET_MOVES = ("queued", "working", "blocked", "review", "approved", "preprod", "merged", "dropped")
 ORIGINAL = "Original ticket"
+MARKER = re.compile(r"\n\n<!-- workshop:(\w+) -->$")  # ends each comment, so a retry can tell it has landed
 HEADING = r"(?:## |h2\. )"  # Markdown, or Jira's wiki markup
 ORIGINAL_LINE = re.compile(rf"^{HEADING}{ORIGINAL}[ \t]*$", re.MULTILINE)
 PREPARED = re.compile(rf"^({HEADING})({'|'.join(SECTIONS)})[ \t]*$", re.MULTILINE)
@@ -262,6 +263,9 @@ class GitHubSource:
 
     def report(self, key: str, text: str) -> None:
         run("gh", "issue", "comment", key, "--body", text, cwd=self.repo)
+
+    def at(self, key: str, move: str) -> bool:
+        return f"{self.label}-{move}" in self.labels(key) and (move != "merged" or self.closed(key))
 
     def finish(self, key: str) -> None:
         pass
@@ -566,7 +570,10 @@ class JiraSource:
         self._call("PUT", f"issue/{key}", labels)
 
     def report(self, key: str, text: str) -> None:
-        self._call("POST", f"issue/{key}/comment", {"body": wiki(text)})
+        # Jira's markup can't hide text, so the marker shows as a short line, added after wiki() so nothing escapes it.
+        found = MARKER.search(text)
+        body = f"{wiki(text[:found.start()])}\n\nref {found[1]}" if found else wiki(text)
+        self._call("POST", f"issue/{key}/comment", {"body": body})
 
     def finish(self, key: str) -> None:
         pass
@@ -594,6 +601,11 @@ class JiraSource:
             if direct:
                 return
         raise ValueError(f"{key} didn't reach {target}")
+
+    def at(self, key: str, move: str) -> bool:
+        """Whether the ticket has the move already, as Jira offers no transition to the status it's in."""
+        target = self.moves.get(move, ("", None))[0]
+        return not target or self._call("GET", f"issue/{key}?fields=status")["fields"]["status"]["name"] == target
 
     def forward(self, key: str, move: str) -> None:
         """A move that only goes forward: a ticket already at or past the status on the route, or off it, stays put."""
