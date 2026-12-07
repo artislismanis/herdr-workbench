@@ -7,6 +7,7 @@ from typing import Any
 
 from . import lead, outcomes
 from .backlog import SNAPSHOT, poll
+from .boardview import waiting as runs_waiting
 from .chat import CHAT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
@@ -372,7 +373,7 @@ def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     runs = engine.store.all()
     for run in runs:
         engine.show(run)
-    found = waiting(runs, engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), engine.reviewable, engine.store.history())
+    found = runs_waiting(runs, engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), engine.reviewable, engine.store.history())
     remind(engine.store, found, time.time(), engine.tools.notify, work_of(cfg))
 
 def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
