@@ -168,7 +168,7 @@ A `command` step runs what the repo sets for that step id under `[repos.<name>.c
 
 An agent step's `again` names the prompt for later rounds. In `ticket` and `gated`, a later `ai-review` looks only at what changed since the last one: are the blocking findings fixed, and do the changes add new blocking bugs. It raises no new notes. That stops reviewers and agents changing code back and forth.
 
-A read-only step with a `PASS` verdict that comes round again in a delivery, such as after a CI rerun, is skipped with its last `PASS` while the files and commits are as it passed them. `retry` runs it anyway.
+A read-only step that comes round again in a delivery, such as after a CI rerun, is skipped while its files are as they were when it last passed, whatever commits came since, so long as the commit it passed on is still in the branch. That's a step with a `PASS` verdict, or one that can only say `READY`, such as `pr-text`, which keeps the `pr.md` it wrote. `retry` runs it anyway.
 
 `ai-review` marks each finding by kind in its report, and its verdict follows the most serious one:
 
@@ -553,7 +553,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |
 | Retried by rule, before reaching you | Stops a rule took and flaky checks it reran, by rule. It doesn't say whether the retry cleared them |
-| Reviews skipped, nothing changed since they passed | Times a read-only step with a `PASS` verdict was skipped in a delivery, by step. A skip logs no spend, so first-pass rates and rounds per ticket don't change |
+| Reviews skipped, nothing changed since they passed | Times a read-only step that passed, or can only say `READY`, was skipped in a delivery, by step. A skip logs no spend, so first-pass rates and rounds per ticket don't change |
 | Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
 | Shadow false approvals | Runs the [shadow verdict](#shadow-verdict) would have passed that you changed, each named. Fix these before relaxing any rule |
 | Shadow verdict by source | Handovers and gates apart: how many were judged, matched you, were false approvals, or asked where you changed nothing. Changed is a rejection at a gate. At handover it's a rework, a PR closed or a run dropped before the merge, or a merge at another commit than the one judged |
