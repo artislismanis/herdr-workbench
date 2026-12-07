@@ -322,7 +322,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md"}:
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md"}:  # the last is no step's: nothing of yours replaces it
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 

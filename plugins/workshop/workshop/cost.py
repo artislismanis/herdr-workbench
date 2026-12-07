@@ -328,7 +328,7 @@ def figures(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
     rounds = [e for e in events if e["type"] == "spent"]
     total = {k: sum(e[k] for e in rounds) for k in ROUND_FIELDS[:-1]}
     total["usd"] = None if any(e["usd"] is None for e in rounds) else sum(e["usd"] for e in rounds)
-    return {"rounds": [{"step": e["step"]} | {k: e[k] for k in ROUND_FIELDS} for e in rounds], "total": total}
+    return {"rounds": [{"step": e["step"] + (" check" if e.get("check") else "")} | {k: e[k] for k in ROUND_FIELDS} for e in rounds], "total": total}
 
 
 def summary(events: Iterable[dict[str, Any]]) -> str:

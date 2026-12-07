@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.review import decisions, findings, load_notes, place, review_report, risk_view, with_needs_you  # noqa: E402
+from workshop.review import decisions, drop_findings, finding_blocks, findings, load_notes, place, review_report, risk_view, with_needs_you  # noqa: E402
 
 FILES = [{"path": "a.py", "hunks": [{"newRange": [3, 5]}, {"newRange": [10, 10]}]}]
 
@@ -127,9 +127,9 @@ VERDICT: PASS
 
     def test_each_kind_with_its_id_summary_and_what_was_tried(self):
         self.assertEqual(findings(self.REPORT), [
-            {"id": "F1", "kind": "blocking", "summary": "The total is wrong", "tried": "Rounded it, which still drops a cent."},
-            {"id": "F2", "kind": "note", "summary": "A name could be clearer", "tried": ""},
-            {"id": "F3", "kind": "needs you", "summary": "This wants a redesign", "tried": ""},
+            {"id": "F1", "kind": "blocking", "summary": "The total is wrong", "tried": "Rounded it, which still drops a cent.", "location": ""},
+            {"id": "F2", "kind": "note", "summary": "A name could be clearer", "tried": "", "location": ""},
+            {"id": "F3", "kind": "needs you", "summary": "This wants a redesign", "tried": "", "location": ""},
         ])
 
     def test_one_report_gives_its_verdict_findings_and_risk(self):
@@ -198,6 +198,39 @@ class NeedsYou(unittest.TestCase):
 
     def test_a_report_without_the_section_gains_it(self):
         self.assertEqual(with_needs_you("Looked.\n\nVERDICT: CHANGES_NEEDED\n", ["- F1: x"]), "Looked.\n\n## Needs you\n\n- F1: x\n\nVERDICT: CHANGES_NEEDED\n")
+
+
+class CheckedFindings(unittest.TestCase):
+    REPORT = "## Findings\n\n### F1 blocking: Total\n\nIn a.py:3.\n\n### F2 (b.py:9) blocking: Name\n\nWhy.\n\n## Needs you\n\nVERDICT: CHANGES_NEEDED\n"
+    GONE = [{"id": "F1", "summary": "Total", "reason": "already handled"}]
+
+    def test_a_location_first_line_is_a_finding(self):
+        for line in ("### F1 (a.py:3) blocking: x", "- F1 (a.py:3) blocking: x"):
+            with self.subTest(line):
+                found = findings(f"## Findings\n\n{line}\n")
+                self.assertEqual([(f["id"], f["location"], f["kind"], f["summary"]) for f in found], [("F1", "a.py:3", "blocking", "x")])
+        for body in ("## Findings\n\n- F1 blocking: x\n", "## Findings\n\n**F1 (a.py:3) blocking: x**\n"):
+            with self.subTest(body):
+                self.assertIsNone(findings(body))
+
+    def test_each_block_has_its_body(self):
+        self.assertEqual(finding_blocks(self.REPORT), {"F1": "### F1 blocking: Total\n\nIn a.py:3.", "F2": "### F2 (b.py:9) blocking: Name\n\nWhy."})
+
+    def test_dropping_moves_only_that_finding_and_again_changes_nothing(self):
+        once = drop_findings(self.REPORT, self.GONE)
+        self.assertEqual([f["id"] for f in findings(once)], ["F2"])
+        self.assertNotIn("In a.py:3.", once)
+        self.assertIn('## Checked and dropped\n\n- Dropped F1, "Total": already handled\n\n## Needs you', once)
+        self.assertTrue(once.endswith("VERDICT: CHANGES_NEEDED\n"))
+        self.assertEqual(drop_findings(once, self.GONE), once)
+        back = once.replace("## Findings\n", "## Findings\n\n### F1 blocking: Total\n")
+        self.assertEqual([f["id"] for f in findings(drop_findings(back, self.GONE))], ["F2"])
+        self.assertEqual(drop_findings(back, self.GONE).count("- Dropped F1"), 1)
+
+    def test_with_no_needs_you_the_section_goes_before_the_verdict(self):
+        out = drop_findings("## Findings\n\n### F1 blocking: Total\n\nVERDICT: CHANGES_NEEDED\n", self.GONE)
+        self.assertEqual(findings(out), [])
+        self.assertTrue(out.endswith('"Total": already handled\n\nVERDICT: CHANGES_NEEDED\n'))
 
 
 if __name__ == "__main__":

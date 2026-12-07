@@ -160,7 +160,19 @@ class FakeTools:
         self.reruns = []
         self.efforts, self.ttls, self.kept, self.launches = {}, {}, [], {}
         self.kept_launches = []
+        self.replies, self.asked = [], []  # what claude answers, in turn, and each call it got
 
+
+    def claude(self, prompt, model, tools, **how):
+        """With no reply set it says nothing, which keeps every finding."""
+        self.asked.append({"prompt": prompt, "model": model, "tools": tools, **how})
+        reply = self.replies.pop(0) if self.replies else ""
+        if isinstance(reply, Exception):
+            raise reply
+        return {"result": reply, "model": "claude-sonnet-5-5", "models": ["claude-sonnet-5-5"], "turns": 2, "tokens_in": 500, "tokens_out": 20, "minutes": 0.5, "usd": 0.05}
+
+    def patch(self, work, before, after):
+        return f"diff {before} {after}"
 
     def refused(self, work, since):
         return list(self.denied)
