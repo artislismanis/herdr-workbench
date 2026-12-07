@@ -685,8 +685,8 @@ class HooksGuard(Case):
     def test_resume_doesnt_accept_them(self):
         self.assertEqual(self.engine.resume(self.parked()).status, "parked")
 
-    def test_the_lead_agents_retry_doesnt_accept_them(self):
-        self.assertEqual(self.engine.retry(self.parked(), "The lead agent: try again").status, "parked")
+    def test_the_triage_agents_retry_doesnt_accept_them(self):
+        self.assertEqual(self.engine.retry(self.parked(), "The triage agent: try again").status, "parked")
 
     def test_a_ticket_comment_doesnt_accept_them(self):
         for words in ("carry on", "/ai retry", "/ai retry they're fine"):
@@ -709,7 +709,7 @@ class HooksGuard(Case):
         self.engine.talk(run)
         self.assertEqual(self.tools.split.call_args.args[1], self.tools.work)
 
-    def test_the_lead_agent_waits_and_nothing_says_ready_until_theyre_accepted(self):
+    def test_the_triage_agent_waits_and_nothing_says_ready_until_theyre_accepted(self):
         run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
         self.setUp()

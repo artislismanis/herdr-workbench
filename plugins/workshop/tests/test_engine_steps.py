@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost, lead  # noqa: E402
+from workshop import cost, triage  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -95,7 +95,7 @@ class Commands(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
         self.assertEqual(self.tools.stopped, [4242, 4242])
-        self.assertTrue(lead.stopped(run))  # nothing changed, so the lead agent may try it again
+        self.assertTrue(triage.stopped(run))  # nothing changed, so the triage agent may try it again
 
     def stopped(self):
         run = self.at_qa({"qa": "x"})
@@ -189,7 +189,7 @@ class Commands(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertIn("- uv.lock", (self.engine.store.files(run) / "qa.md").read_text(encoding="utf-8"))
         self.assertIn("time limit", run.reason)
-        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+        self.assertEqual((run.status, triage.stopped(run)), ("parked", ""))
 
     def test_a_qa_past_its_time_whose_files_cant_be_checked_waits_for_you(self):
         run = self.at_qa({"qa": "x"})
@@ -197,13 +197,13 @@ class Commands(unittest.TestCase):
         self.now += 301
         run = self.engine.advance(run)
         self.assertIn("time limit", run.reason)
-        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+        self.assertEqual((run.status, triage.stopped(run)), ("parked", ""))
 
     def test_changed_files_with_no_round_to_fix_them_wait_for_you(self):
         del self.steps["steps"][1]["then"]
         self.tools.touched_files = ["uv.lock"]
         run = self.end(self.at_qa({"qa": "x"}), 0)
-        self.assertEqual((run.status, lead.stopped(run)), ("parked", ""))
+        self.assertEqual((run.status, triage.stopped(run)), ("parked", ""))
 
     def test_a_review_leaves_new_files_alone(self):
         self.tools.touched_files = ["coverage.xml"]
@@ -677,8 +677,8 @@ class Questions(Case):
 
     def test_the_answer_itself_goes_in_the_message_with_who_gave_it(self):
         run = self.asked()
-        self.engine.answer(run, "Use v2", who="The lead agent")
-        self.assertIn("The lead agent answered:\n\nUse v2", self.tools.prompts[-1][1])
+        self.engine.answer(run, "Use v2", who="The triage agent")
+        self.assertIn("The triage agent answered:\n\nUse v2", self.tools.prompts[-1][1])
 
     def test_an_answer_in_the_pane_carries_the_run_on(self):
         run = self.asked()

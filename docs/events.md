@@ -20,7 +20,7 @@ A PR merged and lists checks to make after the merge, so its run went back to ma
 
 ## `answered`
 
-A run's question was answered: by you, a comment on the ticket or the lead agent. Since 2026-10-31.
+A run's question was answered: by you, a comment on the ticket or the triage agent. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -53,7 +53,7 @@ A run passed 80% of its budget, or 100% of one that only warns, or you carried o
 
 ## `check_failed`
 
-Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on. Since 2026-10-31.
+Something workshop tried between steps failed, such as reading a PR or asking the triage agent. The run carries on. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -222,31 +222,6 @@ A step asked to run again after a wait. Since 2026-11-23.
 |---|---|---|---|
 | `step` | always |  | the step's id |
 | `until` | always |  | when it runs again, in seconds since 1970 |
-
-## `lead_answered`
-
-The lead agent answered a run's question from your standing decisions. Since 2026-11-22.
-
-| Field | When it's there | Since | What it holds |
-|---|---|---|---|
-| `rule` | always |  | the line the answer came from |
-
-## `lead_left`
-
-The lead agent looked at a stopped run and left it for you. Since 2026-11-22.
-
-| Field | When it's there | Since | What it holds |
-|---|---|---|---|
-| `suggest` | always |  | what it suggests, which may be empty |
-
-## `lead_retried`
-
-The lead agent retried a stopped step. Since 2026-11-24.
-
-| Field | When it's there | Since | What it holds |
-|---|---|---|---|
-| `step` | always |  | the step's id |
-| `why` | always |  | its reason |
 
 ## `left_alone`
 
@@ -480,7 +455,7 @@ Changes agreed in your self-review sent the run back to build. Since 2026-11-22.
 
 ## `rule_retried`
 
-A retry rule took a step's stop, or reran its flaky checks, so it didn't reach you or the lead agent. Since 2026-11-30.
+A retry rule took a step's stop, or reran its flaky checks, so it didn't reach you or the triage agent. Since 2026-11-30.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -557,11 +532,11 @@ You said no to a sweep's proposal. Since 2026-11-01.
 
 ## `spent`
 
-What a round of an agent step, a lead agent's look or a chat call used. Since 2026-10-31.
+What a round of an agent step, a triage agent's look or a chat call used. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `step` | always |  | the step's id, `lead`, or a chat call's name |
+| `step` | always |  | the step's id, `triage` (`lead` before 2026-12-07), or a chat call's name |
 | `turns` | always |  | the agent's turns |
 | `model` | always | 2026-11-01 | the model most turns used, empty if there were none |
 | `tokens_in` | always |  | input tokens, cache writes and reads included |
@@ -573,7 +548,7 @@ What a round of an agent step, a lead agent's look or a chat call used. Since 20
 | `cache_write_1h` | sometimes | 2026-11-28 | input tokens written to the 1-hour cache |
 | `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it |
 | `launch` | sometimes | 2026-12-06 | `trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory |
-| `models` | sometimes | 2026-11-29 | every model a chat call or a lead agent's look used |
+| `models` | sometimes | 2026-11-29 | every model a chat call or a triage agent's look used |
 
 ## `split`
 
@@ -611,6 +586,31 @@ The watch stopped answering one thread on a PR. Since 2026-12-04.
 ## `tidied`
 
 A finished run's worktree and workspace were removed. Since 2026-11-01.
+
+## `triage_answered`
+
+The triage agent answered a run's question from your standing decisions. Logged as `lead_answered` before 2026-12-07. Since 2026-11-22.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `rule` | always |  | the line the answer came from |
+
+## `triage_left`
+
+The triage agent looked at a stopped run and left it for you. Logged as `lead_left` before 2026-12-07. Since 2026-11-22.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `suggest` | always |  | what it suggests, which may be empty |
+
+## `triage_retried`
+
+The triage agent retried a stopped step. Logged as `lead_retried` before 2026-12-07. Since 2026-11-24.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `why` | always |  | its reason |
 
 ## `unparked`
 

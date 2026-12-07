@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import lead, outcomes
+from . import outcomes, triage
 from .backlog import SNAPSHOT, poll
 from .chat import CHAT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
@@ -375,25 +375,25 @@ def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     found = waiting(runs, engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), engine.reviewable, engine.store.history())
     remind(engine.store, found, time.time(), engine.tools.notify, work_of(cfg))
 
-def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
-    """The lead agent's looks, which change no run, so they run outside the lock."""
+def consult_triage(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
+    """The triage agent's looks, which change no run, so they run outside the lock."""
     found: list[tuple[str, str, str, dict[str, Any]]] = []
-    settings = cfg.get("lead", {})
+    settings = {k: v for k, v in cfg.get("lead", {}).items() if k in ("enabled", "model", "daily_usd")} | cfg.get("triage", {})  # [lead] held these before 2026-12-07
     for run in engine.store.all():
-        if seen := lead.consult(engine, run, settings):
+        if seen := triage.consult(engine, run, settings):
             found.append((run.repo, run.key, "question", seen))
-        elif stop := lead.consult_stopped(engine, run, settings):
+        elif stop := triage.consult_stopped(engine, run, settings):
             found.append((run.repo, run.key, "stop", stop))
     return found
 
-def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None) -> None:
-    """Applies what the lead agent found, only where the run still asks the same thing: you may have answered meanwhile."""
-    for repo, key, kind, found in consult_lead(engine, cfg) if consulted is None else consulted:
+def ask_triage(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None) -> None:
+    """Applies what the triage agent found, only where the run still asks the same thing: you may have answered meanwhile."""
+    for repo, key, kind, found in consult_triage(engine, cfg) if consulted is None else consulted:
         run = engine.store.load(repo, key)
-        if kind == "question" and lead.question(run) == found["question"]:
-            lead.settle(engine, run, found)
-        elif kind == "stop" and lead.stopped(run) == found["seen"]["question"]:
-            lead.settle_stopped(engine, run, found)
+        if kind == "question" and triage.question(run) == found["question"]:
+            triage.settle(engine, run, found)
+        elif kind == "stop" and triage.stopped(run) == found["seen"]["question"]:
+            triage.settle_stopped(engine, run, found)
 
 def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     """Reads that change nothing run outside the lock, so what you ask for meanwhile waits less. The board polls after, even when the workshop is full."""
@@ -402,7 +402,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     warm_watched(engine, cfg)
     looked_before = engine.store.read(outcomes.STATE).get("looked", 0)
     looked = look_outcomes(engine, cfg)
-    consulted = consult_lead(engine, cfg)
+    consulted = consult_triage(engine, cfg)
     check_chat(engine, cfg, root)
     started = time.monotonic()
     if locked(root, lambda: tick(engine, cfg, consulted, looked)):
@@ -412,9 +412,9 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     poll(cfg, engine.store)
 
 def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None) -> None:
-    """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""
+    """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the triage agent's look at a new question or stop. Given what the triage agent found outside the lock, the chat check ran there too."""
     advance_all(engine)
-    ask_lead(engine, cfg, consulted)
+    ask_triage(engine, cfg, consulted)
     check_tickets(engine)
     check_approvals(engine)
     restack_all(engine)

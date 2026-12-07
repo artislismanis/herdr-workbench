@@ -38,7 +38,7 @@ PROPOSAL = Field("the proposal's number in its run, from 1")
 
 EVENTS = {
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
-    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
+    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the triage agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
     "budget": Event(
@@ -52,7 +52,7 @@ EVENTS = {
             "note": NOTE,
         },
     ),
-    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}),
+    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the triage agent. The run carries on.", {"reason": REASON}),
     "ci_started": Event("2026-11-22", "The repo's `ci` command was run to start checks on a draft PR."),
     "claimed": Event(
         "2026-10-31",
@@ -88,9 +88,6 @@ EVENTS = {
     "kept_worktree": Event("2026-11-01", "A finished run's worktree couldn't be removed, or holds work, so it stays.", {"reason": REASON}),
     "landed": Event("2026-10-31", "A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod.", {"state": Field("`merged` or `closed`")}),
     "later": Event("2026-11-23", "A step asked to run again after a wait.", {"step": STEP, "until": Field("when it runs again, in seconds since 1970")}),
-    "lead_answered": Event("2026-11-22", "The lead agent answered a run's question from your standing decisions.", {"rule": Field("the line the answer came from")}),
-    "lead_left": Event("2026-11-22", "The lead agent looked at a stopped run and left it for you.", {"suggest": Field("what it suggests, which may be empty")}),
-    "lead_retried": Event("2026-11-24", "The lead agent retried a stopped step.", {"step": STEP, "why": Field("its reason")}),
     "left_alone": Event("2026-11-01", "A sweep's proposal named a ticket that has a run or isn't open to it, or was a standing decision it couldn't write, so nothing was done.", {"ticket": Field("the ticket's key, empty for a standing decision"), "why": Field("its reason", "2026-11-29")}),
     "merge_order": Event("2026-12-03", "You set or cleared the order a run's PR waits for before workshop merges it.", {"order": Field("what must be true first, or empty once cleared")}),
     "merged": Event(
@@ -146,7 +143,7 @@ EVENTS = {
     ),
     "rule_retried": Event(
         "2026-11-30",
-        "A retry rule took a step's stop, or reran its flaky checks, so it didn't reach you or the lead agent.",
+        "A retry rule took a step's stop, or reran its flaky checks, so it didn't reach you or the triage agent.",
         {"step": STEP, "rule": Field("the rule's name"), "reason": Field("the stop's words, or the names of the flaky checks")},
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check")},
     ),
@@ -177,9 +174,9 @@ EVENTS = {
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",
-        "What a round of an agent step, a lead agent's look or a chat call used.",
+        "What a round of an agent step, a triage agent's look or a chat call used.",
         {
-            "step": Field("the step's id, `lead`, or a chat call's name"),
+            "step": Field("the step's id, `triage` (`lead` before 2026-12-07), or a chat call's name"),
             "turns": Field("the agent's turns"),
             "model": Field("the model most turns used, empty if there were none", "2026-11-01"),
             "tokens_in": Field("input tokens, cache writes and reads included"),
@@ -193,7 +190,7 @@ EVENTS = {
             "cache_write_1h": Field("input tokens written to the 1-hour cache", "2026-11-28"),
             "setup_tokens": Field("the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it", "2026-11-28"),
             "launch": Field("`trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory", "2026-12-06"),
-            "models": Field("every model a chat call or a lead agent's look used", "2026-11-29"),
+            "models": Field("every model a chat call or a triage agent's look used", "2026-11-29"),
         },
     ),
     "split": Event("2026-11-22", "A design that needs more than one PR filed a ticket for each of the rest.", {"parts": Field("their keys, in build order")}),
@@ -206,6 +203,9 @@ EVENTS = {
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
     "thread_held": Event("2026-12-04", "The watch stopped answering one thread on a PR.", {"thread": Field("`pr` for the PR's own comments, else the id of the thread's first comment"), "reason": Field("`three tries` or `needs you`")}),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
+    "triage_answered": Event("2026-11-22", "The triage agent answered a run's question from your standing decisions. Logged as `lead_answered` before 2026-12-07.", {"rule": Field("the line the answer came from")}),
+    "triage_left": Event("2026-11-22", "The triage agent looked at a stopped run and left it for you. Logged as `lead_left` before 2026-12-07.", {"suggest": Field("what it suggests, which may be empty")}),
+    "triage_retried": Event("2026-11-24", "The triage agent retried a stopped step. Logged as `lead_retried` before 2026-12-07.", {"step": STEP, "why": Field("its reason")}),
     "unparked": Event("2026-12-01", "A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step.", {"step": STEP, "reason": Field("why it had parked")}),
     "watch_stopped": Event("2026-11-30", "The watch on a delivery's PR ended.", {"reason": Field("`merged`, `closed`, `dropped`, `removed`, `turned off` or `days up`")}),
     "watching": Event("2026-11-30", "The watch began on a delivery's PR, or began again after it was turned off."),

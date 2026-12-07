@@ -12,7 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_learn import DAY, a_run, failed_rounds, log  # noqa: E402
-from workshop import lead, learn  # noqa: E402
+from workshop import learn, triage  # noqa: E402
 from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -197,7 +197,7 @@ class Sweeps(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")
         self.assertIn("a yes won't lift that:\n- `git restore a.png`", run.reason)
-        self.assertEqual(lead.question(run), "")
+        self.assertEqual(triage.question(run), "")
         self.assertEqual([e["commands"] for e in self.engine.store.history() if e["type"] == "refused"], [["git restore a.png"]])
 
     def test_a_proposal_with_a_field_missing_stops_before_anything_is_done(self):

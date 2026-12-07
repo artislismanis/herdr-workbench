@@ -113,7 +113,7 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
         run = (e["repo"], e["key"])
         if e["type"] in ("parked", "waiting", "finished"):
             stopped[run] = spent_at(e)
-        elif e["type"] in ("lead_answered", "lead_retried", "merged", "landed", "dropped"):  # it moved on without you
+        elif e["type"] in ("triage_answered", "triage_retried", "merged", "landed", "dropped"):  # it moved on without you
             stopped.pop(run, None)
         elif e["type"] == "intervened" and run in stopped:
             start, end = stopped.pop(run), spent_at(e)

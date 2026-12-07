@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead  # noqa: E402
+from workshop import triage  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park  # noqa: E402
@@ -311,10 +311,10 @@ class ReviewKinds(unittest.TestCase):
         self.assertTrue(self.run.reason.startswith("The AI review needs your call. See "))
         self.assertEqual([e for e in self.engine.store.events(self.run) if e["type"] == "sent_back"], [])
 
-    def test_your_call_parks_with_its_recommendation_first_and_the_lead_leaves_it(self):
+    def test_your_call_parks_with_its_recommendation_first_and_triage_leaves_it(self):
         self.needs_you()
         self.assertEqual(self.engine.choices(self.run), ([("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"))
-        self.assertEqual(lead.stopped(self.run), "")
+        self.assertEqual(triage.stopped(self.run), "")
 
     def test_your_answer_reruns_the_review_which_can_then_send_it_back(self):
         for note in ("Agreed, go with your recommendation", "Split the class instead"):

@@ -170,15 +170,19 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # mon = [20, 23]
 # sat = [8, 23]
 
-# ── Lead agent ───────────────────────────────────────────────────────────────────────────────────
+# ── Triage agent ─────────────────────────────────────────────────────────────────────────────────
 # Answers a run's question from the Standing decisions in workflow.md before it reaches you,
 # and runs a step that stopped once more when the cause looks passing. Stops that need no
-# judgement are retried by rule first, at no cost: README, The lead agent.
-# [lead]
+# judgement are retried by rule first, at no cost: README, The triage agent.
+# [triage]
 # enabled = true
 # model = "claude-opus-5-5"
 # daily_usd = 5.0             # no more looks today once its spend reaches this
-# mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
+
+# ── Lead tab ─────────────────────────────────────────────────────────────────────────────────────
+# The Claude session you talk to beside the board: README, Talk to the lead.
+# [lead]
+# mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab, as `claude mcp list` shows them. Not for the triage agent
 # allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
 
 # [agents]

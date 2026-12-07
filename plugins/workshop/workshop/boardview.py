@@ -49,7 +49,7 @@ TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
 COMPANIONS = ("notes.json", "replies.json", "proposals.json")  # what the last agent writes beside its report, round by round
-FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "ask.md": "the open question", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
+FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "ask.md": "the open question", "triage.json": "triage agent's look", "lead.json": "triage agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
@@ -342,20 +342,20 @@ def usage_view(rows: list[dict[str, Any]], events: list[dict[str, Any]], machine
         lines.append(plain(f"  {label:8}{found['agents']:.0f} agents at once   {count(found['tokens_in'])} tokens in, {count(found['tokens_out'])} out   ${found['spend']:.2f}"))
     model, step = top(spent, now)
     lines += [plain(f"  Most of this week's spend: {model}, on {step}", "dim")] if model else []
-    return lines + lead_view(events, now, width)
+    return lines + triage_view(events, now, width)
 
 
-def lead_view(events: list[dict[str, Any]], now: float, width: int) -> list[Line]:
-    """What the lead agent did this week: the questions it answered from your decisions, the stops it retried, and those it left you."""
+def triage_view(events: list[dict[str, Any]], now: float, width: int) -> list[Line]:
+    """What the triage agent did this week: the questions it answered from your decisions, the stops it retried, and those it left you."""
     recent = lambda e, days: now - datetime.fromisoformat(e["at"]).timestamp() < days * 86400  # noqa: E731
-    week = [e for e in events if e["type"] in ("lead_answered", "lead_retried", "lead_left") and recent(e, 7)]
-    today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") == "lead" and recent(e, 1))
+    week = [e for e in events if e["type"] in ("triage_answered", "triage_retried", "triage_left") and recent(e, 7)]
+    today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") == "triage" and recent(e, 1))
     if not week and not today:
         return []
-    answered, retried = (sum(e["type"] == kind for e in week) for kind in ("lead_answered", "lead_retried"))
-    lines = [rule("Lead agent", width), plain(f"  This week {answered} answered, {retried} retried, {len(week) - answered - retried} left for you   ${today:.2f} today")]
+    answered, retried = (sum(e["type"] == kind for e in week) for kind in ("triage_answered", "triage_retried"))
+    lines = [rule("Triage agent", width), plain(f"  This week {answered} answered, {retried} retried, {len(week) - answered - retried} left for you   ${today:.2f} today")]
     for e in reversed(week[-5:]):
-        what = {"lead_answered": f"answered from: {e.get('rule', '')}", "lead_retried": f"retried {e.get('step', '')}: {e.get('why', '')}"}.get(e["type"], f"left for you, suggests: {e.get('suggest', '')}")
+        what = {"triage_answered": f"answered from: {e.get('rule', '')}", "triage_retried": f"retried {e.get('step', '')}: {e.get('why', '')}"}.get(e["type"], f"left for you, suggests: {e.get('suggest', '')}")
         lines.append(plain(cell(f"  {e['key']}  {clean(what)}", width), "dim"))
     return lines
 
@@ -747,13 +747,13 @@ def body(text: str) -> list[str]:
 
 
 def needs_you(run: Run, report: str, width: int, suggest: str = "") -> list[Line]:
-    """What a person has to settle, in the report's words where it has any, and what the lead agent would answer."""
+    """What a person has to settle, in the report's words where it has any, and what the triage agent would answer."""
     items = [item for item in section(report, "needs you") if item.strip(" -*.").lower() not in ("nothing", "none")] or [run.reason]
     lines = [Line([Span("▌ Needs you", "red" if run.status == "parked" else "yellow")])]
     if run.current and run.current["kind"] == "gate":  # the decision needs all of it, here, not a trip to the workspace
         items = [run.reason, "", *(line for line in report.splitlines() if not line.startswith("VERDICT:"))]
     lines += [plain("  " + part.text) for item in items for part in (wrapped(item, width - 2) or [plain()])]
-    return lines + ([plain(), Line([Span("▌ The lead agent suggests", "dim")]), *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
+    return lines + ([plain(), Line([Span("▌ The triage agent suggests", "dim")]), *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
 
 
 def ticket_context(brief: str, width: int) -> list[Line]:
@@ -847,7 +847,7 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
 
 STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack"}  # written by or for that step, beside its report
 SELF_REVIEW_FILES = ("rework-plan.md", "pr-context.md")  # your review after the last step writes these
-EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
+EVENT_FILES = {**dict.fromkeys(("triage.json", "lead.json"), ("triage_left", "triage_answered", "triage_retried")), "answers.md": ("answered",)}  # about the step running when this last happened
 
 
 def home_step(path: str, run: Run, events: list[dict[str, Any]]) -> int | None:
