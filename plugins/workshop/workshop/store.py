@@ -87,12 +87,14 @@ class Run:
     below_head: str = ""  # the commit of that PR this branch last moved onto
     pushed: str = ""  # the head workshop last pushed, so it only ever replaces its own push
     self_reviewed: bool = False  # your look at this handover is counted
+    reworked: bool = False  # a rework round is building, and the self-review agent hasn't heard how it ended
     decided: dict[str, str] = field(default_factory=dict)  # your answer to each proposal: do, skip or guide
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
     over_budget: bool = False  # stopped for what it has spent, until you answer
     budget_from: float = 0.0  # what it had spent when you last let it carry on
     budget_told: bool = False  # you've had this allowance's 80% notice
+    budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
     cut_step: str = ""  # the step that has had its one retry after a cut-off
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule

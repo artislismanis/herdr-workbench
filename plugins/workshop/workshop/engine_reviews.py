@@ -224,6 +224,7 @@ class Reviews:
         notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
         self._fresh_rounds(run)
         run.loops["rework#"] = run.loops.get("rework#", 0) + 1
+        run.reworked = True
         run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""
         run.next_prompt, run.sent_back = "rework.md", ""
         self.store.event(run, "rework")

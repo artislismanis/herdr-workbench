@@ -121,6 +121,14 @@ def bad_budget(cfg: dict[str, Any]) -> bool:
     found = [table["max_usd"] for table in (cfg, *cfg.get("repos", {}).values()) if "max_usd" in table]
     return any(isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0 for value in found)
 
+def budget_stops_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
+    """A repo's budget_stop beats the top level's. False keeps the notices and never stops the run."""
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("budget_stop", cfg.get("budget_stop", True))
+
+def bad_budget_stop(cfg: dict[str, Any]) -> bool:
+    """Checked at startup, as bad_budget is."""
+    return any(not isinstance(table["budget_stop"], bool) for table in (cfg, *cfg.get("repos", {}).values()) if "budget_stop" in table)
+
 def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
     """The repo's own time limit for qa, or 0 to keep the step's."""
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("qa_minutes", 0)

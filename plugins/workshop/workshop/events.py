@@ -43,7 +43,7 @@ EVENTS = {
     "approved": Event("2026-10-31", "You said yes at a gate."),
     "budget": Event(
         "2026-11-29",
-        "A run passed 80% of its budget, or you carried on from a budget stop. The first has `spent` and `limit`, the second the other three.",
+        "A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other three.",
         optional={
             "spent": Field("what the run had spent, in API-equivalent dollars"),
             "limit": Field("the spend it stops at, in the same dollars"),

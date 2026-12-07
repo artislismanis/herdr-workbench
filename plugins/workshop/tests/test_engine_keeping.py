@@ -1188,6 +1188,32 @@ class Stacked(Case):
         self.assertEqual(self.engine.store.read("local-settings.json")[run.worktree]["wrote"], self.tools.local)
         self.assertEqual(len(self.source.reports), reports)  # delivered before, so nothing is posted again
 
+    def restacked(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        run.step = len(run.pipeline["steps"])
+        self.tools.tips = {"workshop/de-0": "new"}
+        self.tools.ancestor, self.tools.conflict = False, True
+        run = self.engine.advance(self.engine.restack(run))
+        self.tools.statuses[run.agent] = "idle"
+        return self.finish_agent(run, "ws-de-1-restack-1", "restack", "VERDICT: DONE\n")
+
+    def test_a_plain_restack_tells_the_self_review_agent_nothing(self):
+        self.restacked()
+        self.assertFalse(any(name == "ws-de-1" and "Rework round" in text for name, text in self.tools.prompts))
+
+    def test_a_rework_that_ends_in_a_restack_tells_the_self_review_agent(self):
+        run = self.restacked()
+        self.tools.conflict = False
+        (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        run = self.engine.rework(run)
+        verdicts = {"ai-review": "VERDICT: PASS\n"}
+        while run.status == "running" and run.current and run.current["kind"] == "agent":
+            run = self.finish_agent(run, run.step_agent or run.agent, run.current["id"], verdicts.get(run.current["id"], "done"))
+        self.assertEqual((run.status, run.reason, run.current and run.current["id"]), ("done", "", None))
+        self.assertEqual(self.tools.prompts[-1][0], "ws-de-1")
+        self.assertIn("Rework round 1 has landed: implement done", self.tools.prompts[-1][1])
+        self.assertFalse(self.engine.store.load("repo", "DE-1").reworked)
+
     def test_a_pr_below_that_merged_mid_build_moves_it_before_its_pr_opens(self):
         run = self.start()
         self.below(merged_by="me")

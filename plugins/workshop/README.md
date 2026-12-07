@@ -532,6 +532,7 @@ All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a
 
 - At 80% you get one notification with the spend by step, and the run carries on.
 - At 100% the run stops as `decide`, with the spend by step. `a` on the board offers to carry on with another `max_usd` or to run the step again, and `d` drops it. Raising `max_usd` applies to a run already going, from the next step it finishes.
+- `budget_stop = false` turns that stop into a second notice, and the run carries on. A repo's table beats the top level.
 - It's checked as each agent step finishes, so one long step can pass the budget before the run stops. A talk with you is never stopped, only noticed, and nor is a run after its last step.
 - Some spend isn't seen: a step that times out or whose agent goes records none, unless a rule starts it again, and a model with no price counts as 0, which the breakdown marks `plus unpriced`.
 

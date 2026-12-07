@@ -35,11 +35,16 @@ class Safety:
             end = run.index_of(rule["last"]) + 1 if rule else run.until or len(run.pipeline["steps"])
             goes_on = run.step + 1 < end
         stoppable = not step.get("interactive") and goes_on
-        if share >= 1 and stoppable:
+        stops = self.budget_stops(run)
+        if share >= 1 and stoppable and stops:
             run.phase, run.over_budget = "finished", True
             self._wait(run, f"It has spent ${spent:.2f} of its ${run.budget_from + limit:.2f} budget: {breakdown(events)}.")
             self._block(run)
             return True
+        if share >= 1 and not stops and not run.budget_spent_told:
+            run.budget_told = run.budget_spent_told = True  # a jump past both marks gets the one notice
+            self.store.event(run, "budget", spent=spent, limit=run.budget_from + limit)
+            self._notify(run, "past its budget", breakdown(events))
         if share >= BUDGET_NOTICE and not run.budget_told:
             run.budget_told = True
             self.store.event(run, "budget", spent=spent, limit=run.budget_from + limit)
@@ -49,7 +54,7 @@ class Safety:
     def _rearm(self, run: Run) -> None:
         """Any go on a budget stop buys another budget's worth, or it would stop again after every step."""
         if run.over_budget:
-            run.budget_from, run.over_budget, run.budget_told = total(self.store.events(run)), False, False
+            run.budget_from, run.over_budget, run.budget_told, run.budget_spent_told = total(self.store.events(run)), False, False, False
 
     def _check_secrets(self, run: Run, step: dict[str, Any]) -> None:
         """An agent's own commits get past what workshop leaves out of its own, so they're looked at as the step ends."""

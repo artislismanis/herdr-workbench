@@ -550,9 +550,22 @@ class Steps:
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step)).handed_over()
         wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch))
 
+    def _reworked(self, run: Run) -> str:
+        """The agent still holds the talk from before the rework, so it hears what landed and what to read again."""
+        events = self.store.events(run)
+        since = max((i for i, e in enumerate(events) if e["type"] == "rework"), default=0)
+        verdicts = {e["step"]: e.get("verdict", "") for e in events[since:] if e["type"] == "step" and e["state"] == "done"}
+        steps = [s for s in run.pipeline["steps"] if s["id"] in verdicts]
+        done = ", ".join(f"{s['id']} {verdicts[s['id']] or 'done'}" for s in steps)
+        again = [f"`{path}`" for s in steps if (path := self._report(run, s)).exists()] + [run.pr]
+        return (
+            f"Rework round {run.loops['rework#']} has landed: {done}. What you said before it may be out of date. "
+            f"Read these again: {', '.join(again)}. Then tell the person whether anything is left before they mark the PR ready."
+        )
+
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
-        if self.tools.agent_status(run.agent) == "gone":
+        if gone := self.tools.agent_status(run.agent) == "gone":
             self._restore_settings(run)
             self._start_agent(run, run.agent, run.pane, self._lead_step(run), handover=True)
             self.tools.point_review(Path(run.worktree), run.pane)
@@ -561,5 +574,9 @@ class Steps:
         told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
         sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"
         text = prompt_text("self-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr).replace("{key}", f"{run.repo}/{run.key}")
+        if not gone and run.reworked:
+            text = f"{self._reworked(run)}\n\n{text}"
+        run.reworked = False
+        self.save(run)
         sent.write_text(text + "\n", encoding="utf-8")
         self.tools.prompt(run.agent, f"Read `{sent}` and follow it.")
