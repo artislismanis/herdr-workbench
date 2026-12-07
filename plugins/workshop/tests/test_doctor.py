@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pipelines, preflight, probe_run, prompts, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, probe_run, prompts, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
 
@@ -762,6 +762,23 @@ class BackToBoard(unittest.TestCase):
     def test_only_if_you_are_in_the_workspace_that_is_going(self):
         self.assertTrue(self.leave(True))
         self.assertFalse(self.leave(False))
+
+
+class PendingWrites(unittest.TestCase):
+    def test_retrying_writes_are_noted_and_given_up_ones_fail(self):
+        entry = {"repo": "r", "key": "1", "kind": "move", "move": "review", "tries": 2, "reason": "no answer", "gave_up": False}
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "runs"
+            self.assertEqual(pending_writes(runs), Result("ticket writes", True))
+            path = Path(tmp) / "pending.json"
+            path.write_text(json.dumps({"writes": [entry]}), encoding="utf-8")
+            found = pending_writes(runs)
+            self.assertTrue(found.ok)
+            self.assertIn("r/1 the move to review, 2 tries: no answer", found.note)
+            path.write_text(json.dumps({"writes": [entry | {"gave_up": True, "tries": 10}]}), encoding="utf-8")
+            found = pending_writes(runs)
+            self.assertFalse(found.ok)
+            self.assertIn("10 tries", found.detail)
 
 
 if __name__ == "__main__":

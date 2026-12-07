@@ -656,3 +656,30 @@ A run's worktree was removed under it, so workshop made it again. Since 2026-12-
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `path` | always |  | the folder that had gone |
+
+## `write_dropped`
+
+A pending ticket write was dropped, as its run's file had gone. Since 2026-12-07.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `write` | always |  | `comment` or `move` |
+
+## `write_gave_up`
+
+A ticket write failed too often, so it's no longer retried each tick and you were told. Since 2026-12-07.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `write` | always |  | `comment` or `move` |
+| `tries` | always |  | how often it was tried |
+| `reason` | always |  | why, as text |
+
+## `write_retried`
+
+A pending ticket write landed on a retry. Since 2026-12-07.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `write` | always |  | `comment` or `move` |
+| `tries` | always |  | failures before it landed |

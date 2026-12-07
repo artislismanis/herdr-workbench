@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import Ticket  # noqa: E402
+from workshop.sources import MARKER, Ticket  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import Conflict  # noqa: E402
 
@@ -24,6 +24,8 @@ class FakeSource:
         self.is_closed = False
         self.closed_asked, self.closed_fails = 0, False
         self.guard_reason = ""
+        self.sent = []  # each comment as sent, marker included
+        self.move_fails = self.report_fails = False
 
     def get(self, key):
         return Ticket(key, "Title", "Body")
@@ -32,7 +34,10 @@ class FakeSource:
         self.claimed.append(key)
 
     def report(self, key, text):
-        self.reports.append(text)
+        if self.report_fails:
+            raise ToolError("no answer")
+        self.sent.append(text)
+        self.reports.append(MARKER.sub("", text))
 
     def finish(self, key):
         self.finished.append(key)
@@ -42,6 +47,8 @@ class FakeSource:
         return self.guard_reason
 
     def move(self, key, stage):
+        if self.move_fails:
+            raise ToolError("no answer")
         self.moves.append(stage)
 
     def comments(self, key, since):
