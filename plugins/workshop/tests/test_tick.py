@@ -540,3 +540,12 @@ class CheckOutcomes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LookingAfter(unittest.TestCase):
+    def test_the_five_minute_look_runs_on_a_real_engine(self):
+        from workshop import tick
+
+        root = Path(tempfile.mkdtemp())
+        engine = Engine(FakeTools(root), Store(root / "state"), lambda run: mock.Mock(), FakeThrottle(), clock=lambda: 1000.0)
+        tick.look_after(engine, {"repos": {}})
