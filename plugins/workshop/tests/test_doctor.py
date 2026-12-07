@@ -186,6 +186,7 @@ class Probe(unittest.TestCase):
         kwargs = self.tools.start_agent.call_args.kwargs
         self.assertEqual((kwargs["model"], self.tools.start_agent.call_args.args[2], kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), ("haiku", self.folder, Path("/w"), "main", "medium", "1h"))
         self.assertEqual(kwargs["flag"].parent, self.runs.parent / "agent-settings")
+        self.assertEqual(kwargs["launch"], launch_profile(blocks()["pr-text"], Path("/w"), skills=True))
         self.tools.linked.assert_called_once()
         self.tools.workspace.assert_not_called()
         self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
@@ -254,7 +255,14 @@ class ProbeWiring(unittest.TestCase):
             found = doctor(self.cfg, launch=False, probe=True)
         probed.assert_not_called()
         self.assertFalse(found[-1].ok)
-        self.assertIn("fix the tool checks", found[-1].detail)
+        self.assertIn("tool x", found[-1].detail)
+
+    def test_it_names_another_early_check_that_failed(self):
+        with mock.patch("workshop.doctor.run_folder", return_value=Result("run folder trusted", False)):
+            found, probed = self.run_doctor(probe=True, runs=Path("/runs"))
+        probed.assert_not_called()
+        self.assertEqual(found[-1].detail, "fix these checks first: run folder trusted")
+
 
 class AgentSettings(unittest.TestCase):
     def argv(self, **kwargs):

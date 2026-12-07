@@ -118,9 +118,11 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         prompt_file = folder / "prompt-probe-1.md"
         prompt_file.write_text("Write OK to probe.md in " + str(folder) + " and stop.\n", encoding="utf-8")
         effort, ttl = _effort_and_ttl({}, False)
+        step = blocks()["pr-text"]  # a read-only step: it may write in the run folder and not the checkout
+        launch = launch_profile(step, path, skills=bool(step.get("skills")))
         began = time.monotonic()
         try:
-            Tools(token).start_agent(agent, pane, folder, model=RANK[0], work=path, base=base, effort=effort, ttl=ttl, flag=flag)
+            Tools(token).start_agent(agent, pane, folder, model=RANK[0], work=path, base=base, effort=effort, ttl=ttl, launch=launch, flag=flag)
         except ToolError as stop:
             seen = Tools().screen(pane)
             return Result(title, False, f"the agent didn't start, with {on_screen(seen)} on screen: {seen or stop}")
@@ -485,10 +487,10 @@ def run_folder(runs: Path) -> Result:
     return Result("run folder trusted", trusted, f"Claude Code will ask before each run's agent may use {runs}, which stops the run. Run the install again, or cd {runs} && claude, accept, then /exit")
 
 
-def _probe(cfg: dict[str, Any], runs: Path, ready: bool, token: str) -> Result:
+def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str) -> Result:
     """The probe on the first configured repo, once the tools it needs are known to work."""
-    if not ready:
-        return Result("probe", False, "fix the tool checks first: the probe needs herdr, claude and a running herdr server")
+    if broken:
+        return Result("probe", False, f"fix these checks first: {', '.join(broken)}")
     name, repo = next(iter(cfg["repos"].items()))
     return probe_run(Path(repo["path"]).expanduser(), name, repo.get("base", "main"), runs, token)
 
@@ -499,17 +501,17 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))
     if runs:
         results.append(run_folder(runs))
-    ready = all(r.ok for r in results)
-    if ready:
+    broken = [r.name for r in results if not r.ok]
+    if not broken:
         results.append(_try("gh login", "gh", "auth", "status"))
         results.append(_try("herdr server", "herdr", "workspace", "list"))
-        ready = results[-1].ok
+        broken = [r.name for r in results[-1:] if not r.ok]
     used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token)
     results += models(used, launch, token)
     if probe:
-        results.append(_probe(cfg, runs or Path("runs"), ready, token))
+        results.append(_probe(cfg, runs or Path("runs"), broken, token))
     # A command's output or an agent's screen can show the token, and a report mustn't.
     return [replace(r, detail=r.detail.replace(token, "<agent token>"), note=r.note.replace(token, "<agent token>")) for r in results] if token else results
 
