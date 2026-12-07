@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you | explain <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -93,7 +93,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run) -> str:
             failed.append(f"{url}: {stop}")
     path.unlink()
     text = "\n".join([f"Approved and merged: {', '.join(done) or 'none'}.", *([f"Not merged: {'; '.join(failed)}"] if failed else [])])
-    engine.answer(run, text, who="Workshop, on the person's go,")
+    engine.answer(run, text, who="Workshop, on the person's go,", where="with merge-listed")
     return text
 
 
@@ -181,8 +181,8 @@ def show_refresh(cfg: dict[str, Any], store: Store) -> None:
     print(f"PRs: {snapshot['prs']['error'] or len(snapshot['prs']['items'])}")
 
 
-def show_doctor(cfg: dict[str, Any], launch: bool) -> int:
-    results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg))
+def show_doctor(cfg: dict[str, Any], launch: bool, probe: bool) -> int:
+    results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg), probe)
     for r in results:
         said = r.note if r.ok else r.detail
         print(f"{'ok  ' if r.ok else 'FAIL'} {r.name}{': ' + said if said else ''}")
@@ -194,6 +194,7 @@ ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look i
 
 def main(argv: list[str]) -> int:
     command = argv[0] if argv else ""
+    via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
     if command not in COMMANDS or len(argv) <= COMMANDS[command]:
         print(__doc__, file=sys.stderr)
         return 2
@@ -310,7 +311,7 @@ def main(argv: list[str]) -> int:
             case "keep":
                 waited(root, lambda: print(keep(engine, engine.store.find(argv[1]), argv[2])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True, where="on the board" if via == "board" else "by retry"))))
             case "pass":
                 waited(root, lambda: print(engine.explain(engine.accept(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "drop":
@@ -319,7 +320,7 @@ def main(argv: list[str]) -> int:
                 for name, repo in cfg["repos"].items():
                     print(name, *make_source(name, repo, cfg.get("jira", {})).ready())
             case "doctor":
-                return show_doctor(cfg, "--no-launch" not in argv)
+                return show_doctor(cfg, "--no-launch" not in argv, "--probe" in argv)
             case "schedule":
                 print(schedule(argv[1:]))
             case "stats":

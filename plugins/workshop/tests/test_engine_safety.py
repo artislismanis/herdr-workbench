@@ -140,6 +140,8 @@ class Budget(Case):
                 run = self.engine.retry(self.stopped(), note)
                 self.assertEqual((run.status, run.current["id"], run.phase, run.over_budget, run.budget_from), ("running", "tasks", "prompted", False, 25.0))
                 self.assertIn("prompt-tasks-2.md", self.tools.lines[-1])
+                self.assertIn(f"[ai] Retrying tasks. {note}".strip(), self.source.reports)
+                self.assertFalse([r for r in self.source.reports if "No longer needed" in r])  # a budget stop is no question
                 if note:
                     self.assertIn("A: Be brief", (self.kept() / "answers.md").read_text(encoding="utf-8"))
 

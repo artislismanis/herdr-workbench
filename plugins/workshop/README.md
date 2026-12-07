@@ -9,6 +9,7 @@ Ask Claude to set up workshop's config: the `workshop-config` skill asks the cri
 ```bash
 cd <repo> && claude     # accept folder trust once per clone; its worktrees inherit it
 workshop doctor         # checks tools, logins and repos, launches a real agent, and probes each model
+workshop doctor --no-launch --probe   # starts one agent as a step does, for one small haiku turn
 ```
 
 Each run gives its agent a folder of its own under `~/.local/state/workshop/runs`. Claude Code asks before it trusts a folder added that way, and the question stops a run nobody is watching. The install trusts that parent folder once, and `workshop doctor` checks it.
@@ -44,7 +45,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop stats` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
-| `workshop doctor [--no-launch]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips the last two. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
+| `workshop doctor [--no-launch] [--probe]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips the last two. `--probe` starts one haiku agent as a step does (the run folder added, a prompt read from a file) and has it write a file, which costs one small turn. It reports the time to take the prompt and the turn, and fails with the screen on a trust prompt or plan mode. Run it after an upgrade of Claude Code or herdr. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
 
@@ -168,7 +169,7 @@ A `command` step runs what the repo sets for that step id under `[repos.<name>.c
 
 An agent step's `again` names the prompt for later rounds. In `ticket` and `gated`, a later `ai-review` looks only at what changed since the last one: are the blocking findings fixed, and do the changes add new blocking bugs. It raises no new notes. That stops reviewers and agents changing code back and forth.
 
-A read-only step with a `PASS` verdict that comes round again in a delivery, such as after a CI rerun, is skipped with its last `PASS` while the files and commits are as it passed them. `retry` runs it anyway.
+A read-only step that comes round again in a delivery, such as after a CI rerun, is skipped while its files are as they were when it last passed, whatever commits came since, so long as the commit it passed on is still in the branch. That's a step with a `PASS` verdict, or one that can only say `READY`, such as `pr-text`, which keeps the `pr.md` it wrote. `retry` runs it anyway.
 
 `ai-review` marks each finding by kind in its report, and its verdict follows the most serious one:
 
@@ -180,7 +181,7 @@ A read-only step with a `PASS` verdict that comes round again in a delivery, suc
 
 A report whose verdict doesn't match its findings goes back to the reviewer once a round, and after that the verdict stands. A report with a finding written some other way than its `###` heading under `## Findings` isn't checked. When the rounds run out, the report's `## Needs you` lists each blocking finding still open and what each round tried on it. A pipeline that gives `ai-review` its own `verdict` list needs `NEEDS_YOU` in it, with a `then.NEEDS_YOU` rule, or such a verdict stops the run as invalid, and the report isn't checked.
 
-Agent steps can set `model`, `effort`, `advisor`, `mcp` and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. Workshop's steps start with:
+Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `subagent_model` and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. Workshop's steps start with:
 
 | Step | Model | Effort | Advisor | Agent |
 |---|---|---|---|---|
@@ -195,7 +196,15 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp` and `minutes` (default 4
 
 The restack agent, which resolves a conflict with the branch below, is a Sonnet with the Opus advisor, and the after-merge agent a Sonnet. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
 
-Steps that aren't `fresh` share one agent, so they must agree on the model, the effort and the advisor. An unset effort counts as `medium`.
+Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, the advisor, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`.
+
+Every agent starts trimmed, as each tool, connector and skill it doesn't use is input it pays for on every turn:
+
+- `tools` is the list the agent gets, passed as `--tools`. Workshop's read-only steps get Bash, Read, Write, the web and task tools, and no Edit, and a deny rule stops Write reaching the checkout while it still writes reports in the run's folder. `ai-review` keeps Edit, as reviewers test a finding by changing the code for a moment and workshop puts it back. A step with no `tools` gets Claude Code's default set, and a repo can change any step's list with `[step.<name>] tools = [...]`.
+- Skills and slash commands are off (`--disable-slash-commands`), unless the step sets `skills = true`, a prompt it can get opens with a `/skill`, the repo has `.claude/skills` or `.claude/commands`, or a `workflow.md` applies. For the run's own agent that covers every prompt of every step that isn't `fresh`, and `self-review.md`.
+- Auto-memory is off, and `subagent_model` (default `sonnet`) is the model the agent's own sub-agents run on.
+
+Settings survive a restart, as they're in `.claude/settings.local.json`, and the flags don't: a resumed agent keeps its tools' deny rule, no auto-memory and its sub-agent model, but loses `--tools`, `--strict-mcp-config` and `--disable-slash-commands`. Once a draft is handed over, the worktree keeps only the sub-agent model: a deny on editing its code, or no memory, would bind your own Claude sessions there, so a resumed lead loses those too. `workshop doctor` starts a real agent with all of them.
 
 The prompt cache follows from the step. A `fresh` step that isn't `interactive` gets the 5-minute cache. A talk, the shared agent, and the reviewer of someone else's PR, which stays beside hunk to answer you, get the 1-hour one, so a pause while you think doesn't rewrite it.
 
@@ -334,6 +343,8 @@ The limits:
 
 **Connectors and MCP servers.** Agents start with none, so Claude may warn that they're blocked by policy. A `fresh` step that needs some names them, by URL for a claude.ai connector (`claude mcp list` shows it) or by name: `mcp = ["https://mcp.atlassian.com/v2/mcp"]`. So can the step that starts the run's own agent, such as `tasks`. That agent keeps them for the later steps it runs and for your self-review. It gets all of that server's tools, writes included. Such a step has a weaker guard, as it can widen its own list. A resumed agent loses them.
 
+A step that names no server also starts with `--strict-mcp-config`, so Claude Code doesn't read the connectors you set up elsewhere before the allowlist turns them away.
+
 ## Terms
 
 | Term | Means |
@@ -378,7 +389,7 @@ Every tab groups rows the same way, with a count in each heading: Needs you, Wit
 
 A run's detail is built around what to do next. A stopped run starts with Needs you, taken from the `## Needs you` section of the report that stopped it, with its actions underneath. The Workflow section comes next, as a tree under stage headings that carry the stage's colour, status and total, each with its verdict, rounds, how long it took by the clock and latest report. A step's time runs from the step before it ending to its own end, over every round, so waits on CI, the usage limits and you count: a gate says `waited 3h`. Stage headings add the cost, and `workshop explain` has each step's tokens, agent minutes and cost. The stopped step shows its findings in place. Before each verdict, `◆` means workshop checked it, from a command's exit code or the PR's CI, and `◇` means it's an agent's opinion, so read its report before trusting it. A gate's verdict is yours and has no mark. A round that a later step sent back gets its own row under the step, such as `round 2 ← ai-review CHANGES_NEEDED`. `▸` marks the report to read first. Older rounds sit behind `+2 older`, or press `e`: `ai-review.md` is always the latest, and `ai-review-1.md` is the first round, counting up. Enter or a click opens a report, and `esc` goes back.
 
-Colours are the terminal's own, so the board follows its colour scheme. Use herdr's `terminal` theme to match. Press `a` on anything stopped for you, and a card opens at the bottom with the question, its context, the options, and room to write your own answer. Up and down choose, typing writes your own, and enter confirms. The run's next question follows by itself, and when it's done the board moves to what needs you next. `d` drops the run. Arrow keys, home, end, `ctrl+w` and `ctrl+u` edit what you write, a paste goes in whole, and `esc` keeps a draft. Each answer runs the matching `workshop` command and leaves a comment on the ticket. Passing a failed step is rare enough to stay a command, `workshop pass`.
+Colours are the terminal's own, so the board follows its colour scheme. Use herdr's `terminal` theme to match. Press `a` on anything stopped for you, and a card opens at the bottom with the question, its context, the options, and room to write your own answer. Up and down choose, typing writes your own, and enter confirms. The run's next question follows by itself, and when it's done the board moves to what needs you next. `d` drops the run. Arrow keys, home, end, `ctrl+w` and `ctrl+u` edit what you write, a paste goes in whole, and `esc` keeps a draft. Each answer runs the matching `workshop` command and leaves a comment on the ticket. An agent's question answered anywhere but on the ticket gets a `No longer needed:` comment under it. Passing a failed step is rare enough to stay a command, `workshop pass`.
 
 Each run works in a linked worktree, grouped under its repo's workspace in herdr, which opens if it isn't already. A finished run opens hunk beside its agent, with the reviewer's notes on the diff. In a delivery those are its `note` findings and anything else it wants you to look at. They carry over from round to round until the code settles them, and a rework starts them afresh. A note that can't sit on a changed line waits on the first change as `PR-level:`, and goes in the PR-level comment if you post the review. The detail shows the reviewer's handover: what changed, and a recommendation to approve, or to approve after named checks. The ticket's Draft PR comment carries the same text. Comment in hunk and send those with `prefix+shift+s` to the run's own agent, the one that planned the tasks. It talks them through with you, pushes back and edits nothing. A plan you agree goes to `rework.md`, and workshop runs `implement`, the checks and the AI review again, then brings the draft back. A PR already open for review goes back to a draft first, so reviewers wait for the new round. hunk sends to that agent even after a step pane closes. While a run waits on you, its agent panes read `answer on the board: a on Now`, as workshop never reads what's typed there.
 
@@ -539,12 +550,12 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Prepare cost by size | For each size, how many tickets, what preparing one cost on average, the size read included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |
 | Cost split by step | Rounds per ticket × tokens per round (in and out) × price per million tokens, so a change in spend shows as more rework, more context or a dearer price. The price also moves with how much is read from the cache |
 | Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
-| Setup tokens by step | The first turn's input of a `fresh` step's new agent, before it has done anything |
+| Setup tokens by step | The first turn's input of a new agent, before it has done anything, as an average before and after the trimmed launch, such as `12,310 after (4)` |
 | Why runs stopped | By kind: login, budget, watch, conflict, round cap, time limit, agent gone, question, Copilot, CI or other |
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |
 | Retried by rule, before reaching you | Stops a rule took and flaky checks it reran, by rule. It doesn't say whether the retry cleared them |
-| Reviews skipped, nothing changed since they passed | Times a read-only step with a `PASS` verdict was skipped in a delivery, by step. A skip logs no spend, so first-pass rates and rounds per ticket don't change |
+| Reviews skipped, nothing changed since they passed | Times a read-only step that passed, or can only say `READY`, was skipped in a delivery, by step. A skip logs no spend, so first-pass rates and rounds per ticket don't change |
 | Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
 | Shadow false approvals | Runs the [shadow verdict](#shadow-verdict) would have passed that you changed, each named. Fix these before relaxing any rule |
 | Shadow verdict by source | Handovers and gates apart: how many were judged, matched you, were false approvals, or asked where you changed nothing. Changed is a rejection at a gate. At handover it's a rework, a PR closed or a run dropped before the merge, or a merge at another commit than the one judged |
@@ -554,7 +565,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Lead time, medians | Wall clock: from the ticket being queued, or claimed where its source can't say, to the draft PR, to ready, to merged, and in all. Ready is the last time GitHub shows it marked ready, or else your marking it on the board. A PR missing one end of a leg is left out of that median |
 | After merge | PRs whose `after-merge` checks failed, out of those that had checks, even if a later try passed. Then how many tickets were reopened, how many PRs a fix followed, and how many were reverted, each within 14 days of the merge |
 
-Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent and rounds from before they were recorded. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine. Interventions and waits have only been recorded since 2026-11-29, so a ticket already under way then counts only what you did afterwards.
+Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent's looks and rounds from before they were recorded. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine. Interventions and waits have only been recorded since 2026-11-29, so a ticket already under way then counts only what you did afterwards.
 
 For 14 days after a merge, a tick looks at most every 6 hours at what became of the PR, and logs `reverted`, `followed_up` or `reopened` once for each. A revert is a commit on the repo's `base` that names the merge commit or the PR, in the words git and GitHub write. A fix is another PR of the repo, merged in those days, that mentions the PR, or its GitHub ticket, and has `fix`, `bug`, `hotfix`, `bugfix`, `regression` or `revert` in its title, so one that mentions neither is missed. Reopened is a ticket seen open after it was seen closed, so a source that doesn't close a ticket on merge shows none. The latest month is still inside its 14 days, so its after-merge line can only get worse.
 

@@ -217,7 +217,7 @@ def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
         return run
     engine.store.event(run, "lead_answered", rule=seen["rule"])
     engine._post(run, f"The lead agent answered from the standing decisions: {seen['answer']}\n\nFrom: {seen['rule']}")
-    return engine.answer(run, seen["answer"], who="The lead agent, from the standing decisions,", person=False)
+    return engine.answer(run, seen["answer"], who="The lead agent, from the standing decisions,", person=False, replied=True)
 
 
 def suggestion(engine: Engine, run: Run) -> str:

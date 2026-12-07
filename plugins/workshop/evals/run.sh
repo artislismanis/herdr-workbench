@@ -23,6 +23,8 @@ done
 setting() {
   python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["step"]["ai-review"][sys.argv[2]])' "$plugin/steps.toml" "$1"
 }
+# The tools a review gets in a real run, as far as the runner takes them.
+tools=$(python3 -I -c 'import sys, tomllib; print(*(t for t in tomllib.load(open(sys.argv[1], "rb"))["step"]["ai-review"]["tools"] if t in ("Bash", "Write", "Edit")))' "$plugin/steps.toml")
 [ -n "$model" ] || model=$(setting model)
 [ -n "$effort" ] || effort=$(setting effort)
 [ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/ai-review-evals.XXXXXX")
@@ -35,7 +37,7 @@ export CLAUDE_CODE_EFFORT_LEVEL=$effort
 # --threshold 0 as score.py is the gate. 2 is the runner stopping early, at the cost ceiling.
 ran=0
 claude plugin eval "$plugin" --model "$model" --runs 3 --concurrency 3 \
-  --ablation none --scaffold --trust-plugin --allow-tools Bash Write Edit \
+  --ablation none --scaffold --trust-plugin --allow-tools $tools \
   --threshold 0 --max-cost-usd 8 --no-publish \
   --output-dir "$out" --report "$out/report.html" || ran=$?
 

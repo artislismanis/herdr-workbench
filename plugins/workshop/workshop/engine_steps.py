@@ -6,20 +6,47 @@ from pathlib import Path
 from typing import Any
 
 from . import learn
-from .engine_base import AGENT_NAME, CHANGED, CUT_OFF, FIX_PR, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped
+from .engine_base import AGENT_NAME, CHANGED, CUT_OFF, FIX_PR, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
+from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, workflow_source
 from .review import decisions, review_report, with_needs_you
 from .store import Run
-from .tools import PREFLIGHT_SECONDS
+from .tools import PREFLIGHT_SECONDS, launch_profile
+
+
+def _kept_verdict(step: dict[str, Any]) -> str:
+    """The verdict a skip keeps: PASS, or READY for a step that can only say READY; else empty."""
+    verdicts = step.get("verdict", ())
+    return "PASS" if "PASS" in verdicts else "READY" if list(verdicts) == ["READY"] else ""
 
 
 class Steps:
     """The part of the engine that runs one step of a run."""
 
-    def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any]) -> None:
+    def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, flag=self.store.root / "agent-settings" / f"{name}.json")
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step))
+        run.launched_at = self.clock()
+        self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self.store.root / "agent-settings" / f"{name}.json")
+
+    def _keeps_skills(self, run: Run, step: dict[str, Any]) -> bool:
+        """Whether this agent starts with skills, which `--disable-slash-commands` takes away. Any prompt it can get that opens with one, a step, a repo or a workflow that relies on them keeps them."""
+        steps = run.pipeline["steps"]
+        ours = [step] if step.get("fresh") else [s for s in steps if s["kind"] == "agent" and not s.get("fresh")]
+        ids = {s["id"] for s in ours}
+        # What can come to the agent: its steps' prompts, and the prompts of rules that send work back to them.
+        names = [s[k] for s in ours for k in ("prompt", "again") if k in s] + [r["prompt"] for s in steps for r in s.get("then", {}).values() if "prompt" in r and r.get("goto") in ids]
+        names += ["sweep-revise.md"] * any(s.get("proposes") for s in ours) + ["self-review.md"] * (not step.get("fresh"))
+        repo = Path(run.repo_path) if run.repo_path else None
+        work = Path(run.worktree)
+
+        def opens_with_skill(name: str) -> bool:
+            try:
+                return bool(SKILL_LINE.fullmatch(prompt_text(name, repo, run.repo).partition("\n")[0]))
+            except PipelineError:  # the run parks on it when it's sent
+                return False
+
+        return any(s.get("skills") for s in ours) or any((work / ".claude" / folder).is_dir() for folder in ("skills", "commands")) or workflow_source(repo, run.repo) is not None or any(map(opens_with_skill, dict.fromkeys(names)))
 
     def _write_brief(self, run: Run) -> None:
         source = self.source_for(run)
@@ -93,9 +120,10 @@ class Steps:
             self._agent_finished(run, step)
 
     def _unchanged(self, run: Run, step: dict[str, Any]) -> bool:
-        """A review that passed this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
+        """A read-only step that passed, or wrote its text for, this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
         run.seen = ""
-        if not step.get("read_only") or step.get("interactive") or "PASS" not in step.get("verdict", ()):
+        kept = _kept_verdict(step)
+        if not kept or not step.get("read_only") or step.get("interactive"):
             return False
         if run.on_a_pr or run.preparing or run.sweeping or run.merged_by or run.next_prompt:
             return False
@@ -106,7 +134,7 @@ class Steps:
             return False
         run.seen = ""  # nothing new was seen, so the record stands
         self.store.event(run, "review_skipped", step=step["id"], head=head)
-        self._step_done(run, step, self._report(run, step), "PASS")
+        self._step_done(run, step, self._report(run, step), kept)
         return True
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
@@ -353,7 +381,7 @@ class Steps:
         told = sum(1 for path in self.store.files(run).glob("prompt-*.md") if re.fullmatch(rf"prompt-{re.escape(step['id'])}-\d+\.md", path.name))
         sent = self.store.files(run) / f"prompt-{step['id']}-{told + 1}.md"
         first, _, rest = text.partition("\n")
-        skill = first if re.fullmatch(r"/[\w:.-]+( .*)?", first) else ""
+        skill = first if SKILL_LINE.fullmatch(first) else ""
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
         run.phase, run.started_at = "prompted", self.clock()
@@ -433,9 +461,10 @@ class Steps:
 
     def _log_spent(self, run: Run, step: dict[str, Any]) -> None:
         spent = self.tools.spent(Path(run.worktree), run.started_at, self.clock())
-        if not step.get("fresh"):  # a shared agent's first turn isn't this step's setup
+        launched, run.launched_at = run.launched_at, 0.0
+        if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
-        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), **spent)
+        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
 
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
         run.cut_step = ""
@@ -445,7 +474,7 @@ class Steps:
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
         if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted
-            if verdict == "PASS":
+            if verdict == _kept_verdict(step):
                 run.passed[step["id"]] = [run.seen, run.read_head]
             else:
                 run.passed.pop(step["id"], None)
@@ -513,12 +542,13 @@ class Steps:
         return next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), None) or blocks()["tasks"]
 
     def _keep_lead(self, run: Run) -> None:
-        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them."""
+        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. Only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
         step = self._lead_step(run)
         self._restore_settings(run)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl))
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step)).handed_over()
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch))
 
     def _reworked(self, run: Run) -> str:
         """The agent still holds the talk from before the rework, so it hears what landed and what to read again."""
@@ -537,7 +567,7 @@ class Steps:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
         if gone := self.tools.agent_status(run.agent) == "gone":
             self._restore_settings(run)
-            self._start_agent(run, run.agent, run.pane, self._lead_step(run))
+            self._start_agent(run, run.agent, run.pane, self._lead_step(run), handover=True)
             self.tools.point_review(Path(run.worktree), run.pane)
         else:
             self._keep_lead(run)

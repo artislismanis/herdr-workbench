@@ -91,13 +91,20 @@ class MergeListed(unittest.TestCase):
         engine, run, said, folder = self.listed("https://github.com/o/r/pull/1\nhttps://github.com/o/r/pull/2\n", ["OPEN", "OPEN", "OPEN", "OPEN"])
         self.assertEqual([c.args[0] for c in engine.tools.approve.call_args_list], ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"])
         self.assertEqual(engine.tools.merge.call_count, 2)
-        engine.answer.assert_called_once_with(run, said, who="Workshop, on the person's go,")
+        engine.answer.assert_called_once_with(run, said, who="Workshop, on the person's go,", where="with merge-listed")
         self.assertFalse((folder / "merges.md").exists())
 
     def test_one_already_merged_is_left_alone(self):
         engine, _, said, _ = self.listed("https://github.com/o/r/pull/1\n", ["MERGED"])
         engine.tools.approve.assert_not_called()
         self.assertIn("Approved and merged: https://github.com/o/r/pull/1", said)
+
+class FromTheBoard(unittest.TestCase):
+    def test_the_boards_commands_are_marked_as_the_boards(self):
+        from workshop.tools import Tools
+        with mock.patch("workshop.tools.run") as ran:
+            Tools.__new__(Tools).workshop("retry", "7", "v2")
+        self.assertEqual(ran.call_args.kwargs["env"]["WORKSHOP_VIA"], "board")
 
 class StackedMerge(unittest.TestCase):
     URL = "https://github.com/o/r/pull/9"
@@ -147,6 +154,13 @@ class Counting(unittest.TestCase):
             with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(io.StringIO()):
                 return main(argv)
 
+    def test_doctor_passes_the_probe_flag_on(self):
+        for argv, launch, probe in ((["doctor", "--no-launch", "--probe"], False, True), (["doctor"], True, False)):
+            with cli_patch("doctor", return_value=[]) as checked:
+                self.assertEqual(self.run_main(mock.Mock(), argv), 0)
+            self.assertEqual(checked.call_args.args[1], launch)
+            self.assertEqual(checked.call_args.args[4], probe)
+
     def test_opening_a_review_counts_as_your_self_review(self):
         engine = mock.Mock()
         engine.review.return_value = "Loaded"
@@ -167,6 +181,17 @@ class Counting(unittest.TestCase):
         engine.explain.return_value = ""
         self.run_main(engine, ["resume", "7"])
         engine.resume.assert_called_once_with(engine.store.find.return_value, person=True)
+
+    def test_a_retry_says_whether_the_board_sent_it(self):
+        for env, where in (({"WORKSHOP_VIA": "board"}, "on the board"), ({}, "by retry")):
+            with self.subTest(where=where), mock.patch.dict(os.environ, env):
+                engine = mock.Mock()
+                engine.explain.return_value = ""
+                inherited = []
+                engine.retry.side_effect = lambda *_, **__: inherited.append("WORKSHOP_VIA" in os.environ)
+                self.run_main(engine, ["retry", "7", "Use", "v2"])
+                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=True, where=where)
+                self.assertEqual(inherited, [False])
 
     def test_stats_counts_waits_in_your_hours(self):
         with cli_patch("stats", return_value="") as shown:

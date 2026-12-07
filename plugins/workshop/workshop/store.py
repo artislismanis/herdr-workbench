@@ -42,6 +42,7 @@ class Run:
     qa_tree: str = ""  # the worktree as it was before qa, which has to leave it that way
     qa_failed_tree: str = ""  # the files qa last failed on, as a fix that changes none would fail the same way
     started_at: float = 0.0
+    launched_at: float = 0.0  # when an agent started that no spent line has counted yet, so its first turn is told from a resumed one's
     baseline: list[str] = field(default_factory=list)
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
@@ -64,7 +65,7 @@ class Run:
     sent: int = 0  # how many replies have, should a send stop halfway
     reviewed: str = ""  # what the last review looked at, a commit on a PR, otherwise a snapshot
     checking: str = ""  # the snapshot this review is looking at
-    passed: dict[str, list[str]] = field(default_factory=dict)  # by step id, the [tree, head] it last returned PASS on
+    passed: dict[str, list[str]] = field(default_factory=dict)  # by step id, the [tree, head] it last returned PASS on, or READY for a step that can only say READY
     seen: str = ""  # the snapshot the running read-only step was prompted on
     begun: float = 0.0
     claimed: bool = False  # others can see this review is yours

@@ -51,6 +51,7 @@ class Lead(Case):
         self.assertIn("From: " + DECIDED, self.source.reports[-1])
         self.assertIn(DECIDED, self.calls[0])
         self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
+        self.assertFalse([r for r in self.source.reports if "No longer needed" in r])
 
     def test_a_spent_budget_is_never_offered_to_it(self):
         run = self.asking()
