@@ -144,6 +144,21 @@ class Validate(unittest.TestCase):
     def test_steps_sharing_an_agent_must_agree_on_the_advisor(self):
         self.rejects({"name": "x", "steps": [agent(id="a", advisor="opus"), agent(id="b", advisor="fable")]}, "same advisor")
 
+    def test_the_launch_settings_are_checked(self):
+        for extra, text in (({"tools": []}, "tools is a non-empty list"), ({"tools": "Bash"}, "tools is a non-empty list"), ({"skills": "yes"}, "skills is true or false"), ({"subagent_model": ""}, "subagent_model is a model name")):
+            self.rejects({"name": "x", "steps": [agent(**extra)]}, text)
+        validate({"name": "x", "steps": [agent(tools=["Bash"], skills=True, subagent_model="haiku")]})
+
+    def test_steps_sharing_an_agent_must_agree_on_its_launch(self):
+        for key, one, other in (("tools", ["Bash"], ["Read"]), ("skills", True, False), ("subagent_model", "sonnet", "haiku"), ("read_only", True, False)):
+            self.rejects({"name": "x", "steps": [agent(id="a", **{key: one}), agent(id="b", **{key: other})]}, f"same {key}")
+            validate({"name": "x", "steps": [agent(id="a", **{key: one}), agent(id="b", **{key: one})]})
+            validate({"name": "x", "steps": [agent(id="a", fresh=True, **{key: one}), agent(id="b", **{key: other})]})
+
+    def test_a_repos_own_tools_replace_the_shipped_ones(self):
+        raw = {"steps": ["ai-review"], "step": {"ai-review": {"tools": ["Bash", "Read"]}}}
+        self.assertEqual(expand(raw, "x")["steps"][0]["tools"], ["Bash", "Read"])
+
     def test_a_model_on_only_one_shared_step_is_rejected(self):
         self.rejects({"name": "x", "steps": [agent(id="a", model="opus"), agent(id="b")]}, "same model")
 
