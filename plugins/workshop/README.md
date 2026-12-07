@@ -9,6 +9,7 @@ Ask Claude to set up workshop's config: the `workshop-config` skill asks the cri
 ```bash
 cd <repo> && claude     # accept folder trust once per clone; its worktrees inherit it
 workshop doctor         # checks tools, logins and repos, launches a real agent, and probes each model
+workshop doctor --no-launch --probe   # starts one agent as a step does, for one small haiku turn
 ```
 
 Each run gives its agent a folder of its own under `~/.local/state/workshop/runs`. Claude Code asks before it trusts a folder added that way, and the question stops a run nobody is watching. The install trusts that parent folder once, and `workshop doctor` checks it.
@@ -44,7 +45,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop stats` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
-| `workshop doctor [--no-launch]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips the last two. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
+| `workshop doctor [--no-launch] [--probe]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. `--no-launch` skips the last two. `--probe` starts one haiku agent as a step does (the run folder added, a prompt read from a file) and has it write a file, which costs one small turn. It reports the time to take the prompt and the turn, and fails with the screen on a trust prompt or plan mode. Run it after an upgrade of Claude Code or herdr. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
 

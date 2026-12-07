@@ -1,6 +1,6 @@
 ---
 name: workshop-config
-description: Guided setup of workshop's config at ~/.config/workshop/config.toml. Asks the critical questions one at a time, detects what it can, then writes or updates the file and checks it with workshop doctor. Use when setting up workshop, adding or changing a repo in it, connecting Jira or chat, after a change of Claude plan or of the models it includes, or when the user is unsure what a workshop setting does or whether they need it.
+description: Guided setup of workshop's config at ~/.config/workshop/config.toml. Asks the critical questions one at a time, detects what it can, then writes or updates the file and checks it with workshop doctor. Use when setting up workshop, adding or changing a repo in it, connecting Jira or chat, after a change of Claude plan or of the models it includes, after an upgrade of Claude Code or herdr, or when the user is unsure what a workshop setting does or whether they need it.
 ---
 
 # Workshop config
@@ -132,6 +132,7 @@ Without a stronger model, write nothing. On a rerun, remove the `advisor` lines 
 - Existing file: edit the text in place. Keep the user's comments, order and anything this run didn't touch. Don't regenerate it through a TOML library.
 - Then: `chmod 600`, parse check with `python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' <file>`, and `workshop doctor --no-launch`. Fix what it reports, or explain what the user must do (a Jira token, `gh auth login`, a git identity). While the Jira token is still empty, doctor's source check fails with `no Jira token`. That's expected: tell the user to fill it in and run doctor again, which then signs in and names who the token belongs to.
 - Offer the full `workshop doctor` last: it launches a real agent, checks that each model the pipelines name answers, and spends a little.
+- After an upgrade of Claude Code or herdr, suggest `workshop doctor --no-launch --probe`: it starts one agent as a run would and fails on a prompt that would stop a run nobody is watching.
 
 ## Finish
 
