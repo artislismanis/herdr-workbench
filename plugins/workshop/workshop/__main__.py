@@ -93,7 +93,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run) -> str:
             failed.append(f"{url}: {stop}")
     path.unlink()
     text = "\n".join([f"Approved and merged: {', '.join(done) or 'none'}.", *([f"Not merged: {'; '.join(failed)}"] if failed else [])])
-    engine.answer(run, text, who="Workshop, on the person's go,")
+    engine.answer(run, text, who="Workshop, on the person's go,", where="with merge-listed")
     return text
 
 
@@ -194,6 +194,7 @@ ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look i
 
 def main(argv: list[str]) -> int:
     command = argv[0] if argv else ""
+    via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
     if command not in COMMANDS or len(argv) <= COMMANDS[command]:
         print(__doc__, file=sys.stderr)
         return 2
@@ -307,7 +308,7 @@ def main(argv: list[str]) -> int:
             case "keep":
                 waited(root, lambda: print(keep(engine, engine.store.find(argv[1]), argv[2])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True, where="on the board" if via == "board" else "by retry"))))
             case "pass":
                 waited(root, lambda: print(engine.explain(engine.accept(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "drop":
