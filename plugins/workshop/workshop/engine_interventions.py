@@ -123,7 +123,8 @@ class Interventions:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False) -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't."""
         self._check(run, "retry")
-        noted = bool(note) and not replied and self._is_question(run)  # answer() leaves the ticket's comment, which carries the note
+        question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
+        noted = bool(note) and not replied and question  # answer() leaves the ticket's comment, which carries the note
         self._rearm(run)
         if person:
             self._intervened(run, "retry")
@@ -152,7 +153,7 @@ class Interventions:
             self.save(run)
             return run
         if note and step is not None and step["kind"] == "agent":
-            return self.answer(run, note, person=False, replied=replied)
+            return self.answer(run, note, person=False, replied=replied or not question)
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.phase = "parked", ""
