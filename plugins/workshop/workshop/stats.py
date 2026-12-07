@@ -31,10 +31,15 @@ STOPPED = (
 )
 
 
+def _count(spent: list[dict[str, Any]]) -> int:
+    """How many rounds these are. A check of a review's findings costs money but is no round."""
+    return sum(not e.get("check") for e in spent)
+
+
 def _totals(spent: list[dict[str, Any]]) -> dict[str, Any]:
     """What some rounds added up to. A round with no price counts as unpriced, not as 0."""
     priced = [e["usd"] for e in spent if e["usd"] is not None]
-    return {"rounds": len(spent), "tokens_in": sum(e["tokens_in"] for e in spent), "tokens_out": sum(e["tokens_out"] for e in spent), "minutes": sum(e["minutes"] for e in spent), "usd": sum(priced), "unpriced": len(priced) < len(spent)}
+    return {"rounds": _count(spent), "tokens_in": sum(e["tokens_in"] for e in spent), "tokens_out": sum(e["tokens_out"] for e in spent), "minutes": sum(e["minutes"] for e in spent), "usd": sum(priced), "unpriced": len(priced) < len(spent)}
 
 
 def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
@@ -85,7 +90,7 @@ def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
         price = "unpriced"
         if priced:
             price = f"${sum(e['usd'] for e in priced) / max(priced_tokens, 1) * 1_000_000:.2f} per million tokens" + ("" if len(priced) == len(spent) else ", plus unpriced")
-        lines.append(f"  {name}: {len(spent) / tickets:.2f} rounds per ticket × {tokens / len(spent):,.0f} tokens per round × {price}")
+        lines.append(f"  {name}: {_count(spent) / tickets:.2f} rounds per ticket × {tokens / max(_count(spent), 1):,.0f} tokens per round × {price}")
     return lines
 
 
@@ -317,13 +322,13 @@ def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tupl
     ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
     if done:
         # A step that ran twice in a ticket means something sent it back. Stopping to ask a question doesn't.
-        found["first_pass"] = sum(max(Counter(e["step"] for e in by_run[run] if not e.get("asked")).values()) == 1 for run in done)
+        found["first_pass"] = sum(max(Counter(e["step"] for e in by_run[run] if not e.get("asked") and not e.get("check")).values()) == 1 for run in done)
         # A rejected gate logs sent_back too, so the verdict says whether it was you, whichever step it names.
         by_machine = {(e["repo"], e["key"]) for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED"}
         found["first_pass_machine"] = len(done - by_machine)
         total, prepare = (sum(e["usd"] or 0 for e in some) / len(done) for some in (ticket_rounds, [e for e in ticket_rounds if e["key"].startswith("prep-")]))
         found["cost_per_ticket"] = {"total": total, "delivery": total - prepare, "prepare": prepare}
-        found["rounds_per_ticket"] = sum(len(by_run[run]) for run in done) / len(done)
+        found["rounds_per_ticket"] = sum(_count(by_run[run]) for run in done) / len(done)
     return found, ticket_rounds, len(done)
 
 

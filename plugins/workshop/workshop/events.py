@@ -52,6 +52,7 @@ EVENTS = {
             "note": NOTE,
         },
     ),
+    "checked": Event("2026-12-07", "A review's new blocking findings were checked against the code.", {"step": STEP, "kept": Field("the ids that still send work back"), "dropped": Field("the ids moved to the report's Checked and dropped")}),
     "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}),
     "ci_started": Event("2026-11-22", "The repo's `ci` command was run to start checks on a draft PR."),
     "claimed": Event(
@@ -177,7 +178,7 @@ EVENTS = {
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",
-        "What a round of an agent step, a lead agent's look or a chat call used.",
+        "What a round of an agent step, a lead agent's look, a chat call or a check of a review's findings used.",
         {
             "step": Field("the step's id, `lead`, or a chat call's name"),
             "turns": Field("the agent's turns"),
@@ -193,7 +194,8 @@ EVENTS = {
             "cache_write_1h": Field("input tokens written to the 1-hour cache", "2026-11-28"),
             "setup_tokens": Field("the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it", "2026-11-28"),
             "launch": Field("`trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory", "2026-12-06"),
-            "models": Field("every model a chat call or a lead agent's look used", "2026-11-29"),
+            "models": Field("every model a chat call, a lead agent's look or a finding check used", "2026-11-29"),
+            "check": Field("`true` for the check of a review's blocking findings, which is no round of its step", "2026-12-07"),
         },
     ),
     "split": Event("2026-11-22", "A design that needs more than one PR filed a ticket for each of the rest.", {"parts": Field("their keys, in build order")}),

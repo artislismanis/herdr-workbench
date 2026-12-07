@@ -10,9 +10,12 @@ RISK_LINE = re.compile(r"^[-*\s]*(Risk|Safe|Confidence):\*{0,2}\s*(.+?)[\s.*]*$"
 SAFE = ("new tests", "docs", "logging", "refactor with no behaviour change", "dead code removal", "patch dependency bump")
 HEADING = re.compile(r"^(#{1,6})(?:\s+(.*?))?\s*$")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
-FINDING = re.compile(r"^(F\d+) +(blocking|note|needs you): +(.+)$", re.IGNORECASE)
+WHERE = r"\(([^()]*:\d+[^()]*)\)"  # the "(path:line)" a reviewer may put after the id
+FINDING = re.compile(rf"^(F\d+) +(?:{WHERE} +)?(blocking|note|needs you): +(.+)$", re.IGNORECASE)
+# The one bullet that counts: with its location first, it can only be meant as a finding.
+BULLET = re.compile(rf"^[-*] +(F\d+) +{WHERE} +(blocking|note|needs you): +(.+)$", re.IGNORECASE)
 # A line that reads as a finding, however it's marked up.
-SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*(?:blocking|note|needs you)\b[*_` ]*(?:[:|)\]–—-]|$)", re.IGNORECASE)
+SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*(?:\([^()]*:\d+[^()]*\)[^A-Za-z0-9]*)?(?:blocking|note|needs you)\b[*_` ]*(?:[:|)\]–—-]|$)", re.IGNORECASE)
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
 BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Background|Bottom line|Ask):\*{0,2}\s*(.+)$")
 
@@ -71,8 +74,8 @@ def headings(lines: list[str]) -> list[tuple[int, int, str]] | None:
     return [(number, len(heading[1]), heading[2] or "") for number, line in enumerate(lines) if number not in code and (heading := HEADING.match(line))]
 
 
-def findings(text: str) -> list[dict[str, str]] | None:
-    """What's under `## Findings`: each one's id, kind, summary and what was last tried. The reviewer writes this by hand, so no section or anything odd means none are known, which isn't the same as none."""
+def _parsed(text: str) -> tuple[list[tuple[int, dict[str, str]]], int] | None:
+    """Each finding under `## Findings` with the line it starts on, and the line the section ends before. None where they can't be told."""
     lines = text.splitlines()
     marks = headings(lines)
     starts = [number for number, level, words in marks or [] if level == 2 and words.lower() == "findings"]
@@ -80,21 +83,83 @@ def findings(text: str) -> list[dict[str, str]] | None:
         return None
     # A `#` line doesn't end the section: it's likelier a comment left out of a code block, with findings after it.
     end = next((number for number, level, _ in marks if number > starts[0] and level == 2), len(lines))
-    own = {number: words for number, level, words in marks if starts[0] < number < end and level == 3}
+    own = {number: FINDING.match(words) for number, level, words in marks if starts[0] < number < end and level == 3}
     code = fenced(lines)
+    own |= {number: match for number in range(starts[0] + 1, end) if number not in code and (match := BULLET.match(lines[number]))}
     # A finding written some other way, or after the section, would be dropped without a word.
     stray = {number for number in range(starts[0] + 1, end) if number not in code} | {number for number, _, _ in marks if not starts[0] < number < end}
     if any(SHAPED.match(lines[number]) for number in stray - set(own)):
         return None
-    found: list[dict[str, str]] = []
+    found: list[tuple[int, dict[str, str]]] = []
     for number in range(starts[0] + 1, end):
         if number in own:
-            if not (match := FINDING.match(own[number])) or any(f["id"] == match[1].upper() for f in found):
+            if not (match := own[number]) or any(f["id"] == match[1].upper() for _, f in found):
                 return None
-            found.append({"id": match[1].upper(), "kind": match[2].lower(), "summary": match[3], "tried": ""})
+            found.append((number, {"id": match[1].upper(), "kind": match[3].lower(), "summary": match[4], "tried": "", "location": match[2] or ""}))
         elif found and (tried := TRIED.match(lines[number])):
-            found[-1]["tried"] = tried[1].strip()
-    return found
+            found[-1][1]["tried"] = tried[1].strip()
+    return found, end
+
+
+def findings(text: str) -> list[dict[str, str]] | None:
+    """What's under `## Findings`: each one's id, kind, summary, location and what was last tried. The reviewer writes this by hand, so no section or anything odd means none are known, which isn't the same as none."""
+    parsed = _parsed(text)
+    return None if parsed is None else [finding for _, finding in parsed[0]]
+
+
+def _spans(text: str) -> list[tuple[dict[str, str], int, int]]:
+    """Each finding with the lines it takes up: its first, and the one after its last."""
+    found, end = _parsed(text) or ([], 0)
+    lines = text.splitlines()
+    # With no section after it, the last one stops at the verdict. One quoted in a code block isn't it.
+    code = fenced(lines)
+    end = next((n for n in range(found[-1][0], end) if n not in code and lines[n].startswith("VERDICT:")), end) if found else end
+    return [(finding, number, found[i + 1][0] if i + 1 < len(found) else end) for i, (number, finding) in enumerate(found)]
+
+
+def finding_blocks(text: str) -> dict[str, str]:
+    """Each finding's whole text by id. The file and line are mostly in the body, not the summary."""
+    lines = text.splitlines()
+    return {finding["id"]: "\n".join(lines[start:end]).strip() for finding, start, end in _spans(text)}
+
+
+def drop_findings(text: str, dropped: list[dict[str, str]]) -> str:
+    """The report with these findings moved to `## Checked and dropped`, with why. A finding is the same one by id and summary. Applying it again changes nothing, and so does a drop that would lose another finding."""
+    if not dropped:
+        return text
+    report, lines = text, text.splitlines()
+    gone = {(d["id"], d["summary"]) for d in dropped}
+    for finding, start, end in reversed(_spans(text)):
+        if (finding["id"], finding["summary"]) in gone:
+            del lines[start:end]
+            if start < len(lines) and lines[start].startswith("#") and lines[start - 1].strip():
+                lines.insert(start, "")
+    text = "\n".join(lines).rstrip() + "\n"
+    # Worded so it can't be read as a finding, which outside `## Findings` would leave none known.
+    entries = [(f'- Dropped {d["id"]}, "{d["summary"]}":', d["reason"]) for d in dropped]
+    added = [f"{start} {reason}" for start, reason in entries if not any(line.startswith(start) for line in lines)]
+    result = _into_section(text, "Checked and dropped", added, before="needs you") if added else text
+    kept = [f for f in findings(report) or [] if (f["id"], f["summary"]) not in gone]
+    left = findings(result)
+    if findings(report) is not None and (left is None or [f["id"] for f in left] != [f["id"] for f in kept]):
+        return report
+    return result
+
+
+def _into_section(text: str, title: str, added: list[str], before: str = "") -> str:
+    """The report with these lines at the end of a section, which it gains if there's none, ahead of the `before` section or the verdict. The verdict stays the last line."""
+    lines = text.rstrip().splitlines()
+    marks = headings(lines) or []
+    verdict = next((n for n in reversed(range(len(lines))) if lines[n].startswith("VERDICT:")), len(lines))
+    start = next((number for number, level, words in marks if level == 2 and words.lower() == title.lower()), None)
+    if start is None:
+        at = next((number for number, level, words in marks if level == 2 and words.lower() == before), verdict)
+        added = [f"## {title}", "", *added]
+    else:
+        at = next((number for number, level, _ in marks if number > start and level <= 2), len(lines))
+        at = min(at, verdict) if verdict > start else at
+    head = "\n".join(lines[:at]).rstrip()
+    return "\n".join([head, "", *added, "", *lines[at:]]).strip() + "\n"
 
 
 def review_report(text: str) -> dict[str, Any]:
@@ -104,18 +169,8 @@ def review_report(text: str) -> dict[str, Any]:
 
 
 def with_needs_you(text: str, added: list[str]) -> str:
-    """The report with these lines at the end of its `## Needs you` section, which it gains if there's none. The verdict stays the last line."""
-    lines = text.rstrip().splitlines()
-    marks = headings(lines) or []
-    verdict = next((n for n in reversed(range(len(lines))) if lines[n].startswith("VERDICT:")), len(lines))
-    start = next((number for number, level, words in marks if level == 2 and words.lower() == "needs you"), None)
-    if start is None:
-        at, added = verdict, ["## Needs you", "", *added]
-    else:
-        at = next((number for number, level, _ in marks if number > start and level <= 2), len(lines))
-        at = min(at, verdict) if verdict > start else at
-    before = "\n".join(lines[:at]).rstrip()
-    return "\n".join([before, "", *added, "", *lines[at:]]).strip() + "\n"
+    """The report with these lines at the end of its `## Needs you` section, which it gains if there's none."""
+    return _into_section(text, "Needs you", added)
 
 
 def decisions(text: str) -> tuple[str, list[dict[str, str]]]:

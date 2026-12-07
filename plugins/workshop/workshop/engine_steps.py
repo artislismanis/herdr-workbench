@@ -1,14 +1,15 @@
 """Running a step: briefing and prompting its agent, running the repo's command, and reading the report and verdict it leaves."""
 
+import json
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from . import learn
-from .engine_base import AGENT_NAME, CHANGED, CUT_OFF, FIX_PR, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, workflow_source
-from .review import decisions, review_report, with_needs_you
+from .review import decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
@@ -332,6 +333,9 @@ class Steps:
             self._keep_earlier(self.store.files(run) / "replies.json")
             self._keep_earlier(self.store.files(run) / PR_BODY)
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
+        run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
+        if _sorts_findings(step):
+            self._keep_earlier(self.store.files(run) / CHECKED)
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
         if not step.get("read_only"):
@@ -448,13 +452,17 @@ class Steps:
                 self.store.event(run, "refused", step=step["id"], commands=denied)
             self._block(run)
             return
+        if told := self._check_blocking(run, step):
+            run.started_at = self.clock()
+            self.tools.prompt(run.step_agent or run.agent, told)
+            return
         if self._brief_missing(run, step):
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, f"A person decides from a brief, not your report, and yours has none. Add it to the top of `{self._report(run, step)}`, and keep the rest as it is.{contract_text('decision.md').replace('{run}', str(self.store.files(run)))}")
             return
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line` under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
+            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
@@ -515,6 +523,73 @@ class Steps:
             return ""
         run.loops[asked] = 1
         return wanted
+
+    def _check_blocking(self, run: Run, step: dict[str, Any]) -> str:
+        """Checks a review's new blocking findings against the code before they send work back, and moves the ones the code already handles out of its findings. Says what to tell the reviewer, if its verdict no longer fits."""
+        report = self._report(run, step)
+        if not _sorts_findings(step) or not report.exists():
+            return ""
+        saved = self.store.files(run) / CHECKED
+        dropped = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []
+        before = report.read_text(encoding="utf-8", errors="replace")
+        text = drop_findings(before, dropped)  # again, as the reviewer may have written over it
+        if text != before:
+            report.write_text(text, encoding="utf-8")
+        asked = f"{step['id']}%"
+        said = review_report(text)
+        if run.loops.get(asked) or said["verdict"] not in step["verdict"]:
+            return ""
+        # One raised before was checked then, or is a person's call, so it isn't second-guessed.
+        earlier = {(f["id"], f["summary"]) for path in self._numbered(report).values() for f in findings(path.read_text(encoding="utf-8", errors="replace")) or []}
+        new = [f for f in said["findings"] or [] if f["kind"] == "blocking" and (f["id"], f["summary"]) not in earlier]
+        if not new:
+            return ""
+        reasons = self._ask_checker(run, step, new, finding_blocks(text))
+        run.loops[asked] = 1  # only now, so a tick killed during the call checks again
+        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]]} for f in new if f["id"] in reasons]
+        self.store.event(run, "checked", step=step["id"], kept=[f["id"] for f in new if f["id"] not in reasons], dropped=[d["id"] for d in gone])
+        if not gone:
+            return ""
+        saved.write_text(json.dumps(dropped + gone), encoding="utf-8")
+        text = drop_findings(text, gone)
+        report.write_text(text, encoding="utf-8")
+        if (left := findings(text)) is None:  # not the same as none left
+            return ""
+        kinds = {f["kind"] for f in left}
+        wanted = "NEEDS_YOU" if "needs you" in kinds else "PASS"
+        if "blocking" in kinds or said["verdict"] == wanted:
+            return ""
+        listed = "\n".join(f"- {d['id']}: {d['reason']}" for d in gone)
+        return (
+            f"Workshop checked your blocking findings against the code and dropped these, which are now under `## Checked and dropped` in `{report}`:\n{listed}\n"
+            f"Don't raise them again. With the findings you have left, the verdict is `VERDICT: {wanted}`: write it, with the sections that verdict needs, keep the rest as it is, "
+            f"and take the dropped findings' `blocking:` notes out of `{self.store.files(run) / 'notes.json'}`."
+        )
+
+    def _ask_checker(self, run: Run, step: dict[str, Any], new: list[dict[str, str]], blocks_of: dict[str, str]) -> dict[str, str]:
+        """Why each finding is to be dropped, by id. Anything but a clear DROP keeps it, as a wrong drop ships a bug and a wrong keep costs a round."""
+        work = Path(run.worktree)
+        try:
+            since = f"origin/{run.branch}" if run.on_a_pr else self.tools.fork_point(work, run.base)
+            tree = run.checking or self.tools.snapshot(work)  # what the reviewer saw
+            diff = self.tools.patch(work, since, tree)
+            if len(diff) > CHECK_ROOM:
+                diff = diff[:CHECK_ROOM] + "\n[The diff is cut off here. Read the files for the rest.]"
+            brief = self.store.files(run) / "brief.md"
+            title = brief.read_text(encoding="utf-8").partition("\n")[0] if brief.exists() else ""
+            # Not prompt_text: a prompt folder in the repo under review mustn't decide how its findings are judged.
+            prompt = contract_text("check-findings.md").format(work=work, title=title, files="\n".join(self.tools.touched(work, since, tree)), diff=diff, findings="\n\n".join(blocks_of[f["id"]] for f in new))
+            reply = self.tools.claude(prompt, CHECK_MODEL, CHECK_TOOLS, add_dirs=[work], user_settings_only=True, timeout=CHECK_TIMEOUT)
+            self.store.event(run, "spent", step=step["id"], check=True, **{k: v for k, v in reply.items() if k != "result"})
+            answers: dict[str, list[tuple[str, str]]] = {}
+            for line in reply["result"].splitlines():
+                if match := CHECK_LINE.fullmatch(line.strip()):
+                    answers.setdefault(match[1], []).append((match[2], match[3]))
+        except (*STOPS, TypeError, AttributeError) as failed:
+            self.store.event(run, "check_failed", reason=f"finding check: {failed}")
+            return {}
+        # Two lines for one finding aren't a clear answer.
+        return {f["id"]: found[0][1] for f in new if len(found := answers.get(f["id"], [])) == 1 and found[0][0] == "DROP"}
 
     def _say_tried(self, run: Run, step: dict[str, Any]) -> None:
         """Adds what each round tried on every blocking finding still open to the report you're shown, as rounds failing the same way usually mean the approach is wrong."""

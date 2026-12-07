@@ -14,6 +14,8 @@ The ticket is in `{run}/brief.md`. If `{run}/qa.md` exists, the repo's checks ra
 
 Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.
 
+A finding under `## Checked and dropped` in an earlier review was checked against the code and dropped. Raise it again only with new evidence the check missed, and say what that is.
+
 Write your report to `{run}/ai-review.md`:
 
 - What you checked.

@@ -59,6 +59,16 @@ Something workshop tried between steps failed, such as reading a PR or asking th
 |---|---|---|---|
 | `reason` | always |  | why, as text |
 
+## `checked`
+
+A review's new blocking findings were checked against the code. Since 2026-12-07.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `kept` | always |  | the ids that still send work back |
+| `dropped` | always |  | the ids moved to the report's Checked and dropped |
+
 ## `ci_started`
 
 The repo's `ci` command was run to start checks on a draft PR. Since 2026-11-22.
@@ -557,7 +567,7 @@ You said no to a sweep's proposal. Since 2026-11-01.
 
 ## `spent`
 
-What a round of an agent step, a lead agent's look or a chat call used. Since 2026-10-31.
+What a round of an agent step, a lead agent's look, a chat call or a check of a review's findings used. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -573,7 +583,8 @@ What a round of an agent step, a lead agent's look or a chat call used. Since 20
 | `cache_write_1h` | sometimes | 2026-11-28 | input tokens written to the 1-hour cache |
 | `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it |
 | `launch` | sometimes | 2026-12-06 | `trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory |
-| `models` | sometimes | 2026-11-29 | every model a chat call or a lead agent's look used |
+| `models` | sometimes | 2026-11-29 | every model a chat call, a lead agent's look or a finding check used |
+| `check` | sometimes | 2026-12-07 | `true` for the check of a review's blocking findings, which is no round of its step |
 
 ## `split`
 

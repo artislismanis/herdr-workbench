@@ -16,12 +16,15 @@ from workshop import lead  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park  # noqa: E402
+from workshop.cost import figures  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop.review import findings  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, PullRequestSource, Ticket  # noqa: E402
+from workshop.stats import stats_data  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
-from workshop.tools import Tools  # noqa: E402
-from workshop.tools import Tools  # noqa: E402
+from workshop.tools import Tools, UsageLimit  # noqa: E402
+from workshop.tools import Tools, UsageLimit  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case, FakeSource, FakeThrottle, FakeTools, acted, to_draft  # noqa: E402
 
@@ -310,6 +313,128 @@ class ReviewKinds(unittest.TestCase):
         self.assertEqual((self.run.status, self.run.current["id"]), ("parked", "ai-review"))
         self.assertTrue(self.run.reason.startswith("The AI review needs your call. See "))
         self.assertEqual([e for e in self.engine.store.events(self.run) if e["type"] == "sent_back"], [])
+
+    TWO = BLOCKING + "\nIn a.py:3.\n\n### F2 blocking: The name is wrong\n"
+    DROP = "F1 | DROP | a.py:40 already returns 404"
+
+    def events(self, kind):
+        return [e for e in self.engine.store.events(self.run) if e["type"] == kind]
+
+    def report(self):
+        return (self.files() / "ai-review.md").read_text()
+
+    def checked(self, reply, body=BLOCKING, verdict="CHANGES_NEEDED"):
+        self.tools.replies = [reply]
+        self.built()
+        self.reviewed(verdict, body)
+
+    def test_a_finding_the_code_handles_is_listed_with_why_and_starts_no_rework(self):
+        self.checked(self.DROP)
+        reviewer = self.run.step_agent
+        self.assertEqual((self.run.current["id"], self.events("sent_back")), ("ai-review", []))
+        self.assertIn('## Checked and dropped\n\n- Dropped F1, "The total is wrong": a.py:40 already returns 404', self.report())
+        agent, told = self.tools.prompts[-1]
+        self.assertEqual(agent, reviewer)
+        self.assertIn("`VERDICT: PASS`", told)
+        self.assertIn("F1: a.py:40 already returns 404", told)
+        sent = len(self.tools.prompts)
+        self.reviewed("PASS", "## Findings\n")
+        self.assertEqual((self.run.status, len(self.tools.prompts)), ("done", sent))
+
+    def test_a_real_finding_goes_back(self):
+        self.checked("F1 | KEEP | nothing handles it")
+        self.assertEqual(self.run.current["id"], "implement")
+        self.assertIn("asked for changes", self.tools.prompts[-1][1])
+        self.assertNotIn("Checked and dropped", (self.files() / "ai-review.md").read_text())
+
+    def test_anything_but_a_clear_drop_keeps_the_finding(self):
+        for reply in ("I'd drop F1", "F2 | DROP | not asked about", "F1 | drop | lower case", f"{self.DROP}\nF1 | KEEP | or not", ToolError("claude failed"), UsageLimit("claude failed", 2000.0)):
+            with self.subTest(reply=reply):
+                self.setUp()
+                self.checked(reply)
+                self.assertEqual((self.run.current["id"], len(self.tools.asked)), ("implement", 1))
+
+    def test_only_the_kept_findings_go_back(self):
+        self.checked(f"{self.DROP}\nF2 | KEEP | real", self.TWO)
+        self.assertEqual(self.run.current["id"], "implement")
+        report = self.report()
+        self.assertEqual([f["id"] for f in findings(report)], ["F2"])
+        self.assertIn("- Dropped F1", report)
+        self.assertTrue(report.endswith("VERDICT: CHANGES_NEEDED\n"))
+        self.assertEqual([(e["kept"], e["dropped"]) for e in self.events("checked")], [(["F2"], ["F1"])])
+
+    def test_only_a_new_finding_is_checked_in_a_later_round(self):
+        self.checked("F1 | KEEP | real")
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING)
+        self.assertEqual((self.run.current["id"], len(self.tools.asked)), ("implement", 1))
+        self.setUp()
+        self.checked("F1 | KEEP | real")
+        self.built()
+        self.reviewed("CHANGES_NEEDED", self.TWO)
+        self.assertEqual(len(self.tools.asked), 2)
+        self.assertNotIn("The total is wrong", self.tools.asked[1]["prompt"].split("The findings:")[1])
+
+    def test_your_call_once_it_blocks_is_not_second_guessed(self):
+        self.needs_you()
+        self.run = self.engine.retry(self.run, "Agreed")
+        self.reviewed("CHANGES_NEEDED", "## Findings\n\n### F1 blocking: This wants a redesign\n")
+        self.assertEqual((self.run.current["id"], self.tools.asked), ("implement", []))
+
+    def test_a_reused_id_for_another_finding_is_checked(self):
+        self.checked("F1 | KEEP | real")
+        self.built()
+        self.reviewed("CHANGES_NEEDED", "## Findings\n\n### F1 blocking: Another thing\n")
+        self.assertEqual(len(self.tools.asked), 2)
+
+    def test_a_drop_holds_when_the_reviewer_writes_over_it(self):
+        self.checked(self.DROP)
+        self.reviewed("PASS", self.BLOCKING)
+        self.assertEqual((self.run.status, len(self.tools.asked)), ("done", 1))
+        self.assertIn("- Dropped F1", self.report())
+        self.assertEqual(findings(self.report()), [])
+
+    def test_a_report_is_checked_once_a_round(self):
+        self.checked(self.DROP)
+        self.reviewed("CHANGES_NEEDED", "## Findings\n\n### F3 blocking: Added after the check\n")
+        self.assertEqual((self.run.current["id"], len(self.tools.asked)), ("implement", 1))
+
+    def test_a_check_is_no_round_of_the_review(self):
+        self.checked(self.DROP)
+        self.reviewed("PASS", "## Findings\n")
+        found = stats_data(self.engine.store.history())
+        self.assertEqual(found["by_step"]["ai-review"]["rounds"], len([e for e in self.events("spent") if e["step"] == "ai-review" and not e.get("check")]))
+        self.assertEqual(len([e for e in self.events("spent") if e.get("check")]), 1)
+
+    def test_the_next_round_starts_with_nothing_dropped(self):
+        self.checked(f"{self.DROP}\nF2 | KEEP | real", self.TWO)
+        self.built()
+        self.assertFalse((self.files() / "checked.json").exists())
+        self.reviewed("CHANGES_NEEDED", self.BLOCKING)
+        self.assertEqual((self.run.current["id"], [f["id"] for f in findings(self.report())]), ("implement", ["F1"]))
+
+    def test_a_call_still_needed_gets_no_extra_turn(self):
+        self.checked(self.DROP, self.BLOCKING + "### F2 needs you: Redesign\n", "NEEDS_YOU")
+        self.assertEqual((self.run.status, self.run.current["id"]), ("parked", "ai-review"))
+        self.assertNotIn("Workshop checked", "".join(text for _, text in self.tools.prompts))
+
+    def test_the_check_only_reads_the_checkout_and_is_paid_for(self):
+        self.checked(self.DROP, self.BLOCKING + "\nIn a.py:3.\n")
+        call = self.tools.asked[0]
+        self.assertEqual((call["model"], call["tools"], call["add_dirs"], call["user_settings_only"], call["timeout"]), ("sonnet", ["Read", "Grep", "Glob"], [Path(self.run.worktree)], True, 240))
+        for part in (self.run.worktree, "# 1: Title", "diff abc123 tree1", "In a.py:3."):
+            self.assertIn(part, call["prompt"])
+        self.assertEqual([(e["step"], e["usd"]) for e in self.events("spent") if e.get("check")], [("ai-review", 0.05)])
+        self.assertIn("ai-review check", [r["step"] for r in figures(self.engine.store.events(self.run))["rounds"]])
+
+    def test_a_pr_review_or_a_run_from_before_the_kinds_is_never_checked(self):
+        for change in ({"prompt": "review-pr.md"}, {"verdict": ["PASS", "CHANGES_NEEDED"]}):
+            with self.subTest(change):
+                self.setUp()
+                self.run.pipeline["steps"][1].update(change)
+                self.engine.save(self.run)
+                self.checked(self.DROP)
+                self.assertEqual(self.tools.asked, [])
 
     def test_your_call_parks_with_its_recommendation_first_and_the_lead_leaves_it(self):
         self.needs_you()

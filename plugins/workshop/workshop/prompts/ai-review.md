@@ -14,6 +14,8 @@ Workshop commits what's left and leaves generated files such as `__pycache__` ou
 
 Write your report to `{run}/ai-review.md`:
 
+Workshop checks each new `blocking` finding against the code before it sends work back, and moves one it drops to `## Checked and dropped`, with the reason. Write no such section yourself.
+
 - What you checked.
 - A `## Findings` section with what is wrong, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives the file and line. Findings stand on their own. An id is `F` and a number, and each finding has its own. Put no other `###` heading in this section. The kinds are:
   - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. It goes back to the builder.
