@@ -135,20 +135,23 @@ def check_approvals(engine: Engine) -> None:
         engine.store.write(APPROVALS, entries)
 
 def rerequest(engine: Engine, cfg: dict[str, Any], url: str) -> None:
-    """Asks again those who requested changes, and those a push cost an approval."""
+    """Asks again those who requested changes, and those a push cost an approval who haven't approved since."""
     url = url.rstrip("/")
     name, number = repo_of(cfg, url)
     entries = engine.store.read(APPROVALS)
     entry = entries.get(url)
-    lost = entry["lost"] if entry else []
+    listed = entry["lost"] if entry else []
+    standing = engine.tools.approvers(url) if listed else []
+    lost = [who for who in listed if who not in standing]
     engine.tools.rerequest(Path(cfg["repos"][name]["path"]).expanduser(), number, lost)
-    if not lost:
+    if not listed:
         return
     entry["lost"] = []  # only once GitHub has the request, so a failure leaves it offered
     if not entry["had"]:
         del entries[url]
     engine.store.write(APPROVALS, entries)
-    engine.store.note(entry["repo"], entry["key"], "rerequested")
+    if lost:
+        engine.store.note(entry["repo"], entry["key"], "rerequested")
 
 def restack_all(engine: Engine) -> None:
     for run in engine.store.all():

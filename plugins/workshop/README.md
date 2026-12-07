@@ -143,7 +143,7 @@ Every fix's push shows under `Watch` in the PR's detail on the board, with the c
 
 Turning `watch` off ends the watches already going, at the next tick. Turned on again, each starts its days afresh and keeps its push counts. When the days run out you're told once. A merge or close ends the watch and stops any fix still at work on the PR.
 
-**Lost approvals.** With "dismiss stale approvals" on, a push can take approvals away without a word. Before a restack pushes, or a fix pushes to a watched PR, workshop notes who approves that PR and each one stacked above it. The first tick at least a minute later compares, as GitHub takes a moment. Anyone gone is logged, and you're told once. `a` on that PR on the board, or `workshop rerequest <url>`, then asks them to review again, along with anyone who requested changes. Nothing is asked without your go. A bot's approval doesn't count. A restack's push is covered whether `watch` is on or not.
+**Lost approvals.** With "dismiss stale approvals" on, a push can take approvals away without a word. Before a restack pushes, or a fix pushes to a watched PR, workshop notes who approves that PR and each one stacked above it. The first tick at least a minute later compares, as GitHub takes a moment. Anyone gone is logged, and you're told once. `a` on that PR on the board, or `workshop rerequest <url>`, then asks those who haven't approved it since to review again, along with anyone who requested changes. Nothing is asked without your go. A bot's approval doesn't count. A restack's push is covered whether `watch` is on or not.
 
 ## Chat
 
