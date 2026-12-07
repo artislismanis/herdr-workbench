@@ -375,6 +375,12 @@ class ReviewKinds(unittest.TestCase):
         self.assertEqual(len(self.tools.asked), 2)
         self.assertNotIn("The total is wrong", self.tools.asked[1]["prompt"].split("The findings:")[1])
 
+    def test_your_call_once_it_blocks_is_not_second_guessed(self):
+        self.needs_you()
+        self.run = self.engine.retry(self.run, "Agreed")
+        self.reviewed("CHANGES_NEEDED", "## Findings\n\n### F1 blocking: This wants a redesign\n")
+        self.assertEqual((self.run.current["id"], self.tools.asked), ("implement", []))
+
     def test_a_reused_id_for_another_finding_is_checked(self):
         self.checked("F1 | KEEP | real")
         self.built()
