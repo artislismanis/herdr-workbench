@@ -698,16 +698,22 @@ class Questions(Case):
     def noted(self):
         return [r for r in self.source.reports if "No longer needed" in r]
 
-    def test_a_question_answered_on_the_board_gets_one_note_with_the_answer(self):
+    def test_a_question_answered_by_retry_gets_one_note_without_the_answer(self):
         run = self.asked()
         before = len(self.source.reports)
         self.engine.retry(run, "Use v2")
-        self.assertEqual(self.source.reports[before:], ["[ai] No longer needed: answered in workshop. The answer: Use v2"])
+        self.assertEqual(self.source.reports[before:], ["[ai] No longer needed: answered by retry."])
+
+    def test_a_question_answered_on_the_board_says_so(self):
+        run = self.asked()
+        before = len(self.source.reports)
+        self.engine.retry(run, "Use v2", where="on the board")
+        self.assertEqual(self.source.reports[before:], ["[ai] No longer needed: answered on the board."])
 
     def test_a_question_answered_with_workshop_answer_gets_the_note(self):
         run = self.asked()
         self.engine.answer(run, "v2")
-        self.assertEqual(self.noted(), ["[ai] No longer needed: answered in workshop. The answer: v2"])
+        self.assertEqual(self.noted(), ["[ai] No longer needed: answered with workshop answer."])
 
     def test_a_question_answered_on_the_ticket_gets_no_note(self):
         run = self.asked()
@@ -740,6 +746,15 @@ class Questions(Case):
         (self.kept() / "ask.md").unlink()
         self.engine.answered_in_pane(run)
         self.assertIn("No longer needed: answered in the agent's pane.", (folder / "claimed" / "DE-1.log.md").read_text(encoding="utf-8"))
+
+    def test_a_markdown_log_never_gets_the_answer(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "DE-1.md").write_text("# A thing\n", encoding="utf-8")
+        self.source = MarkdownSource(folder)
+        self.engine.answer(self.asked(), "Use the blue widget")
+        log = (folder / "claimed" / "DE-1.log.md").read_text(encoding="utf-8")
+        self.assertIn("No longer needed: answered with workshop answer.", log)
+        self.assertNotIn("blue widget", log)
 
     def test_an_open_question_keeps_waiting(self):
         run = self.asked()

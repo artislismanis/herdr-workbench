@@ -317,7 +317,7 @@ class Tools:
 
     def workshop(self, *args: str) -> None:
         # The command, not the engine, so the board takes the same lock as everything else.
-        run(f"{Path.home()}/.local/bin/workshop", *args)
+        run(f"{Path.home()}/.local/bin/workshop", *args, env=os.environ | {"WORKSHOP_VIA": "board"})
 
     def focus(self, pane: str) -> None:
         run("herdr", "workspace", "focus", pane.split(":")[0])

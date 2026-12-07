@@ -120,11 +120,11 @@ class Interventions:
             run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
-    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False) -> Run:
+    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry") -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't."""
         self._check(run, "retry")
         question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
-        noted = bool(note) and not replied and question  # answer() leaves the ticket's comment, which carries the note
+        noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
         self._rearm(run)
         if person:
             self._intervened(run, "retry")
@@ -153,7 +153,7 @@ class Interventions:
             self.save(run)
             return run
         if note and step is not None and step["kind"] == "agent":
-            return self.answer(run, note, person=False, replied=replied or not question)
+            return self.answer(run, note, person=False, replied=replied or not question, where=where)
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.phase = "parked", ""
@@ -312,13 +312,13 @@ class Interventions:
         """An agent's question: the run waits on an agent step that isn't over budget. The test answered_in_pane uses."""
         return run.status == "waiting" and not run.over_budget and run.current is not None and run.current["kind"] == "agent"
 
-    def answer(self, run: Run, text: str, who: str = "A person", person: bool = True, replied: bool = False) -> Run:
-        """`replied` says the ticket already has the reply, so the question needs no note under it."""
+    def answer(self, run: Run, text: str, who: str = "A person", person: bool = True, replied: bool = False, where: str = "with workshop answer") -> Run:
+        """`replied` says the ticket already has the reply, so the question needs no note under it. The note says `where` it was answered, never what was said, as anyone may read the ticket."""
         step = run.current
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
         if self._is_question(run) and not replied:
-            self._post(run, f"No longer needed: answered in workshop. The answer: {text}")
+            self._post(run, f"No longer needed: answered {where}.")
         self._rearm(run)
         if person:
             self._intervened(run, "answer")
