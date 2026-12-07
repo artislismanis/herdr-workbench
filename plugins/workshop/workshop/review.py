@@ -111,8 +111,9 @@ def _spans(text: str) -> list[tuple[dict[str, str], int, int]]:
     """Each finding with the lines it takes up: its first, and the one after its last."""
     found, end = _parsed(text) or ([], 0)
     lines = text.splitlines()
-    # With no section after it, the last one stops at the verdict.
-    end = next((n for n in range(found[-1][0], end) if lines[n].startswith("VERDICT:")), end) if found else end
+    # With no section after it, the last one stops at the verdict. One quoted in a code block isn't it.
+    code = fenced(lines)
+    end = next((n for n in range(found[-1][0], end) if n not in code and lines[n].startswith("VERDICT:")), end) if found else end
     return [(finding, number, found[i + 1][0] if i + 1 < len(found) else end) for i, (number, finding) in enumerate(found)]
 
 
@@ -123,10 +124,10 @@ def finding_blocks(text: str) -> dict[str, str]:
 
 
 def drop_findings(text: str, dropped: list[dict[str, str]]) -> str:
-    """The report with these findings moved to `## Checked and dropped`, with why. A finding is the same one by id and summary. Applying it again changes nothing."""
+    """The report with these findings moved to `## Checked and dropped`, with why. A finding is the same one by id and summary. Applying it again changes nothing, and so does a drop that would lose another finding."""
     if not dropped:
         return text
-    lines = text.splitlines()
+    report, lines = text, text.splitlines()
     gone = {(d["id"], d["summary"]) for d in dropped}
     for finding, start, end in reversed(_spans(text)):
         if (finding["id"], finding["summary"]) in gone:
@@ -137,7 +138,12 @@ def drop_findings(text: str, dropped: list[dict[str, str]]) -> str:
     # Worded so it can't be read as a finding, which outside `## Findings` would leave none known.
     entries = [(f'- Dropped {d["id"]}, "{d["summary"]}":', d["reason"]) for d in dropped]
     added = [f"{start} {reason}" for start, reason in entries if not any(line.startswith(start) for line in lines)]
-    return _into_section(text, "Checked and dropped", added, before="needs you") if added else text
+    result = _into_section(text, "Checked and dropped", added, before="needs you") if added else text
+    kept = [f for f in findings(report) or [] if (f["id"], f["summary"]) not in gone]
+    left = findings(result)
+    if findings(report) is not None and (left is None or [f["id"] for f in left] != [f["id"] for f in kept]):
+        return report
+    return result
 
 
 def _into_section(text: str, title: str, added: list[str], before: str = "") -> str:

@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -231,6 +232,19 @@ class CheckedFindings(unittest.TestCase):
         out = drop_findings("## Findings\n\n### F1 blocking: Total\n\nVERDICT: CHANGES_NEEDED\n", self.GONE)
         self.assertEqual(findings(out), [])
         self.assertTrue(out.endswith('"Total": already handled\n\nVERDICT: CHANGES_NEEDED\n'))
+
+    def test_a_verdict_quoted_in_the_dropped_body_goes_with_it(self):
+        report = "## Findings\n\n### F2 blocking: Name\n\n### F1 blocking: Total\n\n```\nVERDICT: PASS\n```\n\nAfter.\n\n{}VERDICT: CHANGES_NEEDED\n"
+        for after in ("", "## Needs you\n\n"):
+            with self.subTest(after):
+                out = drop_findings(report.format(after), self.GONE)
+                self.assertEqual([f["id"] for f in findings(out)], ["F2"])
+                self.assertNotIn("```", out)
+                self.assertNotIn("After.", out)
+
+    def test_a_drop_that_would_lose_another_finding_is_not_made(self):
+        with mock.patch("workshop.review._spans", return_value=[({"id": "F1", "summary": "Total"}, 2, 9)]):
+            self.assertEqual(drop_findings(self.REPORT, self.GONE), self.REPORT)
 
 
 if __name__ == "__main__":

@@ -551,7 +551,9 @@ class Steps:
         saved.write_text(json.dumps(dropped + gone), encoding="utf-8")
         text = drop_findings(text, gone)
         report.write_text(text, encoding="utf-8")
-        kinds = {f["kind"] for f in findings(text) or []}
+        if (left := findings(text)) is None:  # not the same as none left
+            return ""
+        kinds = {f["kind"] for f in left}
         wanted = "NEEDS_YOU" if "needs you" in kinds else "PASS"
         if "blocking" in kinds or said["verdict"] == wanted:
             return ""
