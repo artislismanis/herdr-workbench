@@ -41,7 +41,7 @@ You said yes at a gate. Since 2026-10-31.
 
 ## `budget`
 
-A run passed 80% of its budget, or you carried on from a budget stop. The first has `spent` and `limit`, the second the other three. Since 2026-11-29.
+A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other three. Since 2026-11-29.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

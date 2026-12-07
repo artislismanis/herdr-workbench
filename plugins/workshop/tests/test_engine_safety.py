@@ -23,13 +23,13 @@ class Budget(Case):
     """Each step costs `price`, against a $20 budget."""
 
     def setUp(self):
-        self.limit, self.price = 20, 25.0
+        self.limit, self.price, self.stops = 20, 25.0, True
         super().setUp()
         spent = self.tools.spent
         self.tools.spent = lambda *window: {**spent(*window), "usd": self.price}
 
     def fresh_engine(self):
-        return Engine(self.tools, Store(self.root / "state"), lambda run: self.source, self.throttle, lambda: self.now, budget_for=lambda run: self.limit)
+        return Engine(self.tools, Store(self.root / "state"), lambda run: self.source, self.throttle, lambda: self.now, budget_for=lambda run: self.limit, budget_stops=lambda run: self.stops)
 
     def stopped(self):
         return self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
@@ -69,6 +69,24 @@ class Budget(Case):
     def test_a_jump_past_the_budget_only_stops(self):
         self.stopped()
         self.assertNotIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
+
+    def test_a_budget_that_only_warns_says_so_at_80_and_100_percent_once_each(self):
+        self.stops, self.price = False, 8.5
+        run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.price = 5.0
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual((run.status, run.over_budget), ("running", False))
+        self.assertEqual((self.tools.notes.count("Workshop: DE-1 past 80% of its budget"), self.tools.notes.count("Workshop: DE-1 past its budget")), (1, 1))
+        self.assertEqual([e["spent"] for e in self.events(run, "budget")], [17.0, 22.0])
+
+    def test_a_jump_past_a_budget_that_only_warns_gets_one_notice(self):
+        self.stops = False
+        run = self.stopped()
+        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertNotIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
+        self.assertEqual(self.tools.notes.count("Workshop: DE-1 past its budget"), 1)
 
     def test_the_sidebar_shows_the_spend_once_there_is_some(self):
         self.limit = 0

@@ -1138,6 +1138,29 @@ class SelfReview(Case):
         self.assertEqual(run.status, "done")
         self.assertTrue(self.tools.reloads[-1])
 
+    def test_after_a_rework_the_waiting_agent_hears_what_landed(self):
+        run = self.to_draft()
+        self.assertNotIn("Rework round", self.tools.prompts[-1][1])
+        (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        run = self.engine.rework(run)
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        told = self.tools.prompts[-1]
+        self.assertEqual(told[0], "ws-de-1")
+        self.assertIn("Rework round 1 has landed: implement done, qa SKIPPED, ai-review PASS, open-pr done.", told[1])
+        self.assertIn(f"`{self.kept() / 'implement.md'}`", told[1])
+        self.assertIn(run.pr, told[1])
+
+    def test_a_gone_agent_hears_nothing_of_the_rework(self):
+        run = self.to_draft()
+        (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        run = self.engine.rework(run)
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.tools.statuses["ws-de-1"] = "gone"
+        self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(self.tools.prompts[-1][0], "ws-de-1")
+        self.assertNotIn("Rework round", self.tools.prompts[-1][1])
+
     def test_a_plan_on_an_open_pr_turns_it_back_to_a_draft_and_builds(self):
         run = self.to_draft()
         run.opened = True

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import budget_for, main  # noqa: E402
+from workshop.__main__ import budget_for, budget_stops_for, main  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
@@ -222,6 +222,19 @@ class Cli(unittest.TestCase):
         find = budget_for({"max_usd": 20, "repos": {"a": {}, "b": {"max_usd": 5.5}, "c": {"max_usd": 0}}})
         self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("a", "b", "c", "gone")], [20, 5.5, 0, 0])
         self.assertEqual(budget_for({"repos": {"a": {}}})(SimpleNamespace(repo="a")), 0)
+
+    def test_a_budget_stop_that_isnt_true_or_false_is_refused(self):
+        for text in ('budget_stop = "no"\n[repos]\n', "budget_stop = 0\n[repos]\n", '[repos.r]\npath = "/"\nbudget_stop = 1\n'):
+            with self.subTest(text=text):
+                self.config.write_text(text, encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 1)
+                self.assertIn("budget_stop", err)
+
+    def test_a_repos_budget_stop_beats_the_top_levels_and_it_stops_by_default(self):
+        find = budget_stops_for({"budget_stop": False, "repos": {"a": {}, "b": {"budget_stop": True}}})
+        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("a", "b", "gone")], [False, True, False])
+        self.assertTrue(budget_stops_for({"repos": {"a": {}}})(SimpleNamespace(repo="a")))
 
     def token_config(self, text):
         found = self.config.parent / "token"
