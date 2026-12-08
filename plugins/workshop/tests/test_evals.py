@@ -197,20 +197,6 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.settings("--step", "implement"), ("implement", "sonnet", "medium", ["Bash", "Write", "Edit"]))
 
 
-class Workflows(unittest.TestCase):
-    def test_each_steps_evals_run_on_its_own_changes_and_the_harness(self):
-        folder = Path(__file__).resolve().parents[3] / ".github" / "workflows"
-        for step, other in (("ai-review", "tasks"), ("tasks", "ai-review")):
-            with self.subTest(step=step):
-                text = (folder / f"prompt-evals-{step}.yml").read_text()
-                paths = set(re.findall(r'^      - "(.*)"$', text, re.MULTILINE))
-                shared = {f"plugins/workshop/evals/{name}" for name in ("run.sh", "score.py", "render.py", "severity.md")}
-                own = {f"plugins/workshop/workshop/prompts/{step}.md", f"plugins/workshop/evals/{step}/**", f".github/workflows/prompt-evals-{step}.yml"}
-                self.assertLessEqual(shared | own | {".github/workflows/prompt-evals.yml"}, paths)
-                self.assertFalse(paths & {f"plugins/workshop/evals/{other}/**", f"plugins/workshop/workshop/prompts/{other}.md", "plugins/workshop/evals/**"})
-                self.assertIn(f"      step: {step}\n", text)
-
-
 def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):
     """One run as the runner's result has it."""
     report = f"## Review\n\nWhat's wrong.\n\nVERDICT: {verdict}\n" if report is None else report

@@ -29,5 +29,4 @@ jobs:
       step: ai-review
       model: ${{ inputs.model }}
       effort: ${{ inputs.effort }}
-      gate: false
     secrets: inherit

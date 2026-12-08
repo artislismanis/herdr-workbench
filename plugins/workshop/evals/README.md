@@ -15,7 +15,7 @@ It costs real usage: a subscription's limits, or API credit. The runner stops at
 
 CI runs the same command, one workflow a step. `prompt-evals-ai-review` runs when `ai-review.md`, its cases or the harness change, and `prompt-evals-tasks` when `tasks.md`, its cases, the code they build on or the harness change. Both call `prompt-evals.yml`. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high`. A change to `contract.md` or `decision.md` reaches every step and starts neither, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and the three report files are attached to the run.
 
-For now a failing case is a warning and doesn't fail the check. No report at all still fails it, but a run where every case errors writes a report, so it passes with the warning. To gate a step, set `gate: true` in its caller.
+For now a failing case is a warning and doesn't fail the check, since neither prompt reliably passes. No report at all still fails it, but a run where every case errors writes a report, so it passes with the warning. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
 ## The ai-review cases
 
