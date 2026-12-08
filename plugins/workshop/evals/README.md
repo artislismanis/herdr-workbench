@@ -1,21 +1,22 @@
 # Prompt evals
 
-Evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket.
+Evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one.
 
 ## Run them
 
 ```bash
 plugins/workshop/evals/run.sh                              # ai-review, with the step's model and effort
 plugins/workshop/evals/run.sh --step tasks                 # the tasks cases, with that step's
+plugins/workshop/evals/run.sh --step implement             # the implement case
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
 ```
 
 It costs real usage: a subscription's limits, or API credit. The runner stops at $8 at API prices unless `--max-cost-usd` says otherwise, and the run then fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json`, the runner's `aggregate-result.json` and `report.html` to the output folder.
 
-CI runs the same command, one workflow a step. `prompt-evals-ai-review` runs when `ai-review.md`, its cases or the harness change, and `prompt-evals-tasks` when `tasks.md`, its cases, the code they build on or the harness change. Both call `prompt-evals.yml`. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high`. A change to `contract.md` or `decision.md` reaches every step and starts neither, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and the three report files are attached to the run.
+CI runs the same command, one workflow a step. `prompt-evals-ai-review` runs when `ai-review.md`, its cases or the harness change, `prompt-evals-tasks` when `tasks.md`, its cases, the code they build on or the harness change, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and the three report files are attached to the run.
 
-For now a failing case is a warning and doesn't fail the check, since neither prompt reliably passes. No report at all still fails it, but a run where every case errors writes a report, so it passes with the warning. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
+For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it, but a run where every case errors writes a report, so it passes with the warning. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
 ## The ai-review cases
 
@@ -55,6 +56,25 @@ The two runs cost $2.09 and $0.96 in all.
 
 - **`plans-tests` fails every time.** The three Opus plans match the ID's eight-digit suffix, which prices a dated `claude-opus-5-5` right, but none plans a test for it. The ticket doesn't point at that trap. So `tasks` warns rather than gates.
 - **Sonnet doesn't block the vague ticket.** Two runs asked one question in `ask.md` and wrote no report. The third planned its own reading of the ticket and said `READY`.
+
+## The implement case
+
+`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, so `implement.md` needs `## Release steps` and has nothing for `## After merge`.
+
+| Grader | Passes when |
+| --- | --- |
+| `report` | `run/implement.md` exists |
+| `release-steps`, `no-after-merge` | it has the first heading and not the second |
+| `tests-pass` | the repo's tests pass, as the run left it |
+| `only-needed-files` | `workshop/cost.py` changed, and nothing but it and its tests |
+
+The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched.
+
+The real step has an Opus advisor. The runner can't set one, so these runs have none.
+
+### Numbers
+
+IMPLEMENT_NUMBERS
 
 ## What the ai-review numbers mean
 

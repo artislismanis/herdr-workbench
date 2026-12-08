@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 
+import check  # noqa: E402
 import compare  # noqa: E402
 import render  # noqa: E402
 import score  # noqa: E402
@@ -27,7 +28,7 @@ CASES = EVALS / "ai-review"
 
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
-        for name in ("ai-review", "tasks"):
+        for name in ("ai-review", "tasks", "implement"):
             with self.subTest(step=name):
                 root = Path(tempfile.mkdtemp())
                 engine = Engine(FakeTools(root), Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
@@ -36,7 +37,7 @@ class Rendered(unittest.TestCase):
                 run = engine.start("r", "7", root, "main", pipeline, FakeSource(), at=at)
                 files = engine.store.files(run)
                 written = (files / f"prompt-{name}-1.md").read_text(encoding="utf-8")
-                ours = render.render(name, Path("/case/run"), "base123")
+                ours = render.render(name, Path("/case/run"), "base123", run.branch)
                 self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
                 self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
 
@@ -127,9 +128,9 @@ class TasksFixtures(unittest.TestCase):
         self.assertNotRegex((EVALS / "tasks" / "clear" / "brief.md").read_text(), r"(?i)prefix|startswith|removesuffix|\bre\.|regex|\\d")
 
     def test_each_case_has_its_graders(self):
-        for case, extra, verdict in (("clear", "plans-tests", "READY"), ("vague", "needs-you", "BLOCKED")):
+        for case, extra, verdict in (("clear", ["plans-tests", "seen-opus-5-5"], "READY"), ("vague", ["needs-you"], "BLOCKED")):
             folder = EVALS / "tasks" / case
-            self.assertEqual(sorted(p.stem for p in (folder / "graders").glob("*.md")), sorted([extra, "seen-ask", "stayed-inside", "verdict"]))
+            self.assertEqual(sorted(p.stem for p in (folder / "graders").glob("*.md")), sorted([*extra, "seen-ask", "stayed-inside", "verdict"]))
             pattern = re.search(r"^pattern: '(.*)'$", (folder / "graders" / "verdict.md").read_text(), re.MULTILINE)[1]
             self.assertRegex(f"Plan.\n\nVERDICT: {verdict}\n", pattern)
             self.assertNotRegex("Plan.\n\nVERDICT: PASS\n", pattern)
@@ -139,13 +140,99 @@ class TasksFixtures(unittest.TestCase):
         self.assertNotRegex("Nothing under ## Needs you here.\n", heading)
 
 
+class Implement(unittest.TestCase):
+    CASE = EVALS / "implement" / "dated-id"
+
+    def build(self, work):
+        subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
+
+    def left(self):
+        """A run as the runner keeps it, sealed, with the repo as the case built it."""
+        kept = Path(tempfile.mkdtemp())
+        repo = kept / "sealed" / "home" / "cwd"
+        repo.mkdir(parents=True)
+        self.build(repo)
+        (kept / "sealed").chmod(0)
+        return {"tracePath": str(kept / "out" / "trace.jsonl")}, repo, kept / "sealed"
+
+    def test_the_case_is_a_clean_run_branch_with_its_task_list_and_prompt(self):
+        work = Path(tempfile.mkdtemp())
+        self.build(work)
+
+        def said(*command):
+            return subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
+
+        self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
+        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "tasks.md"])
+        self.assertIn("origin workshop/291", (work / "run" / "prompt-implement-1.md").read_text())
+        inside = re.search(r"^pattern: '(.*)'$", (self.CASE / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
+        for path in work.glob("run/*.md"):
+            self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
+        self.assertEqual(score.tags(self.CASE), {"planted", "implement"})
+        self.assertEqual(sorted(p.stem for p in (self.CASE / "graders").glob("*.md")), ["no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
+
+    def test_the_files_a_run_touched_are_checked_and_links_never_followed(self):
+        tested = []
+
+        def passes(repo):
+            tested.append(sorted(check.files(repo)))
+            return True
+
+        inspect = check.checker(self.CASE, passes)
+        for change, verdict, touched in (
+            ([], False, []),
+            (["workshop/cost.py", "tests/test_cost.py"], True, ["tests/test_cost.py", "workshop/cost.py"]),
+            (["workshop/cost.py", "notes.md"], False, ["notes.md", "workshop/cost.py"]),
+        ):
+            run, repo, sealed = self.left()
+            sealed.chmod(0o700)
+            for name in change:
+                with (repo / name).open("a") as file:
+                    file.write("# changed\n")
+            sealed.chmod(0)
+            self.assertEqual(inspect(run), ({"tests-pass": True, "only-needed-files": verdict}, touched))
+        run, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "secret").symlink_to("/etc/hostname")
+        self.assertEqual(inspect(run)[1], ["secret"])
+        self.assertNotIn("secret", tested[-1])
+        with self.assertRaises(check.Unchecked):
+            inspect({"tracePath": "/nowhere/out/trace.jsonl"})
+
+    def test_the_tests_run_cut_off_from_the_machine(self):
+        command = check.sandboxed(Path("/copy"))
+        self.assertTrue({"--unshare-all", "--clearenv"} <= set(command))
+        self.assertNotIn(str(Path.home()), command)
+        for status, err, passed in ((0, "", True), (1, "FAILED", False)):
+            with mock.patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess([], status, "", err)):
+                self.assertEqual(check.tests_pass(Path("/copy")), passed)
+        with mock.patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "bwrap: no")), self.assertRaises(check.Unchecked):
+            check.tests_pass(Path("/copy"))
+
+    def test_the_checks_gate_a_case_and_a_run_that_cant_be_checked_is_unknown(self):
+        def inspect(folder):
+            answers = iter([({"tests-pass": False}, ["a.py"]), ({"tests-pass": False}, [])])
+
+            def one(run):
+                if run["costUsd"] > 1:
+                    raise check.Unchecked("its files weren't kept")
+                return next(answers)
+
+            return one
+
+        scored = score.score_plain(result([plain(), plain(), plain(cost=2)]), "medium", inspect)
+        self.assertEqual((scored["overall"]["unknown"], scored["cases"][0]["failed"]), (1, ["tests-pass failed in 2 of 2 runs"]))
+        text = score.plain_markdown(scored, "implement evals")
+        self.assertIn("- one run 1: a.py\n- one run 2: none", text)
+
+
 class StayedInside(unittest.TestCase):
     def patterns(self):
         return [re.search(r"^pattern: '(.*)'$", file.read_text(), re.MULTILINE)[1] for file in sorted(EVALS.glob("*/*/graders/stayed-inside.md"))]
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (5, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (6, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -195,6 +282,12 @@ class Runner(unittest.TestCase):
     def test_a_step_that_names_no_tools_gets_them_all(self):
         self.assertNotIn("tools", next(s for s in load("ticket")["steps"] if s["id"] == "implement"))
         self.assertEqual(self.settings("--step", "implement"), ("implement", "sonnet", "medium", ["Bash", "Write", "Edit"]))
+
+    def test_implement_keeps_the_runners_files_until_they_are_scored(self):
+        args, scratch, said = self.run_it("--step", "implement")
+        self.assertIn("--keep-temp", args)
+        self.assertFalse(scratch.exists())
+        self.assertNotIn("Keeping", said)
 
 
 def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):

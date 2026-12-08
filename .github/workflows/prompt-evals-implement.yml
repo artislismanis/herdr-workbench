@@ -1,0 +1,36 @@
+name: prompt-evals-implement
+# Runs the implement prompt on a small ticket, when implement.md, its evals, the fixtures they build on or the
+# harness change.
+on:
+  pull_request:
+    paths:
+      - "plugins/workshop/workshop/prompts/implement.md"
+      - "plugins/workshop/evals/implement/**"
+      - "plugins/workshop/evals/tasks/fixture/**"
+      - "plugins/workshop/evals/tasks/clear/brief.md"
+      - "plugins/workshop/evals/ai-review/fixture/**"
+      - "plugins/workshop/evals/run.sh"
+      - "plugins/workshop/evals/score.py"
+      - "plugins/workshop/evals/check.py"
+      - "plugins/workshop/evals/render.py"
+      - "plugins/workshop/evals/severity.md"
+      - ".github/workflows/prompt-evals.yml"
+      - ".github/workflows/prompt-evals-implement.yml"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to run it with. Blank for the implement step's own."
+      effort:
+        description: "Effort level. Blank for the implement step's own."
+
+permissions:
+  contents: read
+
+jobs:
+  implement:
+    uses: ./.github/workflows/prompt-evals.yml
+    with:
+      step: implement
+      model: ${{ inputs.model }}
+      effort: ${{ inputs.effort }}
+    secrets: inherit

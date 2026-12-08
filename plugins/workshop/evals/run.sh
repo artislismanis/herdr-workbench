@@ -10,7 +10,7 @@ plugin=$(dirname "$here")
 
 usage() { echo "usage: run.sh [--step NAME] [--model M] [--effort E] [--out DIR] [--max-cost-usd N] [--keep-temp]" >&2; exit 2; }
 
-step=ai-review model='' effort='' out='' cap=8 keep=''
+step=ai-review model='' effort='' out='' cap=8 keep='' keeping=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep-temp) keep=--keep-temp; shift; continue ;;
@@ -51,8 +51,11 @@ scratch=$(mktemp -d "$cache/workshop-evals.XXXXXX")
 if [ -n "$keep" ]; then
   echo "Keeping the runner's temp folder in $scratch"
 else
-  trap 'rm -rf "$scratch"' EXIT
+  # The runner seals what it keeps, mode 000.
+  trap 'chmod -R u+rwX "$scratch"; rm -rf "$scratch"' EXIT
 fi
+# score.py checks the files an implement run leaves, so the runner must keep them until then.
+[ "$step" != implement ] || keeping=--keep-temp
 
 # The runner has no effort flag.
 export CLAUDE_CODE_EFFORT_LEVEL=$effort
@@ -60,7 +63,7 @@ export CLAUDE_CODE_EFFORT_LEVEL=$effort
 ran=0
 TMPDIR="$scratch" claude plugin eval "$plugin" --tag "$step" --model "$model" --runs 3 --concurrency 3 \
   --ablation none --scaffold --trust-plugin --allow-tools $tools \
-  --threshold 0 --max-cost-usd "$cap" --no-publish $keep \
+  --threshold 0 --max-cost-usd "$cap" --no-publish ${keeping:-$keep} \
   --output-dir "$out" --report "$out/report.html" || ran=$?
 
 scored=0

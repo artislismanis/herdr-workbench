@@ -1,5 +1,5 @@
 """Writes the prompt a step's first round gets, from the checkout's prompts, as Engine._prompt_agent does.
-Usage: render.py <step> <run folder> <base commit>"""
+Usage: render.py <step> <run folder> <base commit> [run branch]"""
 
 import os
 import sys
@@ -13,7 +13,7 @@ from workshop.pipeline import contract_text, load, prompt_text  # noqa: E402
 from workshop.store import Run  # noqa: E402
 
 
-def render(name: str, run: Path, since: str) -> str:
+def render(name: str, run: Path, since: str, branch: str = "main") -> str:
     with tempfile.TemporaryDirectory() as empty:
         # Your own pipelines, prompts and workflow.md would otherwise be what gets tested.
         kept = dict(os.environ)
@@ -24,12 +24,12 @@ def render(name: str, run: Path, since: str) -> str:
         finally:
             os.environ.clear()
             os.environ.update(kept)
-    ticket = Run(repo="", key="", repo_path="", base="main", pipeline={}, branch="main")
+    ticket = Run(repo="", key="", repo_path="", base="main", pipeline={}, branch=branch)
     for mark, value in {"{commits}": commit_rules(ticket, step), "{from}": since, "{run}": str(run)}.items():
         text = text.replace(mark, value)
     return text.strip() + "\n"
 
 
 if __name__ == "__main__":
-    name, folder, since = sys.argv[1:]
-    (Path(folder) / f"prompt-{name}-1.md").write_text(render(name, Path(folder), since), encoding="utf-8")
+    name, folder, since, *branch = sys.argv[1:]
+    (Path(folder) / f"prompt-{name}-1.md").write_text(render(name, Path(folder), since, *branch), encoding="utf-8")
