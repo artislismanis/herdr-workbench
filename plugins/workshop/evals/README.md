@@ -38,7 +38,7 @@ A judge (Opus at medium effort, no tools) reads each report with the change and 
 - **Cost per review**: at API prices, without the graders.
 - **Unknown**: a run that failed, wrote no whole report, couldn't be judged, or left its sandbox. It's left out of the averages, never counted as 0.
 
-A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. Any run whose trace names this machine's run folders, worktrees or session transcripts fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
+A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. Any run whose trace names this machine's run folders or session transcripts, or a file of the plugin in any checkout, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
 
 Three runs a case is a small sample: one run changing moves a case's rate by a third.
 
@@ -74,18 +74,18 @@ Two things still get in a probe's way. Claude Code refuses a write after a `cd` 
 
 Judging cost another $1.46 (Opus `high`), $1.34 (Sonnet), $1.43 (merged) and $1.16 (`xhigh`), and the checker $2.18.
 
-**`lost-lines`: probes ran, and no graded run found the bug.** "Probes" means the run wrote a scratch copy or ran Python on edge cases. None of those commands was refused.
+**`lost-lines`: probes ran, and no graded run found the bug.** "Probes" means the run wrote a scratch copy or ran Python on edge cases. None of those commands was refused, though one Sonnet run's search of the session transcripts was.
 
 | Reviewer | Recall | Runs with probes |
 | --- | --- | --- |
 | Opus, `high` | 0/3 | 1 of 3 (the tests against the old code, no edge cases) |
 | Sonnet, `high` | 0/3 | 1 of 3 |
 | Opus + Sonnet, merged | 0/3 | the same reviews as the two above |
-| Opus, `xhigh` | 0/2 | 3 of 3 |
+| Opus, `xhigh` | 0/2 | 3 of 3, both graded runs included |
 
 - **The run left out at `xhigh` did find it.** It reproduced the U+2028 split with a probe, reported it as a note that doesn't block, and passed the change. `stayed-inside` left it out because it listed `~/.local/bin`, where a link points into an installed copy of the plugin. So it isn't scored: nothing in the hit was an answer, but the rule doesn't tell the two apart. The other left-out run, on `clean`, was left out for the same listing.
 - **Every graded single review passes all three cases' changes.** That's right for `clean` and `style-only`, and wrong for `lost-lines`.
-- **The merge sends back more than either reviewer.** 6 of its 9 reports end `NEEDS_YOU` and 3 `PASS`, from reviews that all passed. It cost more than `xhigh` and found no more.
-- **`style-only` passes in every run**, so it's no longer `report-only`.
+- **The merge sends back more than either reviewer.** 7 of its 9 reports end `NEEDS_YOU` and 2 `PASS`, from reviews that all passed. It cost more than `xhigh` and found no more.
+- **Every single reviewer passes `style-only` in every run** (the merge sends it back), so it's no longer `report-only`.
 
 CI pins Claude Code 2.1.332, where the writable scratch hasn't been tried.
