@@ -1,0 +1,33 @@
+name: prompt-evals-ai-review
+# Replays real review rounds against the ai-review prompt, when ai-review.md, its evals or the harness change.
+# A failing case only warns for now, as the prompt hasn't reliably caught the known bug.
+on:
+  pull_request:
+    paths:
+      - "plugins/workshop/workshop/prompts/ai-review.md"
+      - "plugins/workshop/evals/ai-review/**"
+      - "plugins/workshop/evals/run.sh"
+      - "plugins/workshop/evals/score.py"
+      - "plugins/workshop/evals/render.py"
+      - "plugins/workshop/evals/severity.md"
+      - ".github/workflows/prompt-evals.yml"
+      - ".github/workflows/prompt-evals-ai-review.yml"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to run it with. Blank for the ai-review step's own."
+      effort:
+        description: "Effort level. Blank for the ai-review step's own."
+
+permissions:
+  contents: read
+
+jobs:
+  ai-review:
+    uses: ./.github/workflows/prompt-evals.yml
+    with:
+      step: ai-review
+      model: ${{ inputs.model }}
+      effort: ${{ inputs.effort }}
+      gate: false
+    secrets: inherit
