@@ -511,7 +511,7 @@ Each `tick` and `workshop refresh` saves open tickets to `~/.local/state/worksho
 | M | One talk over requirements and design together, on Sonnet. Your yes writes it under `Design`, adds `designed` and settles the queue | `--medium` |
 | L | The two talks below | `--large` |
 
-The suggested size is the first option, so Enter takes it. It comes from the ticket's size label, `size-s`, `size-m` or `size-l`, or else from one Haiku read of the ticket with no tools, which `workshop size <key or idea>` makes for the board. If that read fails, M is first. `workshop prepare <key>` takes a flag, and without one uses the label, else L. The size you choose becomes the ticket's label, so you can also set one by hand beforehand. A ticket past new or queued isn't asked. A folder of intent files has no labels, so its size isn't remembered.
+The suggested size is the first option, so Enter takes it. It comes from the ticket's size label, `size-s`, `size-m` or `size-l`, or else from one Haiku read of the ticket with no tools, which `workshop size <key or idea>` makes for the board. If that read fails, M is first. `workshop prepare <key>` takes a flag, and without one uses the label, else L. The size you choose becomes the ticket's label, so you can also set one by hand beforehand. A ticket past new or queued isn't asked, and a flag on one is refused. A folder of intent files has no labels, so its size isn't remembered.
 
 For a ticket sized L:
 

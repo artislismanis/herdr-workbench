@@ -269,7 +269,13 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
     source, prep = prepare_source(cfg, name), f"prep-{key}"
     suggested = take_suggestion(engine, f"{name}/{key}")
     stages = source.stages(prep)
-    new = not stages and not source.in_queue(prep)
+    queued = source.in_queue(prep)
+    new = not stages and not queued
+    if size and not new:
+        flag = {"S": "--small", "M": "--medium", "L": "--large"}[size]
+        if queued:
+            raise Park(f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
+        raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size to go on from its stage.")
     chosen, by = "", ""
     if new:
         # Both before any label changes, so a refusal writes nothing.
