@@ -382,11 +382,18 @@ class PreparingBySize(Sized):
         self.assertEqual([(e["key"], e["size"], e["by"], e["suggested"]) for e in self.events("sized")], [("prep-7", "M", "you", "S")])
         self.assertEqual(list(self.engine.store.read(SIZING)), ["8"])
 
-    def test_a_ticket_past_new_ignores_the_size(self):
+    def test_a_size_on_a_ticket_past_new_is_refused_and_starts_no_run(self):
+        for labels, why in ((["planned"], "already past new"), (["planned", "designed"], "already past new"), (["ai"], "already queued")):
+            with self.subTest(labels):
+                self.inner.labels.return_value = labels
+                self.refused(f"7 is {why}, so --small changes nothing")
+                self.engine.start.assert_not_called()
+
+    def test_a_ticket_past_new_with_no_size_goes_on_from_its_stage(self):
         for labels, stage in ((["planned"], ["design"]), (["planned", "designed"], ["queue"]), (["ai"], ["requirements"])):
             with self.subTest(labels):
                 self.inner.labels.return_value = labels
-                self.begin("S")
+                self.begin()
                 self.assertEqual(self.started(), stage)
                 self.assertEqual((self.tagged(), self.events("sized")), ([], []))
 
