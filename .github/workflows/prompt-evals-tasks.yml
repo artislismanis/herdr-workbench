@@ -1,0 +1,34 @@
+name: prompt-evals-tasks
+# Runs the tasks prompt on a clear and a vague ticket, when tasks.md, its evals, the code they build on or the
+# harness change.
+on:
+  pull_request:
+    paths:
+      - "plugins/workshop/workshop/prompts/tasks.md"
+      - "plugins/workshop/evals/tasks/**"
+      - "plugins/workshop/evals/ai-review/fixture/**"
+      - "plugins/workshop/evals/run.sh"
+      - "plugins/workshop/evals/score.py"
+      - "plugins/workshop/evals/check.py"
+      - "plugins/workshop/evals/render.py"
+      - "plugins/workshop/evals/severity.md"
+      - ".github/workflows/prompt-evals.yml"
+      - ".github/workflows/prompt-evals-tasks.yml"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to run it with. Blank for the tasks step's own."
+      effort:
+        description: "Effort level. Blank for the tasks step's own."
+
+permissions:
+  contents: read
+
+jobs:
+  tasks:
+    uses: ./.github/workflows/prompt-evals.yml
+    with:
+      step: tasks
+      model: ${{ inputs.model }}
+      effort: ${{ inputs.effort }}
+    secrets: inherit

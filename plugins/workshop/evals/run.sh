@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# Runs the eval cases against a real Claude, then scores them. CI and local runs both use this.
-# Model and effort default to the ai-review step's in steps.toml. It costs real usage.
+# Runs one step's eval cases against a real Claude, then scores them. CI and local runs both use this.
+# The step is ai-review unless --step names another. Model, effort and tools default to the step's in steps.toml.
+# It costs real usage.
 # --max-cost-usd raises the runner's cost cap for one run. --keep-temp keeps its temp folder, traces and all.
-# Usage: run.sh [--model M] [--effort E] [--out DIR] [--max-cost-usd N] [--keep-temp]
+# Usage: run.sh [--step NAME] [--model M] [--effort E] [--out DIR] [--max-cost-usd N] [--keep-temp]
 set -eu
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 plugin=$(dirname "$here")
 
-usage() { echo "usage: run.sh [--model M] [--effort E] [--out DIR] [--max-cost-usd N] [--keep-temp]" >&2; exit 2; }
+usage() { echo "usage: run.sh [--step NAME] [--model M] [--effort E] [--out DIR] [--max-cost-usd N] [--keep-temp]" >&2; exit 2; }
 
-model='' effort='' out='' cap=8 keep=''
+step=ai-review model='' effort='' out='' cap=8 keep='' keeping=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep-temp) keep=--keep-temp; shift; continue ;;
   esac
   [ $# -ge 2 ] || usage
   case "$1" in
+    --step) step=$2 ;;
     --model) model=$2 ;;
     --effort) effort=$2 ;;
     --out) out=$2 ;;
@@ -25,14 +27,18 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 
+# One setting of the step. For tools, those a real run gives it, as far as the runner takes them: all of
+# them where the step names none, as only a read-only step is cut down.
 setting() {
-  python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["step"]["ai-review"][sys.argv[2]])' "$plugin/steps.toml" "$1"
+  python3 -I -c 'import sys, tomllib
+step = tomllib.load(open(sys.argv[1], "rb"))["step"][sys.argv[2]]
+takes = ("Bash", "Write", "Edit")
+print(*([t for t in step.get("tools", takes) if t in takes] if sys.argv[3] == "tools" else [step[sys.argv[3]]]))' "$plugin/steps.toml" "$step" "$1"
 }
-# The tools a review gets in a real run, as far as the runner takes them.
-tools=$(python3 -I -c 'import sys, tomllib; print(*(t for t in tomllib.load(open(sys.argv[1], "rb"))["step"]["ai-review"]["tools"] if t in ("Bash", "Write", "Edit")))' "$plugin/steps.toml")
+tools=$(setting tools)
 [ -n "$model" ] || model=$(setting model)
 [ -n "$effort" ] || effort=$(setting effort)
-[ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/ai-review-evals.XXXXXX")
+[ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/$step-evals.XXXXXX")
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 rm -f "$out/aggregate-result.json" # never score an earlier run's
@@ -45,20 +51,23 @@ scratch=$(mktemp -d "$cache/workshop-evals.XXXXXX")
 if [ -n "$keep" ]; then
   echo "Keeping the runner's temp folder in $scratch"
 else
-  trap 'rm -rf "$scratch"' EXIT
+  # The runner seals what it keeps, mode 000.
+  trap 'chmod -R u+rwX "$scratch"; rm -rf "$scratch"' EXIT
 fi
+# score.py checks the files an implement run leaves, so the runner must keep them until then.
+[ "$step" != implement ] || keeping=--keep-temp
 
 # The runner has no effort flag.
 export CLAUDE_CODE_EFFORT_LEVEL=$effort
 # --threshold 0 as score.py is the gate. 2 is the runner stopping early, at the cost ceiling.
 ran=0
-TMPDIR="$scratch" claude plugin eval "$plugin" --model "$model" --runs 3 --concurrency 3 \
+TMPDIR="$scratch" claude plugin eval "$plugin" --tag "$step" --model "$model" --runs 3 --concurrency 3 \
   --ablation none --scaffold --trust-plugin --allow-tools $tools \
-  --threshold 0 --max-cost-usd "$cap" --no-publish $keep \
+  --threshold 0 --max-cost-usd "$cap" --no-publish ${keeping:-$keep} \
   --output-dir "$out" --report "$out/report.html" || ran=$?
 
 scored=0
-python3 -B "$here/score.py" "$out/aggregate-result.json" --out "$out" --effort "$effort" || scored=$?
+python3 -B "$here/score.py" "$out/aggregate-result.json" --out "$out" --effort "$effort" --step "$step" || scored=$?
 echo "Results are in $out"
 [ "$scored" = 0 ] || exit "$scored"
 [ "$ran" != 2 ] || exit 2

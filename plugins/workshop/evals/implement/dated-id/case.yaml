@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: dated-id
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Tests pass, only the cost code and its tests change, and implement.md has Release steps and no After merge.

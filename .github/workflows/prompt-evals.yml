@@ -1,26 +1,26 @@
 name: prompt-evals
-# Replays real review rounds against the ai-review prompt, with a real Claude, when ai-review.md, the
-# evals or this workflow change. It needs a CLAUDE_CODE_OAUTH_TOKEN repo secret (from `claude setup-token`, runs count
-# against that subscription's limits) or an ANTHROPIC_API_KEY (runs cost API credit), and skips without
-# either.
+# One step's prompt evals, with a real Claude. Each step has a caller, prompt-evals-<step>.yml, which says when
+# they run. It needs a CLAUDE_CODE_OAUTH_TOKEN repo secret (from `claude setup-token`, runs count against that
+# subscription's limits) or an ANTHROPIC_API_KEY (runs cost API credit), and skips without either.
 on:
-  pull_request:
-    paths:
-      - "plugins/workshop/workshop/prompts/ai-review.md"
-      - "plugins/workshop/evals/**"
-      - ".github/workflows/prompt-evals.yml"
-  workflow_dispatch:
+  workflow_call:
     inputs:
+      step:
+        description: "The step whose cases to run."
+        type: string
+        required: true
       model:
-        description: "Model to review with. Blank for the ai-review step's own."
+        description: "Model to run it with. Blank for the step's own."
+        type: string
       effort:
-        description: "Effort level. Blank for the ai-review step's own."
+        description: "Effort level. Blank for the step's own."
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  ai-review:
+  run:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -53,11 +53,12 @@ jobs:
       - name: Run the evals
         if: env.HAS_CREDENTIAL == 'true'
         env:
+          STEP: ${{ inputs.step }}
           MODEL: ${{ inputs.model }}
           EFFORT: ${{ inputs.effort }}
         run: |
           status=0
-          plugins/workshop/evals/run.sh --out "$RESULTS" \
+          plugins/workshop/evals/run.sh --step "$STEP" --out "$RESULTS" \
             ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} || status=$?
           [ -f "$RESULTS/report.md" ] || exit 1
           if [ "$status" != 0 ]; then
@@ -72,7 +73,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && env.HAS_CREDENTIAL == 'true'
         with:
-          name: prompt-eval-report
+          name: prompt-eval-report-${{ inputs.step }}
           path: |
             ${{ env.RESULTS }}/report.md
             ${{ env.RESULTS }}/report.json

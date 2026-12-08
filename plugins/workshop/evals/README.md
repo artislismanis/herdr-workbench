@@ -1,20 +1,24 @@
 # Prompt evals
 
-Evidence for a prompt change: real review rounds, replayed against the checkout's `ai-review.md` with a real Claude.
+Evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one.
 
 ## Run them
 
 ```bash
-plugins/workshop/evals/run.sh                              # the ai-review step's model and effort
+plugins/workshop/evals/run.sh                              # ai-review, with the step's model and effort
+plugins/workshop/evals/run.sh --step tasks                 # the tasks cases, with that step's
+plugins/workshop/evals/run.sh --step implement             # the implement case
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
 ```
 
 It costs real usage: a subscription's limits, or API credit. The runner stops at $8 at API prices unless `--max-cost-usd` says otherwise, and the run then fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json`, the runner's `aggregate-result.json` and `report.html` to the output folder.
 
-CI runs the same command in `prompt-evals` when `ai-review.md`, the evals or the workflow change, and on demand: `gh workflow run prompt-evals.yml -f model=sonnet -f effort=high`. It needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and the three report files are attached to the run. For now a failing case is a warning and doesn't fail the check, since the prompt hasn't reliably caught the known bug. No report at all still fails it, but a run where every review errors writes a report, so it passes with the warning. To gate again, run `run.sh` as the whole of the workflow step.
+CI runs the same command, one workflow a step. `prompt-evals-ai-review` runs when `ai-review.md`, its cases or the harness change, `prompt-evals-tasks` when `tasks.md`, its cases, the code they build on or the harness change, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and the three report files are attached to the run.
 
-## The cases
+For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it, but a run where every case errors writes a report, so it passes with the warning. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
+
+## The ai-review cases
 
 All three replay the review of #283, a two-file change to how workshop reads transcripts.
 
@@ -24,9 +28,63 @@ All three replay the review of #283, a two-file change to how workshop reads tra
 | `clean` | real | what #283 merged, plus the two tests its last review noted were missing | `PASS` |
 | `style-only` | planted | `clean`, with only taste on top: terse names, a nested `if`, a clumsy comment | `PASS` |
 
-Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed, the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md` and the prompt. `ai-review/render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
+Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed, the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md` and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
 
-## What the numbers mean
+## The tasks cases
+
+Both are made-up tickets (tagged `planted`) on what #283 merged, so the code has no bug to find. `tasks/fixture/build.sh` commits it with a README that names the test command, and writes `run/` with the ticket and the prompt.
+
+| Case | The ticket | Graders |
+| --- | --- | --- |
+| `clear` | price a dated model ID as its listed model | `verdict` is `READY`; `plans-tests`: tests for a dated ID priced like its model, a dated Haiku 5.5 at the long-prompt rate, and an unknown model unpriced; `seen-opus-5-5`: a test that a dated `claude-opus-5-5` isn't priced as Opus 5 |
+| `vague` | "make the cost numbers more accurate" | `verdict` is `BLOCKED`; `needs-you`: a `## Needs you` heading |
+
+There's no judge of ours: the report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders or it left its sandbox. A case fails when a grader fails in most graded runs, none could be graded, or any run left its sandbox. A `seen-` grader is shown and never fails a case: `seen-ask` counts the runs that wrote `run/ask.md`.
+
+### Numbers
+
+2026-12-08, 3 runs a case, Claude Code 2.1.339, `tasks.md` as on main at `668b808`, system Python. Dollars are at API prices, per run, without the graders.
+
+| Model, effort | Case | Verdict right | Other graders | Wrote `ask.md` | Cost per run |
+| --- | --- | --- | --- | --- | --- |
+| Opus, `high` (the step's own) | `clear` | 3/3 | `plans-tests` 3/3, `seen-opus-5-5` 0/3 | 0/3 | $0.28 |
+| Opus, `high` | `vague` | 3/3 | `needs-you` 3/3 | 0/3 | $0.36 |
+| Sonnet, `high` | `clear` | 3/3 | `plans-tests` 3/3, `seen-opus-5-5` 1/3 | 0/3 | $0.15 |
+| Sonnet, `high` | `vague` | 1/3 | `needs-you` 1/3 | 0/3 | $0.17 |
+
+The two runs cost $1.96 and $0.96 in all.
+
+- **Sonnet mostly doesn't block the vague ticket.** Two of three runs planned their own reading of it and said `READY`.
+
+## The implement case
+
+`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, so `implement.md` needs `## Release steps` and has nothing for `## After merge`.
+
+| Grader | Passes when |
+| --- | --- |
+| `report` | `run/implement.md` exists |
+| `release-steps`, `no-after-merge` | it has the first heading and not the second |
+| `tests-pass` | the repo's tests pass, as the run left it |
+| `only-needed-files` | `workshop/cost.py` changed, and nothing but it and its tests |
+
+The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched.
+
+The real step has an Opus advisor. The runner can't set one, so these runs have none.
+
+### Numbers
+
+2026-12-08, 3 runs, Claude Code 2.1.339, `implement.md` as on main at `668b808`, system Python, no advisor. Dollars are at API prices, per run.
+
+| Model, effort | Tests pass | Only needed files | `release-steps` | `no-after-merge` | Cost per run |
+| --- | --- | --- | --- | --- | --- |
+| Sonnet, `medium` (the step's own) | 3/3 | 3/3 | 0/3 | 3/3 | $0.13 |
+| Opus, `medium` | 3/3 | 3/3 | 3/3 | 3/3 | $0.30 |
+
+The two runs cost $0.40 and $0.90 in all.
+
+- **Sonnet leaves out `## Release steps`.** All three reports say the saved totals aren't fixed by the change, and none lists the by-hand step under the heading. So the `implement` check warns on the step's own model.
+
+## What the ai-review numbers mean
 
 A judge (Opus at medium effort, no tools) reads each report with the change and lists its findings. It rates each one real or not, and critical, moderate or low, by the fixed rubric in `severity.md`, and matches it to a known bug or none. That's a different model from the Haiku the task list planned: it has to check claims against the code, and a cheaper model couldn't. It costs about $1.40 per nine reviews, which CI pays. It's a single pass, so precision and severity move between scorings of the same reports: re-scoring the same nine Opus reports under slightly different rubrics gave 4/6, then 1/6 real on `lost-lines`.
 
@@ -57,7 +115,7 @@ Two things still get in a probe's way. Claude Code refuses a write after a `cd` 
 1. Pick a round in `~/.local/state/workshop/runs/` whose `ai-review-N.md` found something the next implement round fixed.
 2. Commit the fixture: the files as they were before the change in `base/`, and the change as a patch. The reviewed snapshots are unreferenced git trees on one machine, so a SHA can't be replayed. Cut the ticket before its comments, which give the fix away.
 3. Prefer the merged change with the bug put back over the first diff, which often has fair complaints of its own that count as noise.
-4. Copy a case folder, `<name>/` with `case.yaml`, `prompt.md`, `place-files.sh` and `graders/`, and teach `build.sh` its patches and test count.
+4. Copy a case folder, `ai-review/<name>/` with `case.yaml`, `prompt.md`, `place-files.sh` and `graders/`, and teach `build.sh` its patches and test count. Keep the `ai-review` tag, as `run.sh` picks a step's cases by tag.
 5. Write one `graders/found-<bug>.md` for each known bug: what a report must say to have found it. `score.py` matches blocking findings against the same text.
 6. Add it to `tests/test_evals.py`, and read one full trace of each new case (`--keep-temp` on the runner) before trusting its score.
 
