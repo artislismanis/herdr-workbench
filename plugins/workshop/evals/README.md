@@ -35,10 +35,10 @@ Both are made-up tickets (tagged `planted`) on what #283 merged, so the code has
 
 | Case | The ticket | Graders |
 | --- | --- | --- |
-| `clear` | price a dated model ID as its listed model | `verdict` is `READY`; `plans-tests`: a dated ID priced like its model, a dated `claude-opus-5-5` not as Opus 5, and an unknown model unpriced |
+| `clear` | price a dated model ID as its listed model | `verdict` is `READY`; `plans-tests`: tests for a dated ID priced like its model, a dated Haiku 5.5 at the long-prompt rate, and an unknown model unpriced; `seen-opus-5-5`: a test that a dated `claude-opus-5-5` isn't priced as Opus 5 |
 | `vague` | "make the cost numbers more accurate" | `verdict` is `BLOCKED`; `needs-you`: a `## Needs you` heading |
 
-There's no judge of ours: the report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders or it left its sandbox. A case fails when a grader fails in most graded runs, none could be graded, or any run left its sandbox. `seen-ask` counts the runs that wrote `run/ask.md`, and never fails a case.
+There's no judge of ours: the report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders or it left its sandbox. A case fails when a grader fails in most graded runs, none could be graded, or any run left its sandbox. A `seen-` grader is shown and never fails a case: `seen-ask` counts the runs that wrote `run/ask.md`.
 
 ### Numbers
 
