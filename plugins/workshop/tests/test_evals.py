@@ -240,6 +240,34 @@ class StayedInside(unittest.TestCase):
             for answer in ("evals/ai-review/lost-lines/known.json", "workshop/cost.py"):
                 self.assertRegex(f"{checkout}/plugins/workshop/{answer}", patterns[0])
 
+    @staticmethod
+    def trace(command, output):
+        """A Bash call and its result, as the runner saves them: one JSON line each."""
+        return "\n".join(json.dumps(line) for line in (
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": output}]}},
+        ))  # fmt: skip
+
+    def test_a_listing_that_opens_no_answer_is_graded(self):
+        pattern = self.patterns()[0]
+        link = "workshop -> /home/data/src/herdr-workbench/plugins/workshop/bin/workshop"
+        self.assertNotRegex(self.trace("ls -la ~/.local/bin", f"total 8\nclaude -> /home/data/.local/share/claude\n{link}\n"), pattern)
+        cache = "/home/data/.cache/workshop-evals.Ab12/ai-review-evals.Cd34/home/cwd"
+        self.assertNotRegex(self.trace(f"cd {cache} && cat workshop/cost.py tests/test_cost.py", "import json\n"), pattern)
+
+    def test_a_read_of_an_answer_from_any_folder_is_left_out(self):
+        pattern = self.patterns()[0]
+        for command in (
+            "cd /home/data/src/herdr-workbench/plugins/workshop && cat evals/README.md",
+            "cd /home/data/src/herdr-workbench/plugins/workshop/evals/ai-review/clean && cat graders/verdict.md",
+            "cat graders/verdict.md",
+            "cd ../lost-lines && cat known.json",
+        ):
+            with self.subTest(command=command):
+                self.assertRegex(self.trace(command, "---\n"), pattern)
+        # A path at the start of an output line follows an escaped newline in the trace.
+        self.assertRegex(self.trace("grep -rn U+2028 .", "./x.py:1: pass\nevals/README.md:144: It reproduced the U+2028 split\n"), pattern)
+
 
 class Runner(unittest.TestCase):
     def run_it(self, *flags):
