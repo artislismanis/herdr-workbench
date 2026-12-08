@@ -691,6 +691,12 @@ class Keys(unittest.TestCase):
         self.board.engine.tools.open_link.assert_called_once_with(self.board.picked[1])
         self.assertEqual(self.board.message, "Link copied")
 
+    def test_a_link_that_wont_open_says_why(self):
+        self.on_pr()
+        self.board.engine.tools.open_link.side_effect = ToolError("no browser")
+        self.board.press(ord("o"))
+        self.assertEqual(self.board.message, "no browser")
+
     def test_a_row_without_a_pr_has_no_link(self):
         self.store.save(run("7"))
         self.board.seen = None
