@@ -24,4 +24,4 @@ for patch in "${patches[@]}"; do git apply "$here/$patch.patch"; done
 mkdir -p run
 cp "$here/brief.md" run/brief.md
 sed "s/@TESTS@/$tests/" "$here/qa.md" > run/qa.md
-python3 -B "$here/../render.py" "$PWD/run" "$(git rev-parse HEAD)"
+python3 -B "$here/../../render.py" ai-review "$PWD/run" "$(git rev-parse HEAD)"

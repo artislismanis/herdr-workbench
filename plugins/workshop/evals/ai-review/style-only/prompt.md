@@ -1,5 +1,5 @@
 ---
-tags: [planted]
+tags: [planted, ai-review]
 max_turns: 60
 timeout_seconds: 900
 allowed_tools: [Read, Glob, Grep, Bash, Write, Edit]
