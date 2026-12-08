@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs one step's eval cases against a real Claude, then scores them. CI and local runs both use this.
 # The step is ai-review unless --step names another. Model, effort and tools default to the step's in steps.toml.
-# It costs real usage.
+# It costs real usage. It exits 3 when a run ended on an API error, which no score can show, so rerun it.
 # --max-cost-usd raises the runner's cost cap for one run. --keep-temp keeps its temp folder, traces and all.
 # Usage: run.sh [--step NAME] [--model M] [--effort E] [--out DIR] [--max-cost-usd N] [--keep-temp]
 set -eu
@@ -69,5 +69,16 @@ TMPDIR="$scratch" claude plugin eval "$plugin" --tag "$step" --model "$model" --
 scored=0
 python3 -B "$here/score.py" "$out/aggregate-result.json" --out "$out" --effort "$effort" --step "$step" || scored=$?
 echo "Results are in $out"
+# The runner scores a run that ended on an API error 0 without grading it.
+errored=$(python3 -I -c 'import json, sys
+runs = [r for c in json.load(open(sys.argv[1]))["cases"] for arm in c["arms"].values() for r in arm]
+failed = [" ".join(str(r["error"]).split()) for r in runs if r.get("error")]
+if failed:
+    print(len(failed), "of", len(runs), "runs ended on an API error, so they were not graded:", "; ".join(sorted(set(failed))))' \
+  "$out/aggregate-result.json" 2>/dev/null) || true
+if [ -n "$errored" ]; then
+  echo "${GITHUB_ACTIONS:+::error::}$errored. Rerun once it clears."
+  exit 3
+fi
 [ "$scored" = 0 ] || exit "$scored"
 [ "$ran" != 2 ] || exit 2
