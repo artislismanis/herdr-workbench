@@ -17,7 +17,8 @@ TIME = Rule("time limit", r"\S+ ran past its time limit\. ")  # the full stop ke
 COPILOT = Rule("Copilot", r"Copilot hasn't reviewed the draft after ", wait=10 * 60)
 CI = Rule("CI pending", r"CI hasn't finished after ")
 GITHUB = Rule("GitHub", r"(?si)\S+ failed: gh \S+ failed: .*(HTTP 50[234]\b|connection (timed out|reset)|i/o timeout|TLS handshake timeout)", wait=5 * 60)
-RULES = (GONE, TIME, COPILOT, CI, GITHUB)
+QUIET = Rule("quiet", r"Agent \S+ showed nothing new for ")  # told to carry on, as a turn frozen by a dropped connection resumes at once
+RULES = (GONE, TIME, COPILOT, CI, GITHUB, QUIET)
 WATCH_MORE = 30 * 60  # how much longer CI pending watches
 FLAKY = "flaky check"  # not in RULES: a red check is no stop, so the ci step asks for it by name
 

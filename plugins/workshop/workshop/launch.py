@@ -133,6 +133,11 @@ def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
     """The repo's own time limit for qa, or 0 to keep the step's."""
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("qa_minutes", 0)
 
+def bad_liveness(cfg: dict[str, Any]) -> str:
+    """Checked at startup, as bad_commands is."""
+    minutes = cfg.get("quiet_minutes", 1)
+    return "quiet_minutes must be a whole number, 1 or more" if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1 else ""
+
 def flaky_for(cfg: dict[str, Any]) -> Callable[[Run], list[str]]:
     """The names of the repo's checks that get one rerun when they fail."""
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("flaky_checks", [])

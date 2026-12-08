@@ -735,6 +735,18 @@ class Tools:
         done = subprocess.run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
         return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())[-300:]
 
+    def pane_text(self, pane: str) -> str:
+        """All a pane shows, to tell a frozen agent from a moving one: a working Claude's spinner counts the seconds. Empty when it can't be read."""
+        if not pane:
+            return ""
+        return subprocess.run(["herdr", "pane", "read", pane, "--source", "visible"], capture_output=True, text=True).stdout
+
+    def nudge(self, name: str, pane: str, text: str) -> None:
+        """Escape first, as a frozen turn takes no prompt, and herdr would see it working already."""
+        run("herdr", "pane", "send-keys", pane, "esc")
+        time.sleep(2)  # for Claude Code to end the turn and take input again
+        run("herdr", "agent", "prompt", name, text)
+
     def agent_status(self, name: str) -> str:
         """The agent's status, or "gone" if herdr no longer knows it."""
         done = subprocess.run(["herdr", "agent", "get", name], capture_output=True, text=True)

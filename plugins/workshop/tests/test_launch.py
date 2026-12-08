@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import bad_commands, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
+from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -107,6 +107,12 @@ class Commands(unittest.TestCase):
     def test_qa_minutes_is_the_runs_repos_own(self):
         find = qa_minutes_for({"repos": {"r": {"qa_minutes": 90}}})
         self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("r", "gone")], [90, 0])
+
+class Liveness(unittest.TestCase):
+    def test_quiet_minutes_is_a_whole_number_of_1_or_more(self):
+        self.assertEqual((bad_liveness({}), bad_liveness({"quiet_minutes": 30})), ("", ""))
+        for minutes in (0, -1, 1.5, "30", True):
+            self.assertIn("quiet_minutes", bad_liveness({"quiet_minutes": minutes}), minutes)
 
 class SweepByHand(unittest.TestCase):
     def begin(self, runs, exists=False):

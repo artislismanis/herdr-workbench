@@ -97,6 +97,8 @@ class Run:
     budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
     cut_step: str = ""  # the step that has had its one retry after a cut-off
+    pane_mark: str = ""  # a fingerprint of the agent's pane and branch head, last read while herdr said it was working
+    moved_at: float = 0.0  # when that fingerprint last changed, or the agent was last told to carry on
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer

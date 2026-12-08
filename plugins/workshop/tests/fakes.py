@@ -136,6 +136,7 @@ class FakeTools:
         self.identity = True
         self.statuses = {}
         self.screens = {}
+        self.panes, self.nudges = {}, []  # what each pane shows in full, and the agents told to carry on
         self.models = {}
         self.advisors = {}
         self.notes = []
@@ -402,6 +403,12 @@ class FakeTools:
 
     def screen(self, pane):
         return self.screens.get(pane, "")
+
+    def pane_text(self, pane):
+        return self.panes.get(pane, "")
+
+    def nudge(self, name, pane, text):
+        self.nudges.append((name, pane, text))
 
     def local_settings(self, work):
         return self.local

@@ -430,6 +430,9 @@ Some stops need no judgement, so a rule takes them before the run parks. Nothing
 | Copilot | No review in time | It's asked again after 10 minutes |
 | CI pending | CI hasn't finished in time | The checks are watched for 30 more minutes. Nothing is pushed or started again |
 | GitHub | A `gh` call in `open-pr`, `ci` or `copilot` met a 502, 503, 504 or a dropped or timed-out connection. In `copilot`, only while waiting for the review | The same thing is tried after 5 minutes |
+| quiet | herdr says an agent is working, but its pane and branch have shown nothing new for `quiet_minutes`, 20 by default | Workshop presses Escape in its pane and tells the same agent to carry on |
+
+The quiet rule catches a turn that froze, as after a dropped connection. herdr reads the agent's state off its screen, so the frozen spinner still reads as working. A working Claude counts the seconds on screen, so a pane that holds still has stopped. Each tick compares all the pane shows and the branch head with the last tick. Output or a new commit resets the clock. An agent that waits on its own background work and a pane that can't be read are left alone. It covers talks too. A second freeze in the step stops the run with the end of the pane in the reason. Set `quiet_minutes` at the top of the config.
 
 Four more stops clear themselves, with no rule count and an event in the log:
 
@@ -438,7 +441,7 @@ Four more stops clear themselves, with no rule count and an event in the log:
 - A run parked on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unparked`.
 - A `gh` call that can't connect to GitHub is tried three times. Where the GitHub rule allows, the step then waits for the next tick, and logs `offline`. A connection dropped after the request left still goes to the GitHub rule.
 
-Gates and talks with you are never taken, nor is an agent that's gone or out of time with a question for you. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
+Gates and talks with you are never taken, bar a frozen talk under the quiet rule. Nor is an agent that's gone or out of time with a question for you. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
 
 Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
