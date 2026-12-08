@@ -445,6 +445,16 @@ class JiraSource:
             raise ValueError(f"{value!r} isn't a choice for {self.estimate}. Jira offers: {', '.join(choices)}")
         self._call("PUT", f"issue/{key}", {"fields": {field: {"value": value}}})
 
+    def fill_small_estimate(self, key: str) -> None:
+        """An empty field gets the first choice named S or Small, and never X-Small. S has no talk to agree an estimate, yet a move can need one."""
+        field, choices = self._estimate_field(key)
+        if not field or self._call("GET", f"issue/{key}?fields={field}")["fields"].get(field):
+            return
+        small = next((c for c in choices if re.match(r"s(mall)?\b", c, re.IGNORECASE)), "")
+        if not small:
+            raise ToolError(f"No choice for {self.estimate} is named S or Small. Jira offers: {', '.join(choices)}.")
+        self._call("PUT", f"issue/{key}", {"fields": {field: {"value": small}}})
+
     def attach(self, key: str, name: str, text: str) -> None:
         boundary = uuid.uuid4().hex
         head = f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: text/markdown\r\n\r\n'
@@ -1015,6 +1025,10 @@ class PrepareSource:
     def set_estimate(self, key: str, value: str) -> None:
         if isinstance(self.ticket, JiraSource):
             self.ticket.set_estimate(self._key(key), value)
+
+    def fill_small_estimate(self, key: str) -> None:
+        if isinstance(self.ticket, JiraSource):
+            self.ticket.fill_small_estimate(self._key(key))
 
     def retitle(self, key: str, title: str) -> None:
         if retitle := getattr(self.ticket, "retitle", None):

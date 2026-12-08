@@ -151,6 +151,47 @@ class JiraEstimate(unittest.TestCase):
         self.assertEqual(source.estimate_choices("AB-1"), [])
 
 
+class SmallEstimate(unittest.TestCase):
+    SIZES = ["X-X-Small (4 Hours)", "X-Small (1 Day)", "Small (3 Days)", "Medium (1 Week)", "Large (> 2 weeks)"]
+
+    def source(self, calls, held=None, sizes=SIZES, estimate="T-Shirt Size"):
+        source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t", "estimate": estimate})
+
+        def call(method, path, body=None):
+            calls.append((method, path, body))
+            if path == "field":
+                return [{"id": "customfield_1", "name": "T-Shirt Size"}]
+            if path.endswith("editmeta"):
+                return {"fields": {"customfield_1": {"allowedValues": [{"value": v} for v in sizes]}}}
+            if path == "issue/AB-1?fields=customfield_1":
+                return {"fields": {"customfield_1": held}}
+            return None
+
+        source._call = call
+        return source
+
+    def test_an_empty_field_gets_small_not_a_smaller_choice(self):
+        calls = []
+        self.source(calls).fill_small_estimate("AB-1")
+        self.assertIn(("PUT", "issue/AB-1", {"fields": {"customfield_1": {"value": "Small (3 Days)"}}}), calls)
+
+    def test_a_filled_field_is_left_alone(self):
+        calls = []
+        self.source(calls, held={"value": "Large (> 2 weeks)"}).fill_small_estimate("AB-1")
+        self.assertNotIn("PUT", [c[0] for c in calls])
+
+    def test_without_the_setting_nothing_is_asked(self):
+        calls = []
+        self.source(calls, estimate="").fill_small_estimate("AB-1")
+        self.assertEqual(calls, [])
+
+    def test_no_small_choice_names_the_field_and_its_choices(self):
+        with self.assertRaises(ToolError) as caught:
+            self.source([], sizes=["1", "2", "3"]).fill_small_estimate("AB-1")
+        self.assertIn("T-Shirt Size", str(caught.exception))
+        self.assertIn("1, 2, 3", str(caught.exception))
+
+
 class LongSections(unittest.TestCase):
     def test_what_fits_goes_whole_with_a_note(self):
         self.assertEqual(shortened("h3. A\n\nshort", 500, "design.md"), "h3. A\n\nshort\n\n_This part is too long for a Jira description. The whole of it is in the attachment design.md._")

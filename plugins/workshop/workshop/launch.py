@@ -285,12 +285,16 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
         source.set_size(prep, chosen)
         engine.store.note(name, prep, "sized", size=chosen, by=by, suggested=suggested)
     if pipeline is None:
-        source.move(prep, "designed")
         try:
-            source.enqueue(prep)
-        except Exception:
-            source.dequeue(prep)  # it labels before it moves, and a queued ticket isn't asked its size
-            raise
+            source.fill_small_estimate(prep)  # a move can need it
+            source.move(prep, "designed")
+            try:
+                source.enqueue(prep)
+            except Exception:
+                source.dequeue(prep)  # it labels before it moves, and a queued ticket isn't asked its size
+                raise
+        except ToolError as refused:
+            raise ToolError(f"{refused} Fill the field it names on {key}, then `workshop prepare {name}/{key}` moves it again.") from refused
         source.sign(prep, "designed")  # last, so a move that fails leaves a ticket you can size again
         print(f"{name}/{key} is small, so it's queued with no talk. Delivery's tasks step plans it.")
         return None
