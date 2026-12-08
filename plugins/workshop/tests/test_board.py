@@ -1,3 +1,4 @@
+import isolation  # noqa: F401
 import curses
 import json
 import re

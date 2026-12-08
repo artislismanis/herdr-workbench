@@ -1,3 +1,4 @@
+import isolation  # noqa: F401
 from datetime import UTC, datetime
 import sys
 import unittest

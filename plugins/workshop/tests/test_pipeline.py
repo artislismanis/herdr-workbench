@@ -1,3 +1,4 @@
+import isolation  # noqa: F401
 import copy
 import os
 import sys
