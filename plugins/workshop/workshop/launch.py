@@ -300,6 +300,8 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
                 source.dequeue(prep)  # it labels before it moves, and a queued ticket isn't asked its size
                 raise
         except ToolError as refused:
+            if not re.search(r"\(400\):.* is required", str(refused)):  # how jira_open words a refusal over a required field
+                raise
             raise ToolError(f"{refused} Fill the field it names on {key}, then `workshop prepare {name}/{key}` moves it again.") from refused
         source.sign(prep, "designed")  # last, so a move that fails leaves a ticket you can size again
         print(f"{name}/{key} is small, so it's queued with no talk. Delivery's tasks step plans it.")

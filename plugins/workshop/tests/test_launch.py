@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -345,6 +346,27 @@ class PreparingBySize(Sized):
             self.begin("S")
         self.assertIn("Field T-Shirt Size is required.", str(caught.exception))
         self.assertIn("workshop prepare r/7", str(caught.exception))
+
+    def test_a_small_tickets_refusal_naming_a_field_by_id_says_how_to_try_again(self):
+        self.inner.forward.side_effect = ToolError("Jira refused it (400): customfield_10050: T-Shirt Size is required.")
+        with self.assertRaises(ToolError) as caught:
+            self.begin("S")
+        self.assertIn("workshop prepare r/7", str(caught.exception))
+
+    def test_a_small_tickets_refusal_naming_no_field_comes_through_as_it_came(self):
+        for said in ("Jira refused it (401): Unauthorized", "Jira refused it (400): It can't move from Done.", "Jira down"):
+            with self.subTest(said):
+                self.inner.forward.side_effect = ToolError(said)
+                with self.assertRaises(ToolError) as caught:
+                    self.begin("S")
+                self.assertEqual(str(caught.exception), said)
+
+    def test_a_small_tickets_dropped_connection_comes_through_as_it_came(self):
+        dropped = urllib.error.URLError("Connection reset by peer")
+        self.inner.forward.side_effect = dropped
+        with self.assertRaises(urllib.error.URLError) as caught:
+            self.begin("S")
+        self.assertIs(caught.exception, dropped)
 
     def test_a_small_ticket_whose_move_fails_isnt_marked_designed(self):
         self.inner.forward.side_effect = ToolError("Jira down")
