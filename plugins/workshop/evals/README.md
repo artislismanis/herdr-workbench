@@ -45,17 +45,16 @@ There's no judge of ours: the report has each grader's passes out of the graded 
 
 2026-12-08, 3 runs a case, Claude Code 2.1.339, `tasks.md` as on main at `668b808`, system Python. Dollars are at API prices, per run, without the graders.
 
-| Model, effort | Case | Verdict right | Other grader | Wrote `ask.md` | Cost per run |
+| Model, effort | Case | Verdict right | Other graders | Wrote `ask.md` | Cost per run |
 | --- | --- | --- | --- | --- | --- |
-| Opus, `high` (the step's own) | `clear` | 3/3 | `plans-tests` 0/3 | 0/3 | $0.37 |
-| Opus, `high` | `vague` | 3/3 | `needs-you` 3/3 | 0/3 | $0.33 |
-| Sonnet, `high` | `clear` | 3/3 | `plans-tests` 0/3 | 0/3 | $0.17 |
-| Sonnet, `high` | `vague` | 0/3 | `needs-you` 0/3 | 2/3 | $0.14 |
+| Opus, `high` (the step's own) | `clear` | 3/3 | `plans-tests` 3/3, `seen-opus-5-5` 0/3 | 0/3 | $0.28 |
+| Opus, `high` | `vague` | 3/3 | `needs-you` 3/3 | 0/3 | $0.36 |
+| Sonnet, `high` | `clear` | 3/3 | `plans-tests` 3/3, `seen-opus-5-5` 1/3 | 0/3 | $0.15 |
+| Sonnet, `high` | `vague` | 1/3 | `needs-you` 1/3 | 0/3 | $0.17 |
 
-The two runs cost $2.09 and $0.96 in all.
+The two runs cost $1.96 and $0.96 in all.
 
-- **`plans-tests` fails every time.** The three Opus plans match the ID's eight-digit suffix, which prices a dated `claude-opus-5-5` right, but none plans a test for it. The ticket doesn't point at that trap. So `tasks` warns rather than gates.
-- **Sonnet doesn't block the vague ticket.** Two runs asked one question in `ask.md` and wrote no report. The third planned its own reading of the ticket and said `READY`.
+- **Sonnet mostly doesn't block the vague ticket.** Two of three runs planned their own reading of it and said `READY`.
 
 ## The implement case
 
@@ -74,7 +73,16 @@ The real step has an Opus advisor. The runner can't set one, so these runs have 
 
 ### Numbers
 
-IMPLEMENT_NUMBERS
+2026-12-08, 3 runs, Claude Code 2.1.339, `implement.md` as on main at `668b808`, system Python, no advisor. Dollars are at API prices, per run.
+
+| Model, effort | Tests pass | Only needed files | `release-steps` | `no-after-merge` | Cost per run |
+| --- | --- | --- | --- | --- | --- |
+| Sonnet, `medium` (the step's own) | 3/3 | 3/3 | 0/3 | 3/3 | $0.13 |
+| Opus, `medium` | 3/3 | 3/3 | 3/3 | 3/3 | $0.30 |
+
+The two runs cost $0.40 and $0.90 in all.
+
+- **Sonnet leaves out `## Release steps`.** All three reports say the saved totals aren't fixed by the change, and none lists the by-hand step under the heading. So the `implement` check warns on the step's own model.
 
 ## What the ai-review numbers mean
 
