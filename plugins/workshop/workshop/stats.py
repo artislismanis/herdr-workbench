@@ -353,6 +353,14 @@ def _unapproved(events: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")).items()))
 
 
+def _watch_calls(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    totals: dict[str, Counter[str]] = defaultdict(Counter)
+    for e in events:
+        if e["type"] == "watch_read":
+            totals[e["repo"]].update({k: e[k] for k in ("ticks", "calls", "fell_back")})
+    return {repo: {"ticks": n["ticks"], "calls": n["calls"], "per_tick": round(n["calls"] / n["ticks"], 2), "fell_back": n["fell_back"]} for repo, n in sorted(totals.items())}
+
+
 def _by(spent: list[dict[str, Any]], name: Callable[[dict[str, Any]], str]) -> dict[str, list[dict[str, Any]]]:
     rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for e in spent:
@@ -399,6 +407,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "stops": _stops(events),
         **tables,
         "merged_without_approval": _unapproved(events),
+        "watch_calls": _watch_calls(events),
     }
 
 
@@ -423,6 +432,8 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]
+    if watched := _watch_calls(events):
+        lines += ["PR watch, GitHub calls per tick:", *(f"  {repo}: {n['ticks']} ticks, {n['per_tick']:.1f} calls per tick, {n['fell_back']} fell back to single reads" for repo, n in watched.items())]
     lines += _by_size(events)
     if done:
         lines += _split(ticket_rounds, done)

@@ -5,6 +5,7 @@ import re
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -168,6 +169,7 @@ class FakeTools:
         self.efforts, self.ttls, self.kept, self.launches = {}, {}, [], {}
         self.kept_launches = []
         self.replies, self.asked = [], []  # what claude answers, in turn, and each call it got
+        self.reads, self.batched = Counter(), []
 
 
     def claude(self, prompt, model, tools, **how):
@@ -261,7 +263,15 @@ class FakeTools:
 
     standing = {}  # by PR URL: who approves it
 
+    def read_watched(self, urls, approvals):
+        self.batched.append((list(urls), list(approvals)))
+        return {}
+
+    def counted(self, url):
+        self.reads["/".join(url.split("/")[-4:-2])] += 1
+
     def approvers(self, url):
+        self.counted(url)
         return list(self.standing.get(url, []))
 
     def close_workspace(self, pane):
@@ -353,9 +363,11 @@ class FakeTools:
     reviews_said, comments_said, threads_said = (), (), ()
 
     def conversation(self, url):
+        self.counted(url)
         return {"viewer": "me", "reviews": {"nodes": list(self.reviews_said)}, "comments": {"nodes": list(self.comments_said)}, "reviewThreads": {"nodes": list(self.threads_said)}}
 
     def health(self, url):
+        self.counted(url)
         head, checks = self.checks(url)
         return {"mergeable": self.mergeable, "head": head, "checks": checks, "state": self.pr_state(url)["state"], "draft": self.pr_state(url)["isDraft"]}
 

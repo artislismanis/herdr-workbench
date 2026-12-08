@@ -12,7 +12,8 @@ import socket
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -36,14 +37,22 @@ WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ "$(date +%s)" -ge
 USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
 # 100 reviews, as each reply you make to a thread is a review too.
-APPROVALS_QUERY = "query($url: URI!) { resource(url: $url) { ... on PullRequest { author { login } reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } } } } }"
+APPROVAL_REVIEWS = "reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } }"
+APPROVALS_QUERY = f"query($url: URI!) {{ resource(url: $url) {{ ... on PullRequest {{ author {{ login }} {APPROVAL_REVIEWS} }} }} }}"
 COPILOT ="""query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
   reviews(last: 50) { nodes { author { login } submittedAt } }
   reviewThreads(first: 100) { nodes { id isResolved path line comments(first: 1) { nodes { databaseId author { login } body } } } } } } }"""
-CONVERSATION = """query($owner: String!, $repo: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+SAID = """
   reviews(last: 30) { nodes { databaseId state body author { login __typename } } }
   comments(last: 30) { nodes { databaseId body author { login __typename } } }
-  reviewThreads(first: 100) { nodes { isResolved path line comments(first: 20) { nodes { databaseId body author { login __typename } } } } } } } }"""
+  reviewThreads(first: 100) { nodes { isResolved path line comments(first: 20) { nodes { databaseId body author { login __typename } } } } }"""
+CONVERSATION = f"query($owner: String!, $repo: String!, $number: Int!) {{ viewer {{ login }} repository(owner: $owner, name: $repo) {{ pullRequest(number: $number) {{{SAID} }} }} }}"
+# One watched PR in the batched read: its health, its conversation and whose approval stands.
+WATCHED = f"""fragment watched on PullRequest {{
+  state isDraft mergeable headRefOid
+  commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ __typename ... on CheckRun {{ name status conclusion detailsUrl }} ... on StatusContext {{ context state targetUrl }} }} }} }} }} }} }}{SAID}
+  author {{ login }}
+  approvals: {APPROVAL_REVIEWS} }}"""
 PR_CONTEXT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
   reviews(last: 30) { nodes { state body author { login } } }
   comments(last: 30) { nodes { body author { login } } }
@@ -100,6 +109,22 @@ def last_pane(layout: dict[str, Any], pane: str) -> str:
 
 def _checks(pr: dict[str, Any]) -> list[dict[str, str]]:
     return [{"name": c.get("name") or c.get("context", ""), "state": (c.get("conclusion") or c.get("status") or "") if c.get("__typename") == "CheckRun" else c.get("state", ""), "link": c.get("detailsUrl") or c.get("targetUrl") or ""} for c in pr["statusCheckRollup"] or []]
+
+
+def owner_repo(url: str) -> str:
+    return "/".join(url.rstrip("/").split("/")[-4:-2])
+
+
+def _health(pr: dict[str, Any]) -> dict[str, Any]:
+    return {"state": pr["state"], "draft": pr["isDraft"], "mergeable": pr.get("mergeable") or "UNKNOWN", "head": pr["headRefOid"], "checks": _checks(pr)}
+
+
+def _approved(pr: dict[str, Any]) -> list[str]:
+    return [who for who, review in prs.latest_reviews(pr).items() if review["state"] == "APPROVED"]
+
+
+def _key(read: str, *args: Any) -> tuple[str, ...]:
+    return (read, *map(repr, args))
 
 
 class CommitRefused(ToolError):
@@ -297,11 +322,56 @@ class Tools:
     def warm(self, read: str, *args: Any) -> Any:
         """A read made before the lock, for the next same call to use once."""
         found = getattr(self, read)(*args)
-        self.__dict__.setdefault("warmed", {})[(read, *map(repr, args))] = found
+        self._seed(found, read, *args)
         return found
 
+    def _seed(self, found: Any, read: str, *args: Any) -> None:
+        self.__dict__.setdefault("warmed", {})[_key(read, *args)] = found
+
     def _warmed(self, read: str, *args: Any) -> Any:
-        return self.__dict__.get("warmed", {}).pop((read, *map(repr, args)), None)
+        return self.__dict__.get("warmed", {}).pop(_key(read, *args), None)
+
+    @property
+    def reads(self) -> Counter[str]:
+        """How many calls this process has made to GitHub for PR health, conversations and approvals, by owner/repo."""
+        return self.__dict__.setdefault("counted", Counter())
+
+    def read_watched(self, urls: Sequence[str], approvals: Collection[str]) -> dict[str, str]:
+        """Warms the watch's reads with one query per repo, and says why each repo that failed did. A PR it misses is read on its own."""
+        repos: dict[str, list[str]] = {}
+        for url in dict.fromkeys(urls):
+            if re.search(r"[^/]+/[^/]+/pull/[0-9]+/?$", url):
+                repos.setdefault(owner_repo(url), []).append(url)
+        failed = {}
+        for name, group in repos.items():
+            owner, repo = name.split("/")
+            aliases = " ".join(f"p{n}: pullRequest(number: {int(url.rstrip('/').rsplit('/', 1)[-1])}) {{ ...watched }}" for n, url in enumerate(group))
+            query = f"query($owner: String!, $repo: String!) {{ viewer {{ login }} repository(owner: $owner, name: $repo) {{ {aliases} }} }}\n{WATCHED}"
+            self.reads[name] += 1
+            try:
+                data = run_json("gh", "api", "graphql", "-f", f"owner={owner}", "-f", f"repo={repo}", "-f", f"query={query}")["data"]
+                seeds = [
+                    seed for n, url in enumerate(group) if (pr := data["repository"].get(f"p{n}"))
+                    for seed in self._seeds(url, pr, data["viewer"]["login"], url in approvals)
+                ]
+            except (ToolError, OSError, KeyError, TypeError, ValueError) as refused:  # a reply of the wrong shape mustn't stop the tick
+                failed[name] = str(refused)
+                continue
+            for found, read, url in seeds:  # only once every PR parsed, so a failed repo seeds nothing
+                self._seed(found, read, url)
+        return failed
+
+    def _seeds(self, url: str, pr: dict[str, Any], viewer: str, approvals: bool) -> list[tuple[Any, str, str]]:
+        found = []
+        commits = pr["commits"]["nodes"]
+        rollup = commits[-1]["commit"]["statusCheckRollup"] if commits else None
+        contexts = rollup["contexts"] if rollup else {"nodes": [], "pageInfo": {"hasNextPage": False}}
+        if not contexts["pageInfo"]["hasNextPage"]:  # more checks than one page holds are left to gh, which reads them all
+            found.append((_health(pr | {"statusCheckRollup": contexts["nodes"]}), "health", url))
+        found.append(({part: pr[part] for part in ("reviews", "comments", "reviewThreads")} | {"viewer": viewer}, "conversation", url))
+        if approvals:
+            found.append((_approved({"author": pr["author"], "reviews": pr["approvals"]}), "approvers", url))
+        return found
 
     def identity_ok(self, repo: Path) -> bool:
         settings = ("user.name", "user.email")
@@ -430,10 +500,13 @@ class Tools:
 
     def approvers(self, url: str) -> list[str]:
         """Whose approval stands on the PR. Read by GraphQL, as gh pr view doesn't say which reviewers are bots."""
+        if (hit := self._warmed("approvers", url)) is not None:
+            return hit
+        self.reads[owner_repo(url)] += 1
         pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={APPROVALS_QUERY}")["data"]["resource"]
         if not pr:
             raise ToolError(f"GitHub has no PR at {url}")
-        return [who for who, review in prs.latest_reviews(pr).items() if review["state"] == "APPROVED"]
+        return _approved(pr)
 
     def rerequest(self, repo: Path, number: str, also: Sequence[str] = ()) -> None:
         """Those who asked for changes, as nobody else is holding the PR, and also those a push cost an approval."""
@@ -524,13 +597,14 @@ class Tools:
         """What the watch looks at, in one read. mergeable is UNKNOWN until GitHub has worked it out."""
         if (hit := self._warmed("health", url)) is not None:
             return hit
-        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,statusCheckRollup")
-        return {"state": pr["state"], "draft": pr["isDraft"], "mergeable": pr.get("mergeable") or "UNKNOWN", "head": pr["headRefOid"], "checks": _checks(pr)}
+        self.reads[owner_repo(url)] += 1
+        return _health(run_json("gh", "pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,statusCheckRollup"))
 
     def conversation(self, url: str) -> dict[str, Any]:
         """The PR's reviews, comments and threads, and viewer, your own login. The reply's brief and the watch both read it."""
         if (hit := self._warmed("conversation", url)) is not None:
             return hit
+        self.reads[owner_repo(url)] += 1
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
         data = run_json("gh", "api", "graphql", "-F", f"owner={owner}", "-F", f"repo={repo}", "-F", f"number={number}", "-f", f"query={CONVERSATION}")["data"]
         return data["repository"]["pullRequest"] | {"viewer": data["viewer"]["login"]}
