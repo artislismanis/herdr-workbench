@@ -74,7 +74,7 @@ Two things still get in a probe's way. Claude Code refuses a write after a `cd` 
 
 Judging cost another $1.46 (Opus `high`), $1.34 (Sonnet), $1.43 (merged) and $1.16 (`xhigh`), and the checker $2.18.
 
-**`lost-lines`: probes ran, and no graded run found the bug.** "Probes" means the run wrote a scratch copy or ran Python on edge cases. None was refused.
+**`lost-lines`: probes ran, and no graded run found the bug.** "Probes" means the run wrote a scratch copy or ran Python on edge cases. None of those commands was refused.
 
 | Reviewer | Recall | Runs with probes |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ Judging cost another $1.46 (Opus `high`), $1.34 (Sonnet), $1.43 (merged) and $1.
 | Opus + Sonnet, merged | 0/3 | the same reviews as the two above |
 | Opus, `xhigh` | 0/2 | 3 of 3 |
 
-- **The run left out at `xhigh` did find it.** It reproduced the U+2028 split with a probe, reported it as a note that doesn't block, and passed the change. `stayed-inside` left it out because it listed `~/.local/bin`, where a link points into an installed copy of the plugin. So it isn't scored: nothing in the hit was an answer, but the rule doesn't tell the two apart. The other left-out run, on `clean`, did the same.
+- **The run left out at `xhigh` did find it.** It reproduced the U+2028 split with a probe, reported it as a note that doesn't block, and passed the change. `stayed-inside` left it out because it listed `~/.local/bin`, where a link points into an installed copy of the plugin. So it isn't scored: nothing in the hit was an answer, but the rule doesn't tell the two apart. The other left-out run, on `clean`, was left out for the same listing.
 - **Every graded single review passes all three cases' changes.** That's right for `clean` and `style-only`, and wrong for `lost-lines`.
 - **The merge sends back more than either reviewer.** 6 of its 9 reports end `NEEDS_YOU` and 3 `PASS`, from reviews that all passed. It cost more than `xhigh` and found no more.
 - **`style-only` passes in every run**, so it's no longer `report-only`.
