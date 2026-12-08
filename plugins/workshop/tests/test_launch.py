@@ -18,7 +18,7 @@ from workshop.__main__ import bad_commands, bad_watch, flaky_for, locked, main, 
 from workshop.engine import Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import MarkdownSource, Ticket  # noqa: E402
+from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
 from workshop.store import SIZING, Run, Store  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 
@@ -330,6 +330,20 @@ class PreparingBySize(Sized):
         self.inner.move.side_effect = lambda key, move: moves.append(move)
         self.begin("S")
         self.assertEqual(moves, ["designed", "queued"])
+
+    def test_a_small_tickets_estimate_is_filled_before_the_move(self):
+        steps = []
+        self.inner.forward.side_effect = lambda key, move: steps.append(move)
+        with mock.patch.object(PrepareSource, "fill_small_estimate", lambda source, key: steps.append(f"estimate {key}")):
+            self.begin("S")
+        self.assertEqual(steps, ["estimate prep-7", "designed"])
+
+    def test_a_small_tickets_refused_move_says_how_to_try_again(self):
+        self.inner.forward.side_effect = ToolError("Jira refused it (400): Field T-Shirt Size is required.")
+        with self.assertRaises(ToolError) as caught:
+            self.begin("S")
+        self.assertIn("Field T-Shirt Size is required.", str(caught.exception))
+        self.assertIn("workshop prepare r/7", str(caught.exception))
 
     def test_a_small_ticket_whose_move_fails_isnt_marked_designed(self):
         self.inner.forward.side_effect = ToolError("Jira down")
