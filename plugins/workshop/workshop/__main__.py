@@ -21,7 +21,7 @@ from .board import show
 from .boardview import Work, full_pile, heading, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
-from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, QUIET_MINUTES, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
+from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import FOLLOW_UP_FIELDS, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_liveness, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, queue_held, read_limits, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
@@ -260,7 +260,7 @@ def main(argv: list[str]) -> int:
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
-    engine = Engine(Tools(token), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES))
+    engine = Engine(Tools(token), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES))
     try:
         match command:
             case "tick":

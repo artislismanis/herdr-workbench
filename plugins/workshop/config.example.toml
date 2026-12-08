@@ -21,6 +21,7 @@
 # max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. README: Cost
 # budget_stop = true          # false: a notice at 100% instead of the stop. A repo's table can set it too
 # quiet_minutes = 20          # a working agent whose pane and branch show nothing new this long is told to carry on, once
+# prompt_minutes = 10         # an agent at a prompt in its pane this long stops the run for you
 
 
 # ══ 1. Required ══════════════════════════════════════════════════════════════════════════════════

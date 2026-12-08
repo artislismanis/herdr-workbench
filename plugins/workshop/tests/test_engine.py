@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.__main__ import advance_all  # noqa: E402
-from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
+from workshop.engine import PREFIX, PROMPT_MINUTES, STEP_TIMEOUT, Engine, Park  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
@@ -344,19 +344,23 @@ class Parking(Case):
             self.start()
         self.assertEqual(self.source.claimed, [])
 
-    def test_a_blocked_agent_parks_the_run_and_says_so_once(self):
-        run = self.start()
-        self.tools.statuses["ws-de-1"] = "blocked"
+    def at_a_prompt(self, run):
+        """herdr's blocked is read off the screen, so the run stops only once it has held for prompt_minutes."""
+        self.tools.statuses[run.step_agent or run.agent] = "blocked"
         run = self.engine.advance(run)
+        self.now += PROMPT_MINUTES * 60 + 1
+        return self.engine.advance(run)
+
+    def test_a_blocked_agent_parks_the_run_and_says_so_once(self):
+        run = self.at_a_prompt(self.start())
         self.assertEqual(run.status, "parked")
         self.engine.advance(run)
         self.assertEqual(len([r for r in self.source.reports if "Started" not in r]), 1)
 
     def test_a_blocked_agent_says_what_its_pane_is_asking(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"] = "blocked"
         self.tools.screens[run.pane] = "Hook asks: edit an existing test? | 1. Yes 2. No"
-        self.assertEqual(self.engine.advance(run).reason, "Agent ws-de-1 is waiting for an answer in its pane: Hook asks: edit an existing test? | 1. Yes 2. No")
+        self.assertEqual(self.at_a_prompt(run).reason, "Agent ws-de-1 is waiting for an answer in its pane: Hook asks: edit an existing test? | 1. Yes 2. No. It had said blocked for 10 minutes.")
 
     def test_going_quiet_without_a_report_parks(self):
         run = self.start()
@@ -430,6 +434,8 @@ class Recovers(Case):
     def test_a_run_parked_on_a_pane_prompt_goes_on_once_the_agent_has_finished(self):
         run = self.start()
         self.tools.statuses["ws-de-1"] = "blocked"
+        self.engine.advance(run)
+        self.now += PROMPT_MINUTES * 60 + 1
         self.assertIn("is waiting for an answer in its pane", self.engine.advance(run).reason)
         notes = len(self.tools.notes)
         advance_all(self.engine)

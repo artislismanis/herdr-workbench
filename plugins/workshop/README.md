@@ -434,6 +434,8 @@ Some stops need no judgement, so a rule takes them before the run parks. Nothing
 
 The quiet rule catches a turn that froze, as after a dropped connection. herdr reads the agent's state off its screen, so the frozen spinner still reads as working. A working Claude counts the seconds on screen, so a pane that holds still has stopped. Each tick compares all the pane shows and the branch head with the last tick. Output or a new commit resets the clock. An agent that waits on its own background work and a pane that can't be read are left alone. It covers talks too. A second freeze in the step stops the run with the end of the pane in the reason. Set `quiet_minutes` at the top of the config.
 
+Two more bounds stop a run for you. An agent at a prompt in its pane stops the run after `prompt_minutes`, 10 by default. herdr reads that off the screen too, so a pane that still moves starts the count again. A step still going at twice its time limit stops at that deadline, with the end of the pane in the reason. A wait for a usage limit doesn't count, and a rule's restart keeps the deadline. herdr's `unknown` never counts as done, as only the report proves a step finished. Each stop says what herdr last said and for how long.
+
 Four more stops clear themselves, with no rule count and an event in the log:
 
 - A checkout removed under a run is made again from its branch, and logs `worktree_gone`. A branch that went with it parks the run, as its commits are lost.

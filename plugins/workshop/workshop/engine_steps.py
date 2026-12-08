@@ -99,12 +99,18 @@ class Steps:
             return
         agent = run.step_agent or run.agent
         status = self.tools.agent_status(agent)
-        if status != "working":
-            run.pane_mark = ""
+        if status != run.agent_seen:
+            run.agent_seen, run.seen_since, run.pane_mark = status, self.clock(), ""
         if step.get("interactive"):
             self._talk(run, step, agent, status)
             return
         said = status
+        run.deadline_from = run.deadline_from or self.clock()  # kept over a rule's restart, and set afresh after a stop or a finished step
+        limit = step.get("minutes", STEP_TIMEOUT / 60) * 60
+        # Outside the agent's own time limit, which a status other than working never reaches. A usage limit's wait doesn't count.
+        if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
+            tail = self._tail(run)
+            raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes." + (f" Its pane: {tail}" if tail else ""))
         # The report ends the step, even with a background task the transcript never closed, such as one it killed.
         if status not in ("working", "blocked", "gone") and not self._reported(run, step) and self.tools.background(Path(run.worktree), run.started_at):
             status = "working"  # it ended its turn to wait for its own background work, and wakes when that's done
@@ -112,15 +118,23 @@ class Steps:
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
                 self._end_wait(run)
                 run.started_at = self.clock()
-            if self.clock() - run.started_at > step.get("minutes", STEP_TIMEOUT / 60) * 60:
+            if self.clock() - run.started_at > limit:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             if said == "working":  # one waiting on its own background work holds still by design
                 self._quiet(run, agent)
             return
         if status == "blocked":
+            # herdr reads blocked off the screen, so a pane that still moves isn't at a prompt.
+            if self._moved(run):
+                run.seen_since = self.clock()
+            waited = self.clock() - run.seen_since
+            if waited <= self.prompt_minutes * 60:
+                return
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
             shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
-            raise Park(f"Agent {agent} {WAITING}" + (f": {shown}" if shown else "."))
+            raise Park(f"Agent {agent} {WAITING}" + (f": {shown}." if shown else ".") + f" It had said blocked for {int(waited // 60)} minutes.")
+        if status == "unknown" and not self._reported(run, step) and not self._ask_file(run).exists():
+            return  # only the report, or a question, proves a turn ended
         if status == "gone":
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if not self._waits_for_limit(run, step, agent):
@@ -128,17 +142,26 @@ class Steps:
 
     def _quiet(self, run: Run, agent: str) -> None:
         """herdr reads Claude's state off the screen, so a turn frozen mid-tool, as after a dropped connection, still says working. Its spinner's timer stops, so a pane and branch head that hold still for quiet_minutes mean it has stopped."""
-        shown = self.tools.pane_text(run.step_pane if run.step_agent else run.pane)
-        if not shown:  # nothing read is no evidence either way
-            return
-        mark = hashlib.sha256(f"{shown}\0{self.tools.head(Path(run.worktree))}".encode()).hexdigest()
-        if mark != run.pane_mark:
-            run.pane_mark, run.moved_at = mark, self.clock()
+        if self._moved(run) is not False:  # nothing read is no evidence either way
             return
         still = self.clock() - max(run.moved_at, run.started_at)
         if still > self.quiet_minutes * 60:
-            tail = " | ".join(line.strip() for line in shown.splitlines() if line.strip())[-300:]
-            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Its pane: {tail}")
+            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Its pane: {self._tail(run)}")
+
+    def _moved(self, run: Run) -> bool | None:
+        """Whether the agent's pane or branch head changed since the last look, or None if the pane can't be read."""
+        shown = self.tools.pane_text(run.step_pane if run.step_agent else run.pane)
+        if not shown:
+            return None
+        mark = hashlib.sha256(f"{shown}\0{self.tools.head(Path(run.worktree))}".encode()).hexdigest()
+        if mark == run.pane_mark:
+            return False
+        run.pane_mark, run.moved_at = mark, self.clock()
+        return True
+
+    def _tail(self, run: Run) -> str:
+        shown = self.tools.pane_text(run.step_pane if run.step_agent else run.pane)
+        return " | ".join(line.strip() for line in shown.splitlines() if line.strip())[-300:]
 
     def _unchanged(self, run: Run, step: dict[str, Any]) -> bool:
         """A read-only step that passed, or wrote its text for, this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
@@ -172,6 +195,8 @@ class Steps:
                 return True
             self._end_wait(run)
             self.tools.prompt(agent, CUT_OFF)
+            if run.deadline_from:
+                run.deadline_from += self.clock() - run.started_at  # set when the cut-off began
             run.started_at = self.clock()
             return True
         if run.cut_step == step["id"] or not (resets := self.tools.cut_off(Path(run.worktree), run.started_at)):
@@ -498,7 +523,7 @@ class Steps:
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
 
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
-        run.cut_step = ""
+        run.cut_step, run.deadline_from = "", 0.0
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
