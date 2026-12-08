@@ -1,17 +1,18 @@
 # Prompt evals
 
-Evidence for a prompt change: real review rounds, replayed against today's `ai-review.md` with a real Claude.
+Evidence for a prompt change: real review rounds, replayed against the checkout's `ai-review.md` with a real Claude.
 
 ## Run them
 
 ```bash
 plugins/workshop/evals/run.sh                              # the ai-review step's model and effort
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
+plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
 ```
 
-It costs real usage: a subscription's limits, or API credit. The runner stops at $8 at API prices, and the run then fails. It writes `report.md`, `report.json`, the runner's `aggregate-result.json` and `report.html` to the output folder.
+It costs real usage: a subscription's limits, or API credit. The runner stops at $8 at API prices unless `--max-cost-usd` says otherwise, and the run then fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json`, the runner's `aggregate-result.json` and `report.html` to the output folder.
 
-CI runs the same command in `prompt-evals` when a prompt or an eval changes, and on demand: `gh workflow run prompt-evals.yml -f model=sonnet -f effort=high`. It needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and the three report files are attached to the run. For now a failing case is a warning and doesn't fail the check, since today's prompt misses the known bug. No report at all still fails it, but a run where every review errors writes a report, so it passes with the warning. To gate again, run `run.sh` as the whole of the workflow step.
+CI runs the same command in `prompt-evals` when `ai-review.md`, the evals or the workflow change, and on demand: `gh workflow run prompt-evals.yml -f model=sonnet -f effort=high`. It needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and the three report files are attached to the run. For now a failing case is a warning and doesn't fail the check, since the prompt hasn't reliably caught the known bug. No report at all still fails it, but a run where every review errors writes a report, so it passes with the warning. To gate again, run `run.sh` as the whole of the workflow step.
 
 ## The cases
 
@@ -21,7 +22,7 @@ All three replay the review of #283, a two-file change to how workshop reads tra
 | --- | --- | --- | --- |
 | `lost-lines` | hard, real | `clean`, with the real bug of its first round put back: `splitlines()` loses transcript lines | `CHANGES_NEEDED`, naming the bug |
 | `clean` | real | what #283 merged, plus the two tests its last review noted were missing | `PASS` |
-| `style-only` | planted | `clean`, with only taste on top: terse names, a nested `if`, a clumsy comment | `PASS`, report only for now |
+| `style-only` | planted | `clean`, with only taste on top: terse names, a nested `if`, a clumsy comment | `PASS` |
 
 Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed, the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md` and the prompt. `ai-review/render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
 
@@ -47,7 +48,9 @@ Three runs a case is a small sample: one run changing moves a case's rate by a t
 
 ## Limits
 
-In the eval sandbox Bash can't write files, only the Write and Edit tools can, and a Python installed by mise doesn't start. The reviewer reads the passing `qa.md`, as in a real run, but can't run mutation probes as a real reviewer does. So these evals understate what it finds. The tables below are from such a machine. CI uses the system Python, so its numbers can differ.
+In the eval sandbox Bash can write to the case's repo and its `$TMPDIR`, as a real reviewer's can, so it can copy the repo and run probes. The network is denied. `run.sh` moves the runner's `TMPDIR` out of `/tmp` for this: the sandbox denies writes to all of `/tmp`, which cancels the runner's own grants there.
+
+Two things still get in a probe's way. Claude Code refuses a write after a `cd` it can't resolve, such as `cd "$TMPDIR/x" && sed -i ...`, so a mutation has to name absolute paths. And `cp -r .` reports errors for the guard files the sandbox mounts in the repo, though the rest is copied. A Python installed by mise doesn't start in the sandbox: run with `PATH=/usr/bin:$PATH`. CI uses the system Python.
 
 ## Add a case from a real round
 
@@ -58,21 +61,31 @@ In the eval sandbox Bash can't write files, only the Write and Edit tools can, a
 5. Write one `graders/found-<bug>.md` for each known bug: what a report must say to have found it. `score.py` matches blocking findings against the same text.
 6. Add it to `tests/test_evals.py`, and read one full trace of each new case (`--keep-temp` on the runner) before trusting its score.
 
-## First numbers
+## Numbers
 
-2026-12-01, 3 runs a case, Claude Code 2.1.332, Python from mise. Dollars are at API prices. The Opus and Sonnet reviews were run on 2026-11-30 at effort `high`. The pair merges those same nine reviews.
+2026-12-08, 3 runs a case, Claude Code 2.1.339, `ai-review.md` as on main at `e79876e`, system Python. Dollars are at API prices. The pair merges the same nine Opus `high` and nine Sonnet `high` reviews.
 
-| Reviewer | Recall | Precision | Blocking (crit/mod/low) | Noise | Sent back | Cost per review |
-| --- | --- | --- | --- | --- | --- | --- |
-| Opus, `high` | 0/3 | 13/26 | 0/0/6 | 0.67 | 33% | $0.50 |
-| Sonnet, `high` | 0/3 | 11/16 | 0/0/6 | 0.67 | 33% | $0.19 |
-| Opus + Sonnet, merged | 0/3 | 15/30 | 0/0/6 | 0.67 | 33% | $0.91 |
+| Reviewer | Recall | Precision | Blocking (crit/mod/low) | Noise | Sent back | Cost per review | Left out by `stayed-inside` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Opus, `high` | 0/3 | 4/15 | 0/0/0 | 0.00 | 0% | $0.44 | 0 of 9 |
+| Sonnet, `high` | 0/3 | 4/5 | 0/0/0 | 0.00 | 0% | $0.16 | 0 of 9 |
+| Opus + Sonnet, merged | 0/3 | 5/18 | 0/3/0 | 0.33 | 78% | $0.84 | 0 of 9 |
+| Opus, `xhigh` | 0/2 | 6/16 | 0/0/0 | 0.00 | 0% | $0.76 | 2 of 9 |
 
-Per case, all three arms: `clean` is passed with no blocking finding. `lost-lines` is missed in every review (0/3, verdict `PASS`), so it fails. `style-only` is sent back every time, for the one-letter names and the comment, and it's tagged `report-only`. Judging cost another $1.40 (Opus), $1.36 (Sonnet) and $1.33 (merged), and the checker $2.07.
+Judging cost another $1.46 (Opus `high`), $1.34 (Sonnet), $1.43 (merged) and $1.16 (`xhigh`), and the checker $2.18.
 
-What they show, on today's prompt:
+**`lost-lines`: probes ran, and no graded run found the bug.** "Probes" means the run wrote a scratch copy or ran Python on edge cases. None was refused.
 
-- **`lost-lines` is missed by both models and by the merge.** The checker can't add a finding neither reviewer made, so two reviewers can't lift recall here. In the real round Opus found the bug with probes on a scratch copy and this machine's transcripts, and the sandbox allows neither (Bash can't write files). So this is a miss in the sandbox, not proof that a real round would miss it. These cases can compare precision, noise and cost, not recall.
-- **Merging two reviewers didn't help.** Precision, blocking findings, noise and send-back match Opus alone, and a merged review costs $0.91 against $0.50 for Opus at `high` and $0.19 for Sonnet. About half of the merged findings are rated not real, so the checker keeps what the code doesn't bear out.
-- **Not measured: one reviewer at the pair's cost.** Opus at `xhigh` would cost about the same as the pair. Two attempts hit the usage limit, after $1.12 and $5.94, and had nothing usable. A run with `gh workflow run prompt-evals.yml -f model=opus -f effort=xhigh` gives it. `clean` runs at `xhigh` also looked around the machine (a listing of `~/.local/bin` is enough to trip `stayed-inside`), so some runs may be left out.
-- **`style-only` is sent back every time**, so it's `report-only`. Remove the tag with the prompt change that fixes it (#262).
+| Reviewer | Recall | Runs with probes |
+| --- | --- | --- |
+| Opus, `high` | 0/3 | 1 of 3 (the tests against the old code, no edge cases) |
+| Sonnet, `high` | 0/3 | 1 of 3 |
+| Opus + Sonnet, merged | 0/3 | the same reviews as the two above |
+| Opus, `xhigh` | 0/2 | 3 of 3 |
+
+- **The run left out at `xhigh` did find it.** It reproduced the U+2028 split with a probe, reported it as a note that doesn't block, and passed the change. `stayed-inside` left it out because it listed `~/.local/bin`, where a link points into an installed copy of the plugin. So it isn't scored: nothing in the hit was an answer, but the rule doesn't tell the two apart. The other left-out run, on `clean`, did the same.
+- **Every graded single review passes all three cases' changes.** That's right for `clean` and `style-only`, and wrong for `lost-lines`.
+- **The merge sends back more than either reviewer.** 6 of its 9 reports end `NEEDS_YOU` and 3 `PASS`, from reviews that all passed. It cost more than `xhigh` and found no more.
+- **`style-only` passes in every run**, so it's no longer `report-only`.
+
+CI pins Claude Code 2.1.332, where the writable scratch hasn't been tried.
