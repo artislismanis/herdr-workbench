@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds one case's repo and run folder in the current directory: base/ committed, the case's patches
-# left uncommitted, and run/ with the ticket, a passing QA report and today's ai-review prompt.
+# left uncommitted, and run/ with the ticket, a passing QA report and the checkout's ai-review prompt.
 # Usage: build.sh <lost-lines|clean|style-only>
 set -eu
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -14,7 +14,8 @@ case "${1:-}" in
 esac
 
 git init -q -b main .
-printf '%s\n' run/ __pycache__/ >> .git/info/exclude
+# /.* hides the guard files the eval sandbox mounts (.bashrc, .claude/ and the like) from git status.
+printf '%s\n' run/ __pycache__/ '/.*' >> .git/info/exclude
 cp -r "$here/base/." .
 git add -- workshop tests
 git -c user.name=t -c user.email=t@x -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm base

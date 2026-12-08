@@ -1,6 +1,6 @@
 name: prompt-evals
-# Replays real review rounds against today's ai-review prompt, with a real Claude, when a prompt or an
-# eval changes. It needs a CLAUDE_CODE_OAUTH_TOKEN repo secret (from `claude setup-token`, runs count
+# Replays real review rounds against the ai-review prompt, with a real Claude, when ai-review.md, the
+# evals or this workflow change. It needs a CLAUDE_CODE_OAUTH_TOKEN repo secret (from `claude setup-token`, runs count
 # against that subscription's limits) or an ANTHROPIC_API_KEY (runs cost API credit), and skips without
 # either.
 on:

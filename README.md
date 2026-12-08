@@ -125,7 +125,7 @@ Other workflows:
 
 - `bump-plugins`, on the 1st and 15th: moves the plugin commits in `pins` to upstream's tip and opens a draft PR with a compare link for each. Reviewing those diffs and merging is the approval. Close and reopen the PR to run CI on it. Dependabot bumps the Actions on the same days, after a week's cooldown.
 - `skill-evals`, when a skill changes: runs the eval cases of `workshop-config` and `operate-workshop` against a real Claude. Needs an `ANTHROPIC_API_KEY` repo secret and skips without one. The HTML report is attached to the run.
-- `prompt-evals`, when a workshop prompt changes: replays real review rounds against `ai-review.md` and reports recall, noise and cost per review ([how](plugins/workshop/evals/README.md)). Needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret and skips without one. The reports are attached to the run.
+- `prompt-evals`, when `ai-review.md`, the evals or the workflow change: replays real review rounds against `ai-review.md` and reports recall, noise and cost per review ([how](plugins/workshop/evals/README.md)). Needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret and skips without one. The reports are attached to the run.
 
 ## Licence
 

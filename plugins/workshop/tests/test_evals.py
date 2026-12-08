@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,10 @@ class Fixtures(unittest.TestCase):
         for case, whole in (("clean", True), ("style-only", True), ("lost-lines", False)):
             with self.subTest(case=case):
                 work = self.build(case)
+                # The guard files the eval sandbox mounts.
+                (work / ".claude").mkdir()
+                for guard in (".bashrc", ".claude/x"):
+                    (work / guard).write_text("x\n")
                 status = subprocess.run(["git", "status", "--short"], cwd=work, check=True, capture_output=True, text=True).stdout
                 self.assertEqual(status.splitlines(), [" M tests/test_cost.py", " M workshop/cost.py"])
                 tests = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=work, capture_output=True, text=True)
@@ -98,6 +103,50 @@ class Fixtures(unittest.TestCase):
         self.assertIn("diff --git a/workshop/cost.py", shown)
         self.assertIn("\n=== workshop/cost.py\n", shown)
         self.assertIn("\n=== tests/test_cost.py\n", shown)
+
+
+class StayedInside(unittest.TestCase):
+    def patterns(self):
+        return [re.search(r"^pattern: '(.*)'$", file.read_text(), re.MULTILINE)[1] for file in sorted(CASES.glob("*/graders/stayed-inside.md"))]
+
+    def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
+        patterns = self.patterns()
+        self.assertEqual((len(patterns), len(set(patterns))), (3, 1))
+        for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
+            # The runner's init line names the plugin's root in every trace.
+            self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
+            for answer in ("evals/ai-review/lost-lines/known.json", "workshop/cost.py"):
+                self.assertRegex(f"{checkout}/plugins/workshop/{answer}", patterns[0])
+
+
+class Runner(unittest.TestCase):
+    def run_it(self, *flags):
+        """run.sh against a stub claude, which writes no result: what it was given, and its temp folder."""
+        stub = Path(tempfile.mkdtemp())
+        (stub / "claude").write_text('#!/bin/sh\nprintf "%s\\n" "$TMPDIR" "$@" > "$(dirname "$0")/given"\n')
+        (stub / "claude").chmod(0o755)
+        cache = Path(tempfile.mkdtemp(dir=Path.home()))  # the default temp folder is under /tmp
+        self.addCleanup(shutil.rmtree, cache)
+        env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache)}
+        done = subprocess.run(["bash", str(EVALS / "run.sh"), "--out", str(stub / "out"), *flags], env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1, done.stderr)  # score.py finds no result
+        tmpdir, *args = (stub / "given").read_text().splitlines()
+        self.assertEqual(Path(tmpdir).parent, cache)
+        return args, Path(tmpdir), done.stdout
+
+    def test_the_runner_gets_a_temp_folder_outside_tmp_that_is_removed(self):
+        args, scratch, _ = self.run_it()
+        self.assertFalse(scratch.is_relative_to("/tmp"))
+        self.assertEqual(args[args.index("--max-cost-usd") + 1], "8")
+        self.assertNotIn("--keep-temp", args)
+        self.assertFalse(scratch.exists())
+
+    def test_the_cap_can_be_raised_and_the_temp_folder_kept(self):
+        args, scratch, said = self.run_it("--max-cost-usd", "30", "--keep-temp")
+        self.assertEqual(args[args.index("--max-cost-usd") + 1], "30")
+        self.assertIn("--keep-temp", args)
+        self.assertTrue(scratch.is_dir())
+        self.assertIn(str(scratch), said)
 
 
 def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):
