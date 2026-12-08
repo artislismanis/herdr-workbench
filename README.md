@@ -117,9 +117,11 @@ The install leaves this to you, because it would break on an existing `[theme.cu
 ```bash
 ./lint.sh               # bash -n + shellcheck
 bats tests/             # every test uses a throwaway HOME and temp git repos
+(cd plugins/workshop && PYTHONPATH=. python3 -m unittest discover -s tests)
+pipx run --spec ruff==0.17.6 ruff check --select F821 plugins/workshop  # undefined names
 ```
 
-CI runs both on every PR. Test installs on a throwaway distro, not your daily one.
+CI runs all of these on every PR. Test installs on a throwaway distro, not your daily one.
 
 Other workflows:
 

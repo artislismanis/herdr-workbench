@@ -22,6 +22,9 @@ jobs:
       - name: Lint
         run: ./lint.sh
 
+      - name: workshop undefined names
+        run: pipx run --spec ruff==0.17.6 ruff check --select F821 plugins/workshop
+
       - name: bats
         run: bats --print-output-on-failure tests/
 
