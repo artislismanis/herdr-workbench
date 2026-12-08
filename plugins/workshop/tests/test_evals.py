@@ -291,6 +291,34 @@ class Runner(unittest.TestCase):
         self.assertNotIn("Keeping", said)
 
 
+class RunnerErrors(unittest.TestCase):
+    def run_it(self, *runs):
+        """run.sh on the tasks step against a stub claude that leaves this result: its exit code and output."""
+        stub = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, stub)
+        (stub / "result.json").write_text(json.dumps(result(list(runs))))
+        (stub / "claude").write_text(f'#!/bin/sh\ncp {stub}/result.json {stub}/out/aggregate-result.json\n')
+        (stub / "claude").chmod(0o755)
+        cache = Path(tempfile.mkdtemp(dir=Path.home()))
+        self.addCleanup(shutil.rmtree, cache)
+        env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache), "GITHUB_ACTIONS": "true"}
+        done = subprocess.run(["bash", str(EVALS / "run.sh"), "--step", "tasks", "--out", str(stub / "out")], env=env, capture_output=True, text=True)
+        return done.returncode, done.stdout
+
+    def test_a_run_that_ended_on_an_api_error_exits_3_and_names_the_error(self):
+        limit = "exit 1: You've hit your 5-hour limit"
+        code, said = self.run_it(plain(error=limit), plain(error=limit), plain(error=limit))
+        self.assertEqual(code, 3)
+        self.assertIn(f"::error::3 of 3 runs ended on an API error, so they were not graded: {limit}. Rerun once it clears.", said)
+        code, said = self.run_it(plain(), plain(), plain(error=limit))
+        self.assertEqual(code, 3)
+        self.assertIn("1 of 3 runs ended on an API error", said)
+
+    def test_graded_runs_exit_on_their_score(self):
+        self.assertEqual(self.run_it(plain(verdict=False), plain(verdict=False), plain())[0], 1)
+        self.assertEqual(self.run_it(plain(), plain(), plain())[0], 0)
+
+
 def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):
     """One run as the runner's result has it."""
     report = f"## Review\n\nWhat's wrong.\n\nVERDICT: {verdict}\n" if report is None else report
