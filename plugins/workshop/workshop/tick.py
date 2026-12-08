@@ -1,6 +1,7 @@
 """One tick: move every run on, look after watched PRs and merged work, and start what's ready while there's room."""
 
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -18,9 +19,12 @@ from .review import needs_you
 from .shell import ToolError
 from .sources import ReplySource, make_source
 from .store import Run
+from .tools import owner_repo
 
 
 APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a moment to dismiss an approval
+WATCH_CALLS = "watch_calls.json"  # each repo's totals since its last watch_read
+WATCH_READ_EVERY = 3600  # one event an hour, as a line a tick would soon be most of the log
 
 def start_sweeps(engine: Engine, cfg: dict[str, Any]) -> None:
     """Sweeps are due by the calendar, but they queue behind the same limits and slots as tickets. One waiting for your answer isn't joined by another."""
@@ -106,6 +110,9 @@ def check_tickets(engine: Engine) -> None:
         elif run.status == "done" and run.pr and not run.landed:
             engine.land(run)
 
+def compare_due(engine: Engine, entry: dict[str, Any]) -> bool:
+    return bool(entry["had"]) and engine.clock() - entry["at"] >= APPROVALS_AFTER
+
 def check_approvals(engine: Engine) -> None:
     """Lists who a push of workshop's cost an approval, once GitHub has had time to dismiss it."""
     runs = {(r.repo, r.key): r for r in engine.store.all()}
@@ -117,7 +124,7 @@ def check_approvals(engine: Engine) -> None:
             del entries[url]
             changed = True
             continue
-        if not entry["had"] or engine.clock() - entry["at"] < APPROVALS_AFTER:
+        if not compare_due(engine, entry):
             continue
         try:
             standing = engine.tools.approvers(url)
@@ -166,14 +173,38 @@ def watched_runs(engine: Engine, cfg: dict[str, Any]) -> list[Run]:
         if engine.delivered(r) and not r.merged_by and cfg.get("repos", {}).get(r.repo, {}).get("watch") and entries.get(r.pr, {}).get("ended", "") in ("", "turned off")
     ]
 
-def warm_watched(engine: Engine, cfg: dict[str, Any]) -> None:
-    """The GitHub reads watch_prs makes, done before the lock like warm_tickets."""
-    for run in watched_runs(engine, cfg):
-        for read in ("health", "conversation"):
-            try:
-                engine.tools.warm(read, run.pr)
-            except STOPS:
-                pass  # watch_prs reads it live and reports what failed
+def warm_watched(engine: Engine, cfg: dict[str, Any]) -> dict[str, str]:
+    """The GitHub reads watch_prs and check_approvals make, batched before the lock, and why each repo's batch failed."""
+    runs = {(r.repo, r.key): r for r in engine.store.all()}
+    due = [
+        url for url, entry in engine.store.read(APPROVALS).items()
+        if (run := runs.get((entry["repo"], entry["key"]))) and not run.landed and not run.merged_by and compare_due(engine, entry)
+    ]
+    return engine.tools.read_watched([*(r.pr for r in watched_runs(engine, cfg)), *due], due)
+
+@dataclass
+class Batch:
+    """What the batched read did before the lock: why each GitHub repo's failed, and the calls it made."""
+
+    failed: dict[str, str] = field(default_factory=dict)
+    calls: Counter[str] = field(default_factory=Counter)
+
+def count_watch(engine: Engine, watched: list[Run], calls: Counter[str], failed: dict[str, str]) -> None:
+    """Adds this tick to each watched repo's totals, and logs them once an hour."""
+    if not watched:
+        return
+    state, now = engine.store.read(WATCH_CALLS), engine.clock()
+    for name in dict.fromkeys(r.repo for r in watched):
+        where = {owner_repo(r.pr) for r in watched if r.repo == name}
+        total = state.get(name) or {"ticks": 0, "calls": 0, "fell_back": 0, "since": now}
+        total["ticks"] += 1
+        total["calls"] += sum(calls[w] for w in where)
+        total["fell_back"] += any(w in failed for w in where)
+        if now - total["since"] >= WATCH_READ_EVERY:
+            engine.store.note(name, "watch", "watch_read", ticks=total["ticks"], calls=total["calls"], fell_back=total["fell_back"])
+            total = {"ticks": 0, "calls": 0, "fell_back": 0, "since": now}
+        state[name] = total
+    engine.store.write(WATCH_CALLS, state)
 
 def end_watches(engine: Engine, cfg: dict[str, Any]) -> None:
     """Ends the watch on a PR that's over, or whose repo has turned it off, and forgets those that landed."""
@@ -319,10 +350,15 @@ def hear_comments(engine: Engine, cfg: dict[str, Any], run: Run, entry: dict[str
         engine.store.event(run, "check_failed", reason=f"comments: {failed}")
         return entry, {}
 
-def watch_prs(engine: Engine, cfg: dict[str, Any]) -> None:
-    """One look at each watched PR, starting a fix or a reply where one is due."""
+def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, earlier: Counter[str] | None = None) -> None:
+    """One look at each watched PR, starting a fix or a reply where one is due. Earlier is the calls this tick's watch made before this."""
+    batch = batch or Batch()
+    before = Counter(engine.tools.reads)
     end_watches(engine, cfg)
-    for run in watched_runs(engine, cfg):
+    watched = watched_runs(engine, cfg)
+    for run in watched:
+        if why := batch.failed.get(owner_repo(run.pr)):
+            engine.store.event(run, "check_failed", reason=f"batched PR read: {why}")
         entry = engine.store.read(WATCH).get(run.pr)
         if entry is None or entry["ended"]:  # turned back on, it gets its days again, though not its pushes
             entry = (entry or fresh(run.repo, run.key, engine.clock())) | {"since": engine.clock(), "ended": ""}
@@ -370,6 +406,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any]) -> None:
                 print(f"{run.repo}: the {what} on {run.pr} didn't start: {failed}")
                 engine.store.event(run, "check_failed", reason=f"The {what} didn't start: {failed}")
                 engine.tools.notify(f"Workshop: {run.key}'s {what} didn't start", f"{failed} {run.pr}")
+    count_watch(engine, watched, batch.calls + (earlier or Counter()) + (Counter(engine.tools.reads) - before), batch.failed)
 
 def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     """Every 5 minutes, with no API calls: reminds you of what's waited, and puts each run's state back in herdr's sidebar, which forgets it on a restart."""
@@ -403,27 +440,31 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     """Reads that change nothing run outside the lock, so what you ask for meanwhile waits less. The board polls after, even when the workshop is full."""
     read_limits(engine)
     warm_tickets(engine)
-    warm_watched(engine, cfg)
+    before = Counter(engine.tools.reads)
+    failed = warm_watched(engine, cfg)
+    batch = Batch(failed, Counter(engine.tools.reads) - before)
     looked_before = engine.store.read(outcomes.STATE).get("looked", 0)
     looked = look_outcomes(engine, cfg)
     consulted = consult_lead(engine, cfg)
     check_chat(engine, cfg, root)
     started = time.monotonic()
-    if locked(root, lambda: tick(engine, cfg, consulted, looked)):
+    if locked(root, lambda: tick(engine, cfg, consulted, looked, batch)):
         print(f"Held the lock for {time.monotonic() - started:.1f}s")
     else:
         look_again(engine, looked_before, looked)
     poll(cfg, engine.store)
 
-def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None) -> None:
+def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None, batch: Batch | None = None) -> None:
     """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""
     engine.retry_writes()
     advance_all(engine)
     ask_lead(engine, cfg, consulted)
     check_tickets(engine)
+    before = Counter(engine.tools.reads)
     check_approvals(engine)
+    approvals = Counter(engine.tools.reads) - before
     restack_all(engine)
-    watch_prs(engine, cfg)
+    watch_prs(engine, cfg, batch, approvals)
     check_outcomes(engine, cfg, looked)
     if consulted is None:
         check_chat(engine, cfg)

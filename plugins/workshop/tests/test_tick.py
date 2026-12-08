@@ -3,6 +3,7 @@ import io
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
@@ -24,6 +25,7 @@ class Filling(unittest.TestCase):
         started = []
         engine = mock.Mock()
         engine.store.all.return_value = list(pile)
+        engine.tools.reads = Counter()
         engine.store.read.return_value = {}
         engine.store.exists.return_value = False
         engine.in_order.side_effect = lambda repo, keys: keys
@@ -122,7 +124,7 @@ class Watching(unittest.TestCase):
         return self.engine.store.read(WATCH).get(self.URL)
 
     def logged(self):
-        return [(e["type"], e.get("reason", "")) for e in self.engine.store.history() if e["type"].startswith("watch")]
+        return [(e["type"], e.get("reason", "")) for e in self.engine.store.history() if e["type"] in ("watching", "watch_stopped")]
 
     def comment(self, number, login="sam", kind="User"):
         self.tools.comments_said = [*self.tools.comments_said, {"databaseId": number, "body": "Why?", "author": {"login": login, "__typename": kind}}]
@@ -406,7 +408,34 @@ class Watching(unittest.TestCase):
         self.save("8", pr="building", status="running")
         engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
         cli.warm_watched(engine, self.cfg)
-        self.assertEqual([c.args for c in engine.tools.warm.call_args_list], [("health", self.URL), ("conversation", self.URL)])
+        engine.tools.read_watched.assert_called_once_with([self.URL], [])
+
+    def test_approvals_due_this_tick_join_the_batched_read(self):
+        later = self.URL[:-1] + "8"
+        self.lost(had=["bo"])
+        self.engine.store.write(APPROVALS, self.engine.store.read(APPROVALS) | {later: {"repo": "r", "key": "7", "had": ["bo"], "at": self.now, "lost": []}})
+        cli.warm_watched(self.engine, self.cfg)
+        self.assertEqual(self.tools.batched, [([self.URL, self.URL], [self.URL])])
+
+    def test_a_failed_batch_is_logged_on_the_run_and_the_watch_reads_singly(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.watch_prs(self.engine, self.cfg, cli.Batch({"o/r": "gh is down"}))
+        self.assertEqual([(e["key"], e["reason"]) for e in self.engine.store.history() if e["type"] == "check_failed"], [("7", "batched PR read: gh is down")])
+        self.assertEqual(self.started, [("ci", self.URL)])
+
+    def test_the_watchs_reads_add_up_and_are_logged_once_an_hour(self):
+        self.tools.ci = []
+        self.cfg["repos"]["quiet"] = {"watch": True}
+        cli.watch_prs(self.engine, self.cfg, cli.Batch({"o/r": "no"}, Counter({"o/r": 1})))
+        self.lost(had=["bo"])
+        with cli_patch("restack_all", side_effect=lambda engine: engine.tools.approvers(self.URL)), cli_patch("start_ready"), cli_patch("start_sweeps"), cli_patch("check_tickets"), cli_patch("advance_all"):
+            cli.tick(self.engine, self.cfg, [], [])
+        # The batch, then health and conversation, then in the tick approvals, health and conversation: not restack's read.
+        self.assertEqual(self.engine.store.read(cli.WATCH_CALLS), {"r": {"ticks": 2, "calls": 6, "fell_back": 1, "since": 1000.0}})
+        self.now += 3600
+        self.look()
+        self.assertEqual([(e["repo"], e["key"], e["ticks"], e["calls"], e["fell_back"]) for e in self.engine.store.history() if e["type"] == "watch_read"], [("r", "watch", 3, 8, 1)])
+        self.assertEqual(self.engine.store.read(cli.WATCH_CALLS)["r"], {"ticks": 0, "calls": 0, "fell_back": 0, "since": self.now})
 
 class WarmTickets(unittest.TestCase):
     def test_a_merges_own_record_is_read_before_the_lock_only_until_its_logged(self):
@@ -429,6 +458,7 @@ class CheckOutcomes(unittest.TestCase):
         self.root = Path(tmp.name)
         self.now = self.AT + 86400
         self.tools, self.source = mock.Mock(), mock.Mock(spec=["closed"])
+        self.tools.reads = Counter()
         self.tools.base_log.return_value = [("r1", self.AT + 60, "Revert\n\nThis reverts commit m9.")]
         fix = {"title": "Fix it", "pull_request": {"html_url": "https://github.com/o/r/pull/11", "merged_at": "2026-11-02T10:00:00Z"}}
         self.tools.timeline.return_value = [{"event": "cross-referenced", "source": {"issue": fix}}]

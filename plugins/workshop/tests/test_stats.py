@@ -53,8 +53,16 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
+
+
+class WatchCalls(unittest.TestCase):
+    def test_each_repos_totals_give_calls_per_tick(self):
+        events = [{"type": "watch_read", "repo": "a", "key": "watch", "ticks": ticks, "calls": calls, "fell_back": fell} for ticks, calls, fell in ((12, 12, 0), (8, 18, 1))]
+        self.assertEqual(stats_data(events)["watch_calls"], {"a": {"ticks": 20, "calls": 30, "per_tick": 1.5, "fell_back": 1}})
+        self.assertIn("PR watch, GitHub calls per tick:\n  a: 20 ticks, 1.5 calls per tick, 1 fell back to single reads", stats([*LOG, *events]))
+        self.assertNotIn("PR watch", stats(LOG))
 
 
 class Data(unittest.TestCase):

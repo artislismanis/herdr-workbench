@@ -12,7 +12,7 @@ Every line has:
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
 | `repo` | the repo's name in your config, or `chat` for a chat call |
-| `key` | the run's key, or a chat call's name |
+| `key` | the run's key, a chat call's name, or `watch` for the PR watch's own totals |
 
 ## `after_merge`
 
@@ -639,6 +639,16 @@ A run stopped for you as planned, at a gate or with a question. Since 2026-10-31
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | what it asks |
+
+## `watch_read`
+
+What the PR watch read from GitHub for a repo in about an hour of ticks. Since 2026-12-08.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `ticks` | always |  | how many ticks had a watched PR |
+| `calls` | always |  | the GitHub reads the watch made in them, batched queries included |
+| `fell_back` | always |  | the ticks whose batched query failed, so each PR was read on its own |
 
 ## `watch_stopped`
 
