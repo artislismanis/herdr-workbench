@@ -350,22 +350,28 @@ class Tools:
             self.reads[name] += 1
             try:
                 data = run_json("gh", "api", "graphql", "-f", f"owner={owner}", "-f", f"repo={repo}", "-f", f"query={query}")["data"]
-                for n, url in enumerate(group):
-                    if pr := data["repository"].get(f"p{n}"):
-                        self._seed_watched(url, pr, data["viewer"]["login"], url in approvals)
+                seeds = [
+                    seed for n, url in enumerate(group) if (pr := data["repository"].get(f"p{n}"))
+                    for seed in self._seeds(url, pr, data["viewer"]["login"], url in approvals)
+                ]
             except (ToolError, OSError, KeyError, TypeError, ValueError) as refused:  # a reply of the wrong shape mustn't stop the tick
                 failed[name] = str(refused)
+                continue
+            for found, read, url in seeds:  # only once every PR parsed, so a failed repo seeds nothing
+                self._seed(found, read, url)
         return failed
 
-    def _seed_watched(self, url: str, pr: dict[str, Any], viewer: str, approvals: bool) -> None:
+    def _seeds(self, url: str, pr: dict[str, Any], viewer: str, approvals: bool) -> list[tuple[Any, str, str]]:
+        found = []
         commits = pr["commits"]["nodes"]
         rollup = commits[-1]["commit"]["statusCheckRollup"] if commits else None
         contexts = rollup["contexts"] if rollup else {"nodes": [], "pageInfo": {"hasNextPage": False}}
         if not contexts["pageInfo"]["hasNextPage"]:  # more checks than one page holds are left to gh, which reads them all
-            self._seed(_health(pr | {"statusCheckRollup": contexts["nodes"]}), "health", url)
-        self._seed({part: pr[part] for part in ("reviews", "comments", "reviewThreads")} | {"viewer": viewer}, "conversation", url)
+            found.append((_health(pr | {"statusCheckRollup": contexts["nodes"]}), "health", url))
+        found.append(({part: pr[part] for part in ("reviews", "comments", "reviewThreads")} | {"viewer": viewer}, "conversation", url))
         if approvals:
-            self._seed(_approved({"author": pr["author"], "reviews": pr["approvals"]}), "approvers", url)
+            found.append((_approved({"author": pr["author"], "reviews": pr["approvals"]}), "approvers", url))
+        return found
 
     def identity_ok(self, repo: Path) -> bool:
         settings = ("user.name", "user.email")

@@ -73,6 +73,12 @@ class ReadWatched(unittest.TestCase):
         self.tools.health(url(1))
         self.assertEqual(self.gh.call_count, 3)
 
+    def test_a_reply_of_the_wrong_shape_fails_the_repo_and_seeds_nothing(self):
+        bad = {k: v for k, v in node().items() if k != "commits"}
+        self.assertEqual(list(self.read([url(1), url(2)], reply(node(), bad), SINGLE)), ["o/r"])
+        self.tools.health(url(1))
+        self.assertEqual(self.gh.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
