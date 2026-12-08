@@ -96,7 +96,7 @@ A judge (Opus at medium effort, no tools) reads each report with the change and 
 - **Cost per review**: at API prices, without the graders.
 - **Unknown**: a run that failed, wrote no whole report, couldn't be judged, or left its sandbox. It's left out of the averages, never counted as 0.
 
-A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. Any run whose trace names this machine's run folders or session transcripts, or a file of the plugin in any checkout, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
+A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. Any run whose trace names this machine's run folders or session transcripts, or the code, tests or eval answers of the plugin from any folder, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
 
 Three runs a case is a small sample: one run changing moves a case's rate by a third.
 
