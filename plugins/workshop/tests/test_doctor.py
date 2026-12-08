@@ -1,3 +1,4 @@
+import isolation  # noqa: F401
 import itertools
 import json
 import os
