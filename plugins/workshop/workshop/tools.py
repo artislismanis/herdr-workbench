@@ -653,7 +653,11 @@ class Tools:
             pass  # it only decides where you land
 
     def close_workspace(self, pane: str) -> None:
-        run("herdr", "workspace", "close", pane.split(":")[0])
+        try:
+            run("herdr", "workspace", "close", pane.split(":")[0])
+        except ToolError as failed:
+            if "workspace_not_found" not in str(failed):  # gone already is closed
+                raise
 
     def pane_alive(self, pane: str) -> bool:
         return subprocess.run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
