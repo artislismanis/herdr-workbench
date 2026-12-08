@@ -20,6 +20,7 @@ from .lead import left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .prs import FAILING
 from .review import decisions
+from .shell import ToolError
 from .store import FOCUS, SIZING, Run
 from .system import Meter
 from .throttle import hours_of
