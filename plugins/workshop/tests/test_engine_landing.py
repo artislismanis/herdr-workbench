@@ -13,6 +13,7 @@ from workshop.engine import PROD_CHECK, Engine, Park  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Ticket  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools, to_draft  # noqa: E402
 
 
@@ -260,6 +261,24 @@ class Deploy(unittest.TestCase):
             run = self.engine.land(run)
         self.assertEqual(run.worktree, "")
         self.assertNotIn("kept_worktree", [e["type"] for e in self.engine.store.history()])
+
+    def land_closing_with(self, said):
+        self.merged("dev")
+        run = self.delivered(pane="w5M:1")
+        with mock.patch.object(self.tools, "close_workspace", lambda pane: Tools.close_workspace(self.tools, pane)), \
+                mock.patch("workshop.tools.run", side_effect=ToolError(f"herdr workspace failed: {said}")):
+            self.engine.land(run)
+        return [e for e in self.engine.store.history() if e["type"] in ("tidied", "kept_worktree")]
+
+    def test_a_workspace_already_gone_counts_as_closed(self):
+        said = '{"error":{"code":"workspace_not_found","message":"workspace w5M not found"},"id":"cli:workspace:close"}'
+        logged = self.land_closing_with(said)
+        self.assertEqual((self.tools.removed, [e["type"] for e in logged]), ([self.tools.work], ["tidied"]))
+
+    def test_any_other_herdr_error_on_close_keeps_the_worktree(self):
+        logged = self.land_closing_with('{"error":{"code":"server_unavailable"}}')
+        self.assertEqual(logged[-1]["type"], "kept_worktree")
+        self.assertIn("server_unavailable", logged[-1]["reason"])
 
     def test_preprod_looks_for_prod_every_half_hour_not_every_tick(self):
         now = [1000.0]
