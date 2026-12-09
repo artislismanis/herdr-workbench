@@ -4,7 +4,8 @@ from pathlib import Path
 from typing import Any
 
 from .engine_base import STOPS
-from .rules import CI, GITHUB, GONE, TIME, WATCH_MORE, Rule, match
+from .engine_base import NUDGE
+from .rules import CI, GITHUB, GONE, QUIET, TIME, WATCH_MORE, Rule, match
 from .store import Run
 from .tools import KILL_GRACE
 
@@ -24,8 +25,8 @@ class Rules:
 
     def _rule_for(self, run: Run, step: dict[str, Any], reason: str) -> Rule | None:
         rule = match(reason)
-        # A gate or a talk is yours, and closing a talk's agent is your choice.
-        if rule is None or step["kind"] == "gate" or step.get("interactive") or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
+        # A gate or a talk is yours, and closing a talk's agent is your choice. A talk frozen mid-turn is no one's choice.
+        if rule is None or step["kind"] == "gate" or step.get("interactive") and rule != QUIET or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
             return None
         # A question is yours to answer, and left behind it would come back as the new agent's.
         if rule in (GONE, TIME) and self._ask_file(run).exists():
@@ -45,6 +46,9 @@ class Rules:
         return step["kind"] in ("draft_pr", "ci") or step["kind"] == "copilot" and run.phase == "asked"
 
     def _apply_rule(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
+        if rule == QUIET:
+            self._nudge(run, step, rule, reason)
+            return
         if step["kind"] == "agent" and run.phase == "prompted":
             self._log_spent(run, step)  # or the restarted step's cost would never count towards the budget
         if rule == GONE:
@@ -67,6 +71,17 @@ class Rules:
         self._end_wait(run)
         self._count_rule(run, step, rule.name)
         self.store.event(run, "rule_retried", step=step["id"], rule=rule.name, reason=reason, until=run.watch_until if rule == CI else run.wake_at)
+
+    def _nudge(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
+        """The same agent, in the same turn: Escape ends the frozen turn, and it carries on from what it has read."""
+        agent = run.step_agent or run.agent
+        self.tools.nudge(agent, run.step_pane if run.step_agent else run.pane, NUDGE)
+        if not step.get("interactive"):
+            self._log_spent(run, step)
+            run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again
+        run.moved_at = self.clock()
+        self._count_rule(run, step, rule.name)
+        self.store.event(run, "rule_retried", step=step["id"], rule=rule.name, reason=reason, until=0.0)
 
     def _count_rule(self, run: Run, step: dict[str, Any], name: str) -> None:
         # Not in loops, which every retry wipes, so a rule would never run out.

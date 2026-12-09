@@ -724,6 +724,7 @@ class RulePatterns(unittest.TestCase):
             gh + "read: connection reset by peer": rules.GITHUB,
             gh + "dial tcp: i/o timeout": rules.GITHUB,
             gh + "net/http: TLS handshake timeout": rules.GITHUB,
+            "Agent ws-de-1 showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: x": rules.QUIET,
         }
         for reason, rule in taken.items():
             self.assertEqual(rules.match(reason), rule, reason)
@@ -731,6 +732,7 @@ class RulePatterns(unittest.TestCase):
             "qa ran past its time limit and changed files, which would land in the PR. See qa.md.",
             "qa ran past its time limit, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
             "Agent ws-de-1 is waiting for an answer in its pane: qa ran past its time limit. Agent x has gone, so",
+            "Agent ws-de-1 is waiting for an answer in its pane: Agent x showed nothing new for 20 minutes",
             "No checks ran on the fix.",
             "Copilot left 2 threads. See copilot.md.",
             "GitHub didn't request a Copilot review, so Copilot isn't on for this repo.",
@@ -961,6 +963,58 @@ class RetryRules(Case):
         self.setUp()
         self.tools.spent = mock.Mock(side_effect=ToolError("gh api failed: HTTP 502"))  # any call from an agent step
         self.parks(self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n"), "tasks failed: gh api")
+
+    QUIET = 20 * 60 + 1
+
+    def frozen(self, run, text="✻ Thinking… (32m 10s)"):
+        """A turn stopped mid-tool, as after a dropped connection: herdr still reads working, and the pane holds still."""
+        self.tools.panes[run.step_pane or run.pane] = text
+        return self.engine.advance(run)
+
+    def test_a_static_pane_with_no_commits_is_told_to_carry_on_once_then_parks(self):
+        run, before = self.frozen(self.start()), self.heard()
+        run = self.later(run, self.QUIET)
+        self.taken(run, rules.QUIET, before)
+        self.assertEqual((run.phase, self.tools.started, [n[:2] for n in self.tools.nudges]), ("prompted", ["ws-de-1"], [("ws-de-1", run.pane)]))
+        run = self.later(run, self.QUIET)
+        self.parks(run, "Agent ws-de-1 showed nothing new for 20 minutes")
+        self.assertIn("Its pane: ✻ Thinking… (32m 10s)", run.reason)
+        self.assertEqual(len(self.tools.nudges), 1)
+
+    def test_a_quiet_pane_that_still_moves_is_left_alone(self):
+        run = self.frozen(self.start(), "(1s)")
+        for second in range(2, 5):
+            self.tools.panes[run.pane] = f"({second}s)"
+            run = self.later(run, 10 * 60)
+        self.assertEqual((run.status, self.tools.nudges, self.ruled()), ("running", [], []))
+
+    def test_a_new_commit_counts_as_moving(self):
+        run = self.frozen(self.start())
+        self.tools.heads = ["two"]
+        run = self.later(run, self.QUIET)
+        self.assertEqual((run.status, self.tools.nudges), ("running", []))
+
+    def test_a_pane_that_cant_be_read_is_no_evidence(self):
+        run = self.later(self.later(self.start(), self.QUIET), self.QUIET)
+        self.assertEqual((run.status, self.tools.nudges), ("running", []))
+
+    def test_an_agent_waiting_on_its_own_background_work_isnt_quiet(self):
+        run = self.frozen(self.start())
+        self.tools.statuses["ws-de-1"], self.tools.pending = "idle", {"task"}
+        run = self.later(run, self.QUIET)
+        self.assertEqual((run.status, self.tools.nudges), ("running", []))
+
+    def test_a_talk_that_freezes_is_told_to_carry_on(self):
+        talk = {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}
+        run = self.frozen(self.engine.start("repo", "DE-1", self.root, "main", talk, self.source))
+        run = self.later(run, self.QUIET)
+        self.assertEqual((run.status, [n[0] for n in self.tools.nudges]), ("running", ["ws-de-1"]))
+        self.assertNotIn("report", self.tools.nudges[0][2])  # in a talk, the report ends it, which needs your yes
+
+    def test_quiet_minutes_comes_from_the_config(self):
+        self.engine.quiet_minutes = 5
+        run = self.later(self.frozen(self.start()), 5 * 60 + 1)
+        self.assertEqual(len(self.tools.nudges), 1)
 
 class FlakyChecks(Case):
     RUN = "https://github.com/o/r/actions/runs/5/job/6"

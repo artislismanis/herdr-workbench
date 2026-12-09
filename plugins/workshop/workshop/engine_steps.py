@@ -1,5 +1,6 @@
 """Running a step: briefing and prompting its agent, running the repo's command, and reading the report and verdict it leaves."""
 
+import hashlib
 import json
 import re
 from datetime import datetime
@@ -98,9 +99,12 @@ class Steps:
             return
         agent = run.step_agent or run.agent
         status = self.tools.agent_status(agent)
+        if status != "working":
+            run.pane_mark = ""
         if step.get("interactive"):
             self._talk(run, step, agent, status)
             return
+        said = status
         # The report ends the step, even with a background task the transcript never closed, such as one it killed.
         if status not in ("working", "blocked", "gone") and not self._reported(run, step) and self.tools.background(Path(run.worktree), run.started_at):
             status = "working"  # it ended its turn to wait for its own background work, and wakes when that's done
@@ -110,6 +114,8 @@ class Steps:
                 run.started_at = self.clock()
             if self.clock() - run.started_at > step.get("minutes", STEP_TIMEOUT / 60) * 60:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
+            if said == "working":  # one waiting on its own background work holds still by design
+                self._quiet(run, agent)
             return
         if status == "blocked":
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
@@ -119,6 +125,20 @@ class Steps:
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
+
+    def _quiet(self, run: Run, agent: str) -> None:
+        """herdr reads Claude's state off the screen, so a turn frozen mid-tool, as after a dropped connection, still says working. Its spinner's timer stops, so a pane and branch head that hold still for quiet_minutes mean it has stopped."""
+        shown = self.tools.pane_text(run.step_pane if run.step_agent else run.pane)
+        if not shown:  # nothing read is no evidence either way
+            return
+        mark = hashlib.sha256(f"{shown}\0{self.tools.head(Path(run.worktree))}".encode()).hexdigest()
+        if mark != run.pane_mark:
+            run.pane_mark, run.moved_at = mark, self.clock()
+            return
+        still = self.clock() - max(run.moved_at, run.started_at)
+        if still > self.quiet_minutes * 60:
+            tail = " | ".join(line.strip() for line in shown.splitlines() if line.strip())[-300:]
+            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Its pane: {tail}")
 
     def _unchanged(self, run: Run, step: dict[str, Any]) -> bool:
         """A read-only step that passed, or wrote its text for, this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
@@ -183,6 +203,7 @@ class Steps:
         if status == "gone" and not self._agreed(run, step):
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if status == "working":
+            self._quiet(run, agent)
             return
         if self._agreed(run, step):
             self._agent_finished(run, step)

@@ -442,6 +442,7 @@ class Stats(unittest.TestCase):
         reasons = [
             "Agent ws-a has gone, so build didn't finish.",
             "build ran past its time limit. Look at agent ws-a.",
+            "Agent ws-a showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: Allow Copilot?",
             "ai-review still says CHANGES_NEEDED after 2 rounds. See /r.md.",
             "reply still says LATER after 3 tries. See /r.md.",
             "CI still fails. See /ci.md.",
@@ -459,7 +460,7 @@ class Stats(unittest.TestCase):
         events = [spent("1", "build"), *({"type": "parked", "repo": "a", "key": "1", "reason": r} for r in reasons)]
         events += [{"type": "waiting", "repo": "a", "key": "1", "reason": r} for r in ("tasks asks: Which colour?", "Are these the right tasks to build?", "It's in prod, and it has release steps to do by hand.")]
         listed = stats(events).split("Why runs stopped:\n")[1].splitlines()
-        self.assertCountEqual(listed, ["  4 x CI", "  3 x question", "  3 x round cap", "  3 x Copilot", "  1 x agent gone", "  1 x time limit", "  1 x other"])
+        self.assertCountEqual(listed, ["  4 x CI", "  3 x question", "  3 x round cap", "  3 x Copilot", "  1 x agent gone", "  1 x time limit", "  1 x quiet", "  1 x other"])
 
     def test_the_watchs_stops_and_conflicts_have_their_own_kinds(self):
         reasons = [
