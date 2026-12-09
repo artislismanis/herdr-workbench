@@ -733,6 +733,7 @@ class RulePatterns(unittest.TestCase):
             "qa ran past its time limit, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
             "Agent ws-de-1 is waiting for an answer in its pane: qa ran past its time limit. Agent x has gone, so",
             "Agent ws-de-1 is waiting for an answer in its pane: Agent x showed nothing new for 20 minutes",
+            "ai-review passed its deadline of 90 minutes, twice its time limit. It had said working for 90 minutes.",
             "No checks ran on the fix.",
             "Copilot left 2 threads. See copilot.md.",
             "GitHub didn't request a Copilot review, so Copilot isn't on for this repo.",
@@ -1015,6 +1016,70 @@ class RetryRules(Case):
         self.engine.quiet_minutes = 5
         run = self.later(self.frozen(self.start()), 5 * 60 + 1)
         self.assertEqual(len(self.tools.nudges), 1)
+
+    PROMPT = 10 * 60 + 1
+
+    def test_a_pane_at_a_prompt_stops_after_prompt_minutes(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
+        self.assertEqual(self.later(run, 0).status, "running")
+        run = self.later(run, self.PROMPT)
+        self.assertEqual((run.status, run.reason), ("parked", "Agent ws-de-1 is waiting for an answer in its pane: Allow edit? | 1. Yes 2. No. It had said blocked for 10 minutes."))
+
+    def test_a_blocked_pane_that_still_moves_isnt_at_a_prompt(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"] = "blocked"
+        for second in range(4):
+            self.tools.panes[run.pane] = f"({second}s)"
+            run = self.later(run, 5 * 60)
+        self.assertEqual(run.status, "running")
+
+    def test_prompt_minutes_comes_from_the_config(self):
+        self.engine.prompt_minutes = 2
+        run = self.start()
+        self.tools.statuses["ws-de-1"] = "blocked"
+        self.assertEqual(self.later(self.later(run, 0), 2 * 60 + 1).status, "parked")
+
+    def test_unknown_is_never_done(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"] = "unknown"
+        self.assertEqual((self.later(run, 60).status, run.current["id"]), ("running", "tasks"))
+        (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n", encoding="utf-8")
+        self.assertEqual(self.later(run, 60).current["id"], "implement")
+
+    def test_unknown_with_a_question_asks_it(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"] = "unknown"
+        (self.kept() / "ask.md").write_text("Which one?", encoding="utf-8")
+        self.assertEqual(self.later(run, 60).status, "waiting")
+
+    def test_a_wedged_step_stops_at_its_deadline_with_the_pane_tail(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"], self.tools.panes[run.pane] = "unknown", "line one\n\n⎿  Running tests…"
+        run = self.later(run, 60)
+        run = self.later(run, 2 * STEP_TIMEOUT)
+        self.parks(run, "tasks passed its deadline of 90 minutes, twice its time limit.")
+        self.assertIn("It had said unknown for 90 minutes. Its pane: line one | ⎿  Running tests…", run.reason)
+        self.assertIsNone(rules.match(run.reason))
+
+    def test_the_deadline_outlasts_a_rule_restart_but_not_your_retry(self):
+        run = self.to_verify()
+        run = self.later(run, STEP_TIMEOUT + 1)  # the time limit rule starts a fresh reviewer
+        self.tools.statuses[run.step_agent] = "unknown"
+        run = self.later(run, STEP_TIMEOUT)
+        self.parks(run, "passed its deadline")
+        run = self.engine.retry(run, person=True)
+        self.tools.statuses[run.step_agent] = "unknown"
+        self.assertEqual(self.later(run, STEP_TIMEOUT).status, "running")
+
+    def test_a_usage_limit_wait_doesnt_count_towards_the_deadline(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"], self.tools.resets = "idle", self.now + 3 * STEP_TIMEOUT
+        run = self.later(run, 60)
+        self.assertTrue(run.resumes_at)
+        run = self.later(run, run.resumes_at - self.now + 1)
+        self.tools.statuses["ws-de-1"] = "unknown"
+        self.assertEqual(self.later(run, STEP_TIMEOUT).status, "running")
 
 class FlakyChecks(Case):
     RUN = "https://github.com/o/r/actions/runs/5/job/6"

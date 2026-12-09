@@ -99,6 +99,9 @@ class Run:
     cut_step: str = ""  # the step that has had its one retry after a cut-off
     pane_mark: str = ""  # a fingerprint of the agent's pane and branch head, last read while herdr said it was working
     moved_at: float = 0.0  # when that fingerprint last changed, or the agent was last told to carry on
+    agent_seen: str = ""  # the status herdr last gave the step's agent
+    seen_since: float = 0.0  # when it first gave it, or a blocked pane last moved
+    deadline_from: float = 0.0  # when the step was first prompted, less any usage limit's wait. Twice its time limit after, it stops
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer

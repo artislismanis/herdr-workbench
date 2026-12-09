@@ -109,10 +109,11 @@ class Commands(unittest.TestCase):
         self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("r", "gone")], [90, 0])
 
 class Liveness(unittest.TestCase):
-    def test_quiet_minutes_is_a_whole_number_of_1_or_more(self):
-        self.assertEqual((bad_liveness({}), bad_liveness({"quiet_minutes": 30})), ("", ""))
-        for minutes in (0, -1, 1.5, "30", True):
-            self.assertIn("quiet_minutes", bad_liveness({"quiet_minutes": minutes}), minutes)
+    def test_quiet_and_prompt_minutes_are_whole_numbers_of_1_or_more(self):
+        self.assertEqual((bad_liveness({}), bad_liveness({"quiet_minutes": 30, "prompt_minutes": 5})), ("", ""))
+        for key in ("quiet_minutes", "prompt_minutes"):
+            for minutes in (0, -1, 1.5, "30", True):
+                self.assertIn(key, bad_liveness({key: minutes}), minutes)
 
 class SweepByHand(unittest.TestCase):
     def begin(self, runs, exists=False):

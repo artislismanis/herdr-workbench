@@ -15,6 +15,7 @@ from .store import Run
 STEP_TIMEOUT = 45 * 60
 RETRY_AFTER = 60  # seconds past a usage limit's reset before a step it cut off goes on, so the new window is open
 QUIET_MINUTES = 20  # with herdr saying working, no new pane output or commit for this long means the turn has frozen
+PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop

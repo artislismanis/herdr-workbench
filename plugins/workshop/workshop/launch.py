@@ -135,8 +135,11 @@ def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
 
 def bad_liveness(cfg: dict[str, Any]) -> str:
     """Checked at startup, as bad_commands is."""
-    minutes = cfg.get("quiet_minutes", 1)
-    return "quiet_minutes must be a whole number, 1 or more" if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1 else ""
+    for key in ("quiet_minutes", "prompt_minutes"):
+        minutes = cfg.get(key, 1)
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
+            return f"{key} must be a whole number, 1 or more"
+    return ""
 
 def flaky_for(cfg: dict[str, Any]) -> Callable[[Run], list[str]]:
     """The names of the repo's checks that get one rerun when they fail."""
