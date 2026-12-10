@@ -2,15 +2,17 @@
 # Runs one step's eval cases against a real Claude, then scores them. CI and local runs both use this.
 # The step is ai-review unless --step names another. Model, effort and tools default to the step's in steps.toml.
 # It costs real usage. It exits 3 when a run ended on an API error, which no score can show, so rerun it.
-# --max-cost-usd raises the runner's cost cap for one run. --keep-temp keeps its temp folder, traces and all.
-# Usage: run.sh [--step NAME] [--model M] [--effort E] [--out DIR] [--max-cost-usd N] [--keep-temp]
+# It runs one case at a time, and starts no more after a run that ended on an API error, such as a limit.
+# --runs sets the runs a case, 1 unless it says more. --max-cost-usd raises the cost cap for the whole suite.
+# --keep-temp keeps the runner's temp folder, traces and all.
+# Usage: run.sh [--step NAME] [--model M] [--effort E] [--runs N] [--out DIR] [--max-cost-usd N] [--keep-temp]
 set -eu
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 plugin=$(dirname "$here")
 
-usage() { echo "usage: run.sh [--step NAME] [--model M] [--effort E] [--out DIR] [--max-cost-usd N] [--keep-temp]" >&2; exit 2; }
+usage() { echo "usage: run.sh [--step NAME] [--model M] [--effort E] [--runs N] [--out DIR] [--max-cost-usd N] [--keep-temp]" >&2; exit 2; }
 
-step=ai-review model='' effort='' out='' cap=8 keep='' keeping=''
+step=ai-review model='' effort='' runs=1 out='' cap=8 keep='' keeping=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep-temp) keep=--keep-temp; shift; continue ;;
@@ -20,12 +22,14 @@ while [ $# -gt 0 ]; do
     --step) step=$2 ;;
     --model) model=$2 ;;
     --effort) effort=$2 ;;
+    --runs) runs=$2 ;;
     --out) out=$2 ;;
     --max-cost-usd) cap=$2 ;;
     *) usage ;;
   esac
   shift 2
 done
+case "$runs" in '' | *[!0-9]* | 0*) usage ;; esac
 
 # One setting of the step. For tools, those a real run gives it, as far as the runner takes them: all of
 # them where the step names none, as only a read-only step is cut down.
@@ -41,7 +45,7 @@ tools=$(setting tools)
 [ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/$step-evals.XXXXXX")
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-rm -f "$out/aggregate-result.json" # never score an earlier run's
+rm -rf "$out/aggregate-result.json" "$out/cases" # never score an earlier run's
 
 # The runner puts each case under TMPDIR, and its sandbox denies writes to all of /tmp, which cancels
 # its own write grants there. Outside /tmp, Bash can write to the case's repo and its $TMPDIR.
@@ -59,26 +63,65 @@ fi
 
 # The runner has no effort flag.
 export CLAUDE_CODE_EFFORT_LEVEL=$effort
-# --threshold 0 as score.py is the gate. 2 is the runner stopping early, at the cost ceiling.
-ran=0
-TMPDIR="$scratch" claude plugin eval "$plugin" --tag "$step" --model "$model" --runs 3 --concurrency 3 \
-  --ablation none --scaffold --trust-plugin --allow-tools $tools \
-  --threshold 0 --max-cost-usd "$cap" --no-publish ${keeping:-$keep} \
-  --output-dir "$out" --report "$out/report.html" || ran=$?
+# The step's cases are the folders under evals/<step>/ that hold a case.yaml, and the runner names each by its folder.
+cases=()
+for folder in "$here/$step"/*/; do
+  [ ! -f "$folder/case.yaml" ] || cases+=("$(basename "$folder")")
+done
 
-scored=0
-python3 -B "$here/score.py" "$out/aggregate-result.json" --out "$out" --effort "$effort" --step "$step" || scored=$?
-echo "Results are in $out"
-# The runner scores a run that ended on an API error 0 without grading it.
-errored=$(python3 -I -c 'import json, sys
+# What a result's runs that ended on an API error say, or nothing. The runner scores such a run 0 without grading it.
+errors() {
+  python3 -I -c 'import json, sys
 runs = [r for c in json.load(open(sys.argv[1]))["cases"] for arm in c["arms"].values() for r in arm]
 failed = [" ".join(str(r["error"]).split()) for r in runs if r.get("error")]
 if failed:
     print(len(failed), "of", len(runs), "runs ended on an API error, so they were not graded:", "; ".join(sorted(set(failed))))' \
-  "$out/aggregate-result.json" 2>/dev/null) || true
+    "$1" 2>/dev/null || true
+}
+# Joins the cases' results into the one score.py reads, and prints what they cost so far.
+merged() { python3 -B "$here/merge.py" "$out/aggregate-result.json" "$@" "$out"/cases/*/aggregate-result.json; }
+# What's left of the suite's cap after spending $1, or nothing once it's spent.
+left() { python3 -I -c 'import sys; left = float(sys.argv[1]) - float(sys.argv[2]); print(f"{left:g}" if left > 0 else "")' "$cap" "$1"; }
+
+# --threshold 0 as score.py is the gate. 2 is the runner stopping early, at the cost ceiling.
+ran=0 spent=0 stop='' skipped=()
+for name in "${cases[@]}"; do
+  if [ -n "$stop" ]; then
+    skipped+=("$name")
+    continue
+  fi
+  # The first case gets the cap as given; each later one what the earlier ones left of it.
+  [ "$spent" = 0 ] && budget=$cap || budget=$(left "$spent")
+  if [ -z "$budget" ]; then
+    stop=cap ran=2
+    skipped+=("$name")
+    continue
+  fi
+  status=0
+  TMPDIR="$scratch" claude plugin eval "$plugin" --tag "$step" --case "$name" --model "$model" --runs "$runs" --concurrency 3 \
+    --ablation none --scaffold --trust-plugin --allow-tools $tools \
+    --threshold 0 --max-cost-usd "$budget" --no-publish ${keeping:-$keep} \
+    --output-dir "$out/cases/$name" --report "$out/cases/$name/report.html" || status=$?
+  spent=$(merged)
+  if [ "$status" = 2 ]; then
+    stop=cap ran=2
+  elif [ -f "$out/cases/$name/aggregate-result.json" ] && [ -n "$(errors "$out/cases/$name/aggregate-result.json")" ]; then
+    stop=error
+  fi
+done
+# A skipped case's runs are missing, as when the runner stops early.
+[ ${#skipped[@]} = 0 ] || merged --partial > /dev/null
+
+scored=0
+python3 -B "$here/score.py" "$out/aggregate-result.json" --out "$out" --effort "$effort" --step "$step" || scored=$?
+echo "Results are in $out"
+errored=$(errors "$out/aggregate-result.json")
 if [ -n "$errored" ]; then
-  echo "${GITHUB_ACTIONS:+::error::}$errored. Rerun once it clears."
+  echo "${GITHUB_ACTIONS:+::error::}$errored. Rerun once it clears.${skipped[0]:+ It started none of the rest: ${skipped[*]}.}"
   exit 3
+fi
+if [ ${#skipped[@]} != 0 ]; then
+  echo "The cost cap of \$$cap stopped the suite before: ${skipped[*]}."
 fi
 [ "$scored" = 0 ] || exit "$scored"
 [ "$ran" != 2 ] || exit 2

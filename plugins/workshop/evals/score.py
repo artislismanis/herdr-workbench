@@ -22,6 +22,7 @@ from check import Unchecked, checker
 VERDICT = re.compile(r"^VERDICT: (PASS|CHANGES_NEEDED|NEEDS_YOU)\s*$", re.MULTILINE)
 CUT = re.compile("\\[\u2026\\d+ chars elided\u2026\\]")  # the runner cuts the middle out of a long file
 HERE = Path(__file__).resolve().parent
+JUDGE = "sonnet"  # our judge, at medium effort: Opus judged better, at several times the cost (#424)
 SEVERITIES = ("critical", "moderate", "low")
 ASK = """Below are a change, as its diff and the files it changed, and a code review report on it. List each finding the report
 makes. For each, give a short title; `blocking`, whether the report says it must be fixed before merge; `real` and
@@ -80,7 +81,7 @@ def judge(report: str, bugs: dict[str, str], code: str) -> tuple[list[Finding], 
     known = "\n".join(f"- {name}: {text}" for name, text in bugs.items()) or "(none)"
     ask = ASK.format(rubric=(HERE / "severity.md").read_text(encoding="utf-8"), bugs=known, code=code, report=report)
     try:
-        said = claude(ask, "opus", "medium", schema)
+        said = claude(ask, JUDGE, "medium", schema)
         found = [
             {"title": str(f["title"]), "blocking": bool(f["blocking"]), "real": bool(f["real"]), "severity": SEVERITIES[SEVERITIES.index(f["severity"])], "bug": str(f["bug"])}
             for f in said["structured_output"]["findings"]
@@ -101,10 +102,22 @@ def change(case: Path) -> str:
         return said("git", "diff") + files
 
 
-def severities(case: Path) -> dict[str, str]:
-    """How bad each of a case's known bugs is, from its known.json, as the runner takes no such key in a grader."""
+def known(case: Path) -> dict[str, dict[str, Any]]:
+    """A case's known bugs from its known.json, as the runner takes no such key in a grader: how bad each is, and
+    how many times the judge reads a report for it. A bug is its severity alone, for 1 vote, or {"severity", "votes"}."""
     file = case / "known.json"
-    return json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+    bugs = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+    return {name: {"severity": bug, "votes": 1} if isinstance(bug, str) else {"votes": 1, **bug} for name, bug in bugs.items()}
+
+
+def severities(case: Path) -> dict[str, str]:
+    """How bad each of a case's known bugs is."""
+    return {name: bug["severity"] for name, bug in known(case).items()}
+
+
+def votes(case: Path) -> dict[str, int]:
+    """How many of the judge's readings decide whether a report found each known bug."""
+    return {name: int(bug["votes"]) for name, bug in known(case).items()}
 
 
 def tags(folder: Path) -> set[str]:
@@ -130,8 +143,10 @@ def whole(run: dict[str, Any]) -> tuple[str, str]:
     return report, ""
 
 
-def grade(run: dict[str, Any], bugs: dict[str, str], rated: dict[str, str], code: str, ask: Judge) -> dict[str, Any]:
-    """One review. `unknown` says why it couldn't be graded."""
+def grade(run: dict[str, Any], bugs: dict[str, str], rated: dict[str, str], code: str, ask: Judge, voting: dict[str, int] | None = None) -> dict[str, Any]:
+    """One review. `unknown` says why it couldn't be graded. The judge reads it as many times as its most-voted bug asks.
+    Each bug is found or blocked by a majority of its own votes, from the first readings; the first alone gives the
+    findings. Every reading's cost counts, and one that fails leaves the review unknown."""
     report, unknown = whole(run)
     done: dict[str, Any] = {
         "passed": {g["name"]: bool(g["passed"]) for g in run.get("graders", [])},
@@ -142,18 +157,28 @@ def grade(run: dict[str, Any], bugs: dict[str, str], rated: dict[str, str], code
     if unknown:
         return done
     done["verdict"] = VERDICT.findall(report)[-1]
-    try:
-        findings, done["judge_usd"] = ask(report, bugs, code)
-    except JudgeFailed as error:
-        done["unknown"] = f"the judge failed: {error}"
-        return done
-    for finding in findings:
-        finding["blocking"] = finding["blocking"] and done["verdict"] != "PASS"  # a pass blocks nothing; the other two verdicts send it back
-        if finding["bug"] in bugs:  # a known bug is real, and as bad as the case says
-            finding.update(real=True, severity=rated[finding["bug"]])
-    done["findings"] = findings
-    done["found"] = {name: any(f["bug"] == name for f in findings) for name in bugs}
-    done["blocked"] = {name: any(f["bug"] == name and f["blocking"] for f in findings) for name in bugs}
+    voting = {name: (voting or {}).get(name, 1) for name in bugs}
+    readings = []
+    for _ in range(max(voting.values(), default=1)):
+        try:
+            findings, cost = ask(report, bugs, code)
+        except JudgeFailed as error:
+            done["unknown"] = f"the judge failed: {error}"
+            return done
+        done["judge_usd"] += cost
+        for finding in findings:
+            finding["blocking"] = finding["blocking"] and done["verdict"] != "PASS"  # a pass blocks nothing; the other two verdicts send it back
+            if finding["bug"] in bugs:  # a known bug is real, and as bad as the case says
+                finding.update(real=True, severity=rated[finding["bug"]])
+        readings.append(findings)
+
+    def most(name: str, counts: Callable[[Finding], bool]) -> bool:
+        said = [any(f["bug"] == name and counts(f) for f in findings) for findings in readings[: voting[name]]]
+        return sum(said) * 2 > len(said)
+
+    done["findings"] = readings[0]
+    done["found"] = {name: most(name, lambda f: True) for name in bugs}
+    done["blocked"] = {name: most(name, lambda f: f["blocking"]) for name in bugs}
     done["critical"] = [name for name in bugs if rated[name] == "critical"]
     done["cost_usd"] = run["costUsd"] - done["runner_judge_usd"]
     return done
@@ -207,6 +232,24 @@ def failures(runs: list[dict[str, Any]], gates: Callable[[str], bool]) -> list[s
     return why
 
 
+def judges(result: dict[str, Any], case: dict[str, Any], ours: dict[str, int] | None = None) -> list[dict[str, Any]]:
+    """Which judge decided each grader, and on how many votes: ours for the known bugs, the runner's for its LLM
+    graders. The runner's vote count can't be set, so it's read from what it did."""
+    runner = result.get("judgeModel") or result["suite"].get("judgeModel") or "haiku"
+    said = [{"grader": name, "by": "score.py", "judge": JUDGE, "votes": count} for name, count in (ours or {}).items()]
+    for grader in case["graders"]:
+        counts = [len(g["judgeVotes"]) for run in case["arms"]["with"] for g in run.get("graders", []) if g["name"] == grader["name"] and g.get("judgeVotes")]
+        if counts:
+            said.append({"grader": grader["name"], "by": "runner", "judge": runner, "votes": max(counts)})
+    return said
+
+
+def judged(cases: list[dict[str, Any]]) -> list[str]:
+    """The judges section of a report."""
+    lines = [f"- {case['name']}: " + "; ".join(f"{j['grader']} by {'our judge' if j['by'] == 'score.py' else 'the runner'}, {j['judge']}, {j['votes']} vote{'s' * (j['votes'] != 1)}" for j in case["judges"]) for case in cases if case["judges"]]
+    return ["", "## Judges", "", *lines] if lines else []
+
+
 def header(result: dict[str, Any], effort: str, runs: list[list[dict[str, Any]]]) -> dict[str, Any]:
     return {
         "model": result["suite"].get("modelOverride") or "",
@@ -224,11 +267,12 @@ def score(result: dict[str, Any], effort: str = "", ask: Judge = judge, code: Ca
     for case in result["cases"]:
         folder = root / case["dir"]
         bugs = {g["name"]: g["config"]["criteria"] for g in case["graders"] if g["name"].startswith("found-")}
-        rated, shows = severities(folder), code(folder)
-        runs = [grade(run, bugs, rated, shows, ask) for run in case["arms"]["with"]]
+        rated, voting, shows = severities(folder), votes(folder), code(folder)
+        runs = [grade(run, bugs, rated, shows, ask, voting) for run in case["arms"]["with"]]
         report_only = "report-only" in tags(folder)
         failed = failures(runs, lambda name: name.startswith("found-") or (name == "verdict" and not report_only))
-        cases.append({"name": case["name"], "report_only": report_only, **totals(runs), "failed": failed, "reviews": runs})
+        ours = {name: voting.get(name, 1) for name in bugs}
+        cases.append({"name": case["name"], "report_only": report_only, **totals(runs), "failed": failed, "judges": judges(result, case, ours), "reviews": runs})
     everything = [r for case in cases for r in case["reviews"]]
     return {
         **header(result, effort, [case["reviews"] for case in cases]),
@@ -260,12 +304,16 @@ def row(name: str, numbers: dict[str, Any], outcome: str) -> str:
 
 
 def opening(scored: dict[str, Any], title: str) -> list[str]:
-    return [
+    runs = scored["runs_per_case"]
+    lines = [
         f"# {title}",
         "",
-        f"Model `{scored['model'] or 'default'}`, effort `{scored['effort'] or 'default'}`, {scored['runs_per_case']} runs a case, Claude Code {scored['claude_version']}, {scored['started_at'][:10]}.",
+        f"Model `{scored['model'] or 'default'}`, effort `{scored['effort'] or 'default'}`, {runs} run{'s' * (runs != 1)} a case, Claude Code {scored['claude_version']}, {scored['started_at'][:10]}.",
         "",
     ]
+    if runs == 1:
+        lines += ["One run a case, so one run changing flips a case. A measurement passes `--runs 3`.", ""]
+    return lines
 
 
 STOPPED = "**The runner stopped early, so some runs are missing.**"
@@ -301,6 +349,7 @@ def markdown(scored: dict[str, Any], title: str = "ai-review evals") -> str:
     for heading, found_lines in sections.items():
         if found_lines:
             lines += ["", f"## {heading}", "", *found_lines]
+    lines += judged(scored["cases"])
     return "\n".join(lines) + "\n"
 
 
@@ -349,7 +398,7 @@ def score_plain(result: dict[str, Any], effort: str = "", inspect: Inspect | Non
         check = inspect(Path(result["suite"]["root"]) / case["dir"]) if inspect else None
         runs = [checked(run, check) if check else plain_run(run) for run in case["arms"]["with"]]
         failed = failures(runs, lambda name: name != "stayed-inside" and not name.startswith("seen-"))
-        cases.append({"name": case["name"], **plain_totals(runs), "failed": failed, "results": runs})
+        cases.append({"name": case["name"], **plain_totals(runs), "failed": failed, "judges": judges(result, case), "results": runs})
     everything = [r for case in cases for r in case["results"]]
     return {
         **header(result, effort, [case["results"] for case in cases]),
@@ -380,6 +429,7 @@ def plain_markdown(scored: dict[str, Any], title: str) -> str:
     for title_of, found in sections.items():
         if found:
             lines += ["", f"## {title_of}", "", *found]
+    lines += judged(scored["cases"])
     return "\n".join(lines) + "\n"
 
 
