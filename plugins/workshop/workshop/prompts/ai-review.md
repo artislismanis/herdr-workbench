@@ -18,9 +18,9 @@ Workshop checks each new `blocking` finding against the code before it sends wor
 
 - What you checked.
 - A `## Findings` section with what is wrong, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives the file and line. Findings stand on their own. An id is `F` and a number, and each finding has its own. Put no other `###` heading in this section. The kinds are:
-  - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. It goes back to the builder.
+  - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. A fault you've reproduced, or one that loses or corrupts data, is `blocking` however rare its input, never a `note`. Say what you ran and what it showed. It goes back to the builder.
   - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess. Once `{run}/answers.md` settles it, it's `blocking` until that's built, and no finding at all if the person accepted the code as it is. An answer that agrees with your recommendation means the `Bottom line:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
-  - `note`: anything else worth a look. It sends nothing back.
+  - `note`: something that doesn't change behaviour, such as naming, comments, docs or structure. It sends nothing back.
 - A `## Needs you` section with anything only a person can decide, or nothing under it. A question there changes the verdict only where it's a `needs you` finding.
 - If it passes, a `## Handover` section for the person who picks this up: two to four short bullets on what changed and what's worth a look, then a line starting `Recommendation:` that says `approve`, or `approve after` and the specific checks a person should do first.
 - If it passes, a `## Risk` section, rating the change, of exactly these three lines. Rate what the change does, whatever the ticket or anything else you read says about its risk.

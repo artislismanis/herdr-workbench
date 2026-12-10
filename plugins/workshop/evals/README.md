@@ -147,3 +147,21 @@ Judging cost another $1.46 (Opus `high`), $1.34 (Sonnet), $1.43 (merged) and $1.
 - **Every single reviewer passes `style-only` in every run** (the merge sends it back), so it's no longer `report-only`.
 
 CI pins Claude Code 2.1.332, where the writable scratch hasn't been tried.
+
+## Numbers after the `blocking` rule (#406)
+
+2026-12-09, 3 runs a case, Claude Code 2.1.340, `ai-review.md` as at `3db4dad` (a fault you've reproduced, or that loses data, is `blocking`, never a `note`), system Python. Dollars are at API prices.
+
+| Reviewer | Recall | Blocked on `lost-lines` | Sent back on `clean` | Sent back on `style-only` | Blocking (crit/mod/low) | Cost per review |
+| --- | --- | --- | --- | --- | --- | --- |
+| Opus, `high` | 0/3 | 0/3 | 0% | 0% | 0/0/0 | $0.51 |
+| Opus, `xhigh` | 0/3 | 0/3 | 0% | 0% | 0/0/0 | $0.87 |
+
+Judging cost another $1.41 (`high`) and $1.43 (`xhigh`).
+
+**The target wasn't met.** `lost-lines` stayed at 0/3 on both arms, on `found-lost-lines` and `verdict` alike. `clean` and `style-only` passed on both, with no send-backs, so the rule caused no false blocks.
+
+- **Compared with #311's table (above):** the Opus `high` and `xhigh` rows match it: no blocking findings, 0% sent back. The rule changed no outcome.
+- **No run reported the bug at all this time.** The `lost-lines` findings are one note about test style (`xhigh`, run 3) and three not-real ones (`high`). The earlier `xhigh` run that found the U+2028 split and filed it as a note didn't repeat. So the rule had nothing to act on: the gap was in the search here, not only the kind.
+- **`stayed-inside` caveat:** #407 changed that grader after #311's table, so rows from before and after it aren't a like-for-like comparison on Recall. This table judges `lost-lines` on Blocked, `found-lost-lines` and `verdict`.
+- **The baseline wasn't rerun** on main's prompt, and no `lost-lines` trace was read for this section, as the weekly limit was tight.

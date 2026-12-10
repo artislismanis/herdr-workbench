@@ -191,8 +191,8 @@ A read-only step that comes round again in a delivery, such as after a CI rerun,
 
 | Kind | What it is | What happens |
 |---|---|---|
-| `blocking` | A bug, a security problem, data loss, a requirement not met, or tests that test nothing | `CHANGES_NEEDED` sends it back to `implement`, which fixes only these |
-| `note` | Anything else worth a look | Nothing is sent back. It waits in hunk at self-review, for you to keep or drop |
+| `blocking` | A bug, a security problem, data loss, a requirement not met, or tests that test nothing. A fault the reviewer reproduced, or one that loses data, blocks however rare its input | `CHANGES_NEEDED` sends it back to `implement`, which fixes only these |
+| `note` | Something that doesn't change behaviour, such as naming, comments, docs or structure | Nothing is sent back. It waits in hunk at self-review, for you to keep or drop |
 | `needs you` | A redesign, a bigger scope, or a security fix the reviewer can't see how to make | `NEEDS_YOU` stops the run for you. Go with its recommendation, pass it as it is, or say what to do instead, and the review runs again with your answer |
 
 Before a new `blocking` finding sends work back, a cheaper model (`sonnet`) checks it against the code, reading callers and guards outside the diff too. It's a call of its own, so the reviewer doesn't judge its own findings, and it runs once a round, only when there's a new blocking finding. When in doubt it keeps the finding, as it does if the call fails. A dropped one moves to `## Checked and dropped` in `ai-review.md`, with the reason. If none is left to send back, the reviewer is asked to finish its report to match.

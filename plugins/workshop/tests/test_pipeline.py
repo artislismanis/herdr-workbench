@@ -282,6 +282,9 @@ class Prompts(unittest.TestCase):
             text = prompt_text(name)
             for words in ("`blocking`:", "`needs you`:", "`note`", "agrees with your recommendation means the `Bottom line:`", "### F1 blocking: one line", "`VERDICT: NEEDS_YOU` where any finding is `needs you`, else `VERDICT: CHANGES_NEEDED` where any is `blocking`, else `VERDICT: PASS`"):
                 self.assertIn(words, text, name)
+        mine = prompt_text("ai-review.md")
+        for words in ("you've reproduced", "never a `note`"):
+            self.assertIn(words, mine)
         self.assertIn("Raise no new `note`", prompt_text("ai-re-review.md"))
 
     def test_a_fix_leaves_notes_even_with_a_method_of_your_own(self):
