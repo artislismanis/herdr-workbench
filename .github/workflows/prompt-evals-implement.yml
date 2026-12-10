@@ -1,8 +1,10 @@
 name: prompt-evals-implement
 # Runs the implement prompt on a small ticket, when implement.md, its evals, the fixtures they build on or the
 # harness change.
+# Once a pull request, when it's marked ready for review or labeled `evals`, and not on every push (#424).
 on:
   pull_request:
+    types: [ready_for_review, labeled]
     paths:
       - "plugins/workshop/workshop/prompts/implement.md"
       - "plugins/workshop/evals/implement/**"
@@ -11,6 +13,7 @@ on:
       - "plugins/workshop/evals/ai-review/fixture/**"
       - "plugins/workshop/evals/run.sh"
       - "plugins/workshop/evals/score.py"
+      - "plugins/workshop/evals/merge.py"
       - "plugins/workshop/evals/check.py"
       - "plugins/workshop/evals/render.py"
       - "plugins/workshop/evals/severity.md"
@@ -22,15 +25,21 @@ on:
         description: "Model to run it with. Blank for the implement step's own."
       effort:
         description: "Effort level. Blank for the implement step's own."
+      runs:
+        description: "Runs a case. 3 for a measurement."
+        default: "1"
 
 permissions:
   contents: read
 
 jobs:
   implement:
+    # Another label starts nothing.
+    if: github.event.action != 'labeled' || github.event.label.name == 'evals'
     uses: ./.github/workflows/prompt-evals.yml
     with:
       step: implement
       model: ${{ inputs.model }}
       effort: ${{ inputs.effort }}
+      runs: ${{ inputs.runs }}
     secrets: inherit

@@ -15,6 +15,9 @@ on:
       effort:
         description: "Effort level. Blank for the step's own."
         type: string
+      runs:
+        description: "Runs a case. Blank for run.sh's 1."
+        type: string
 
 permissions:
   contents: read
@@ -57,10 +60,11 @@ jobs:
           STEP: ${{ inputs.step }}
           MODEL: ${{ inputs.model }}
           EFFORT: ${{ inputs.effort }}
+          RUNS: ${{ inputs.runs }}
         run: |
           status=0
           plugins/workshop/evals/run.sh --step "$STEP" --out "$RESULTS" \
-            ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} || status=$?
+            ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} ${RUNS:+--runs "$RUNS"} || status=$?
           [ -f "$RESULTS/report.md" ] || exit 1
           [ "$status" != 3 ] || exit 1
           if [ "$status" != 0 ]; then
@@ -79,4 +83,5 @@ jobs:
           path: |
             ${{ env.RESULTS }}/report.md
             ${{ env.RESULTS }}/report.json
-            ${{ env.RESULTS }}/report.html
+            ${{ env.RESULTS }}/report*.html
+            ${{ env.RESULTS }}/cases/*/report.html

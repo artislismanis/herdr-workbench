@@ -1,13 +1,16 @@
 name: prompt-evals-ai-review
 # Replays real review rounds against the ai-review prompt, when ai-review.md, its evals or the harness change.
 # A failing case only warns for now, as the prompt hasn't reliably caught the known bug.
+# Once a pull request, when it's marked ready for review or labeled `evals`, and not on every push (#424).
 on:
   pull_request:
+    types: [ready_for_review, labeled]
     paths:
       - "plugins/workshop/workshop/prompts/ai-review.md"
       - "plugins/workshop/evals/ai-review/**"
       - "plugins/workshop/evals/run.sh"
       - "plugins/workshop/evals/score.py"
+      - "plugins/workshop/evals/merge.py"
       - "plugins/workshop/evals/check.py"
       - "plugins/workshop/evals/render.py"
       - "plugins/workshop/evals/severity.md"
@@ -19,15 +22,21 @@ on:
         description: "Model to run it with. Blank for the ai-review step's own."
       effort:
         description: "Effort level. Blank for the ai-review step's own."
+      runs:
+        description: "Runs a case. 3 for a measurement."
+        default: "1"
 
 permissions:
   contents: read
 
 jobs:
   ai-review:
+    # Another label starts nothing.
+    if: github.event.action != 'labeled' || github.event.label.name == 'evals'
     uses: ./.github/workflows/prompt-evals.yml
     with:
       step: ai-review
       model: ${{ inputs.model }}
       effort: ${{ inputs.effort }}
+      runs: ${{ inputs.runs }}
     secrets: inherit
