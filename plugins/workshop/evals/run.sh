@@ -79,7 +79,8 @@ if failed:
     "$1" 2>/dev/null || true
 }
 # Joins the cases' results into the one score.py reads, and prints what they cost so far.
-merged() { python3 -B "$here/merge.py" "$out/aggregate-result.json" "$@" "$out"/cases/*/aggregate-result.json; }
+# Flags go first: before Python 3.12.7, argparse refuses positionals after an option between them.
+merged() { python3 -B "$here/merge.py" "$@" "$out/aggregate-result.json" "$out"/cases/*/aggregate-result.json; }
 # What's left of the suite's cap after spending $1, or nothing once it's spent.
 left() { python3 -I -c 'import sys; left = float(sys.argv[1]) - float(sys.argv[2]); print(f"{left:g}" if left > 0 else "")' "$cap" "$1"; }
 

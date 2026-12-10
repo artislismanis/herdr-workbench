@@ -1,6 +1,6 @@
 """Joins the runner's results for one case each into the one result score.py reads, and prints what they cost.
 run.sh runs the runner once a case, so it can stop between cases on a limit or the cost cap.
-Usage: merge.py <out aggregate-result.json> [--partial] <case aggregate-result.json>...
+Usage: merge.py [--partial] <out aggregate-result.json> <case aggregate-result.json>...
 
 A file that's missing is a case that never ran, and is left out. With none, it writes nothing, so score.py says so.
 --partial marks the result as cut short, for the cases run.sh skipped."""
