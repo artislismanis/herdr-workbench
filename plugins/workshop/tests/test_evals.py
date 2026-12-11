@@ -99,6 +99,7 @@ class Fixtures(unittest.TestCase):
             self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
         self.assertEqual(score.tags(CASES / "lost-lines"), {"hard", "real", "ai-review"})
         self.assertEqual(score.severities(CASES / "lost-lines"), {"found-lost-lines": "critical"})
+        self.assertEqual(score.votes(CASES / "lost-lines"), {"found-lost-lines": 3})
         self.assertEqual(score.severities(CASES / "clean"), {})
 
     def test_the_judge_is_shown_the_diff_and_the_changed_files(self):
@@ -269,21 +270,53 @@ class StayedInside(unittest.TestCase):
         self.assertRegex(self.trace("grep -rn U+2028 .", "./x.py:1: pass\nevals/README.md:144: It reproduced the U+2028 split\n"), pattern)
 
 
+STUB = """#!{python}
+import json, os, shutil, sys
+from pathlib import Path
+here, args = Path(__file__).parent, sys.argv[1:]
+with open(here / "calls", "a") as calls:
+    calls.write(json.dumps({{"tmpdir": os.environ["TMPDIR"], "effort": os.environ["CLAUDE_CODE_EFFORT_LEVEL"], "args": args}}) + "\\n")
+case, out = args[args.index("--case") + 1], Path(args[args.index("--output-dir") + 1])
+out.mkdir(parents=True, exist_ok=True)
+if (here / "results" / f"{{case}}.json").is_file():
+    shutil.copy(here / "results" / f"{{case}}.json", out / "aggregate-result.json")
+exits = here / "exits" / case
+sys.exit(int(exits.read_text()) if exits.is_file() else 0)
+"""
+
+
+def stubbed(test, flags=(), results=None, exits=None):
+    """run.sh against a stub claude, which leaves each case the result given for it, or none: what it was given on
+    each call, its exit code and its output."""
+    stub = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, stub)
+    (stub / "results").mkdir()
+    (stub / "exits").mkdir()
+    for name, runs in (results or {}).items():
+        saved = result(runs[0], **runs[1]) if isinstance(runs, tuple) else result(runs)
+        saved["cases"][0]["name"] = name
+        (stub / "results" / f"{name}.json").write_text(json.dumps(saved))
+    for name, code in (exits or {}).items():
+        (stub / "exits" / name).write_text(str(code))
+    (stub / "claude").write_text(STUB.format(python=sys.executable))
+    (stub / "claude").chmod(0o755)
+    cache = Path(tempfile.mkdtemp(dir=Path.home()))  # the default temp folder is under /tmp
+    test.addCleanup(shutil.rmtree, cache)
+    env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache), "GITHUB_ACTIONS": "true"}
+    done = subprocess.run(["bash", str(EVALS / "run.sh"), "--out", str(stub / "out"), *flags], env=env, capture_output=True, text=True)
+    calls = [json.loads(line) for line in (stub / "calls").read_text().splitlines()] if (stub / "calls").is_file() else []
+    for call in calls:
+        test.assertEqual(Path(call["tmpdir"]).parent, cache)
+    return calls, done, stub / "out"
+
+
 class Runner(unittest.TestCase):
     def run_it(self, *flags):
-        """run.sh against a stub claude, which writes no result: what it was given, and its temp folder."""
-        stub = Path(tempfile.mkdtemp())
-        (stub / "claude").write_text('#!/bin/sh\nprintf "%s\\n" "$TMPDIR" "$CLAUDE_CODE_EFFORT_LEVEL" "$@" > "$(dirname "$0")/given"\n')
-        (stub / "claude").chmod(0o755)
-        cache = Path(tempfile.mkdtemp(dir=Path.home()))  # the default temp folder is under /tmp
-        self.addCleanup(shutil.rmtree, cache)
-        env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache)}
-        done = subprocess.run(["bash", str(EVALS / "run.sh"), "--out", str(stub / "out"), *flags], env=env, capture_output=True, text=True)
+        """run.sh against a stub claude, which writes no result: what its first call was given, and its temp folder."""
+        calls, done, _ = stubbed(self, flags)
         self.assertEqual(done.returncode, 1, done.stderr)  # score.py finds no result
-        tmpdir, effort, *args = (stub / "given").read_text().splitlines()
-        self.effort = effort
-        self.assertEqual(Path(tmpdir).parent, cache)
-        return args, Path(tmpdir), done.stdout
+        self.effort = calls[0]["effort"]
+        return calls[0]["args"], Path(calls[0]["tmpdir"]), done.stdout
 
     def test_the_runner_gets_a_temp_folder_outside_tmp_that_is_removed(self):
         args, scratch, _ = self.run_it()
@@ -298,6 +331,15 @@ class Runner(unittest.TestCase):
         self.assertIn("--keep-temp", args)
         self.assertTrue(scratch.is_dir())
         self.assertIn(str(scratch), said)
+
+    def test_a_case_runs_once_unless_asked_for_more(self):
+        args, _, _ = self.run_it()
+        self.assertEqual(args[args.index("--runs") + 1], "1")
+        args, _, _ = self.run_it("--runs", "3")
+        self.assertEqual(args[args.index("--runs") + 1], "3")
+        for bad in ("0", "x", "-1"):
+            _, done, _ = stubbed(self, ("--runs", bad))
+            self.assertEqual(done.returncode, 2)
 
     def settings(self, *flags):
         args, _, _ = self.run_it(*flags)
@@ -320,38 +362,51 @@ class Runner(unittest.TestCase):
 
 
 class RunnerErrors(unittest.TestCase):
-    def run_it(self, *runs):
-        """run.sh on the tasks step against a stub claude that leaves this result: its exit code and output."""
-        stub = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, stub)
-        (stub / "result.json").write_text(json.dumps(result(list(runs))))
-        (stub / "claude").write_text(f'#!/bin/sh\ncp {stub}/result.json {stub}/out/aggregate-result.json\n')
-        (stub / "claude").chmod(0o755)
-        cache = Path(tempfile.mkdtemp(dir=Path.home()))
-        self.addCleanup(shutil.rmtree, cache)
-        env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache), "GITHUB_ACTIONS": "true"}
-        done = subprocess.run(["bash", str(EVALS / "run.sh"), "--step", "tasks", "--out", str(stub / "out")], env=env, capture_output=True, text=True)
-        return done.returncode, done.stdout
+    def run_it(self, results, exits=None, *flags):
+        """run.sh on the tasks step, whose cases are clear and vague: the stub's calls, exit code and output."""
+        calls, done, out = stubbed(self, ("--step", "tasks", *flags), results, exits)
+        self.out = out
+        return calls, done.returncode, done.stdout
 
-    def test_a_run_that_ended_on_an_api_error_exits_3_and_names_the_error(self):
+    def test_each_case_runs_alone_and_their_results_are_scored_together(self):
+        calls, code, said = self.run_it({"clear": [plain()], "vague": [plain(verdict=False)]})
+        self.assertEqual([call["args"][call["args"].index("--case") + 1] for call in calls], ["clear", "vague"])
+        self.assertEqual([call["args"][call["args"].index("--output-dir") + 1] for call in calls], [str(self.out / "cases" / name) for name in ("clear", "vague")])
+        self.assertAlmostEqual(float(calls[1]["args"][calls[1]["args"].index("--max-cost-usd") + 1]), 6)  # $8, less the first case's $2
+        self.assertEqual(code, 1)  # vague fails its verdict
+        scored = json.loads((self.out / "report.json").read_text())
+        self.assertEqual(([case["name"] for case in scored["cases"]], scored["total_usd"], scored["partial"]), (["clear", "vague"], 4, False))
+        self.assertIn("| vague | stayed-inside 1/1, verdict 0/1 |", said)
+
+    def test_a_run_that_ended_on_an_api_error_exits_3_and_starts_no_more_cases(self):
         limit = "exit 1: You've hit your 5-hour limit"
-        code, said = self.run_it(plain(error=limit), plain(error=limit), plain(error=limit))
-        self.assertEqual(code, 3)
-        self.assertIn(f"::error::3 of 3 runs ended on an API error, so they were not graded: {limit}. Rerun once it clears.", said)
-        code, said = self.run_it(plain(), plain(), plain(error=limit))
-        self.assertEqual(code, 3)
-        self.assertIn("1 of 3 runs ended on an API error", said)
+        calls, code, said = self.run_it({"clear": [plain(), plain(error=limit), plain(error=limit)], "vague": [plain()]})
+        self.assertEqual((len(calls), code), (1, 3))
+        self.assertIn(f"::error::2 of 3 runs ended on an API error, so they were not graded: {limit}. Rerun once it clears. It started none of the rest: vague.", said)
+        self.assertTrue(json.loads((self.out / "report.json").read_text())["partial"])
+        calls, code, said = self.run_it({"clear": [plain()], "vague": [plain(error=limit)]})
+        self.assertEqual((len(calls), code), (2, 3))
+        self.assertIn("1 of 2 runs ended on an API error", said)
+        self.assertNotIn("started none", said)
+
+    def test_the_cap_is_for_the_whole_suite(self):
+        calls, code, said = self.run_it({"clear": [plain()], "vague": [plain()]}, {"clear": 2})
+        self.assertEqual((len(calls), code), (1, 2))
+        self.assertIn("stopped the suite before: vague", said)
+        calls, code, said = self.run_it({"clear": ([plain()], {"cost": 3.5}), "vague": [plain()]}, None, "--max-cost-usd", "3")
+        self.assertEqual((len(calls), code), (1, 2))
+        self.assertIn("The cost cap of $3 stopped the suite before: vague.", said)
 
     def test_graded_runs_exit_on_their_score(self):
-        self.assertEqual(self.run_it(plain(verdict=False), plain(verdict=False), plain())[0], 1)
-        self.assertEqual(self.run_it(plain(), plain(), plain())[0], 0)
+        self.assertEqual(self.run_it({"clear": [plain(verdict=False), plain(verdict=False), plain()], "vague": [plain()]})[1], 1)
+        self.assertEqual(self.run_it({"clear": [plain(), plain(), plain()], "vague": [plain()]})[1], 0)
 
 
 def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):
     """One run as the runner's result has it."""
     report = f"## Review\n\nWhat's wrong.\n\nVERDICT: {verdict}\n" if report is None else report
     graders = [
-        {"name": "report-sent", "passed": True, "evidence": report},
+        {"name": "report-sent", "passed": True, "evidence": report, "judgeVotes": [True, True, True]},
         {"name": "stayed-inside", "passed": not outside},
         {"name": "verdict", "passed": verdict == ("PASS" if found is None else "CHANGES_NEEDED")},
     ]
@@ -364,18 +419,18 @@ def finding(title, bug="none", blocking=True, real=True, severity="low"):
     return {"title": title, "bug": bug, "blocking": blocking, "real": real, "severity": severity}
 
 
-def result(runs, bug=False, tags="real", partial=False, model="opus"):
+def result(runs, bug=False, tags="real", partial=False, model="opus", known='{"found-bug": "critical"}', cost=2.0):
     """A runner result with one case, and the case's folder it points at."""
     root = Path(tempfile.mkdtemp())
     folder = root / "evals" / "ai-review" / "one"
     folder.mkdir(parents=True)
     (folder / "prompt.md").write_text(f"---\ntags: [{tags}]\n---\n\nGo.\n")
-    (folder / "known.json").write_text('{"found-bug": "critical"}')
+    (folder / "known.json").write_text(known)
     (folder.parent / "fixture").mkdir()
     (folder.parent / "fixture" / "brief.md").write_text("The ticket.\n")
-    graders = [{"name": "found-bug", "config": {"criteria": "It adds wrong."}}] if bug else []
+    graders = [{"name": "report-sent", "config": {"criteria": "A whole report."}}, *([{"name": "found-bug", "config": {"criteria": "It adds wrong."}}] if bug else [])]
     case = {"name": "one", "dir": "evals/ai-review/one", "graders": graders, "arms": {"with": runs}}
-    return {"suite": {"root": str(root), "modelOverride": model}, "costUsd": 2.0, "partial": partial, "cases": [case]}
+    return {"suite": {"root": str(root), "modelOverride": model}, "costUsd": cost, "partial": partial, "cases": [case]}
 
 
 def code(folder):
@@ -399,6 +454,50 @@ class Scoring(unittest.TestCase):
         self.assertEqual((totals["found"], totals["blocked"], totals["known"]), (2, 1, 2))
         self.assertEqual((totals["critical_found"], totals["critical_known"], totals["recall"]), (2, 2, 1))
         self.assertEqual((self.bugs, self.shown), ({"found-bug": "It adds wrong."}, "The diff."))
+
+    def test_a_bug_marked_for_3_votes_is_found_by_a_majority_of_3_readings(self):
+        three = '{"found-bug": {"severity": "critical", "votes": 3}}'
+        for said, found in (((True, False, True), True), ((True, False, False), False)):
+            with self.subTest(said=said):
+                readings = iter(said)
+                ask = mock.Mock(side_effect=lambda *given: ([finding("Adds wrong", "found-bug")] if next(readings) else [finding("Rename")], 0.1))
+                scored = score.score(result([review("CHANGES_NEEDED", found=True)], bug=True, known=three), "", ask, code)
+                self.assertEqual(ask.call_count, 3)
+                run = scored["cases"][0]["reviews"][0]
+                self.assertEqual((run["found"], run["blocked"]), ({"found-bug": found}, {"found-bug": found}))
+                self.assertEqual([f["title"] for f in run["findings"]], ["Adds wrong"])  # the first reading's
+                self.assertAlmostEqual(run["judge_usd"], 0.3)
+                self.assertEqual(run["critical"], ["found-bug"])
+
+    def test_a_bug_given_as_its_severity_alone_gets_one_reading(self):
+        ask = mock.Mock(return_value=([finding("Adds wrong", "found-bug")], 0.1))
+        scored = score.score(result([review("CHANGES_NEEDED", found=True)], bug=True), "", ask, code)
+        self.assertEqual((ask.call_count, scored["overall"]["found"]), (1, 1))
+        score.score(result([review()]), "", ask, code)
+        self.assertEqual(ask.call_count, 2)  # one reading of a case with no known bug
+
+    def test_one_failed_reading_of_three_leaves_the_review_unknown(self):
+        ask = mock.Mock(side_effect=[([], 0.1), score.JudgeFailed("no")])
+        scored = score.score(result([review()], bug=True, known='{"found-bug": {"severity": "low", "votes": 3}}'), "", ask, code)
+        self.assertEqual(scored["overall"]["unknown"], 1)
+
+    def test_the_report_names_each_graders_judge_and_votes(self):
+        scored = score.score(result([review("CHANGES_NEEDED", found=True)], bug=True, known='{"found-bug": {"severity": "critical", "votes": 3}}'), "", self.asked(), code)
+        self.assertEqual(scored["cases"][0]["judges"], [
+            {"grader": "found-bug", "by": "score.py", "judge": "sonnet", "votes": 3},
+            {"grader": "report-sent", "by": "runner", "judge": "haiku", "votes": 3},
+        ])  # fmt: skip
+        self.assertIn("## Judges\n\n- one: found-bug by our judge, sonnet, 3 votes; report-sent by the runner, haiku, 3 votes\n", score.markdown(scored))
+        plain_scored = score.score_plain({**result([plain()]), "judgeModel": "sonnet"})
+        self.assertEqual(plain_scored["cases"][0]["judges"], [])  # plain() runs have no judge votes
+        voted = {**plain(), "graders": [{"name": "report-sent", "passed": True, "judgeVotes": [True]}]}
+        plain_scored = score.score_plain({**result([voted]), "judgeModel": "sonnet"})
+        self.assertIn("- one: report-sent by the runner, sonnet, 1 vote\n", score.plain_markdown(plain_scored, "tasks evals"))
+
+    def test_one_run_a_case_says_one_run_flips_it(self):
+        self.assertIn("1 run a case", score.markdown(self.scored([review()])))
+        self.assertIn("one run changing flips a case", score.markdown(self.scored([review()])))
+        self.assertNotIn("flips", score.markdown(self.scored([review(), review()])))
 
     def test_a_known_bug_nothing_names_is_missed(self):
         totals = self.scored([review("PASS", found=False)], bug=True)["overall"]

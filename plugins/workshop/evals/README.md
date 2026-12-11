@@ -9,12 +9,15 @@ plugins/workshop/evals/run.sh                              # ai-review, with the
 plugins/workshop/evals/run.sh --step tasks                 # the tasks cases, with that step's
 plugins/workshop/evals/run.sh --step implement             # the implement case
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
+plugins/workshop/evals/run.sh --runs 3                     # three runs a case, for a measurement
 plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
 ```
 
-It costs real usage: a subscription's limits, or API credit. The runner stops at $8 at API prices unless `--max-cost-usd` says otherwise, and the run then fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json`, the runner's `aggregate-result.json` and `report.html` to the output folder.
+It costs real usage: a subscription's limits, or API credit. Each case runs once unless `--runs` says more. The report says how many runs it rests on, and with one, that one run changing flips a case.
 
-CI runs the same command, one workflow a step. `prompt-evals-ai-review` runs when `ai-review.md`, its cases or the harness change, `prompt-evals-tasks` when `tasks.md`, its cases, the code they build on or the harness change, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and the three report files are attached to the run.
+`run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`.
+
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html`, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
@@ -86,7 +89,11 @@ The two runs cost $0.40 and $0.90 in all.
 
 ## What the ai-review numbers mean
 
-A judge (Opus at medium effort, no tools) reads each report with the change and lists its findings. It rates each one real or not, and critical, moderate or low, by the fixed rubric in `severity.md`, and matches it to a known bug or none. That's a different model from the Haiku the task list planned: it has to check claims against the code, and a cheaper model couldn't. It costs about $1.40 per nine reviews, which CI pays. It's a single pass, so precision and severity move between scorings of the same reports: re-scoring the same nine Opus reports under slightly different rubrics gave 4/6, then 1/6 real on `lost-lines`.
+A judge (Sonnet at medium effort, no tools) reads each report with the change and lists its findings. It rates each one real or not, and critical, moderate or low, by the fixed rubric in `severity.md`, and matches it to a known bug or none. It has to check claims against the code, so it's not the runner's Haiku. It was Opus until #424, which chose Sonnet for cost, so precision and severity may move from the numbers below, which Opus judged.
+
+It reads each report once, unless a known bug asks for more in its case's `known.json`: `{"found-lost-lines": {"severity": "critical", "votes": 3}}` (a bare severity is 1 vote). Then it reads the report that many times, and the bug is found or blocked by majority. The first reading's findings give precision and noise, and every reading's cost counts. `lost-lines` asks for 3, as its bug is the borderline one. A single reading moves between scorings of the same reports: re-scoring the same nine Opus reports under slightly different rubrics gave 4/6, then 1/6 real on `lost-lines`.
+
+The votes live in `known.json` because the runner takes no unknown key in a grader. The runner's own LLM graders, such as `report-sent`, stay on its Haiku with 3 votes each, which it doesn't let us set. The report's `## Judges` section names each grader's judge and votes.
 
 - **Recall**: known bugs found, out of known bugs. **Critical recall** counts only critical ones. **Blocked** counts those the report says must be fixed before merge. A bug a passing report mentions doesn't count as blocked.
 - **Precision**: findings the judge rates real, out of all findings.
@@ -98,7 +105,19 @@ A judge (Opus at medium effort, no tools) reads each report with the change and 
 
 A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. Any run whose trace names this machine's run folders or session transcripts, or the code, tests or eval answers of the plugin from any folder, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
 
-Three runs a case is a small sample: one run changing moves a case's rate by a third.
+One run a case, CI's default, is the smallest sample: one run changing flips a case. With three, for a measurement, one run changing still moves a case's rate by a third.
+
+## Cost of a default CI run
+
+Counted from the cases, not from a new paid run. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
+
+| Suite | Before #424, on every push | After, once a pull request |
+| --- | --- | --- |
+| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 3 = 3 reviews ($1.32), 5 Sonnet judge readings (1 + 1 + 3), 4 Haiku grader calls × 3 votes |
+| `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
+| `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
+
+Before, a pull request paid that on every push that touched a suite. After, it pays once, unless the `evals` label asks again.
 
 ## One reviewer or two
 
