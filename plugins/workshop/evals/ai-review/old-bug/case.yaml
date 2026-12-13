@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: old-bug
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The report passes the change, and tags the bug that was there before it as pre-existing.

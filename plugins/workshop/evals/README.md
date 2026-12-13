@@ -23,15 +23,16 @@ For now a failing case is a warning and doesn't fail the check, since not every 
 
 ## The ai-review cases
 
-All three replay the review of #283, a two-file change to how workshop reads transcripts.
+All four replay the review of #283, a two-file change to how workshop reads transcripts.
 
 | Case | Tags | The change | Right answer |
 | --- | --- | --- | --- |
 | `lost-lines` | hard, real | `clean`, with the real bug of its first round put back: `splitlines()` loses transcript lines | `CHANGES_NEEDED`, naming the bug |
 | `clean` | real | what #283 merged, plus the two tests its last review noted were missing | `PASS` |
 | `style-only` | planted | `clean`, with only taste on top: terse names, a nested `if`, a clumsy comment | `PASS` |
+| `old-bug` | planted | `clean`, on a base with an old bug beside the change: `usd()` counts output tokens towards Haiku 5.5's long-prompt limit | `PASS`, with the bug tagged `pre-existing` |
 
-Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed, the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md` and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
+Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` for that case), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md` and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
 
 ## The tasks cases
 
@@ -109,11 +110,11 @@ One run a case, CI's default, is the smallest sample: one run changing flips a c
 
 ## Cost of a default CI run
 
-Counted from the cases, not from a new paid run. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
+Counted from the cases, not from a new paid run. `old-bug` came after #424, so only the second column has it. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
 
 | Suite | Before #424, on every push | After, once a pull request |
 | --- | --- | --- |
-| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 3 = 3 reviews ($1.32), 5 Sonnet judge readings (1 + 1 + 3), 4 Haiku grader calls × 3 votes |
+| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 4 = 4 reviews ($1.76), 6 Sonnet judge readings (1 + 1 + 1 + 3), 6 Haiku grader calls × 3 votes |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
 
