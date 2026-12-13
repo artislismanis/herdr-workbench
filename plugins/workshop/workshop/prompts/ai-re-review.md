@@ -12,13 +12,15 @@ Look only at what changed since that review: `git diff {since} {now}`, which inc
 
 The ticket is in `{run}/brief.md`. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
+When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`.
+
 Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.
 
 A finding under `## Checked and dropped` in an earlier review was checked against the code and dropped. Raise it again only with new evidence the check missed, as a new finding with a new id, and say what that evidence is.
 
 Never raise again a finding an earlier round settled, whether it was fixed, withdrawn, disputed or accepted, unless the code under it has changed since. The same problem raised again keeps its earlier id.
 
-The builder's report, `{run}/implement.md`, may list under `## Disputed` the findings it thinks are wrong and changed nothing for. Weigh each against the code. One you accept is closed as `disputed`. One you don't stays open, with a `Tried:` line saying why the dispute doesn't hold.
+`{run}/disputed.md`, if it exists, holds the builder's `## Disputed`: the findings it thinks are wrong and changed nothing for. Weigh each against the code. One you accept is closed as `disputed`. One you don't stays open, with a `Tried:` line saying why the dispute doesn't hold.
 
 Write your report to `{run}/ai-review.md`:
 

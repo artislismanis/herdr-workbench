@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -69,12 +70,26 @@ class Gathering(unittest.TestCase):
         self.store = Store(self.root / "state")
 
     def gather(self, key="sweep-learn-2", now=NOW):
+        """Each digest with the reports it links after it, and the runs."""
         sweep = a_run(self.store, self.root, key, sweeping="learn")
         learn.gather(self.store, sweep, now)
-        files = self.store.files(sweep)
-        index = json.loads((files / "rounds.json").read_text())
+        self.files = self.store.files(sweep)
+        index = json.loads((self.files / "rounds.json").read_text())
         self.corrections = index.pop("corrections")
-        return (files / "rounds.md").read_text(), (files / "rounds-earlier.md").read_text(), index
+        return self.followed("rounds.md"), self.followed("rounds-earlier.md"), index
+
+    def linked(self, digest):
+        """Each line that links a report, with what it links: the report, and for a reply the whole brief."""
+        found = []
+        for line in (self.files / digest).read_text().splitlines():
+            paths = [Path(one) for one in re.findall(r"`([^`]+)`", line) if one.startswith(f"{self.files / 'rounds'}/")]
+            if line.startswith("- ") and paths:
+                self.assertEqual([path for path in paths if not path.is_file()], [])
+                found.append((line, paths))
+        return found
+
+    def followed(self, digest):
+        return "\n".join([(self.files / digest).read_text(), *(paths[0].read_text() for _, paths in self.linked(digest))])
 
     def test_a_file_with_findings_on_two_prs_is_a_correction(self):
         failed_rounds(self.store, self.root, NOW)
@@ -145,10 +160,48 @@ class Gathering(unittest.TestCase):
         log(self.store, "sweep-learn-1", "swept", NOW - 60)  # ended with no answer for it
         self.assertEqual(self.held(), "yes")
         self.record(NOW - 50, "approved", ticket="42")
-        log(self.store, "42", "landed", NOW - 40, state="closed")
         self.assertIn("approved as 42", self.held())
         log(self.store, "42", "landed", NOW - 30, state="merged")
         self.assertIn("landed", self.held())
+
+    RELEASED = "its ticket 42 was closed or dropped"
+
+    def approved(self):
+        failed_rounds(self.store, self.root, NOW)
+        self.record(NOW - 90, "approved", ticket="42")
+
+    def test_a_closed_pr_releases_its_key(self):
+        self.approved()
+        log(self.store, "42", "landed", NOW - 80, state="closed")
+        self.assertIn(self.RELEASED, self.held())
+
+    def test_a_dropped_run_releases_its_key(self):
+        self.approved()
+        log(self.store, "prep-42", "dropped", NOW - 80, reason="Not now")
+        self.assertIn("approved as 42", self.held())
+        log(self.store, "42", "dropped", NOW - 70, reason="The ticket was closed.")
+        self.assertIn(self.RELEASED, self.held())
+
+    def test_a_released_key_comes_back_only_once_it_shows_on_two_prs_since(self):
+        self.approved()
+        a_run(self.store, self.root, "18", files=[("ai-review.md", FINDING, NOW - 80)])
+        log(self.store, "42", "dropped", NOW - 70, reason="Not now")  # after that PR, so it doesn't count
+        a_run(self.store, self.root, "19", files=[("ai-review.md", FINDING, NOW - 60)])
+        self.assertIn(self.RELEASED, self.held())
+        a_run(self.store, self.root, "20", files=[("ai-review.md", FINDING, NOW - 50)])
+        self.assertEqual(self.held(), "yes")
+
+    def test_a_merge_blocks_a_release(self):
+        self.approved()
+        log(self.store, "42", "merged", NOW - 80)
+        log(self.store, "42", "dropped", NOW - 70, reason="The checks after the merge")
+        self.assertIn("approved as 42", self.held())
+
+    def test_a_restarted_run_holds_its_key_again(self):
+        self.approved()
+        log(self.store, "42", "dropped", NOW - 80, reason="Not now")
+        log(self.store, "42", "claimed", NOW - 70, restart=True)
+        self.assertIn("approved as 42", self.held())
 
     def test_a_rejected_key_comes_back_only_once_it_shows_on_two_prs_again(self):
         failed_rounds(self.store, self.root, NOW)  # PRs 11, 12 and 13, one, two and three days ago
@@ -172,7 +225,7 @@ class Gathering(unittest.TestCase):
         self.assertEqual(sorted(runs), ["11", "12", "13", "14"])
         self.assertEqual(new.count("no tenant check"), 3)
         self.assertIn("## Run 11, counts as PR https://x/pull/11", new)
-        self.assertIn(f"### ai-review-1.md, {stamp(NOW - DAY)[:10]}", new)
+        self.assertIn(f"- ai-review-1.md, {stamp(NOW - DAY)[:10]}, CHANGES_NEEDED, ", new)
         self.assertIn("A typo", new)
         for absent in ("Another repo's", "All good", "Fine now", "Long ago"):
             self.assertNotIn(absent, new + earlier)
@@ -208,7 +261,7 @@ class Gathering(unittest.TestCase):
         self.assertIn("qa-1.md, qa failed", new)
         self.assertIn("AssertionError: tenant", new)
         self.assertNotIn("all passed", new)
-        self.assertNotIn("x" * 3000, new)
+        self.assertIn("x" * 5000, new)
 
     def test_your_rejections_passes_and_rework_are_rounds(self):
         a_run(self.store, self.root, "11", files=[("feedback.md", "Use the tenant helper.", NOW - 50), ("rework-plan.md", "Redo the query.", NOW - 40), ("prompt-implement-1.md", "Method.\n\nVERDICT: FAILED\n", NOW - 30)])
@@ -282,7 +335,7 @@ class Gathering(unittest.TestCase):
         a_run(self.store, self.root, "12", files=[("context.md", "sam: thanks", NOW - 50), ("implement.md", "Started it with npm.", NOW - 60)])
         new = self.gather()[0]
         self.assertIn("make dev", new)
-        self.assertNotIn("y" * 3000, new)
+        self.assertIn("y" * 4000, new)
         self.assertNotIn("with npm", new)
 
     def test_a_build_report_alone_doesnt_make_a_run_new(self):
@@ -290,6 +343,64 @@ class Gathering(unittest.TestCase):
         log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
         log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
         self.assertFalse(self.gather()[2]["11"]["new"])
+
+    def test_a_long_review_report_is_copied_byte_for_byte(self):
+        report = "Checked a lot.\r\n" * 800 + found("app/query.py:3") + "\n"
+        run = a_run(self.store, self.root, "11", files=[("ai-review.md", report, NOW - 50)])
+        self.gather()
+        [(line, [copy])] = self.linked("rounds.md")
+        self.assertGreater(len(report), 12_000)
+        self.assertEqual(copy, self.files / "rounds" / "11" / "ai-review.md")
+        self.assertEqual(copy.read_bytes(), (self.store.files(run) / "ai-review.md").read_bytes())
+        self.assertIn(f"CHANGES_NEEDED, {copy.stat().st_size:,} bytes", line)
+
+    def test_a_long_build_report_and_qa_output_are_reached_whole(self):
+        build, output = "Built.\n" + "b" * 4000 + "\nThe end of the build.", "Start of qa.\n" + "q" * 9000 + "\nAssertionError"
+        a_run(self.store, self.root, "11", files=[("qa-1.md", output, NOW - 300), ("implement.md", build, NOW - 400)])
+        log(self.store, "11", "step", NOW - 299, step="qa", state="done", verdict="FAILED")
+        self.gather()
+        reports = {paths[0].name: (line, paths[0].read_text()) for line, paths in self.linked("rounds.md")}
+        self.assertEqual({name: text for name, (_, text) in reports.items()}, {"implement.md": build, "qa-1.md": output})
+        self.assertIn("qa-1.md, qa failed", reports["qa-1.md"][0])
+
+    def test_every_round_of_the_window_is_listed_in_one_index_or_the_other(self):
+        a_run(self.store, self.root, "11", files=[("ai-review-1.md", FINDING, NOW - 3 * DAY), ("security.md", ONE_OFF, NOW - 50), ("feedback.md", "Use the helper.", NOW - 40), ("ai-review-0.md", FINDING, NOW - 91 * DAY)])
+        log(self.store, "11", "parked", NOW - 3 * DAY, reason="qa ran past its time limit")
+        log(self.store, "11", "rejected", NOW - 30, note="No tenant check")
+        log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
+        log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
+        self.gather()
+        names = {digest: [paths[0].name for _, paths in self.linked(digest)] for digest in ("rounds.md", "rounds-earlier.md")}
+        self.assertEqual(names, {"rounds.md": ["security.md", "feedback.md"], "rounds-earlier.md": ["ai-review-1.md"]})
+        new, earlier = ((self.files / digest).read_text() for digest in names)
+        self.assertIn(f"### you rejected it, {stamp(NOW)[:10]}\n\n~~~~~~\nNo tenant check\n~~~~~~", new)
+        self.assertIn("~~~~~~\nqa ran past its time limit\n~~~~~~", earlier)
+
+    def test_a_long_qa_outputs_key_is_read_where_it_fails(self):
+        for key in ("11", "12"):
+            output = "lib/setup.py:1: warning\n" + "." * 5000 + "\ntests/test_tenant.py:8: AssertionError"
+            a_run(self.store, self.root, key, files=[("qa-1.md", output, NOW - 300)])
+            log(self.store, key, "step", NOW - 299, step="qa", state="done", verdict="FAILED")
+        self.gather()
+        self.assertEqual(list(self.corrections), ["qa:tests.test_tenant.py"])
+
+    def test_a_reply_briefs_line_says_what_it_leaves_out_and_links_the_whole_one(self):
+        brief = "# reply-9: Title\n\nMy description.\n\n## On the PR, answered with comment null\n\nsam: where's the check?"
+        a_run(self.store, self.root, "reply-9", replying=True, files=[("brief-1.md", brief, NOW - 50)])
+        self.gather()
+        [(line, [part, whole])] = self.linked("rounds.md")
+        self.assertIn(f"your own description and what was already said are left out; the whole brief: `{whole}`", line)
+        self.assertNotIn("My description", part.read_text())
+        self.assertEqual((whole.name, whole.read_text()), ("brief-1.whole.md", brief))
+
+    def test_gathering_again_drops_the_copies_that_left_the_window(self):
+        a_run(self.store, self.root, "11", files=[("ai-review.md", FINDING, NOW - 89 * DAY)])
+        a_run(self.store, self.root, "12", files=[("ai-review.md", FINDING, NOW - DAY)])
+        self.gather()
+        (self.files / "sweep.md").write_text("Mine.")
+        self.gather(now=NOW + 2 * DAY)
+        self.assertEqual([path.name for path in (self.files / "rounds").iterdir()], ["12"])
+        self.assertEqual((self.files / "sweep.md").read_text(), "Mine.")
 
     def test_it_says_whats_already_in_place(self):
         workflow = self.mine / "workflow.md"

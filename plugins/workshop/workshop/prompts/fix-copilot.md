@@ -16,4 +16,5 @@ Write `{run}/copilot-replies.json`, a JSON array with one entry per thread: `{"t
 Write your report to `{out}`:
 
 - For each thread, what you decided and why.
+- Where the report this step wrote before has `## Acceptance criteria` and `## How to revert`, both sections too, updated for what you changed. The table keeps its columns `| Criterion | Status | Evidence |`.
 - A `## Handover` section: two to four short bullets on what changed and what's worth a look.

@@ -295,6 +295,21 @@ class Planning:
             if (one := learn.correction(self.store, run, found)) and learn.ledger(self.store.history(), run.repo).get(one["key"], {}).get("key") != run.key:
                 self.store.event(run, "correction", correction=one["key"], state="proposed", guard=found["guard"])
 
+    def _release_keys(self, run: Run) -> None:
+        """A ticket closed before any run took it leaves no event, so the tracker is asked, and its key released. A run's own events decide for a ticket that has one."""
+        source = self.source_for(run)
+        ask = getattr(source, "filed_closed", None)
+        if ask is None:
+            return
+        for key, one in learn.ledger(self.store.history(), run.repo).items():
+            if one["state"] != "approved" or self.store.exists(run.repo, one["ticket"]):
+                continue
+            try:
+                if ask(one["ticket"]):
+                    self.store.event(run, "correction", correction=key, state="released", ticket=one["ticket"])
+            except STOPS as failed:  # the key stays held, and the next sweep asks again
+                self.store.event(run, "check_failed", reason=str(failed))
+
     def _backed(self, run: Run, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first. After your guidance only what the agent changed is checked: a guided item becomes a skip, and an approved one stops the run."""
         if not run.revised and (run.sent or run.decided):

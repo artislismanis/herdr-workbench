@@ -23,6 +23,12 @@ layout() {
     {pane_id: "w1:p2", rect: {x: 89, y: 0, width: 88, height: 50}}]}}}' >"$STUB/layout.json"
 }
 
+@test "each test gets its own HOME and no XDG folders" {
+  [ "$HOME" = "$BATS_TEST_TMPDIR/home" ]
+  [ -d "$HOME" ]
+  [ -z "${XDG_STATE_HOME:-}${XDG_CONFIG_HOME:-}" ]
+}
+
 @test "--last names the pane at the right end of the row" {
   layout w1:p1
   run "$REPO_ROOT/bin/pane-at-end" --last w1:p1

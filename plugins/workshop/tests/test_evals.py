@@ -309,7 +309,7 @@ def stubbed(test, flags=(), results=None, exits=None):
         (stub / "exits" / name).write_text(str(code))
     (stub / "claude").write_text(STUB.format(python=sys.executable))
     (stub / "claude").chmod(0o755)
-    cache = Path(tempfile.mkdtemp(dir=Path.home()))  # the default temp folder is under /tmp
+    cache = Path(tempfile.mkdtemp(dir="/var/tmp"))  # it must be outside /tmp, where the default temp folder and HOME are
     test.addCleanup(shutil.rmtree, cache)
     env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache), "GITHUB_ACTIONS": "true"}
     done = subprocess.run(["bash", str(EVALS / "run.sh"), "--out", str(stub / "out"), *flags], env=env, capture_output=True, text=True)

@@ -20,6 +20,7 @@ Write your report to `{out}`:
 
 - For each failing check: what failed, the cause with the log lines that show it, its kind, and what you did.
 - A `## Needs you` section with what only a person can do, or nothing under it.
+- Where the report this step wrote before has `## Acceptance criteria` and `## How to revert`, both sections too, updated for what you changed. The table keeps its columns `| Criterion | Status | Evidence |`.
 - A `## Handover` section: two to four short bullets on what changed and what's worth a look.
 
 End it with a last line that is exactly `VERDICT: FIXED` if you changed code, `VERDICT: RERUN` if you changed no code and the failed checks only need to run again, or `VERDICT: NEEDS_YOU` if a person has to act first.

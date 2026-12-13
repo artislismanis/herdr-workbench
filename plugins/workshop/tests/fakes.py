@@ -7,7 +7,6 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -96,12 +95,7 @@ class OnAPr(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.tools, self.source = FakeTools(self.root), mock.Mock()
-        self.source.get.return_value = Ticket("ci-7", "Mine", "Adds a thing", self.URL)
-        self.source.queued_at.return_value = None
-        self.source.guard.return_value = ""
-        self.source.closed.return_value = False  # a Mock's answer is truthy, and would drop a delivery in the way
-        self.source.queued_at.return_value = None
+        self.tools, self.source = FakeTools(self.root), FakeSource()
         self.tools.behind, self.tools.pr = 1, {"isDraft": True}
         self.now = 1000.0
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
@@ -126,7 +120,7 @@ class FakeThrottle:
 def to_draft(*kept):
     """The ticket pipeline up to its draft PR, plus any of the steps named that it leaves out. TicketCi, TicketCopilot and PrText cover those."""
     pipeline = load("ticket")
-    return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] != "pr-text") or s["id"] in kept]}
+    return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] not in ("pr-text", "proof")) or s["id"] in kept]}
 
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
@@ -157,6 +151,7 @@ class FakeTools:
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denied = []
         self.heads, self.ancestor = ["one", "two"], True
+        self.behind_pr = False
         self.ci, self.ci_head = [], ""
         self.marked = {}
         self.talks, self.focused = [], ""
@@ -306,6 +301,9 @@ class FakeTools:
 
     def contains(self, work, commit):
         return self.ancestor
+
+    def on_pr(self, work, url, pr_head):
+        return self.head(work) == pr_head or self.behind_pr
 
     def tracked_changes(self, work):
         return list(self.tracked)
