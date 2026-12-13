@@ -11,7 +11,7 @@
         ],
         "implement": [
           {
-            "implement.md": "Adds the widget list.\n"
+            "implement.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n"
           }
         ],
         "ai-review": [
@@ -21,7 +21,7 @@
         ],
         "pr-text": [
           {
-            "pr.md": "DE-1: Add the widget list\n\nAdds the widget list.\n",
+            "pr.md": "DE-1: Add the widget list\n\nAdds the widget list.\n\n## Testing\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n",
             "pr-text.md": "Written.\n\nVERDICT: READY\n"
           }
         ]
@@ -36,6 +36,7 @@
               "tasks READY",
               "implement",
               "qa SKIPPED",
+              "proof PASS",
               "ai-review PASS",
               "pr-text READY",
               "open-pr",

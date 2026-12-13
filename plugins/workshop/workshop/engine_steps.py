@@ -76,7 +76,7 @@ class Steps:
 
     def _rules(self, run: Run, step: dict[str, Any]) -> str:
         """How workshop runs a step of your own, from its settings, so its prompt need only say what to do."""
-        earlier = [report for s in run.pipeline["steps"][: run.step] if s["kind"] in ("agent", "command") and (report := self._report(run, s)).exists()]
+        earlier = [report for s in run.pipeline["steps"][: run.step] if s["kind"] in ("agent", "command", "proof") and (report := self._report(run, s)).exists()]
         verdicts = " or ".join(f"`VERDICT: {v}`" for v in step.get("verdict", []))
         return "\n\n".join(line for line in (
             "Do not edit any file except your report." if step.get("read_only") else "",
@@ -402,6 +402,8 @@ class Steps:
             if self.tools.agent_status(agent) == "gone":
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
+        if step.get("again"):
+            self._keep_disputed(run)
         if step.get("again") and not run.on_a_pr:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
@@ -425,7 +427,7 @@ class Steps:
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step))}
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
-            text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, and write `{{out}}` in full."
+            text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         for mark, value in fills.items():
             text = text.replace(mark, value)
         if self._is_fix(run, step, prompt, run.sent_back):
@@ -560,6 +562,7 @@ class Steps:
         run.seen = ""
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
+        self._say_unverified(run, step)
         rule = step.get("then", {}).get(verdict)
         if rule is None:
             self._check_passed(run, step["id"])

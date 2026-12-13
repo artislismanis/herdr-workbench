@@ -152,6 +152,7 @@ EVENTS = {
         },
     ),
     "quarantined": Event("2026-12-13", "A ticket failed `quarantine_after` runs in a row, so it was labelled to keep it from being run again.", {"runs": Field("how many failed in a row"), "reasons": Field("a list of why each one stopped, oldest first")}),
+    "proof": Event("2026-12-13", "The proof step checked the builder's acceptance criteria.", {"unverified": Field("how many criteria the builder couldn't check")}),
     "queued": Event("2026-11-01", "A talk about a ticket settled its place in the queue, or took it out.", {"place": Field("`out`, or the place agreed as text, counted from 1")}),
     "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
     "rejected": Event("2026-10-31", "You said no at a gate.", {"note": NOTE}),
