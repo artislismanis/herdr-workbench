@@ -597,7 +597,7 @@ class Tools:
             if found["status"] in ("merged", "enqueued"):
                 return
             if found["status"] != "pending":  # failed, or cancelled, as a push does
-                raise ToolError(f"GitHub didn't merge {url}: {found.get('details', {}).get('message') or found['status']}")
+                raise ToolError(f"GitHub didn't merge {url}: {(found.get('details') or {}).get('message') or found['status']}")
             time.sleep(MERGE_POLL_SECONDS)
             found = run_json("gh", "api", f"{path}/{found['details']['uuid']}")
         raise ToolError(f"GitHub is still merging {url}. The board catches up once it lands.")
