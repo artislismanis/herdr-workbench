@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
 from workshop.__main__ import budget_for, budget_stops_for, main, quarantine_after_for  # noqa: E402
+from workshop.review import decisions  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.tools import HeadMoved  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 
@@ -39,7 +41,7 @@ class Merge(unittest.TestCase):
         with self.assertRaises(ToolError):
             self.merge({}, "")
         engine, said = self.merge({"merge": "admin"}, "")
-        engine.tools.merge.assert_called_once_with(self.URL, True)
+        engine.tools.merge.assert_called_once_with(self.URL, True, "head")
         self.assertIn("admin override", said)
 
     def test_failing_or_running_checks_stop_even_an_admin_merge(self):
@@ -55,7 +57,36 @@ class Merge(unittest.TestCase):
 
     def test_an_approved_pr_merges_with_no_override(self):
         engine, _ = self.merge({}, "APPROVED")
-        engine.tools.merge.assert_called_once_with(self.URL, False)
+        engine.tools.merge.assert_called_once_with(self.URL, False, "head")
+
+    def test_a_push_after_you_approved_refuses_the_merge_and_logs_it(self):
+        engine = mock.Mock()
+        engine.tools.checks.return_value = ("def5678000", self.checks)
+        engine.store.all.return_value = []
+        with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(HeadMoved, "#9 changed since you approved it: it's at def5678000 now, not abc1234"):
+            cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL, "abc1234000")
+        engine.tools.merge.assert_not_called()
+        engine.store.note.assert_called_once_with("r", "merge", "merge_refused", pr=self.URL, approved="abc1234000", head="def5678000")
+
+    def test_with_no_push_it_merges_the_commit_you_approved_even_cut_short(self):
+        for given in ("abc1234000", "abc1234"):
+            engine = mock.Mock()
+            engine.tools.checks.return_value = ("abc1234000", self.checks)
+            engine.tools.open_threads.return_value = 0
+            engine.store.all.return_value = []
+            with cli_patch("repo_of", return_value=("r", "9")):
+                cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL, given)
+            engine.tools.merge.assert_called_once_with(self.URL, True, "abc1234000")
+
+    def test_a_refusal_from_github_is_logged_under_the_prs_run(self):
+        engine = mock.Mock()
+        engine.tools.checks.return_value = ("head", self.checks)
+        engine.tools.open_threads.return_value = 0
+        engine.tools.merge.side_effect = HeadMoved(self.URL, "head", "newer")
+        engine.store.all.return_value = [mock.Mock(pr=self.URL, below="", merge_after="", key="DE-2")]
+        with cli_patch("repo_of", return_value=("r", "9")), self.assertRaises(HeadMoved):
+            cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL)
+        engine.store.note.assert_called_once_with("r", "DE-2", "merge_refused", pr=self.URL, approved="head", head="newer")
 
     def test_a_merge_order_stops_the_merge_until_you_clear_it(self):
         engine = mock.Mock()
@@ -75,31 +106,93 @@ class Merge(unittest.TestCase):
         engine.tools.merge.assert_not_called()
 
 class MergeListed(unittest.TestCase):
-    def listed(self, text, states):
-        folder = Path(tempfile.mkdtemp())
-        (folder / "merges.md").write_text(text, encoding="utf-8")
-        engine = mock.Mock(mark="[ai] ")
-        engine.store.files.return_value = folder
-        engine.store.all.return_value = []
-        engine.tools.pr_state.side_effect = lambda url: {"state": states.pop(0), "reviewDecision": "APPROVED"}
-        engine.tools.checks.return_value = ("head", [])
-        engine.tools.open_threads.return_value = 0
-        run = mock.Mock(key="DE-1")
-        with cli_patch("repo_of", return_value=("r", "9")):
-            said = cli.merge_listed(engine, {"repos": {"r": {}}}, run)
-        return engine, run, said, folder
+    ONE, TWO = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
 
-    def test_each_listed_pr_is_approved_then_merged_and_the_run_told(self):
-        engine, run, said, folder = self.listed("https://github.com/o/r/pull/1\nhttps://github.com/o/r/pull/2\n", ["OPEN", "OPEN", "OPEN", "OPEN"])
-        self.assertEqual([c.args[0] for c in engine.tools.approve.call_args_list], ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"])
-        self.assertEqual(engine.tools.merge.call_count, 2)
-        engine.answer.assert_called_once_with(run, said, who="Workshop, on the person's go,", where="with merge-listed")
-        self.assertFalse((folder / "merges.md").exists())
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.heads = {self.ONE: "1111111aaa", self.TWO: "2222222bbb"}  # as GitHub has them
+        self.engine = mock.Mock(mark="[ai] ")
+        self.engine.store.files.return_value = self.folder
+        self.engine.store.all.return_value = []
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "reviewDecision": "APPROVED"}
+        self.engine.tools.checks.side_effect = lambda url: (self.heads[url], [])
+        self.engine.tools.open_threads.return_value = 0
+        self.run_ = mock.Mock(key="DE-1")
+
+    def asked(self, heads, *urls):
+        (self.folder / "merges.md").write_text("".join(f"{url}\n" for url in urls or (self.ONE, self.TWO)), encoding="utf-8")
+        if heads is not None:
+            (self.folder / "merge-heads.json").write_text(json.dumps(heads), encoding="utf-8")
+
+    def go(self):
+        with cli_patch("repo_of", return_value=("r", "9")):
+            return cli.merge_listed(self.engine, {"repos": {"r": {}}}, self.run_)
+
+    def test_each_listed_pr_merges_at_its_own_recorded_head_and_the_run_is_told(self):
+        self.asked(dict(self.heads))
+        said = self.go()
+        self.assertEqual([c.args[0] for c in self.engine.tools.approve.call_args_list], [self.ONE, self.TWO])
+        self.assertEqual([c.args for c in self.engine.tools.merge.call_args_list], [(self.ONE, False, "1111111aaa"), (self.TWO, False, "2222222bbb")])
+        self.engine.answer.assert_called_once_with(self.run_, said, who="Workshop, on the person's go,", where="with merge-listed")
+        self.assertFalse((self.folder / "merges.md").exists())
+        self.assertFalse((self.folder / "merge-heads.json").exists())
 
     def test_one_already_merged_is_left_alone(self):
-        engine, _, said, _ = self.listed("https://github.com/o/r/pull/1\n", ["MERGED"])
-        engine.tools.approve.assert_not_called()
-        self.assertIn("Approved and merged: https://github.com/o/r/pull/1", said)
+        self.asked(None, self.ONE)
+        self.engine.tools.pr_state.return_value = {"state": "MERGED"}
+        self.assertIn(f"Approved and merged: {self.ONE}", self.go())
+        self.engine.tools.approve.assert_not_called()
+
+    def test_a_push_after_you_were_asked_asks_again_at_the_new_head_and_only_once(self):
+        self.asked(dict(self.heads))
+        self.heads[self.TWO] = "def5678ccc"
+        brief = self.go()
+        self.engine.answer.assert_not_called()
+        self.assertEqual([c.args[0] for c in self.engine.tools.approve.call_args_list], [self.ONE])
+        self.assertEqual([c.args[0] for c in self.engine.tools.merge.call_args_list], [self.ONE])
+        self.engine.ask_again.assert_called_once_with(self.run_, brief)
+        said = decisions(brief)[1]
+        self.assertEqual(len(said), 1)
+        self.assertEqual(set(said[0]), {"What", "Why", "Background", "Bottom line", "Ask"})
+        self.assertIn("#2 changed since you approved it, now at def5678", said[0]["Background"])
+        self.assertIn("#2 at def5678", said[0]["Ask"])
+        self.assertEqual((self.folder / "merges.md").read_text(encoding="utf-8"), f"{self.TWO}\n")
+        self.assertEqual(json.loads((self.folder / "merge-heads.json").read_text(encoding="utf-8"))[self.TWO], "def5678ccc")
+
+        self.heads[self.TWO] = "9999999ddd"
+        said = self.go()
+        self.engine.ask_again.assert_called_once()
+        self.engine.answer.assert_called_once_with(self.run_, said, who="Workshop, on the person's go,", where="with merge-listed")
+        self.assertIn(f"Approved and merged: {self.ONE}.", said)
+        self.assertIn("#2 changed since you approved it", said)
+        self.assertEqual(self.engine.tools.merge.call_count, 1)
+        self.assertFalse((self.folder / "merges.md").exists())
+        self.assertFalse((self.folder / "merge-heads.json").exists())
+
+    def test_the_second_go_merges_what_it_asked_about(self):
+        self.asked(dict(self.heads))
+        self.heads[self.TWO] = "def5678ccc"
+        self.go()
+        said = self.go()
+        self.assertEqual(self.engine.tools.merge.call_args.args, (self.TWO, False, "def5678ccc"))
+        self.assertIn(f"Approved and merged: {self.ONE}, {self.TWO}.", said)
+
+    def test_with_no_recorded_heads_nothing_merges_and_it_asks(self):
+        for heads in (None, {self.ONE: "", self.TWO: ""}):
+            self.asked(heads)
+            brief = self.go()
+            self.engine.tools.approve.assert_not_called()
+            self.engine.tools.merge.assert_not_called()
+            self.assertIn("#1 had no commit recorded, now at 1111111", brief)
+
+    def test_what_failed_before_it_asked_again_is_still_told(self):
+        self.asked(dict(self.heads))
+        self.heads[self.TWO] = "def5678ccc"
+        self.engine.tools.open_threads.side_effect = [1, 0]
+        self.assertIn(f"Also not merged: {self.ONE}", self.go())
+        self.assertIn(f"Not merged: {self.ONE}", self.go())
 
 class FromTheBoard(unittest.TestCase):
     def test_the_boards_commands_are_marked_as_the_boards(self):
@@ -112,25 +205,56 @@ class StackedMerge(unittest.TestCase):
     URL = "https://github.com/o/r/pull/9"
     ALLOWED = {"squashMergeAllowed": True, "mergeCommitAllowed": False, "rebaseMergeAllowed": False}
 
-    def merge(self, *answers, admin=False):
+    def merge(self, *answers, admin=False, head="abc1234"):
         refused = ToolError("gh pr failed: This pull request is part of a stack and must be merged using the asynchronous merge REST API.")
+        answers = [*answers, {"headRefOid": head, "statusCheckRollup": []}]  # what a failed merge reads
         with mock.patch("workshop.tools.run", side_effect=refused), mock.patch("workshop.tools.run_json", side_effect=[self.ALLOWED, *answers]) as asked, mock.patch("workshop.tools.time.sleep"):
             from workshop.tools import Tools
-            Tools.__new__(Tools).merge(self.URL, admin)
+            Tools.__new__(Tools).merge(self.URL, admin, "abc1234")
         return asked
 
     def test_a_stacked_pr_merges_through_the_async_api_and_waits_for_it(self):
         asked = self.merge({"status": "pending", "details": {"uuid": "u1"}}, {"status": "merged", "details": {}}, admin=True)
-        self.assertEqual(asked.call_args_list[1].args, ("gh", "api", "-X", "PUT", "repos/o/r/pulls/9/merge-async", "-f", "merge_method=squash", "-F", "bypass_rules=false"))
+        self.assertEqual(asked.call_args_list[1].args, ("gh", "api", "-X", "PUT", "repos/o/r/pulls/9/merge-async", "-f", "merge_method=squash", "-F", "bypass_rules=false", "-f", "sha=abc1234"))
         self.assertEqual(asked.call_args_list[2].args, ("gh", "api", "repos/o/r/pulls/9/merge-async/u1"))
 
     def test_an_admin_bypasses_rules_only_once_the_plain_merge_fails(self):
         asked = self.merge({"status": "failed", "details": {"message": "blocked"}}, {"status": "merged", "details": {}}, admin=True)
-        self.assertEqual(asked.call_args_list[2].args[-1], "bypass_rules=true")
+        self.assertIn("bypass_rules=true", asked.call_args_list[2].args)
 
     def test_a_failed_async_merge_says_why(self):
         with self.assertRaisesRegex(ToolError, "not mergeable"):
             self.merge({"status": "failed", "details": {"message": "not mergeable"}})
+
+    def test_a_merge_a_push_cancelled_reads_the_head_and_says_it_changed(self):
+        pending, cancelled = {"status": "pending", "details": {"uuid": "u1"}}, {"status": "cancelled", "details": {}}
+        with self.assertRaisesRegex(HeadMoved, "at def5678 now, not abc1234"):
+            self.merge(pending, cancelled, head="def5678")
+        with self.assertRaisesRegex(ToolError, "didn't merge .*: cancelled"):
+            self.merge(pending, cancelled)
+
+class BoundMerge(unittest.TestCase):
+    URL = "https://github.com/o/r/pull/9"
+
+    def merge(self, head):
+        """gh refuses the merge, and the head then reads as given."""
+        reads = [StackedMerge.ALLOWED, head if isinstance(head, Exception) else {"headRefOid": head, "statusCheckRollup": []}]
+        with mock.patch("workshop.tools.run", side_effect=ToolError("gh pr failed: refused")) as ran, mock.patch("workshop.tools.run_json", side_effect=reads):
+            from workshop.tools import Tools
+            try:
+                Tools.__new__(Tools).merge(self.URL, False, "abc1234")
+            finally:
+                self.assertEqual(ran.call_args.args, ("gh", "pr", "merge", self.URL, "--squash", "--match-head-commit", "abc1234"))
+
+    def test_a_refusal_after_a_push_says_the_pr_changed(self):
+        with self.assertRaisesRegex(HeadMoved, "#9 changed since you approved it: it's at def5678 now"):
+            self.merge("def5678")
+
+    def test_any_other_refusal_keeps_its_own_words(self):
+        for head in ("abc1234", ToolError("offline")):
+            with self.assertRaisesRegex(ToolError, "gh pr failed: refused") as caught:
+                self.merge(head)
+            self.assertNotIsInstance(caught.exception, HeadMoved)
 
 RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn"}
 

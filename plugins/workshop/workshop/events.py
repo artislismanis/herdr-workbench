@@ -27,7 +27,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
     "repo": Field("the repo's name in your config, or `chat` for a chat call"),
-    "key": Field("the run's key, a chat call's name, or `watch` for the PR watch's own totals"),
+    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, or `merge` for a merge of a PR with no run"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -94,6 +94,7 @@ EVENTS = {
     "lead_retried": Event("2026-11-24", "The lead agent retried a stopped step.", {"step": STEP, "why": Field("its reason")}),
     "left_alone": Event("2026-11-01", "A sweep's proposal named a ticket that has a run or isn't open to it, or was a standing decision it couldn't write, so nothing was done.", {"ticket": Field("the ticket's key, empty for a standing decision"), "why": Field("its reason", "2026-11-29")}),
     "merge_order": Event("2026-12-03", "You set or cleared the order a run's PR waits for before workshop merges it.", {"order": Field("what must be true first, or empty once cleared")}),
+    "merge_refused": Event("2026-12-13", "A PR's head had moved past the commit you were shown, so it wasn't merged.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "head": Field("its head when refused")}),
     "merged": Event(
         "2026-11-23",
         "A delivery's PR was first seen merged.",

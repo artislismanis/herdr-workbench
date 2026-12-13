@@ -700,6 +700,26 @@ class Questions(Case):
         self.assertEqual((run.status, run.reason), ("waiting", "tasks asks: Which API version?"))
         self.assertIn("Your answer", self.engine.explain(run))
 
+    def test_a_question_about_merges_records_each_listed_prs_head(self):
+        one, two = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+        (self.kept() / "merges.md").write_text(f"{one}\n{two}\n", encoding="utf-8")
+        checks = self.tools.checks
+        def read(url):
+            if url == two:
+                raise ToolError("gh failed")
+            return checks(url)
+        self.tools.checks = read
+        self.asked()
+        self.assertEqual(json.loads((self.kept() / "merge-heads.json").read_text(encoding="utf-8")), {one: self.tools.checks(one)[0], two: ""})
+
+    def test_asking_again_waits_without_resuming_the_agent(self):
+        run = self.asked()
+        prompts = len(self.tools.prompts)
+        self.engine.ask_again(run, "Ask: Approve and merge #2 at def5678?")
+        self.assertEqual((run.status, run.reason), ("waiting", "Ask: Approve and merge #2 at def5678?"))
+        self.assertEqual((self.kept() / "ask.md").read_text(encoding="utf-8"), "Ask: Approve and merge #2 at def5678?\n")
+        self.assertEqual(len(self.tools.prompts), prompts)
+
     def test_a_question_beats_a_report(self):
         run = self.start()
         (self.kept() / "ask.md").write_text("Which?", encoding="utf-8")

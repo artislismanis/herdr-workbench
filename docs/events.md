@@ -12,7 +12,7 @@ Every line has:
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
 | `repo` | the repo's name in your config, or `chat` for a chat call |
-| `key` | the run's key, a chat call's name, or `watch` for the PR watch's own totals |
+| `key` | the run's key, a chat call's name, `watch` for the PR watch's own totals, or `merge` for a merge of a PR with no run |
 
 ## `after_merge`
 
@@ -274,6 +274,16 @@ You set or cleared the order a run's PR waits for before workshop merges it. Sin
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `order` | always |  | what must be true first, or empty once cleared |
+
+## `merge_refused`
+
+A PR's head had moved past the commit you were shown, so it wasn't merged. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the PR's URL |
+| `approved` | always |  | the commit you approved |
+| `head` | always |  | its head when refused |
 
 ## `merged`
 

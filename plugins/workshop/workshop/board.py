@@ -18,12 +18,14 @@ from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Lin
 from .cost import transcripts
 from .lead import left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
+from .engine_base import MERGES, listed_prs, merge_heads
 from .prs import FAILING
 from .review import decisions
 from .shell import ToolError
 from .store import FOCUS, SIZING, Run
 from .system import Meter
 from .throttle import hours_of
+from .tools import HeadMoved
 from .usage import samples
 
 SKIPPED = "skipped.json"
@@ -118,6 +120,8 @@ class Board:
         self.follow = ""  # the run just answered, to carry on with once its command is done
         self.sizing: list[str] = []  # what you've asked to prepare, until each one's size is asked
         self.offer: Ask | None = None  # asks whether the answer just sent is a standing decision
+        self.moved: tuple[str, str] | None = None  # a PR whose merge was refused, and its head now, to ask about again
+        self.reasked: set[str] = set()  # asked about again since you last pressed M on it
         self.series = False  # several decisions, answered one card at a time
         self.queue: list[Ask] = []
         self.given: list[str] = []
@@ -410,8 +414,8 @@ class Board:
             self.send("pr", pr, f"--{self.other_mode()}")
             return True
         if key == MERGE and (pr := self.mergeable(lines)):
-            admin = self.admin(pr)
-            self.begin_note(Ask(pr, f"Merge #{pr.rsplit('/', 1)[-1]}{' with admin override' if admin else ''}?", (), (("Merge it", "merge", ""),), "", "merge"))
+            self.reasked.discard(pr)
+            self.begin_note(self.merge_ask(pr, next(p["head"] for p in self.snapshot["prs"]["items"] if p["url"] == pr)))
             return True
         if key == CLAIM and (found := self.claimable(lines)):
             self.send("claim", found.key)
@@ -543,7 +547,17 @@ class Board:
         run = self.run_of(wanted)
         url = wanted[1] if wanted and wanted[0] == "#pr" else run.pr if run and not run.landed else ""
         pr = next((p for p in self.snapshot.get("prs", {}).get("items", []) if p["url"] == url), None)
-        return url if pr and pr["mine"] and pr["state"] not in ("draft", "merged", "closed") else ""
+        return url if pr and pr.get("head") and pr["mine"] and pr["state"] not in ("draft", "merged", "closed") else ""  # no head, nothing to bind a merge to
+
+    def merge_ask(self, url: str, head: str, again: bool = False) -> Ask:
+        number, admin = url.rsplit("/", 1)[-1], " with admin override" if self.admin(url) else ""
+        question = f"#{number} changed since you approved it. Merge it at {head[:7]}{admin}?" if again else f"Merge #{number} at {head[:7]}{admin}?"
+        return Ask(url, question, (), (("Merge it", "merge", head),), "", "merge")
+
+    def listed_heads(self, run: Run) -> tuple[str, ...]:
+        folder = self.store.files(run)
+        heads = merge_heads(folder)
+        return tuple(f"#{url.rsplit('/', 1)[-1]} {'at ' + heads[url][:7] if heads.get(url) else 'with no commit recorded, so it asks again'}" for url in listed_prs(folder))
 
     def admin(self, url: str) -> bool:
         repo = url.split("/pull/")[0].rsplit("/", 1)[-1]
@@ -581,14 +595,14 @@ class Board:
     def cards(self, run: Run) -> list[Ask]:
         """One card per decision, each with how it fits in. No brief from the agent means the reason, and the report stays above, because a wall of it here helps nobody."""
         options, typed, command = self.engine.choices(run)
-        if (listed := self.store.files(run) / "merges.md").exists():
-            count = len(re.findall(r"/pull/\d+", listed.read_text(encoding="utf-8")))
+        if (self.store.files(run) / MERGES).exists():
+            count = len(listed_prs(self.store.files(run)))
             options = [(f"Approve and merge the {count} PR{'s' * (count != 1)} listed", "merge-listed", ""), *options]
         report = self.stop_report(run)[1]
         overview, said = decisions(run.reason)
         if not said:
             overview, said = decisions(report)
-        fits = [f"Overview: {overview}"] * bool(overview)
+        fits = [f"Overview: {overview}"] * bool(overview) + [*self.listed_heads(run)]
         if not options and any("Bottom line" in item for item in said):  # a recommendation can be taken with a key, not only typed back
             options = [("Agree", command, "Agreed, go with your recommendation")]
         if not said:
@@ -617,6 +631,11 @@ class Board:
 
     def carry_on(self) -> None:
         """An answer doesn't end the conversation: the same run's next question opens by itself. When it's done, you're told, and left on what needs you next, but never answering for another run on a stray enter."""
+        if self.moved:
+            (url, head), self.moved = self.moved, None
+            if not self.asking:  # never over a question you're answering
+                self.reasked.add(url)
+                self.begin_note(self.merge_ask(url, head, again=True))
         if self.refreshing:
             return
         self.follow_up()
@@ -719,8 +738,11 @@ class Board:
                     notes = [note for note in self.given if note]
                     command, words = (asking.command, "\n".join(notes)) if notes else (command, "")
                 self.asking, self.series = None, False
-                self.follow = asking.key
                 run = next((r for r in self.runs if r.key == asking.key), None)
+                if command == "merge-listed" and run and not set(self.listed_heads(run)) <= set(asking.context):
+                    self.say("The PRs listed changed since this card opened. Open it again.")
+                    return
+                self.follow = asking.key
                 if words and command != "keep" and run and question(run) and left(self.engine, run):
                     self.offer = Ask(asking.key, f"Keep that as a standing decision for {run.repo}?", (words,), (("Keep it", "keep", words),), "", "keep")
                 words = f"{asking.within}/{words}" if asking.within else words
@@ -807,6 +829,10 @@ class Board:
             except STOPS as failed:
                 self.say(str(failed))
                 self.failed = True
+                if args[0] == "merge" and (found := HeadMoved.SAID.search(str(failed))):
+                    if args[1] not in self.reasked:
+                        self.moved = args[1], found[1]
+                    self.catch_up()  # the row still shows the old head
             with self.sending:
                 self.pending.pop(0)
 
