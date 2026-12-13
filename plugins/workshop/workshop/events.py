@@ -114,6 +114,8 @@ EVENTS = {
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR."),
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
+    "premise_checked": Event("2026-12-13", "A diagnostic run after two fixes failed on one premise was checked, before any third fix.", {"step": STEP, "supported": Field("whether the fix went ahead"), "reason": Field("why, from the judge or workshop's own check")}),
+    "premise_compared": Event("2026-12-13", "The premises of a step's last two failed fixes were compared.", {"step": STEP, "same": Field("whether they match, so a diagnostic comes first")}),
     "prepared": Event("2026-11-01", "A talk to prepare a ticket ended."),
     "pushed": Event(
         "2026-10-31",
@@ -178,7 +180,7 @@ EVENTS = {
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",
-        "What a round of an agent step, a lead agent's look, a chat call or a check of a review's findings used.",
+        "What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings or a judging of fix premises used.",
         {
             "step": Field("the step's id, `lead`, or a chat call's name"),
             "turns": Field("the agent's turns"),
@@ -195,7 +197,7 @@ EVENTS = {
             "setup_tokens": Field("the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it", "2026-11-28"),
             "launch": Field("`trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory", "2026-12-06"),
             "models": Field("every model a chat call, a lead agent's look or a finding check used", "2026-11-29"),
-            "check": Field("`true` for the check of a review's blocking findings, which is no round of its step", "2026-12-07"),
+            "check": Field("`true` for the check of a review's blocking findings or a judging of fix premises, which is no round of its step", "2026-12-07"),
         },
     ),
     "split": Event("2026-11-22", "A design that needs more than one PR filed a ticket for each of the rest.", {"parts": Field("their keys, in build order")}),

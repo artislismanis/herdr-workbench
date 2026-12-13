@@ -136,6 +136,8 @@ class Interventions:
             self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {note}".strip())
         self.store.event(run, "retried", note=note)
         self._fresh_rounds(run)
+        if note and person:
+            self._new_guidance(run)
         step = run.current
         if step is not None:
             run.passed.pop(step["id"], None)  # a retry is a deliberate request to look again
@@ -153,7 +155,7 @@ class Interventions:
             self.save(run)
             return run
         if note and step is not None and step["kind"] == "agent":
-            return self.answer(run, note, person=False, replied=replied or not question, where=where)
+            return self.answer(run, note, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.phase = "parked", ""
@@ -167,6 +169,8 @@ class Interventions:
         self._intervened(run, "pass")
         if run.over_budget:
             return self._carry_on(run, step, note)
+        if run.diagnosis.get(step["id"]) == "asked":
+            run.diagnosis.pop(step["id"])  # the round it was asked in is passed, so nothing waits on it
         if step["kind"] == "agent":
             try:
                 self._check_secrets(run, step)  # passing a step that stopped partway ends it too
@@ -297,6 +301,7 @@ class Interventions:
         self._note(run, "feedback.md", note)
         self.store.event(run, "rejected", note=note)
         self._fresh_rounds(run)  # limits stop agents going round in circles, not a person giving feedback
+        self._new_guidance(run)
         run.status, run.reason = "running", ""
         try:
             if rule := step.get("then", {}).get("FAILED" if step["kind"] == "ci" else "REJECTED"):
@@ -312,7 +317,7 @@ class Interventions:
         """An agent's question: the run waits on an agent step that isn't over budget. The test answered_in_pane uses."""
         return run.status == "waiting" and not run.over_budget and run.current is not None and run.current["kind"] == "agent"
 
-    def answer(self, run: Run, text: str, who: str = "A person", person: bool = True, replied: bool = False, where: str = "with workshop answer") -> Run:
+    def answer(self, run: Run, text: str, who: str = "A person", person: bool = True, replied: bool = False, where: str = "with workshop answer", guided: bool = True) -> Run:
         """`replied` says the ticket already has the reply, so the question needs no note under it. The note says `where` it was answered, never what was said, as anyone may read the ticket."""
         step = run.current
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
@@ -325,6 +330,8 @@ class Interventions:
         asked = run.reason
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
         self._fresh_rounds(run)
+        if guided and not who.startswith("The lead agent"):
+            self._new_guidance(run)
         self._ask_file(run).unlink(missing_ok=True)
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self.store.event(run, "answered")

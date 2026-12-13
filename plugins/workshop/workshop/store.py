@@ -102,6 +102,9 @@ class Run:
     agent_seen: str = ""  # the status herdr last gave the step's agent
     seen_since: float = 0.0  # when it first gave it, or a blocked pane last moved
     deadline_from: float = 0.0  # when the step was first prompted, less any usage limit's wait. Twice its time limit after, it stops
+    premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
+    diagnosis: dict[str, str] = field(default_factory=dict)  # by fixing step, its one forced diagnostic: asked, then passed
+    premise_base: list[str] = field(default_factory=list)  # the [head, tree] a diagnostic started on, which it mustn't change
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer

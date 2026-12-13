@@ -133,7 +133,7 @@ class Steps:
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
             shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
             raise Park(f"Agent {agent} {WAITING}" + (f": {shown}." if shown else ".") + f" It had said blocked for {int(waited // 60)} minutes.")
-        if status == "unknown" and not self._reported(run, step) and not self._ask_file(run).exists():
+        if status == "unknown" and not self._reported(run, step) and not self._ask_file(run).exists() and not self._diagnosed(run, step):
             return  # only the report, or a question, proves a turn ended
         if status == "gone":
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
@@ -184,7 +184,7 @@ class Steps:
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
         report = self._report(run, step)
-        if self._ask_file(run).exists() or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
+        if self._ask_file(run).exists() or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
             self._end_wait(run)
             return False
         if run.resumes_at:
@@ -315,6 +315,7 @@ class Steps:
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         run.qa_failed_tree = run.qa_tree if verdict == "FAILED" else ""
         if verdict == "PASS":
+            self._check_passed(run, step["id"])
             run.step += 1
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, where)
@@ -426,6 +427,8 @@ class Steps:
             text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, and write `{{out}}` in full."
         for mark, value in fills.items():
             text = text.replace(mark, value)
+        if self._is_fix(run, step, prompt, run.sent_back):
+            text = self._before_fix(run, step, text)
         run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]
         run.next_prompt, run.sent_back = "", ""
         # One short typed line: a long paste reaches the agent as pasted text, where a /skill is only words.
@@ -468,6 +471,7 @@ class Steps:
             run.rerun_red = self.tools.head(Path(run.worktree))
         if step["id"] == "after-merge":
             self._open_fix_pr(run, report)
+        self._record_attempt(run, step)
         self._step_done(run, step, report, verdict)
 
     def _kept_edits(self, run: Run, step: dict[str, Any]) -> bool:
@@ -497,6 +501,8 @@ class Steps:
             if denied:
                 self.store.event(run, "refused", step=step["id"], commands=denied)
             self._block(run)
+            return
+        if self._check_premise(run, step):
             return
         if told := self._check_blocking(run, step):
             run.started_at = self.clock()
@@ -539,6 +545,7 @@ class Steps:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
         rule = step.get("then", {}).get(verdict)
         if rule is None:
+            self._check_passed(run, step["id"])
             if step.get("publish") == "ticket":
                 self._post(run, report.read_text(encoding="utf-8"))
             run.step, run.phase = run.step + 1, ""
