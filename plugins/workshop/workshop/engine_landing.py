@@ -175,10 +175,12 @@ class Landing:
     def tidy(self, run: Run) -> str:
         """Tries again to take away the checkout and workspace of a run that's over, and says why if they stay."""
         over = run.landed or run.merged_by
+        # What drop keeps for you: not a checkout that's gone already, nor a prepare's or sweep's, which never holds work.
+        held = run.landed == "dropped" and not (run.preparing or run.sweeping) and run.worktree and Path(run.worktree).is_dir()
         refused = (
             f"is {run.label}, not done" if run.status != "done"
             else "is waiting for you to finish it" if run.with_you
-            else "was dropped, so its worktree is yours to keep or delete" if run.landed == "dropped"
+            else "was dropped, so its worktree is yours to keep or delete" if held
             else "has a PR still in review, which needs its checkout" if not (over or run.on_a_pr)
             else ""
         )

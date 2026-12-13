@@ -39,7 +39,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
 | `workshop pass <key> [note]` | Accepts a stopped agent or command step and moves on |
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |
-| `workshop tidy <key>` | Tries again to remove the worktree and workspace of a landed run that kept them, and says why if it still keeps them. If you removed the worktree yourself, it clears it from the run |
+| `workshop tidy <key>` | Tries again to remove the worktree and workspace of a landed run that kept them, and says why if it still keeps them. If you removed the worktree yourself, it clears it from the run, a dropped one too |
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
 | `workshop fix-conflict <url>` | Merges the base into your conflicting PR: see Keeping a PR green |
 | `workshop list [--json]` | Ready tickets |

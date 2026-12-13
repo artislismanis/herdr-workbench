@@ -337,6 +337,21 @@ class Deploy(unittest.TestCase):
         self.assertIn("tidied", [e["type"] for e in self.engine.store.history()])
         self.assertEqual(self.engine.tidy(kept), "7 has no worktree left to tidy.")
 
+    def test_tidy_clears_a_dropped_run_removed_by_hand(self):
+        run = self.delivered(pane="w5M:1", landed="dropped")
+        shutil.rmtree(run.worktree)
+        self.engine.tidy(run)
+        kept = self.engine.store.load("r", "7")
+        self.assertEqual((kept.worktree, kept.pane, self.tools.removed), ("", "", []))
+        self.assertIn("tidied", [e["type"] for e in self.engine.store.history()])
+        self.assertEqual(self.engine.tidy(kept), "7 has no worktree left to tidy.")
+
+    def test_tidy_retries_a_dropped_prepare_or_sweep(self):
+        for fields in ({"preparing": True}, {"sweeping": "deps"}):
+            with self.subTest(**fields):
+                self.assertIn("Tidied 7", self.engine.tidy(replace(self.delivered(landed="dropped"), pr="", **fields)))
+        self.assertEqual(self.tools.removed, [self.tools.work] * 2)
+
     def test_tidy_leaves_a_checkout_that_may_still_be_needed(self):
         for fields, why in (
             ({"status": "running"}, "not done"),
