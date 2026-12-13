@@ -997,6 +997,16 @@ class Tools:
             subprocess.Popen(["sh", "-c", WATCH, "sh", str(pid), str(finished), str(deadline), then], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return pid
 
+    def running(self, pid: int) -> bool:
+        """Whether a command started here is still there. One that ended has written its exit code, unless it was killed."""
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
+
     def stop_command(self, pid: int, grace: float = KILL_GRACE) -> None:
         """Asks the command to stop, and kills whatever of it is left after the grace, which gives a trap time to clean up."""
         try:

@@ -96,6 +96,11 @@ class RedToGreen(unittest.TestCase):
         _, missing = self.tools.base_tree(self.work, self.base, head, ["no/such.py", "../outside.py", "/etc/hosts", ".env"])
         self.assertEqual(missing, ["no/such.py", "../outside.py", "/etc/hosts", ".env"])
 
+    def test_a_command_is_running_until_its_gone(self):
+        done = subprocess.Popen(["true"])
+        done.wait()
+        self.assertEqual((self.tools.running(os.getpid()), self.tools.running(done.pid)), (True, False))
+
     def test_the_changes_to_files_that_set_checks_are_found(self):
         self.write("pyproject.toml", "[tool]\n")
         self.git("add", "-A")

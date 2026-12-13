@@ -144,6 +144,7 @@ class FakeTools:
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
         self.commands, self.stopped, self.limits = [], [], []
         self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails = [], [], [], [], False
+        self.dead = set()  # pids of commands that were killed
         self.touched_files, self.touched_between = [], ()
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
@@ -222,6 +223,9 @@ class FakeTools:
         self.then = then
         self.limits.append((limit, stack_dump))
         return 4242
+
+    def running(self, pid):
+        return pid not in self.dead
 
     def stop_command(self, pid):
         self.stopped.append(pid)

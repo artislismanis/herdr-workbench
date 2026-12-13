@@ -135,6 +135,23 @@ class Bugs(Proving):
         self.assertIn("ran past its time limit at the base", self.file("proof.md"))
         self.assertEqual(self.events(run, "proof")[0]["base"], "timeout")
 
+    def test_a_base_run_that_was_killed_isnt_counted_red(self):
+        run = self.to_proof(bug="yes")
+        self.tools.dead = {4242}
+        self.now += 45 * 60 + 1
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1], self.tools.stopped), ("parked", False, "head-tree", []))
+        self.assertIn("ended without an exit code", run.reason)
+        self.tools.dead = set()
+        self.assertEqual(self.engine.retry(run).phase, "proof-base")
+
+    def test_a_redo_from_after_the_tasks_still_needs_the_proof(self):
+        run = self.to_proof(bug="yes")
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source, restart=True, commands=self.commands, at=1)
+        self.assertEqual((run.bug, run.current["id"]), (True, "implement"))
+        run = self.finish_agent(run, run.step_agent or run.agent, "implement", built(regression=""))
+        self.assertIn("no `## Regression test`", self.sent_back(run))
+
     def test_the_repos_qa_minutes_limit_each_run(self):
         self.engine.qa_minutes_for = lambda run: 90
         self.to_proof(bug="yes")
@@ -153,6 +170,9 @@ class Bugs(Proving):
         self.assertIn("## Needs you", review)
         self.assertIn("- Unverified: Says so", review)
         self.assertIn("proof didn't run", review)
+        handover = self.engine.handover(run)
+        self.assertIn("- Unverified: Says so", handover)
+        self.assertIn("- Unverified: the bug's red-to-green proof didn't run", handover)
         self.assertTrue(review.rstrip().endswith("VERDICT: PASS"))
         self.engine._say_unverified(run, next(s for s in run.pipeline["steps"] if s["id"] == "ai-review"))
         self.assertEqual(self.file("ai-review.md"), review)

@@ -101,6 +101,10 @@ class Proof:
     def _proof_ran(self, run: Run, step: dict[str, Any]) -> None:
         files, side = self.store.files(run), run.phase.removeprefix("proof-")
         finished = files / f"{run.phase}.exit"
+        # Asked for twice, as it can end between the two looks.
+        if not finished.exists() and not self.tools.running(run.command_pid) and not finished.exists():
+            run.command_pid = 0
+            raise Park(f"The proof's {side} run ended without an exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.")
         if not finished.exists():
             if self.clock() - run.started_at <= self._proof_limit(run, step):
                 return
@@ -159,14 +163,19 @@ class Proof:
         else:
             raise Park(f"{step['id']} failed. See {report}.")
 
+    def _unverified(self, run: Run, events: list[dict[str, Any]]) -> list[str]:
+        """A line for each criterion the builder couldn't check, and for a bug's proof that couldn't run."""
+        lines = [f"- Unverified: {row['criterion']}" for row in criteria(self._built(run)) or [] if row["status"] == "unverified"]
+        if next((e["skipped"] for e in reversed(events) if e["type"] == "proof"), False):
+            lines.append("- Unverified: the bug's red-to-green proof didn't run, as the repo has no `test` command.")
+        return lines
+
     def _say_unverified(self, run: Run, step: dict[str, Any]) -> None:
         """Adds what nobody checked to the review you're shown. It sends nothing back."""
         report = self._report(run, step)
         if step.get("prompt") != "ai-review.md" or not report.exists():
             return
-        lines = [f"- Unverified: {row['criterion']}" for row in criteria(self._built(run)) or [] if row["status"] == "unverified"]
-        if next((e["skipped"] for e in reversed(self.store.events(run)) if e["type"] == "proof"), False):
-            lines.append("- Unverified: the bug's red-to-green proof didn't run, as the repo has no `test` command.")
+        lines = self._unverified(run, self.store.events(run))
         text = report.read_text(encoding="utf-8", errors="replace")
         said = section(text, "needs you")
         if added := [line for line in lines if line not in said]:
