@@ -599,8 +599,8 @@ class Learning(unittest.TestCase):
         proposals = self.engine.store.files(run) / "proposals.json"
         self.assertEqual(json.loads(proposals.read_text())[1], rewritten)
         self.ticket.create.assert_not_called()
-        self.assertEqual((path.read_text(), self.logged("swept")), ("# Mine\n", []))
-        proposals.write_text(json.dumps(four))
+        self.assertEqual((path.read_text(), run.landed), ("# Mine\n", ""))
+        proposals.write_text(json.dumps([*four[:3], {**four[3], "line": "Name it."}]))
         run = self.engine.retry(run)
         self.assertEqual(run.applied, [1, 2, 3, 4])
         self.assert_approved_three_done(run, path)
@@ -620,6 +620,16 @@ class Learning(unittest.TestCase):
         self.assertEqual(self.refused(), [])
         self.assertEqual([call.args[0] for call in self.ticket.create.call_args_list], ["Check the tenant", "Other"])
         self.assert_approved_three_done(run, path)
+
+    def test_without_the_list_you_answered_an_approved_item_stops_the_run(self):
+        run, four, _ = self.four_answered()
+        (self.engine.store.files(run) / "proposals-answered.json").unlink()  # reworked before this shipped
+        self.forget(run, self.SAME["key"])
+        run = self.agent_writes(run, [*four[:3], {**four[3], "line": "Name it."}])
+        self.assertEqual(run.status, "parked")
+        self.assertIn("You approved proposal 1,", run.reason)
+        self.assertEqual([e["decided"] for e in self.logged("not_asked")], ["do"])
+        self.ticket.create.assert_not_called()
 
     def test_a_declined_decision_is_remembered_by_its_line(self):
         self.engine.reject(self.swept(self.DECISION), "n")

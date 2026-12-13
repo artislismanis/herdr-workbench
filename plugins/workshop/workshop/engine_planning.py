@@ -300,9 +300,10 @@ class Planning:
         if not run.revised and (run.sent or run.decided):
             return proposals
         why = {place: reason for place, reason in learn.unbacked(proposals, self.store, run, self.clock()).items() if run.decided.get(str(place + 1)) != "skip" and place + 1 not in run.applied}
+        answered: list[dict[str, Any]] = []
         if run.revised:
             saved = self.store.files(run) / "proposals-answered.json"
-            answered = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []  # without it, everything counts as changed
+            answered = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else answered  # without it, everything counts as changed
             why = {place: reason for place, reason in why.items() if place >= len(answered) or proposals[place] != answered[place]}
         if not why:
             return proposals
@@ -314,7 +315,8 @@ class Planning:
             else:
                 self.store.event(run, "not_asked", what=what, why=why[place])
         if approved:
-            named = " ".join(f"You approved proposal {place + 1}, {self._what(run, proposals[place])}, but its rework isn't backed: {why[place]}." for place in approved)
+            was = answered or proposals  # named as you saw it
+            named = " ".join(f"You approved proposal {place + 1}, {self._what(run, was[place])}, but its rework isn't backed: {why[place]}." for place in approved)
             raise Park(f"{named} Drop the sweep, or put the version you approved back in {self.store.files(run) / 'proposals.json'} and retry.")
         if run.revised:
             kept = [{"action": "skip"} if place in why else found for place, found in enumerate(proposals)]
