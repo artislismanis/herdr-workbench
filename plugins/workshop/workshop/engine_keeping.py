@@ -142,6 +142,7 @@ class Keeping:
         if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
             self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
+            self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""
             return
         if state in ("pending", "none"):
@@ -153,6 +154,7 @@ class Keeping:
         report.write_text(f"{check_lines(checks)}\n\nVERDICT: {verdict}\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
+            self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""
         elif run.fixing and (spent := self._still_red(run, head, checks)):  # before the round limit, whose stop wouldn't say what each try did
             raise Park(spent)

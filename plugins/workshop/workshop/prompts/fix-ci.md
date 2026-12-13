@@ -8,6 +8,8 @@ CI is failing on {pr}. Find out why before you change anything.
 
 <!-- workshop -->
 
+Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
+
 {commits}
 
 Don't rerun GitHub Actions or Azure Pipelines checks: end with `VERDICT: RERUN` and workshop reruns the failed ones. You may rerun failed checks of any other CI, with its own tool. Do not post, or change anything else outside this checkout.
