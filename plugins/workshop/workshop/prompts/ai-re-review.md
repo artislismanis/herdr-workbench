@@ -12,6 +12,8 @@ Look only at what changed since that review: `git diff {since} {now}`, which inc
 
 The ticket is in `{run}/brief.md`. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
+When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`.
+
 Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.
 
 A finding under `## Checked and dropped` in an earlier review was checked against the code and dropped. Raise it again only with new evidence the check missed, as a new finding with a new id, and say what that evidence is.

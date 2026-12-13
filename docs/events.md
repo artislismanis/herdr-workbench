@@ -410,6 +410,14 @@ The premises of a step's last two failed fixes were compared. Since 2026-12-13.
 
 A talk to prepare a ticket ended. Since 2026-11-01.
 
+## `proof`
+
+The proof step checked the builder's acceptance criteria. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `unverified` | always |  | how many criteria the builder couldn't check |
+
 ## `pushed`
 
 Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields. Since 2026-10-31.

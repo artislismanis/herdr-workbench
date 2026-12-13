@@ -163,6 +163,7 @@ class Reviews:
         # From what workshop saw, as an agent's report can leave it out.
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
+        said = [*said, *self._unverified(run)]  # a passed run shows you this, not the review's Needs you
         # This round's only, and never its verdict: seeing that would colour yours, and the two are compared.
         rated = next((e for e in reversed(events) if e["type"] in ("claimed", "rework") or e["type"] == "shadow" and e["step"] == "handover"), None)
         if rated and rated.get("percentile") is not None:  # none until there are enough past runs
