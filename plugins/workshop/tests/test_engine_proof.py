@@ -267,6 +267,7 @@ class Bugs(Proving):
         self.assertEqual(run.current["id"], "ai-review")
         self.assertEqual((self.tools.commands, self.tools.laid), ([], []))
         self.assertIn("Result: unverified", self.file("proof.md"))
+        self.assertIn("Result: unverified", self.file("evidence.md"))  # the reviewer is told no test ran
         self.assertTrue(self.events(run, "proof")[0]["skipped"])
         self.assertIn("UNVERIFIED", [e.get("verdict") for e in self.events(run, "step")])
         run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)

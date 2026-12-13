@@ -306,7 +306,7 @@ class Prompts(unittest.TestCase):
         self.assertIn("`Bug: yes` or `Bug: no`", prompt_text("tasks.md"))
 
     def test_prompts_of_your_own_keep_the_sections_workshop_reads(self):
-        for name, words in (("implement.md", ("| Criterion | Status | Evidence |", "## How to revert")), ("pr-text.md", ("`## Testing`", "## How to revert"))):
+        for name, words in (("implement.md", ("| Criterion | Status | Evidence |", "## Regression test", "## How to revert")), ("pr-text.md", ("`## Testing`", "## How to revert"))):
             (self.mine / name).write_text("Do it our way.\n")
             for word in words:
                 self.assertIn(word, prompt_text(name), name)
