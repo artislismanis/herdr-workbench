@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -276,6 +277,8 @@ class Planning:
             self._wait(run, self._question(run))
             return
         if "guide" in run.decided.values() and not run.revised:
+            files = self.store.files(run)
+            shutil.copyfile(files / "proposals.json", files / "proposals-answered.json")  # what the rework is compared with
             run.revised = True
             run.step, run.phase = run.index_of(step["report"]), ""
             return
@@ -293,14 +296,26 @@ class Planning:
                 self.store.event(run, "correction", correction=one["key"], state="proposed", guard=found["guard"])
 
     def _backed(self, run: Run, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first, and turned into a skip after your guidance."""
+        """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first. After your guidance only what the agent changed is checked: a guided item becomes a skip, and an approved one stops the run."""
         if not run.revised and (run.sent or run.decided):
             return proposals
         why = {place: reason for place, reason in learn.unbacked(proposals, self.store, run, self.clock()).items() if run.decided.get(str(place + 1)) != "skip" and place + 1 not in run.applied}
+        if run.revised:
+            saved = self.store.files(run) / "proposals-answered.json"
+            answered = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []  # without it, everything counts as changed
+            why = {place: reason for place, reason in why.items() if place >= len(answered) or proposals[place] != answered[place]}
         if not why:
             return proposals
-        for place, reason in why.items():
-            self.store.event(run, "not_asked", what=self._what(run, proposals[place]), why=reason)
+        approved = [place for place in why if run.decided.get(str(place + 1)) == "do"]
+        for place in approved or why:  # a stop changes nothing, so only what stopped it is logged
+            what = self._what(run, proposals[place])
+            if answer := run.decided.get(str(place + 1)):
+                self.store.event(run, "not_asked", what=what, why=why[place], decided=answer)
+            else:
+                self.store.event(run, "not_asked", what=what, why=why[place])
+        if approved:
+            named = " ".join(f"You approved proposal {place + 1}, {self._what(run, proposals[place])}, but its rework isn't backed: {why[place]}." for place in approved)
+            raise Park(f"{named} Drop the sweep, or put the version you approved back in {self.store.files(run) / 'proposals.json'} and retry.")
         if run.revised:
             kept = [{"action": "skip"} if place in why else found for place, found in enumerate(proposals)]
         else:

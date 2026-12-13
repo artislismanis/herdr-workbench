@@ -575,6 +575,52 @@ class Learning(unittest.TestCase):
         self.agent_writes(run, [self.DECISION, self.SAME])
         self.assertIn("- Scope every query", path.read_text())
 
+    def four_answered(self):
+        """Three approved and the fourth guided, so the run is back with its agent."""
+        path = self.workflow(text="# Mine\n")
+        four = [self.SAME, self.OTHER, self.DECISION, {**self.DECISION, "line": "Name the tenant."}]
+        run = self.swept(*four)
+        for _ in range(3):
+            run = self.engine.approve(run)
+        self.assertTrue(run.reason.startswith("4 of 4:"), run.reason)
+        return self.engine.reject(run, "Say it shorter"), four, path
+
+    def assert_approved_three_done(self, run, path):
+        self.assertEqual((run.landed, self.ticket.create.call_count), ("swept", 2))
+        self.assertIn(f"- {self.DECISION['line']}", path.read_text())
+
+    def test_an_approved_item_the_rework_broke_stops_the_run_before_anything_is_done(self):
+        run, four, path = self.four_answered()
+        rewritten = {**self.OTHER, "key": "review:blocking:nowhere.py"}
+        run = self.agent_writes(run, [four[0], rewritten, four[2], {**four[3], "line": "Name it."}])
+        self.assertEqual(run.status, "parked")
+        self.assertIn("You approved proposal 2, Create a ticket: Other, but its rework isn't backed", run.reason)
+        self.assertEqual([e["decided"] for e in self.logged("not_asked")], ["do"])
+        proposals = self.engine.store.files(run) / "proposals.json"
+        self.assertEqual(json.loads(proposals.read_text())[1], rewritten)
+        self.ticket.create.assert_not_called()
+        self.assertEqual((path.read_text(), self.logged("swept")), ("# Mine\n", []))
+        proposals.write_text(json.dumps(four))
+        run = self.engine.retry(run)
+        self.assertEqual(run.applied, [1, 2, 3, 4])
+        self.assert_approved_three_done(run, path)
+
+    def test_only_what_the_rework_changed_is_checked_again(self):
+        run, four, path = self.four_answered()
+        with mock.patch("workshop.learn.unbacked", lambda proposals, *_: dict.fromkeys(range(len(proposals)), "no")):
+            run = self.agent_writes(run, [*four[:3], {**four[3], "line": "Name it."}])
+        self.assertEqual([(e["what"], e["decided"]) for e in self.logged("not_asked")], [("Add the standing decision: Name it.", "guide")])
+        self.assertEqual(json.loads((self.engine.store.files(run) / "proposals.json").read_text())[3], {"action": "skip"})
+        self.assert_approved_three_done(run, path)
+
+    def test_an_approved_item_is_filed_though_a_rule_changed_between_rounds(self):
+        run, four, path = self.four_answered()
+        self.forget(run, self.SAME["key"])
+        run = self.agent_writes(run, [*four[:3], {**four[3], "line": "Name it."}])
+        self.assertEqual(self.refused(), [])
+        self.assertEqual([call.args[0] for call in self.ticket.create.call_args_list], ["Check the tenant", "Other"])
+        self.assert_approved_three_done(run, path)
+
     def test_a_declined_decision_is_remembered_by_its_line(self):
         self.engine.reject(self.swept(self.DECISION), "n")
         self.assertEqual(self.engine.store.read("sweeps.json")["r/learn"]["declined"], ["Scope every query to the tenant."])
