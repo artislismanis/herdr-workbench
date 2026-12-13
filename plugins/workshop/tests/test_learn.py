@@ -84,6 +84,17 @@ class Gathering(unittest.TestCase):
         self.assertEqual((sorted(one["prs"]), one["runs"], one["state"]), ([f"https://x/pull/{n}" for n in (11, 12, 13)], ["11", "12", "13"], ""))
         self.assertIn("| `review:blocking:app.query.py` | 3 | 11, 12, 13 |", new)
 
+    def test_a_posted_review_of_someones_pr_counts_by_its_notes(self):
+        notes = json.dumps([{"file": "db/rows.py", "line": 2, "note": "blocking: unscoped"}, {"file": "a.py", "line": 1, "note": "nit: name"}])
+        for key in ("pr-1", "pr-2"):
+            a_run(self.store, self.root, key, reviewing=True, files=[("ai-review.md", "Unscoped.\n\nVERDICT: REQUEST_CHANGES\n", NOW - 50), ("notes.json", notes, NOW - 50)])
+        self.gather()
+        self.assertEqual(self.corrections, {})  # drafts until you post them
+        for key in ("pr-1", "pr-2"):
+            log(self.store, key, "posted", NOW - 40)
+        self.gather()
+        self.assertEqual(list(self.corrections), ["review:blocking:db.rows.py"])
+
     def test_two_runs_of_one_pr_are_no_correction(self):
         for key in ("11", "fix-11"):
             a_run(self.store, self.root, key, pr="https://x/pull/11", files=[("ai-review.md", FINDING, NOW - 50)])

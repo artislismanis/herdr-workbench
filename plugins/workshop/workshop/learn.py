@@ -217,6 +217,7 @@ def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[tup
     keys: dict[str, float] = {}
     kinds: dict[str, float] = {}
     named: dict[str, list[tuple[str, float]]] = defaultdict(list)
+    reviewed = 0.0  # when the latest review's report was written
 
     def count(at: float, *parts: str) -> None:
         key = _key(*parts)
@@ -229,6 +230,7 @@ def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[tup
             if file := _file(text, run):
                 count(at, "qa", file)
         elif name.endswith(".md") and not name.startswith(("context", "brief", "feedback", "rework-plan", "implement")):
+            reviewed = max(at, reviewed)
             report = _read(folder / name)  # whole, as the round's text is cut
             blocks = finding_blocks(report)
             for finding in findings(report) or []:
@@ -238,6 +240,10 @@ def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[tup
                         named[kind].append((file, at))
     until = _posted(events) if run.reviewing else float("inf")
     notes = [note for path in folder.glob("notes*.json") if floor <= path.stat().st_mtime <= until for note in load_notes(path)]
+    if run.reviewing and reviewed:  # a review of someone's PR lists its findings only in its notes
+        for kind in COUNTED:
+            if any(str(note["note"]).lower().startswith(f"{kind}:") for note in notes):
+                kinds.setdefault(kind, reviewed)
     for kind, last in kinds.items():
         noted = [(_file("", run, f"{note['file']}:{note['line']}"), last) for note in notes if str(note["note"]).lower().startswith(f"{kind}:")]
         for file, at in [one for one in noted if one[0]] or named[kind]:
