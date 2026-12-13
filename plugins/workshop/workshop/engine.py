@@ -30,9 +30,10 @@ from .tools import CommitRefused, Tools, slug
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise):
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
+        self.quarantine_after = quarantine_after  # failed runs in a row before a ticket is quarantined, 0 for never
         self.budget_stops = budget_stops  # false when the budget only warns
         self.qa_minutes_for = qa_minutes_for  # the repo's time limit for qa, 0 for the step's own
         self.flaky_for = flaky_for  # the repo's checks that get one rerun before the builder looks for a cause
@@ -381,6 +382,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"handover commit: {failed}")
         self.store.event(run, "finished", pr=run.pr, head=head, fork=fork)
+        self._maybe_quarantine(run)
         self.save(run)
         try:
             if run.reviewing:
@@ -394,13 +396,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self.store.event(run, "review_failed", reason=str(failed))
             self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again.")
 
-    def _park(self, run: Run, reason: str) -> None:
+    def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
         run.status, run.reason, run.deadline_from = "parked", reason, 0.0
-        self.store.event(run, "parked", reason=reason)
+        self.store.event(run, "parked", reason=reason, yours=yours)
         self._tell(run, f"Workshop stopped: {reason}")
         self._block(run)
+        self._maybe_quarantine(run)
 
     def _wait(self, run: Run, reason: str) -> None:
         run.status, run.reason, run.deadline_from = "waiting", reason, 0.0

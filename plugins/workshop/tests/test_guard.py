@@ -37,10 +37,10 @@ def person(login, kind="User"):
     return {"login": login, "__typename": kind}
 
 
-def github(*, comments=(), timeline=(), blocked=()):
+def github(*, comments=(), timeline=(), blocked=(), labels=()):
     return {"data": {"repository": {"issue": {
         "createdAt": T1, "lastEditedAt": None, "author": person("me"), "editor": None,
-        "blockedBy": {"nodes": list(blocked)},
+        "blockedBy": {"nodes": list(blocked)}, "labels": {"nodes": [{"name": name} for name in labels]},
         "comments": {"nodes": list(comments)}, "timelineItems": {"nodes": list(timeline)},
     }}}}
 
@@ -51,6 +51,10 @@ class GitHub(unittest.TestCase):
         repo = {"owner": {"login": "o"}, "name": "r"}
         with mock.patch("workshop.sources.run_json", side_effect=[repo, payload]), mock.patch("workshop.sources.run", return_value="me\n"):
             return source.guard("7", below)
+
+    def test_a_quarantined_ticket_is_refused_before_its_blockers(self):
+        reason = self.guard(github(labels=["ai-quarantined"], blocked=[{"number": 3, "state": "OPEN"}]))
+        self.assertEqual(reason, "quarantined after repeated failed runs: remove the ai-quarantined label to run it again.")
 
     def comment(self, who, kind="User"):
         return {"createdAt": T2, "lastEditedAt": None, "author": person(who, kind), "editor": None}
@@ -109,6 +113,9 @@ class Jira(unittest.TestCase):
 
     def edit(self, who, field="description", at=T2, to=""):
         return {"author": who, "created": at, "items": [{"field": field, "toString": to}]}
+
+    def test_a_quarantined_ticket_is_refused(self):
+        self.assertIn("remove the ai-quarantined label", self.guard({"labels": ["ai", "ai-quarantined"]}))
 
     def test_your_own_ticket_passes(self):
         self.assertEqual(self.guard({}), "")

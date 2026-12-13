@@ -204,6 +204,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # environments = { main = "prod", dev = "preprod" }
 #                             # replaces the default: main and master are prod, dev and preprod are preprod
 # max_usd = 30                # default: the top-level max_usd. This repo's budget per run, and 0 turns it off
+# quarantine_after = 3        # failed runs of a ticket in a row before it's labelled <label>-quarantined and won't start. 0 is off. README: A ticket that keeps failing
+# max_open_prs = 0            # 0 is off. At this many delivery PRs open and unmerged, the timer starts no new ticket here
 # qa_minutes = 90             # default: the qa step's minutes, else 45. Past it qa is stopped and runs once more,
 #                             # then the run waits for you. A qa that changed files waits at once
 # flaky_checks = ["e2e-nightly"]

@@ -337,11 +337,12 @@ gh couldn't reach GitHub after a few tries, so the step stays where it was for t
 
 ## `parked`
 
-A run stopped because something went wrong. Since 2026-10-31.
+A run stopped because something went wrong, or your no at a gate left it nowhere to go. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | why, as text |
+| `yours` | sometimes | 2026-12-13 | whether your no at a gate stopped it |
 
 ## `passed`
 
@@ -393,6 +394,15 @@ Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields. 
 | `commit` | sometimes | 2026-11-30 | the head it pushed |
 | `undo` | sometimes | 2026-11-30 | the commands that revert what it pushed, newest first, empty if the branch's old head isn't known |
 
+## `quarantined`
+
+A ticket failed `quarantine_after` runs in a row, so it was labelled to keep it from being run again. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `runs` | always |  | how many failed in a row |
+| `reasons` | always |  | a list of why each one stopped, oldest first |
+
 ## `queued`
 
 A talk about a ticket settled its place in the queue, or took it out. Since 2026-11-01.
@@ -421,6 +431,14 @@ You said no at a gate. Since 2026-10-31.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `note` | always |  | what you wrote with it, which may be empty |
+
+## `released`
+
+The run that got a ticket quarantined was dropped by you or finished, so the quarantine was lifted. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
 
 ## `reopened`
 

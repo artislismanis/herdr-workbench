@@ -1,4 +1,4 @@
-"""What keeps an agent in bounds: hooks nobody vouches for, local settings put back, secrets in commits, and the run's budget."""
+"""What keeps a run in bounds: hooks nobody vouches for, local settings put back, secrets in commits, the run's budget, and a ticket that keeps failing."""
 
 import hashlib
 from collections.abc import Callable
@@ -7,6 +7,7 @@ from typing import Any
 
 from .cost import breakdown, total
 from .engine_base import BUDGET_NOTICE, Park, SETTINGS, STOPS, _same_json, hooks_of
+from .quarantine import label_for, latest, outcomes, standing, streak
 from .shell import write_private
 from .store import Run
 from .tools import SHARED_SETTINGS
@@ -55,6 +56,40 @@ class Safety:
         """Any go on a budget stop buys another budget's worth, or it would stop again after every step."""
         if run.over_budget:
             run.budget_from, run.over_budget, run.budget_told, run.budget_spent_told = total(self.store.events(run)), False, False, False
+
+    def _maybe_quarantine(self, run: Run) -> None:
+        """Looked at as a ticket's run parks, is dropped or finishes. A failure is only logged, as it mustn't stop what the run is doing."""
+        if run.on_a_pr or run.preparing or run.sweeping:
+            return
+        try:
+            events = self.store.events(run)
+            if (run.repo, run.key) in standing(events):
+                self._release_quarantine(run, latest(events, run.repo, run.key))
+                return
+            limit, found = self.quarantine_after(run), outcomes(events, run.repo, run.key)
+            reasons = streak(found)
+            if not limit or not found or found[-1][0] != "failed" or len(reasons) < limit:
+                return
+            label = getattr(self.source_for(run), "label", "")  # a folder of intent files has none
+            if label:
+                self.source_for(run).tag(run.key, label_for(label))
+            self.store.event(run, "quarantined", runs=len(reasons), reasons=reasons)
+            release = f"Remove the {label_for(label)} label to let it run again." if label else "Its file stays claimed, so it won't run again by itself."
+            stops = "\n".join(f"- {reason.strip().partition(chr(10))[0]}" for reason in reasons)
+            self._notify(run, "quarantined", f"{len(reasons)} runs in a row failed:\n{stops}\n{release}")
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"quarantine: {failed}")
+
+    def _release_quarantine(self, run: Run, outcome: str) -> None:
+        """The run that tripped it no longer counts, as you dropped it or it finished after all."""
+        if outcome not in ("success", "skip"):
+            return
+        source = self.source_for(run)
+        if label := getattr(source, "label", ""):
+            if label_for(label) not in source.labels(run.key):
+                return  # you took it off, which already started the count again
+            source.untag(run.key, label_for(label))
+        self.store.event(run, "released", reason="The run finished." if outcome == "success" else "You dropped the run.")
 
     def _check_secrets(self, run: Run, step: dict[str, Any]) -> None:
         """An agent's own commits get past what workshop leaves out of its own, so they're looked at as the step ends."""
