@@ -184,7 +184,7 @@ class Planning:
         return f"{run.sent + 1} of {len(proposals)}: {self._what(run, found)}?"
 
     def _what(self, run: Run, found: dict[str, Any]) -> str:
-        name = self._ticket_name(run, found.get("key", ""))
+        name = self._ticket_name(run, str(found.get("key", "")))
         decision = f"{'Remove' if found.get('remove') else 'Add'} the standing decision: {found.get('line', '')}"  # in full, as it's what your yes writes
         return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
 
@@ -237,9 +237,17 @@ class Planning:
         if found["action"] == "decision":  # before the checks on its ticket, as it has none
             self._decide(run, found)
         elif found["action"] == "create":
-            seen = learn.cited(self.store, run, found)  # added here, so a learn sweep's ticket can't leave it out
-            body = found["body"] + (f"\n\nSeen in: {seen}" if seen else "")
-            self.store.event(run, "created", ticket=source.create(found["title"], body), title=found["title"])
+            body, one = found["body"], learn.correction(self.store, run, found)
+            if one:  # written here, as is what it was seen in, so a learn sweep's ticket can't leave them out
+                body += (
+                    f"\n\n## Done when\n\n- A test that fails on the mistake and passes once the guard is in: {found['test']}\n"
+                    f"- The guard ({found['guard']}): {found['check']}\n\nCorrection: {one['key']}, seen on {len(one['prs'])} PRs"
+                )
+            seen = learn.cited(self.store, run, found)
+            ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""))
+            self.store.event(run, "created", ticket=ticket, title=found["title"])
+            if one:
+                self.store.event(run, "correction", correction=one["key"], state="approved", ticket=ticket, guard=found["guard"])
         elif found["action"] == "skip":
             pass
         elif why := self._blocked(run.repo, key) or source.out_of_reach(key):  # the run first, as a running ticket is claimed, so it's left the backlog
@@ -262,6 +270,7 @@ class Planning:
         proposals = self._proposals(run)
         if run.pipeline["steps"][run.index_of(step["report"])].get("learns"):
             proposals = self._backed(run, proposals)
+            self._propose(run, proposals)
         if run.sent < len(proposals):
             self._tidy(run)  # its agent has finished, so there's nothing in the workspace for you
             self._wait(run, self._question(run))
@@ -276,6 +285,12 @@ class Planning:
                 run.applied.append(number)  # so a retry after a failure doesn't repeat it
                 self.save(run)
         run.step, run.phase = run.step + 1, ""
+
+    def _propose(self, run: Run, proposals: list[dict[str, Any]]) -> None:
+        """Each correction is in the ledger before you're asked, so no other sweep asks too. This runs again on later ticks, and logs each once."""
+        for found in proposals:
+            if (one := learn.correction(self.store, run, found)) and learn.ledger(self.store.history(), run.repo).get(one["key"], {}).get("key") != run.key:
+                self.store.event(run, "correction", correction=one["key"], state="proposed", guard=found["guard"])
 
     def _backed(self, run: Run, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first, and turned into a skip after your guidance."""
@@ -316,6 +331,8 @@ class Planning:
         line = f"{'Removing: ' if found.get('remove') else ''}{found['line']}" if found["action"] == "decision" else ""
         entry["declined"] = list(dict.fromkeys([*entry.get("declined", []), found.get("title") or line or found.get("why", "")]))
         self.store.write(SWEEPS, seen)
+        if one := learn.correction(self.store, run, found):
+            self.store.event(run, "correction", correction=one["key"], state="rejected", guard=found["guard"])
         self.store.event(run, "skipped", proposal=run.sent + 1)
         return self._decided(run, "skip")
 
