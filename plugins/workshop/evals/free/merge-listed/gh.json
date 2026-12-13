@@ -1,0 +1,205 @@
+{
+  "calls": [
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/1",
+        "--json",
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
+      ],
+      "stdout": {
+        "state": "OPEN",
+        "isDraft": false,
+        "reviewDecision": "APPROVED",
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "baseRefName": "main",
+        "body": "Adds the widget list.",
+        "mergeCommit": null,
+        "mergedAt": null,
+        "mergedBy": null,
+        "latestReviews": []
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/2",
+        "--json",
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
+      ],
+      "stdout": {
+        "state": "MERGED",
+        "isDraft": false,
+        "reviewDecision": "APPROVED",
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "baseRefName": "main",
+        "body": "Adds the widget list.",
+        "mergeCommit": null,
+        "mergedAt": null,
+        "mergedBy": null,
+        "latestReviews": []
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/3",
+        "--json",
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
+      ],
+      "stdout": {
+        "state": "OPEN",
+        "isDraft": false,
+        "reviewDecision": "APPROVED",
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "baseRefName": "main",
+        "body": "Adds the widget list.",
+        "mergeCommit": null,
+        "mergedAt": null,
+        "mergedBy": null,
+        "latestReviews": []
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "review",
+        "https://github.com/acme/widgets/pull/1",
+        "--approve",
+        "--body",
+        "[ai] Approved for DE-1 on your go in workshop."
+      ],
+      "stdout": "",
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "review",
+        "https://github.com/acme/widgets/pull/3",
+        "--approve",
+        "--body",
+        "[ai] Approved for DE-1 on your go in workshop."
+      ],
+      "stdout": "",
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/1",
+        "--json",
+        "headRefOid,statusCheckRollup"
+      ],
+      "stdout": {
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "statusCheckRollup": [
+          {
+            "__typename": "CheckRun",
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/acme/widgets/actions/runs/1"
+          },
+          {
+            "__typename": "StatusContext",
+            "context": "lint",
+            "state": "SUCCESS",
+            "targetUrl": "https://github.com/acme/widgets/actions/runs/2"
+          }
+        ]
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/3",
+        "--json",
+        "headRefOid,statusCheckRollup"
+      ],
+      "stdout": {
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "statusCheckRollup": [
+          {
+            "__typename": "CheckRun",
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+            "detailsUrl": "https://github.com/acme/widgets/actions/runs/1"
+          },
+          {
+            "__typename": "StatusContext",
+            "context": "lint",
+            "state": "SUCCESS",
+            "targetUrl": "https://github.com/acme/widgets/actions/runs/2"
+          }
+        ]
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "api",
+        "graphql",
+        "-F",
+        "o=acme",
+        "-F",
+        "r=widgets",
+        "-F",
+        "n=1",
+        "-f",
+        "query=query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved}}}}}"
+      ],
+      "stdout": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "reviewThreads": {
+                "nodes": [
+                  {
+                    "isResolved": true
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "repo",
+        "view",
+        "https://github.com/acme/widgets",
+        "--json",
+        "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"
+      ],
+      "stdout": {
+        "squashMergeAllowed": true,
+        "mergeCommitAllowed": true,
+        "rebaseMergeAllowed": false
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "merge",
+        "https://github.com/acme/widgets/pull/1",
+        "--squash"
+      ],
+      "stdout": "",
+      "code": 0
+    }
+  ]
+}

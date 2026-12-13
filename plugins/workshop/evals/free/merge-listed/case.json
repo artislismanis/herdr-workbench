@@ -1,0 +1,62 @@
+{
+  "about": "workshop merge-listed approves and merges what a run listed, leaves a merged PR alone, and refuses one with failed checks.",
+  "actions": [
+    {
+      "start": "DE-1",
+      "agent": {
+        "tasks": [
+          {
+            "ask.md": "## Decision\n\nWhat: Where widgets are stored.\nWhy: The ticket names two places.\nBackground: Only one of them exists today.\nBottom line: Use the existing table.\nAsk: Store widgets in the existing table?\n",
+            "merges.md": "https://github.com/acme/widgets/pull/1\nhttps://github.com/acme/widgets/pull/2\nhttps://github.com/acme/widgets/pull/3\n"
+          },
+          null
+        ]
+      }
+    },
+    {
+      "merge_listed": "DE-1"
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-1": {
+            "status": "running",
+            "prompted": [
+              "Approved and merged: https://github.com/acme/widgets/pull/1, https://github.com/acme/widgets/pull/2.",
+              "Not merged: https://github.com/acme/widgets/pull/3: https://github.com/acme/widgets/pull/3 has checks failed. Merge once they pass."
+            ],
+            "files": {
+              "merges.md": null
+            }
+          }
+        },
+        "gh": [
+          {
+            "call": "pr review https://github.com/acme/widgets/pull/1 --approve",
+            "times": 1
+          },
+          {
+            "call": "pr merge https://github.com/acme/widgets/pull/1 --squash",
+            "times": 1
+          },
+          {
+            "call": "pr review https://github.com/acme/widgets/pull/2",
+            "times": 0
+          },
+          {
+            "call": "pr merge https://github.com/acme/widgets/pull/2",
+            "times": 0
+          },
+          {
+            "call": "pr review https://github.com/acme/widgets/pull/3 --approve",
+            "times": 1
+          },
+          {
+            "call": "pr merge https://github.com/acme/widgets/pull/3",
+            "times": 0
+          }
+        ]
+      }
+    }
+  ]
+}

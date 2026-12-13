@@ -1,0 +1,74 @@
+{
+  "about": "A PR closed on GitHub ends its delivery and stops the fix running on it, and the ticket isn't moved to merged.",
+  "actions": [
+    {
+      "start": "DE-1",
+      "steps": [
+        "tasks",
+        "implement",
+        "open-pr"
+      ],
+      "agent": {
+        "tasks": [
+          {
+            "tasks.md": "VERDICT: READY\n"
+          }
+        ],
+        "implement": [
+          {
+            "implement.md": "Adds the widget list.\n"
+          }
+        ]
+      }
+    },
+    {
+      "start": "ci-1",
+      "fix": "https://github.com/acme/widgets/pull/1",
+      "agent": {
+        "fix-ci": [
+          null
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-1": {
+            "status": "done",
+            "landed": ""
+          },
+          "ci-1": {
+            "status": "running",
+            "step": "fix-ci"
+          }
+        }
+      }
+    },
+    {
+      "tick": true
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-1": {
+            "status": "done",
+            "landed": "closed",
+            "moves": [
+              "working"
+            ]
+          },
+          "ci-1": {
+            "status": "done",
+            "landed": "closed"
+          }
+        },
+        "gh": [
+          {
+            "call": "pr view https://github.com/acme/widgets/pull/1 --json state,",
+            "times": 1
+          }
+        ]
+      }
+    }
+  ]
+}
