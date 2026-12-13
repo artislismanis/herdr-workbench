@@ -241,6 +241,44 @@ class CustomSteps(unittest.TestCase):
         self.assertEqual((run.next_prompt, run.sent_back), ("", ""))
         self.assertFalse([e for e in self.engine.store.events(run) if e["type"] == "sent_back"])
 
+class OnPr(unittest.TestCase):
+    URL = "https://example.test/o/r/pull/9"
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        origin, self.work, other = root / "origin.git", root / "work", root / "other"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(self.work)], check=True, capture_output=True)
+        self.commit(self.work, "one")
+        self.git(self.work, "push", "-q", "origin", "HEAD")
+        subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
+        self.commit(other, "two")
+        self.git(other, "push", "-q", "origin", "HEAD:refs/pull/9/head")  # on the PR, but on no branch
+        self.pr_head = self.git(other, "rev-parse", "HEAD")
+
+    def git(self, work, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=work, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, work, name):
+        (work / name).write_text(name, encoding="utf-8")
+        self.git(work, "add", "-A")
+        self.git(work, "commit", "-qm", name)
+
+    def test_a_checkout_behind_a_head_it_hasnt_got_fetches_it(self):
+        self.assertTrue(Tools().on_pr(self.work, self.URL, self.pr_head))
+
+    def test_a_checkout_at_the_head_is_on_the_pr(self):
+        self.assertTrue(Tools().on_pr(self.work, self.URL, self.git(self.work, "rev-parse", "HEAD")))
+
+    def test_a_commit_of_its_own_isnt_on_the_pr(self):
+        self.commit(self.work, "mine")
+        self.assertFalse(Tools().on_pr(self.work, self.URL, self.pr_head))
+
+    def test_a_head_that_cant_be_fetched_is_an_error_not_a_guess(self):
+        with self.assertRaises(ToolError):
+            Tools().on_pr(self.work, "https://example.test/o/r/pull/8", self.pr_head)
+
+
 class Snapshots(unittest.TestCase):
     def setUp(self):
         self.work = Path(tempfile.mkdtemp())

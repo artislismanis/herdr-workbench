@@ -33,7 +33,7 @@ PRs waiting for the person's review are not runs, so `needs-you` doesn't list th
 
 Read only, free to run: `status`, `needs-you`, `explain`, `list`, `stats`.
 
-Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `pass`, `drop`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-after`, `claim`, `resume`, `start`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule`.
+Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-after`, `claim`, `resume`, `start`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule`.
 
 Spends tokens or changes state without speaking for anyone. Leave these to the timer and the board: `refresh`, `size`, `ci`, `pr-context`, `doctor` (without `--no-launch`), `sample`, `tick`, `advance`.
 

@@ -323,6 +323,8 @@ class RealCommand(unittest.TestCase):
         self.assertEqual(self.read("qa.md"), "-q -o faulthandler_timeout=75\n")
 
 class PrText(Case):
+    built = ""  # the builder's report, where a test needs more than "done"
+
     def setUp(self):
         super().setUp()
         env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")})  # the shipped pipeline, not yours
@@ -337,30 +339,65 @@ class PrText(Case):
 
     def written(self, text):
         run = self.to_verify()
+        if self.built:
+            (self.kept() / "implement.md").write_text(self.built, encoding="utf-8")
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         (self.kept() / "pr.md").write_text(text, encoding="utf-8")
         return self.finish_agent(run, "ws-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
 
     def test_the_pr_and_commit_take_the_title_and_text_it_wrote(self):
-        run = self.written("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1")
+        run = self.written("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.")
         self.assertEqual(run.status, "done")
         self.assertEqual(self.tools.commits, ["DE-1 Move the facts"])
-        self.assertEqual(self.tools.created_with[1], "## Description\n\nWhy.\n\n## Related Issue\n\nDE-1")
+        self.assertEqual(self.tools.created_with[1], "## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.")
 
     def test_a_heading_left_out_goes_back_once_with_what_is_missing(self):
-        run = self.written("DE-1 Move the facts\n\n## Description\n\nWhy.")
+        run = self.written("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## How to revert\n\nRevert the squash commit.")
         self.assertEqual((run.status, run.current["id"]), ("running", "pr-text"))
         self.assertIn("no `## Related Issue` heading", (self.kept() / "open-pr.md").read_text(encoding="utf-8"))
 
     def test_a_title_without_the_key_goes_back(self):
-        run = self.written("Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1")
+        run = self.written("Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.")
         self.assertEqual(run.current["id"], "pr-text")
         self.assertIn("must start with DE-1", (self.kept() / "open-pr.md").read_text(encoding="utf-8"))
 
     def test_a_pr_that_exists_gets_the_new_text(self):
         self.tools.pr = "https://example.test/pr/1"
-        self.written("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1")
+        self.written("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.")
         self.assertEqual(self.tools.edited, [("https://example.test/pr/1", "DE-1 Move the facts")])
+
+    ROW = "| Keeps the lines | pass | `test_keeps` |"
+    TABLE = f"| Criterion | Status | Evidence |\n|---|---|---|\n{ROW}"
+    BUILT = f"## Acceptance criteria\n\n{TABLE}\n\n## How to revert\n\nRevert the squash commit.\n"
+    TEXT = "DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1"
+
+    def test_the_table_and_how_to_revert_reach_the_pr_text(self):
+        self.built = self.BUILT
+        run = self.written(f"{self.TEXT}\n\n## Testing\n\n{self.TABLE}\n\n## How to revert\n\nRevert the squash commit.")
+        self.assertEqual(run.status, "done")
+        self.assertIn(self.ROW, self.tools.created_with[1])
+        self.assertIn("## How to revert", self.tools.created_with[1])
+
+    def test_a_missing_row_and_how_to_revert_go_back(self):
+        self.built = self.BUILT
+        run = self.written(self.TEXT)
+        self.assertEqual((run.status, run.current["id"], self.tools.created), ("running", "pr-text", 0))
+        problems = (self.kept() / "open-pr.md").read_text(encoding="utf-8")
+        self.assertIn(f"missing this row of the acceptance criteria table: {self.ROW}", problems)
+        self.assertIn("no `## How to revert` section", problems)
+
+    def test_how_to_revert_is_needed_where_the_builder_left_it_out(self):
+        run = self.written(self.TEXT)
+        self.assertEqual((run.current["id"], self.tools.created), ("pr-text", 0))
+        self.assertIn("no `## How to revert` section", (self.kept() / "open-pr.md").read_text(encoding="utf-8"))
+
+class TableAsPrBody(Case):
+    def test_a_run_without_pr_text_opens_its_pr_with_the_builders_table(self):
+        row = "| Keeps the lines | pass | `test_keeps` |"
+        run = self.to_verify()
+        (self.kept() / "implement.md").write_text(f"## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n{row}\n", encoding="utf-8")
+        self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertIn(row, self.tools.created_with[1])
 
 class RefusedCommit(Case):
     def test_a_refused_commit_goes_back_to_the_builder_with_the_checks_output(self):

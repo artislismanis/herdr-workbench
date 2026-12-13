@@ -1134,6 +1134,12 @@ class SweepSource:
     def closed(self, key: str) -> bool:
         return False
 
+    def filed_closed(self, key: str) -> bool:
+        """Whether a ticket in the tracker is closed. Markdown's `closed` is always False for the sake of runs, so there the file in closed/ says it."""
+        if isinstance(self.tickets, MarkdownSource):
+            return (self.tickets.folder / "closed" / f"{key}.md").exists() and not self.tickets.has(key)  # filed again under the same title, it's open
+        return self.tickets.closed(key)
+
     def ready(self) -> list[str]:
         return []
 

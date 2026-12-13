@@ -13,6 +13,7 @@ from .engine_interventions import Interventions
 from .engine_keeping import Keeping
 from .engine_landing import Landing
 from .engine_planning import Planning
+from .engine_proof import Proof
 from .engine_premise import Premise
 from .engine_reviews import Reviews
 from .engine_rules import Rules
@@ -30,7 +31,7 @@ from .tools import CommitRefused, Tools, slug
 
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
-class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise):
+class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof):
     def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
@@ -138,6 +139,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._agent(run, step)
                 elif step["kind"] == "command":
                     self._command(run, step)
+                elif step["kind"] == "proof":
+                    self._proof(run, step)
                 elif step["kind"] == "ci":
                     self._ci(run, step)
                 elif step["kind"] == "copilot":
@@ -272,7 +275,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         ticket = self.source_for(run).get(run.key)
         title, body = f"{ticket.key}: {ticket.title}", ""
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
-            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work))
+            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run))
             if problem:
                 step, report = run.current, self._report(run, run.current)
                 report.write_text(f"{problem}\n\nVERDICT: FAILED\n", encoding="utf-8")

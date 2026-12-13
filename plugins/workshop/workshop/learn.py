@@ -262,21 +262,46 @@ def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[Rou
 
 
 def ledger(history: list[dict[str, Any]], repo: str, own: str = "") -> dict[str, dict[str, Any]]:
-    """Each correction's latest record, with `landed` read from its ticket's run. A sweep that ends releases what it left unanswered, and `own` leaves out what the asking sweep proposed."""
+    """Each correction's latest record, with `landed` or `released` read from what became of its ticket. A sweep that ends releases what it left unanswered, and `own` leaves out what the asking sweep proposed."""
     records: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    merged = set()
+    landed, merged = set(), set()
+    ended: dict[str, str] = {}  # the tickets that can no longer land their guard, and since when
     for event in history:
         if event["repo"] != repo:
             continue
-        if event["type"] == "correction" and not (event["key"] == own and event["state"] == "proposed"):
+        kind, key = event["type"], event["key"]
+        if kind == "correction" and event["state"] == "released":  # about the ticket, so the key's latest record stays its approval
+            ended[event["ticket"]] = event["at"]
+        elif kind == "correction" and not (key == own and event["state"] == "proposed"):
             records[event["correction"]].append(event)
-        elif event["type"] in ("dropped", "swept"):
+            if event["state"] == "approved":
+                ended.pop(event.get("ticket"), None)
+        elif kind in ("dropped", "swept"):
             for found in records.values():
-                found[:] = [one for one in found if (one["key"], one["state"]) != (event["key"], "proposed")]
-        elif event["type"] == "landed" and event["state"] == "merged":
-            merged.add(event["key"])
-    latest = {key: found[-1] for key, found in records.items() if found}
-    return {key: {**one, "state": "landed"} if one["state"] == "approved" and one.get("ticket") in merged else one for key, one in latest.items()}
+                found[:] = [one for one in found if (one["key"], one["state"]) != (key, "proposed")]
+            if kind == "dropped":
+                ended[key] = event["at"]
+        elif kind == "claimed":  # a restart is building the guard again
+            ended.pop(key, None)
+        elif kind == "merged":
+            merged.add(key)
+        elif kind == "landed" and event["state"] == "merged":
+            landed.add(key)
+        elif kind == "landed" and event["state"] == "closed":
+            ended[key] = event["at"]
+    latest = {}
+    for correction, found in records.items():
+        if not found:
+            continue
+        one = found[-1]
+        if one["state"] == "approved":
+            ticket = one.get("ticket")
+            if ticket in landed:
+                one = {**one, "state": "landed"}
+            elif ticket in ended and ticket not in merged:  # once merged, only the checks after it can stop
+                one = {**one, "state": "released", "at": ended[ticket]}
+        latest[correction] = one
+    return latest
 
 
 def held(correction: dict[str, Any], record: dict[str, Any] | None, index: dict[str, Any]) -> str:
@@ -288,8 +313,9 @@ def held(correction: dict[str, Any], record: dict[str, Any] | None, index: dict[
         return f"it's approved as {record.get('ticket')}, which hasn't landed"
     if state == "landed":
         return "its guard has landed"
-    if state == "rejected" and sum(at > _seconds(record["at"]) for at in correction["prs"].values()) < 2:
-        return "you rejected it, and it hasn't come back on two PRs since"
+    if state in ("rejected", "released") and sum(at > _seconds(record["at"]) for at in correction["prs"].values()) < 2:
+        why = "you rejected it" if state == "rejected" else f"its ticket {record.get('ticket')} was closed or dropped"
+        return f"{why}, and it hasn't come back on two PRs since"
     # Or one set of old rounds would be proposed every sweep for 90 days.
     return "" if any(index[key]["new"] for key in correction["runs"]) else "nothing behind it is new since the last sweep"
 

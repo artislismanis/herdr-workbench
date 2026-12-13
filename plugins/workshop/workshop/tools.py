@@ -416,6 +416,15 @@ class Tools:
     def contains(self, work: Path, commit: str) -> bool:
         return subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=work, capture_output=True).returncode == 0
 
+    def on_pr(self, work: Path, url: str, pr_head: str) -> bool:
+        """Whether the checkout holds nothing the PR's head doesn't, as one left behind by "Update branch" on GitHub doesn't."""
+        if self.head(work) == pr_head:
+            return True
+        if subprocess.run(["git", "cat-file", "-e", f"{pr_head}^{{commit}}"], cwd=work, capture_output=True).returncode != 0:
+            # The PR's own ref, as its branch is usually deleted on merge.
+            run("git", "fetch", "-q", "origin", f"refs/pull/{url.rstrip('/').rsplit('/', 1)[-1]}/head", cwd=work)
+        return subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", pr_head], cwd=work, capture_output=True).returncode == 0
+
     def fork_point(self, work: Path, base: str) -> str:
         return run("git", "merge-base", f"origin/{base}", "HEAD", cwd=work).strip()
 

@@ -171,7 +171,7 @@ class FixingCi(OnAPr):
         for told, reran in (("fix-ci.md", [[self.ACTIONS["link"]]]), ("", [])):
             with self.subTest(told=told):
                 self.setUp()
-                self.tools.ci, self.source.queued_at.return_value = [self.ACTIONS], None
+                self.tools.ci = [self.ACTIONS]
                 run = self.engine.start("r", "DE-7", self.root, "main", {"name": "x", "steps": steps}, self.source)
                 run.pr, run.phase, run.next_prompt = self.URL, "", told
                 self.tools.statuses[run.agent] = "idle"
@@ -527,7 +527,7 @@ class TicketCi(Case):
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\nWhy.", encoding="utf-8")
+        (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\nWhy.\n\n## How to revert\n\nRevert the squash commit.", encoding="utf-8")
         run = self.finish_agent(run, "ws-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
         return run
