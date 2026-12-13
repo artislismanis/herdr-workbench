@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
@@ -463,6 +463,25 @@ class Prompts(unittest.TestCase):
             (tmp / "repos" / "r" / "workflow.md").write_text("- Stacks: git-spice")
             self.assertEqual(workflow("r", tmp / "r").note, str(tmp / "repos" / "r" / "workflow.md"))
 
+    def test_names_the_standards_file_in_use(self):
+        tmp = Path(tempfile.mkdtemp())
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false", *args], cwd=tmp / "r", check=True, capture_output=True)
+
+        (tmp / "r" / ".workshop").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}):
+            git("init", "-q")
+            (tmp / "r" / ".workshop" / "standards.md").write_text("- one\n")
+            self.assertEqual(standards_in_use("r", tmp / "r", "main").note, "workshop's default")  # not yet on the base
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            self.assertEqual(standards_in_use("r", tmp / "r", "main").note, ".workshop/standards.md at origin/main")
+            (tmp / "repos" / "r").mkdir(parents=True)
+            (tmp / "repos" / "r" / "standards.md").write_text("- mine\n")
+            self.assertEqual(standards_in_use("r", tmp / "r", "main").note, str(tmp / "repos" / "r" / "standards.md"))
+
     def test_warns_when_a_gitignored_env_wont_reach_worktrees(self):
         tmp = Path(tempfile.mkdtemp())
         subprocess.run(["git", "init", "-q", str(tmp)], check=True)
@@ -734,7 +753,7 @@ class TokenChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
             passed = Result("p", True)
-            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run", return_value=done()):
+            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None):
                 return [r.name for r in _repo("r", {"path": tmp}, {}, False, [], token)]
 
     def test_a_repo_is_checked_only_with_a_token(self):

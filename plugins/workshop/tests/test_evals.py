@@ -174,7 +174,7 @@ class Implement(unittest.TestCase):
             return subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
 
         self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
-        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "tasks.md"])
+        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"])
         self.assertIn("origin workshop/291", (work / "run" / "prompt-implement-1.md").read_text())
         inside = re.search(r"^pattern: '(.*)'$", (self.CASE / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
         for path in work.glob("run/*.md"):

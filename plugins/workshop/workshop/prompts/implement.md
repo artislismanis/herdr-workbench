@@ -1,6 +1,10 @@
 Build the change in the task list, following this repo's conventions. Add tests for the behaviour you change, and check your work with the repo's own commands from its CLAUDE.md, README or package config.
 
+Match the repo's style: its naming, formatting and idiom. Where the standards and the surrounding code differ, follow the standards, as a flaw already there is no reason to add another. A better approach than the code nearby is fine when it's in scope.
+
 <!-- workshop -->
+
+The standards this change is judged by are in `{standards}`: read them before you build. Follow them over the surrounding code where the two differ.
 
 The task list is in `{run}/tasks.md`. {commits}
 
@@ -8,6 +12,7 @@ Write the PR description to `{run}/implement.md`: what changed and why, and what
 
 The description also has these sections, which workshop reads, so keep their form:
 
+- `## Departures`: a bullet for each place you knowingly left the surrounding code's way or a standard, naming the standard by its ID, with your reason. The reviewer weighs the reason. Leave the heading out when there are none.
 - `## Acceptance criteria`: a table with the columns `| Criterion | Status | Evidence |`, with a row for each item in the ticket's Done when, or each requirement where it has none. Status is `pass`, `fail` or `unverified`. Evidence is something a person can rerun: a test's name, a command and what it printed, or a file and line. A `pass` needs evidence, and a `fail` sends the work back. Say `unverified` where you couldn't check.
 - `## How to revert`: usually `Revert the squash commit.` Say more where a data, schema or config change makes it more than that.
 

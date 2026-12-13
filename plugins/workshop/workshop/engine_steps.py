@@ -9,7 +9,7 @@ from typing import Any
 
 from . import findings as ledger, learn
 from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, workflow_source
+from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, standards, workflow_source, write_standards
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
@@ -367,6 +367,22 @@ class Steps:
         what = "failed" if done else f"didn't finish in {PREFLIGHT_SECONDS // 60} minutes"
         raise Park(f"login: preflight {what}, so {step['id']} didn't run. See {report}.")
 
+    def _root_base(self, run: Run) -> str:
+        """The base branch at the bottom of the run's stack, as a PR below could relax the rules. `HEAD`, the default branch, where a run below is gone."""
+        seen: set[str] = set()
+        while run.below:
+            if run.below in seen or not self.store.exists(run.repo, run.below):
+                return "HEAD"
+            seen.add(run.below)
+            run = self.store.load(run.repo, run.below)
+        return run.base
+
+    def _standards(self, run: Run) -> Path:
+        """Writes the standards this run is judged by into its folder, afresh each time, so an agent's edit to the copy doesn't last."""
+        target = self.store.files(run) / "standards.md"
+        write_standards(target, *standards(run.repo, Path(run.repo_path) if run.repo_path else None, f"origin/{self._root_base(run)}", self.tools.file_at))
+        return target
+
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
@@ -405,6 +421,8 @@ class Steps:
                 self._start_agent(run, agent, run.pane, step)
         if step.get("again"):
             self._keep_disputed(run)
+        if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
+            self._keep_departures(run)
         if step.get("again") and not run.on_a_pr:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
@@ -427,6 +445,8 @@ class Steps:
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step))}
+        if "{standards}" in text:
+            fills["{standards}"] = str(self._standards(run))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
             text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         for mark, value in fills.items():
@@ -564,6 +584,7 @@ class Steps:
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
         self._say_unverified(run, step)
+        self._say_standards_changed(run, step)
         rule = step.get("then", {}).get(verdict)
         if rule is None:
             self._check_passed(run, step["id"])

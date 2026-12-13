@@ -138,6 +138,7 @@ class FakeTools:
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
         self.commands, self.stopped, self.limits = [], [], []
         self.touched_files, self.touched_between = [], ()
+        self.edited_files = []
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
         self.pr = ""
@@ -217,6 +218,9 @@ class FakeTools:
 
     def stop_command(self, pid):
         self.stopped.append(pid)
+
+    def edits(self, work, since, path):
+        return path in self.edited_files
 
     def touched(self, work, before, after):
         self.touched_between = (before, after)
@@ -467,7 +471,7 @@ class FakeTools:
         return self.files_on_disk.get(path)
 
     def file_at(self, work, ref, path):
-        return self.files_at.get(ref)
+        return self.files_at.get((ref, path), self.files_at.get(ref))
 
     diff: list = []
 

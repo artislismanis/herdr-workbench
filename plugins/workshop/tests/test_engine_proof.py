@@ -89,6 +89,20 @@ class Table(Case):
         self.assertIn(str(self.kept() / "disputed.md"), sent)
         self.assertNotIn("implement.md", sent)
 
+    def test_the_reviewer_gets_the_departures_without_the_verdicts(self):
+        said = "\n## Departures\n\n- S3: a second parser, because the first can't stream.\n"
+        run = self.to_proof(built() + said)
+        self.assertEqual(self.file("departures.md"), said.lstrip())
+        self.assertNotIn("implement.md", self.tools.prompts[-1][1])
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        (self.kept() / "departures.md").write_text("Stale.")
+        run = self.finish_agent(run, run.step_agent, "implement", built() + said.replace("S3", "S2"))
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertIn("- S2:", self.file("departures.md"))
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish_agent(run, run.step_agent, "implement", built())
+        self.assertFalse((self.kept() / "departures.md").exists())
+
     def test_a_ci_fix_round_is_told_to_keep_the_table(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", "ci"), self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")

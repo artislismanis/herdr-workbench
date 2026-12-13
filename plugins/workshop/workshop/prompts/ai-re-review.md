@@ -14,6 +14,10 @@ The ticket is in `{run}/brief.md`. If `{run}/qa.md` exists, the repo's checks ra
 
 When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`.
 
+The standards are in `{standards}`. Judge what changed against them, not the code around it: "consistent with the file" doesn't excuse a defect, and "different from the file" isn't a finding on its own. They are the base branch's, so a change that edits the standards file is still judged by these. A broken standard takes the kind any finding of its class does, and names the standard's ID: a bug, a swallowed error or a missing test is `blocking`.
+
+`{run}/departures.md`, if it exists, holds the departures the builder listed, with reasons. A stated reason can soften only a code-quality finding, such as naming, structure or duplication. It never softens a correctness, security, edge-case or test finding.
+
 Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.
 
 A finding under `## Checked and dropped` in an earlier review was checked against the code and dropped. Raise it again only with new evidence the check missed, as a new finding with a new id, and say what that evidence is.
@@ -26,10 +30,11 @@ Write your report to `{run}/ai-review.md`:
 
 - What you checked.
 - A `## Findings` section with only what's still open and what's new, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives the file and line. Findings stand on their own. An id is `F` and a number, never reused for another finding: a new one takes a number no earlier review used. Put no other `###` heading in this section. The kinds are:
-  - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. It goes back to the builder.
+  - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. A fault you've reproduced, or one that loses or corrupts data, is `blocking` however rare its input. Say what you ran and what it showed. It goes back to the builder.
   - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess.
   - `pre-existing`: the fault is already there at the base, whatever this change does. Check it against `{from}` with git: a line outside the diff isn't the test, as a change that breaks a caller it didn't touch is `blocking`. It sends nothing back.
   - Raise no new `note`, and leave earlier ones out: `notes.json` keeps them.
+- Probe a suspected fault before you file it. If it reproduces, it's `blocking`. If you can't confirm it, it's no finding and never `blocking`: add one sentence under what you checked, starting `Unconfirmed:`, saying what you tried.
 - A finding names the class of bug and every place in the diff where it occurs, each as `path:line`, not only the first, so that one round of fixes clears it.
 - A `blocking` finding still open keeps its id, kind and heading, and gets one line starting `Tried:`, saying what this round did about it and why that isn't enough, or that nothing changed. Give only this round's, not an earlier one.
 - A `needs you` finding that `{run}/answers.md` settles becomes `blocking` until that's built, with no `Tried:` line in the round it changes. It's closed if the person accepted the code as it is. An answer that agrees with your recommendation means the `Bottom line:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.

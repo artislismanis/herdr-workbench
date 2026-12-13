@@ -1,14 +1,18 @@
 """The proof step: holds the builder to its acceptance criteria table, and gives the reviewer the evidence without the builder's verdicts."""
 
+from pathlib import Path
 from typing import Any
 
 from .engine_base import Park
+from .pipeline import REPO_STANDARDS
 from .proof import criteria, table_problems
 from .review import section, with_needs_you
 from .store import Run
 
 EVIDENCE = "evidence.md"  # what the reviewer judges from: never the builder's own pass or fail
 DISPUTED = "disputed.md"  # what a re-review weighs of the builder's report, without the rest of it
+DEPARTURES = "departures.md"  # where the builder left the standards or the code around, and why, without its pass and fail
+STANDARDS_CHANGED = f"- This PR changes `{REPO_STANDARDS}`, and was judged by the base branch's copy. Check that change yourself."
 
 
 class Proof:
@@ -21,10 +25,18 @@ class Proof:
 
     def _keep_disputed(self, run: Run) -> None:
         """Copies out the findings the builder thinks are wrong."""
-        kept = self.store.files(run) / DISPUTED
+        self._keep_section(run, "Disputed", DISPUTED)
+
+    def _keep_departures(self, run: Run) -> None:
+        """Copies out the departures the builder listed, for the reviewer to weigh."""
+        self._keep_section(run, "Departures", DEPARTURES)
+
+    def _keep_section(self, run: Run, title: str, name: str) -> None:
+        """One section of the builder's report in a file of its own, gone once the report drops it."""
+        kept = self.store.files(run) / name
         kept.unlink(missing_ok=True)
-        if disputed := "\n".join(section(self._built(run), "disputed")).strip():
-            kept.write_text(f"## Disputed\n\n{disputed}\n", encoding="utf-8")
+        if found := "\n".join(section(self._built(run), title.lower())).strip():
+            kept.write_text(f"## {title}\n\n{found}\n", encoding="utf-8")
 
     def _built(self, run: Run) -> str:
         """The builder's report."""
@@ -65,3 +77,15 @@ class Proof:
         said = section(text, "needs you")
         if added := [line for line in self._unverified(run) if line not in said]:
             report.write_text(with_needs_you(text, added), encoding="utf-8")
+
+    def _say_standards_changed(self, run: Run, step: dict[str, Any]) -> None:
+        """Tells you where the change edits the standards file. In code, so no reviewer can miss it. It sends nothing back."""
+        report = self._report(run, step)
+        if step.get("prompt") != "ai-review.md" or not report.exists() or not run.worktree:
+            return
+        work = Path(run.worktree)
+        if not self.tools.edits(work, self.tools.fork_point(work, run.base), REPO_STANDARDS):
+            return
+        text = report.read_text(encoding="utf-8", errors="replace")
+        if STANDARDS_CHANGED not in section(text, "needs you"):
+            report.write_text(with_needs_you(text, [STANDARDS_CHANGED]), encoding="utf-8")
