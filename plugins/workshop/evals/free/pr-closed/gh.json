@@ -1,0 +1,85 @@
+{
+  "calls": [
+    {
+      "argv": [
+        "pr",
+        "list",
+        "--head",
+        "workshop/de-1",
+        "--state",
+        "open",
+        "--json",
+        "url"
+      ],
+      "stdout": [],
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "create",
+        "--draft",
+        "--base",
+        "main",
+        "--head",
+        "workshop/de-1",
+        "--title",
+        "DE-1: Title",
+        "--body",
+        "Adds the widget list.\n"
+      ],
+      "stdout": "https://github.com/acme/widgets/pull/1\n",
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/1",
+        "--json",
+        "headRefOid,statusCheckRollup"
+      ],
+      "stdout": {
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "statusCheckRollup": [
+          {
+            "__typename": "CheckRun",
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+            "detailsUrl": "https://github.com/acme/widgets/actions/runs/1"
+          },
+          {
+            "__typename": "StatusContext",
+            "context": "lint",
+            "state": "SUCCESS",
+            "targetUrl": "https://github.com/acme/widgets/actions/runs/2"
+          }
+        ]
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/1",
+        "--json",
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
+      ],
+      "stdout": {
+        "state": "CLOSED",
+        "isDraft": true,
+        "reviewDecision": "",
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "baseRefName": "main",
+        "body": "Adds the widget list.",
+        "mergeCommit": null,
+        "mergedAt": null,
+        "mergedBy": null,
+        "latestReviews": []
+      },
+      "code": 0
+    }
+  ]
+}

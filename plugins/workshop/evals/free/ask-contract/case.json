@@ -1,0 +1,62 @@
+{
+  "about": "An agent's ask.md holds the run on its question, and the answer reaches the same agent.",
+  "actions": [
+    {
+      "start": "DE-1",
+      "agent": {
+        "tasks": [
+          {
+            "ask.md": "## Decision\n\nWhat: Where widgets are stored.\nWhy: The ticket names two places.\nBackground: Only one of them exists today.\nBottom line: Use the existing table.\nAsk: Store widgets in the existing table?\n"
+          },
+          null
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-1": {
+            "status": "waiting",
+            "step": "tasks",
+            "ask": [
+              "Store widgets in the existing table?"
+            ],
+            "moves": [
+              "working",
+              "blocked"
+            ],
+            "files": {
+              "tasks.md": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "answer": "DE-1",
+      "text": "Yes, the existing one."
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-1": {
+            "status": "running",
+            "step": "tasks",
+            "prompted": [
+              "answered:\n\nYes, the existing one."
+            ],
+            "moves": [
+              "working",
+              "blocked",
+              "working"
+            ],
+            "files": {
+              "answers.md": "A: Yes, the existing one.",
+              "ask.md": null
+            }
+          }
+        }
+      }
+    }
+  ]
+}

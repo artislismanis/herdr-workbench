@@ -1,0 +1,57 @@
+{
+  "about": "A step's report must end on one of its verdicts, and BLOCKED stops the run before anything is built.",
+  "actions": [
+    {
+      "start": "DE-1",
+      "agent": {
+        "tasks": [
+          {
+            "tasks.md": "Add the widget list. It looks READY.\n"
+          }
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-1": {
+            "status": "parked",
+            "step": "tasks",
+            "reason": "tasks gave no valid verdict.",
+            "steps": []
+          }
+        }
+      }
+    },
+    {
+      "start": "DE-2",
+      "agent": {
+        "tasks": [
+          {
+            "tasks.md": "## Needs you\n\nThe ticket doesn't say which list.\n\nVERDICT: BLOCKED\n"
+          }
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-2": {
+            "status": "parked",
+            "step": "tasks",
+            "reason": "The ticket needs clarifying before it can be built.",
+            "steps": [
+              "tasks BLOCKED"
+            ]
+          }
+        },
+        "gh": [
+          {
+            "call": "",
+            "times": 0
+          }
+        ]
+      }
+    }
+  ]
+}

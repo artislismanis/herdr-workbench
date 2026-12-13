@@ -1,0 +1,129 @@
+{
+  "calls": [
+    {
+      "argv": [
+        "pr",
+        "list",
+        "--head",
+        "workshop/de-1",
+        "--state",
+        "open",
+        "--json",
+        "url"
+      ],
+      "stdout": [],
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "create",
+        "--draft",
+        "--base",
+        "main",
+        "--head",
+        "workshop/de-1",
+        "--title",
+        "DE-1: Add the widget list",
+        "--body",
+        "Adds the widget list."
+      ],
+      "stdout": "https://github.com/acme/widgets/pull/1\n",
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/1",
+        "--json",
+        "headRefOid,statusCheckRollup"
+      ],
+      "stdout": {
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "statusCheckRollup": [
+          {
+            "__typename": "CheckRun",
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/acme/widgets/actions/runs/1"
+          },
+          {
+            "__typename": "StatusContext",
+            "context": "lint",
+            "state": "SUCCESS",
+            "targetUrl": "https://github.com/acme/widgets/actions/runs/2"
+          }
+        ]
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "edit",
+        "https://github.com/acme/widgets/pull/1",
+        "--add-reviewer",
+        "@copilot"
+      ],
+      "stdout": "https://github.com/acme/widgets/pull/1\n",
+      "code": 0
+    },
+    {
+      "argv": [
+        "api",
+        "repos/{owner}/{repo}/issues/1/timeline",
+        "--paginate",
+        "--slurp"
+      ],
+      "stdout": [
+        [
+          {
+            "event": "review_requested",
+            "requested_reviewer": {
+              "login": "Copilot"
+            }
+          }
+        ]
+      ],
+      "code": 0
+    },
+    {
+      "argv": [
+        "api",
+        "graphql",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "repo={repo}",
+        "-F",
+        "number=1",
+        "-f",
+        "query=sha256:8f096bb024f32f765d1389436e22436a87d3794fab15838ed0bfb6d2ed93c65c"
+      ],
+      "stdout": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "reviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "submittedAt": "2030-01-01T00:00:00Z"
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "nodes": []
+              }
+            }
+          }
+        }
+      },
+      "code": 0
+    }
+  ]
+}

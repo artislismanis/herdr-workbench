@@ -30,3 +30,11 @@ jobs:
 
       - name: workshop
         run: cd plugins/workshop && PYTHONPATH=. python3 -m unittest discover -s tests
+
+      # No secrets and no network: stand-in agents and recorded gh answers. See plugins/workshop/evals/README.md.
+      - name: free evals
+        run: |
+          status=0
+          (cd plugins/workshop && PYTHONPATH=. python3 evals/free/replay.py --out "$RUNNER_TEMP/free-evals") || status=$?
+          cat "$RUNNER_TEMP/free-evals/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$status"

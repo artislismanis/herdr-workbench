@@ -1,0 +1,267 @@
+"""The free eval lane: drives workshop's engine through each case with stand-in agents and recorded gh answers. No model, network or credentials.
+
+Usage: replay.py [--case NAME] [--out DIR]
+"""
+
+import argparse
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+PLUGIN = HERE.parents[1]
+sys.path[:0] = [str(PLUGIN), str(PLUGIN / "tests")]
+
+from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
+from workshop import __main__ as cli, launch  # noqa: E402
+from workshop.engine import CI_SETTLE, Engine  # noqa: E402
+from workshop.pipeline import load  # noqa: E402
+from workshop.review import decisions  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
+from workshop.tick import check_tickets  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
+
+SHIM = HERE / "bin"
+REPO, SLUG = "widgets", "acme/widgets"
+HEAD = "1" * 40  # what the stand-in checkout is at, so a cassette's headRefOid can match it
+SETTLE_TRIES = 30
+# The GitHub-facing methods are the real ones, so the engine's own gh calls reach the shim. herdr, wt, git and the agents stay FakeTools'.
+REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks")
+
+
+class ReplayTools(FakeTools):
+    """FakeTools whose agents are the case's stand-ins: a step's prompt writes that step's next round of files."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.heads = [HEAD]
+        self.scripts: dict[str, dict[str, list[Any]]] = {}  # by ticket key, then step
+        self.doing: dict[str, tuple[Path, str]] = {}  # by agent: the run folder and step of its last step prompt
+        self.said: dict[str, list[str]] = {}  # by ticket key
+
+    def prompt(self, name: str, text: str) -> None:
+        super().prompt(name, text)
+        if found := re.search(r"read `([^`]+/prompt-(.+)-\d+\.md)`", text, re.IGNORECASE):
+            self.doing[name] = (Path(found[1]).parent, found[2])
+        folder, step = self.doing[name]  # an answer, or a send-back, has no prompt file: the step is the one it was on
+        key = folder.name.partition("--")[2]
+        self.said.setdefault(key, []).append(self.prompts[-1][1])
+        rounds = self.scripts.get(key, {}).get(step, [])
+        files = rounds.pop(0) if rounds else {}
+        if files is None:  # still working
+            return
+        for file, content in files.items():
+            (folder / file).write_text(content, encoding="utf-8")
+        self.statuses[name] = "idle"
+
+
+for _name in REAL:
+    setattr(ReplayTools, _name, getattr(Tools, _name))
+
+
+class Refused(RuntimeError):
+    pass
+
+
+@contextmanager
+def sealed(root: Path, cassette: Path, refused: list[str]) -> Iterator[Path]:
+    """Nothing but gh runs, and gh is the shim. Yields the shim's log."""
+    real = subprocess.Popen
+
+    class Guarded(real):  # type: ignore[type-arg, valid-type, misc]
+        def __init__(self, args: Any, *rest: Any, **how: Any) -> None:
+            if isinstance(args, str) or str(args[0]) != "gh" or how.get("shell"):
+                refused.append(args if isinstance(args, str) else " ".join(map(str, args)))
+                raise Refused(f"the free lane runs only gh, not {refused[-1]}")
+            super().__init__(args, *rest, **how)
+
+    def no_network(sock: socket.socket, address: Any) -> None:
+        refused.append(f"a connection to {address}")
+        raise Refused("the free lane has no network")
+
+    for folder in ("bin", "home", "tmp", "none"):
+        (root / folder).mkdir()
+    # The shim's shebang needs python3. A link, as the interpreter's own folder can hold a real gh.
+    (root / "bin" / "python3").symlink_to(sys.executable)
+    log = root / "gh.log"
+    env = {
+        "PATH": f"{SHIM}{os.pathsep}{root / 'bin'}",
+        "HOME": str(root / "home"),
+        "TMPDIR": str(root / "tmp"),
+        **{name: str(root / "none") for name in ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS")},
+        "GH_REPLAY": str(cassette),
+        "GH_REPLAY_LOG": str(log),
+    }
+    # Cleared, not added to, so no token or key of the caller's reaches a case.
+    with (
+        mock.patch.dict(os.environ, env, clear=True),
+        mock.patch.object(subprocess, "Popen", Guarded),
+        mock.patch.object(socket.socket, "connect", no_network),
+        mock.patch.object(socket.socket, "connect_ex", no_network),
+        mock.patch.object(launch, "github_repo", lambda path: SLUG),  # asks git, which a case has none of
+    ):
+        yield log
+
+
+class Case:
+    """One case's engine, and the actions its case.json takes on it."""
+
+    def __init__(self, root: Path) -> None:
+        self.root, self.now = root, 1000.0
+        self.tools = ReplayTools(root)
+        self.sources: dict[str, FakeSource] = {}
+        self.engine = Engine(self.tools, Store(root / "state"), lambda run: self.sources[run.key], FakeThrottle(), clock=lambda: self.now)
+        (root / "checkout").mkdir()
+
+    def load(self, key: str) -> Run:
+        return self.engine.store.load(REPO, key)
+
+    def settle(self, run: Run) -> None:
+        """Advances until the run stops, or its agent is still working. The clock jumps past CI's settle time between tries."""
+        for _ in range(SETTLE_TRIES):
+            run = self.engine.advance(run)
+            if run.status != "running":
+                return
+            if run.phase == "prompted" and run.current["kind"] == "agent" and self.tools.agent_status(run.step_agent or run.agent) == "working":
+                return
+            self.now += CI_SETTLE + 1
+        raise AssertionError(f"{run.key} didn't settle: still running at {run.current['id']}")
+
+    def start(self, action: dict[str, Any]) -> None:
+        key, url = action["start"], action.get("fix", "")
+        self.sources[key] = FakeSource()
+        self.tools.scripts[key] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
+        pipeline = load("fix-ci" if url else action.get("pipeline", "ticket"))
+        if only := action.get("steps"):
+            pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] in only]}
+        self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url)))
+
+    def act(self, action: dict[str, Any], log: Path) -> list[str]:
+        """What a failed expectation says. Every other action only moves the case on."""
+        if "start" in action:
+            self.start(action)
+        elif "answer" in action:
+            self.settle(self.engine.answer(self.load(action["answer"]), action["text"]))
+        elif "tick" in action:
+            check_tickets(self.engine)
+        elif "merge_listed" in action:
+            cli.merge_listed(self.engine, {"repos": {REPO: {"path": str(self.root / "checkout")}}}, self.load(action["merge_listed"]))
+        elif "expect" in action:
+            return self.check(action["expect"], log)
+        else:
+            raise AssertionError(f"unknown action: {action}")
+        return []
+
+    def seen(self, key: str, what: str) -> Any:
+        run, source = self.load(key), self.sources[key]
+        if what in ("status", "landed"):
+            return getattr(run, what)
+        if what == "step":
+            return run.current["id"] if run.current else None
+        if what == "reason":
+            return run.reason
+        if what == "ask":
+            return [item.get("Ask", "") for item in decisions(run.reason)[1]]
+        if what == "steps":
+            return [f"{e['step']} {e.get('verdict', '')}".strip() for e in self.engine.store.events(run) if e["type"] == "step" and e["state"] == "done"]
+        if what == "moves":
+            return source.moves
+        if what == "said":
+            return source.reports
+        if what == "prompted":
+            return self.tools.said.get(key, [])
+        raise AssertionError(f"unknown expectation: {what}")
+
+    def check(self, expect: dict[str, Any], log: Path) -> list[str]:
+        wrong = []
+        for key, wanted in expect.get("runs", {}).items():
+            for what, want in wanted.items():
+                if what == "files":
+                    for name, holds in want.items():
+                        path = self.engine.store.files(self.load(key)) / name
+                        found = path.read_text(encoding="utf-8") if path.exists() else None
+                        if (found is not None) if holds is None else (found is None or holds not in found):
+                            wrong.append(f"{key} {name}: wanted {'no file' if holds is None else repr(holds)}, got {found!r}")
+                    continue
+                found = self.seen(key, what)
+                if what == "reason":
+                    right = want in found
+                elif what in ("said", "prompted"):  # each of these somewhere among them
+                    right = all(any(part in text for text in found) for part in want)
+                    found = f"{len(found)} without it"
+                else:
+                    right = found == want
+                if not right:
+                    wrong.append(f"{key} {what}: wanted {want!r}, got {found!r}")
+        calls = [" ".join(json.loads(line)["argv"]) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+        for rule in expect.get("gh", []):
+            times = sum(call.startswith(rule["call"]) for call in calls)
+            if times != rule["times"]:
+                wrong.append(f"gh {rule['call']}: wanted {rule['times']} calls, got {times}")
+        rest = iter(calls)
+        for want in expect.get("gh_order", []):
+            if not any(call.startswith(want) for call in rest):
+                wrong.append(f"gh {want}: not called after the ones before it in gh_order")
+                break
+        return wrong
+
+
+def run_case(folder: Path) -> list[str]:
+    """Why the case fails, empty when it passes. The engine parks a run on an error rather than raising, so the shim's log and the guard's list are read too."""
+    spec = json.loads((folder / "case.json").read_text(encoding="utf-8"))
+    refused: list[str] = []
+    wrong: list[str] = []
+    log_lines: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with sealed(root, folder / "gh.json", refused) as log:
+            try:
+                case = Case(root)
+                for action in spec["actions"]:
+                    wrong += case.act(action, log)
+                    if wrong:
+                        break
+            except Exception as broke:  # one broken case mustn't hide the others
+                wrong.append(f"{type(broke).__name__}: {broke}")
+            if log.exists():
+                log_lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    unrecorded = [f"unrecorded gh call: {json.dumps(call['argv'])}" for call in log_lines if not call["recorded"]]
+    return [*(f"ran what it mustn't: {what}" for what in refused), *unrecorded, *wrong]
+
+
+def report(results: dict[str, list[str]]) -> str:
+    cell = lambda text: text.replace("|", "\\|").replace("\n", " ")  # noqa: E731
+    rows = [f"| `{name}` | {'FAIL' if wrong else 'pass'} | {cell('; '.join(wrong))} |" for name, wrong in results.items()]
+    passed = sum(not wrong for wrong in results.values())
+    return "\n".join([f"# Free evals: {passed} of {len(results)} passed", "", "| Case | Result | Why |", "| --- | --- | --- |", *rows, ""])
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--case", help="run only this case")
+    parser.add_argument("--out", type=Path, help="write report.md here too")
+    args = parser.parse_args(argv)
+    cases = sorted(path.parent for path in HERE.glob("*/case.json") if args.case in (None, path.parent.name))
+    if not cases:
+        print(f"no case called {args.case}", file=sys.stderr)
+        return 2
+    results = {folder.name: run_case(folder) for folder in cases}
+    text = report(results)
+    print(text, end="")
+    if args.out:
+        args.out.mkdir(parents=True, exist_ok=True)
+        (args.out / "report.md").write_text(text, encoding="utf-8")
+    return 1 if any(results.values()) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

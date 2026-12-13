@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""A stand-in for gh: replays the calls in a cassette, or records real ones into it.
+
+GH_REPLAY=<cassette>  answer from it, and reach nothing else. GH_REPLAY_LOG=<file> takes each call, a JSON line each.
+GH_RECORD=<cassette>  run the real gh, found later on PATH, and add the call and its answer. For your machine only.
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+UNRECORDED = 97
+LONG = 200  # an argument past this is keyed by its hash, so a cassette doesn't hold whole GraphQL queries
+
+
+def keyed(arg: str) -> str:
+    if len(arg) <= LONG:
+        return arg
+    named = re.match(r"(\w+)=", arg)
+    value = arg[named.end():] if named else arg
+    return f"{named[0] if named else ''}sha256:{hashlib.sha256(value.encode()).hexdigest()}"
+
+
+def reads_stdin(argv: list[str]) -> bool:
+    """gh reads it only when told to. Read otherwise, a parent's open pipe would hang the call."""
+    return any(arg == "-" or arg.endswith("=@-") for arg in argv)
+
+
+def fail(why: str) -> int:
+    print(f"gh-replay: {why}", file=sys.stderr)
+    return UNRECORDED
+
+
+def replay(cassette: Path, call: dict[str, object]) -> int:
+    log = os.environ.get("GH_REPLAY_LOG")
+    before = []
+    if log and Path(log).exists():
+        before = [json.loads(line) for line in Path(log).read_text(encoding="utf-8").splitlines()]
+    same = lambda other: (other["argv"], other.get("stdin", "")) == (call["argv"], call.get("stdin", ""))  # noqa: E731
+    answers = [c for c in json.loads(cassette.read_text(encoding="utf-8"))["calls"] if same(c)]
+    if log:
+        with open(log, "a", encoding="utf-8") as out:
+            out.write(json.dumps(call | {"recorded": bool(answers)}) + "\n")
+    if not answers:
+        return fail(f"no recording for: {json.dumps(call['argv'])}")
+    # Several answers to one call come in order, and the last one repeats.
+    answer = answers[min(sum(map(same, before)), len(answers) - 1)]
+    said = answer.get("stdout", "")
+    sys.stdout.write(said if isinstance(said, str) else json.dumps(said))
+    sys.stderr.write(answer.get("stderr", ""))
+    return answer.get("code", 0)
+
+
+def record(cassette: Path, argv: list[str], call: dict[str, object]) -> int:
+    if argv[:1] == ["auth"]:
+        return fail("gh auth isn't recorded, as its answers can hold a token")
+    here = Path(__file__).resolve().parent
+    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if d and Path(d).resolve() != here)
+    env = os.environ | {"PATH": path}
+    stdin = call.get("stdin")
+    try:
+        done = subprocess.run(["gh", *argv], input=stdin, capture_output=True, text=True, env=env)
+    except FileNotFoundError:
+        return fail("no real gh on PATH to record")
+    held = json.loads(cassette.read_text(encoding="utf-8")) if cassette.exists() else {"calls": []}
+    held["calls"].append(call | {"stdout": done.stdout, "stderr": done.stderr, "code": done.returncode})
+    cassette.write_text(json.dumps(held, indent=2) + "\n", encoding="utf-8")
+    sys.stdout.write(done.stdout)
+    sys.stderr.write(done.stderr)
+    return done.returncode
+
+
+def main(argv: list[str]) -> int:
+    call: dict[str, object] = {"argv": [keyed(arg) for arg in argv]}
+    if reads_stdin(argv):
+        call["stdin"] = sys.stdin.read()
+    if cassette := os.environ.get("GH_REPLAY"):
+        return replay(Path(cassette), call)
+    if cassette := os.environ.get("GH_RECORD"):
+        return record(Path(cassette), argv, call)
+    return fail("set GH_REPLAY or GH_RECORD to a cassette")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

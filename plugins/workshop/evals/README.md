@@ -1,8 +1,54 @@
-# Prompt evals
+# Evals
 
-Evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one.
+There are two lanes.
 
-## Run them
+- **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+
+## The free lane
+
+```bash
+cd plugins/workshop && PYTHONPATH=. python3 evals/free/replay.py                 # every case
+cd plugins/workshop && PYTHONPATH=. python3 evals/free/replay.py --case pr-closed --out /tmp/free
+```
+
+It prints a row a case, writes it to `report.md` under `--out`, and exits 1 if any case fails. The engine is the real one. Its agents, herdr, `wt` and git are the unit tests' stand-ins, and its `gh` calls are the real ones, answered by `free/bin/gh` from the case's recording.
+
+| Case | What it holds workshop to |
+| --- | --- |
+| `step-order` | the `ticket` pipeline runs its steps in order, opens one draft PR, then reads its checks and Copilot's review |
+| `verdict-contract` | a report with no `VERDICT:` line stops the run, and so does `BLOCKED`, before anything is built |
+| `ask-contract` | `ask.md` holds the run on its question, and your answer reaches the same agent |
+| `pr-closed` | a PR closed on GitHub ends its delivery and stops the fix running on it, and the ticket isn't moved to merged |
+| `merge-listed` | `workshop merge-listed` approves and merges what a run listed, leaves a merged PR alone, and doesn't merge one with failed checks. It does approve that one first, as the code does today |
+
+A case never needs credentials or network. One that would is a paid case. The driver holds each to that: the environment is emptied, `PATH` holds the shim, and any other command or connection fails the case, as does a `gh` call with no recording.
+
+### Add a case
+
+A case is a folder under `free/` with two files. It has no `case.yaml` or `prompt.md`, so the paid runner never picks it up.
+
+- `case.json`: `about`, and `actions` in order.
+  - `{"start": "DE-1", "agent": {...}}` starts a run and lets it go until it stops. `agent` gives each step's stand-in a list of rounds: each prompt of that step writes the next round's files into the run folder, and `null` leaves it working. `pipeline` names another pipeline than `ticket`, `steps` keeps only those of it, and `fix` starts a CI fix on that PR's link.
+  - `{"answer": "DE-1", "text": "..."}`, `{"merge_listed": "DE-1"}` and `{"tick": true}`, which lands finished runs.
+  - `{"expect": {...}}`: under `runs`, by key, any of `status`, `landed`, `step`, `reason`, `ask`, `steps`, `moves`, `said` (ticket comments), `prompted` and `files`. `gh` lists calls by how they start, with how many `times` each was made. `gh_order` lists calls that must come in that order.
+- `gh.json`: `calls`, each with `argv`, `stdout` (text or JSON) and, where needed, `stderr` and `code`. Several answers to one call are given in order, and the last repeats. An argument over 200 characters is kept as its `sha256:`.
+
+Write the calls by hand: run the case, and each missing one is named with its `argv`, ready to paste. So when a GraphQL query changes, the case names the new hash.
+
+To record real answers instead, on your machine, point the shim at a new cassette and run the calls through it:
+
+```bash
+GH_RECORD="$PWD/gh.json" PATH="$PWD/plugins/workshop/evals/free/bin:$PATH" gh pr view <link> --json state,isDraft
+```
+
+It runs your real `gh`, with your login. Trim what it wrote to the fields workshop reads, and put `acme/widgets` and made-up logins in place of real ones, before you commit it.
+
+Blind grading of two prompts' output, without knowing which wrote which, is a later step.
+
+The paid lane has no leak canary or held-out cases yet. Until it does, `stayed-inside` below is what catches a run that read the answers.
+
+## Run the paid lane
 
 ```bash
 plugins/workshop/evals/run.sh                              # ai-review, with the step's model and effort
