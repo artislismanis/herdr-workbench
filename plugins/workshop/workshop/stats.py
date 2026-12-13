@@ -9,30 +9,11 @@ from typing import Any
 
 from .boardview import WORK, Work, working
 from .findings import OUTCOMES
+from .learn import ASKED, BUDGET, _kind, ledger
 from .outcomes import Merged, merged_prs
 from .pipeline import SIZES
 from .shadow import claims
 from .usage import spent_at
-
-ASKED = r"[a-z][a-z0-9-]* asks:"  # a waiting run that asked something, not one at a gate
-BUDGET = r"It has spent \$"  # a waiting run that stopped for its budget
-# Why a run stopped, read from engine.py's own words so older events group too. Each matches only where the reason starts,
-# as the rest can quote an agent, a person, a screen or a tool. The first that matches wins.
-STOPPED = (
-    ("login", r"login:"),
-    ("budget", BUDGET),
-    ("watch", r"watch:"),
-    ("conflict", r"A conflict needs your call|A merge is still in progress|fix-conflict failed:"),
-    ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
-    ("time limit", r"\S+ ran past its time limit"),
-    ("agent gone", r"Agent \S+ has gone, so"),
-    ("quiet", r"Agent \S+ showed nothing new for"),
-    ("deadline", r"\S+ passed its deadline of"),
-    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying|The AI review needs your call"),
-    ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
-    ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
-)
-
 
 def _count(spent: list[dict[str, Any]]) -> int:
     """How many rounds these are. A check of a review's findings costs money but is no round."""
@@ -52,10 +33,6 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
         cost = f"${t['usd']:.2f}" + (" plus unpriced" if t["unpriced"] else "")
         lines.append(f"  {name}: {t['rounds']} rounds, {t['tokens_in']:,} tokens in, {t['tokens_out']:,} out, {t['minutes']:.1f} min, {cost}")
     return lines
-
-
-def _kind(reason: str) -> str:
-    return next((kind for kind, words in STOPPED if re.match(words, reason)), "other")
 
 
 def _by_size(events: list[dict[str, Any]]) -> list[str]:
@@ -377,6 +354,25 @@ def _unapproved(events: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(Counter(e["repo"] for e in events if e["type"] == "merged" and not e.get("approved")).items()))
 
 
+def _corrections(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each repo's corrections: those still open, and how many landed or were rejected."""
+    found = {}
+    for repo in sorted({e["repo"] for e in events if e["type"] == "correction"}):
+        records = ledger(events, repo)
+        waiting = {key: "waiting for you" if one["state"] == "proposed" else f"approved as {one.get('ticket')}, not landed" for key, one in sorted(records.items()) if one["state"] in ("proposed", "approved")}
+        ended = Counter(one["state"] for one in records.values())
+        found[repo] = {"open": waiting, "landed": ended["landed"], "rejected": ended["rejected"]}
+    return found
+
+
+def _corrected(events: list[dict[str, Any]]) -> list[str]:
+    lines = []
+    for repo, one in _corrections(events).items():
+        lines.append(f"  {repo}: {one['landed']} landed, {one['rejected']} rejected")
+        lines += [f"    {key}: {what}" for key, what in one["open"].items()]
+    return ["Corrections:", *lines] if lines else []
+
+
 def _watch_calls(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     totals: dict[str, Counter[str]] = defaultdict(Counter)
     for e in events:
@@ -433,6 +429,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "merged_without_approval": _unapproved(events),
         "watch_calls": _watch_calls(events),
         "findings": _finding_figures(events),
+        "corrections": _corrections(events),
     }
 
 
@@ -462,7 +459,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     lines += _by_size(events)
     if done:
         lines += _split(ticket_rounds, done)
-    lines += _cache_writes(spent) + _setup(spent)
+    lines += _cache_writes(spent) + _setup(spent) + _corrected(events)
     if stops := _stops(events):
         lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.items())]
     return "\n".join(lines)

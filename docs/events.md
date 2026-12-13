@@ -106,6 +106,17 @@ Moving a stacked branch hit a conflict, so an agent step was added to resolve it
 |---|---|---|---|
 | `onto` | always |  | the branch it moved onto, or tried to |
 
+## `correction`
+
+A learn sweep's proposal to guard against a recurring mistake was put to you, or you answered it. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `correction` | always |  | its key, such as `review:blocking:app.py` |
+| `state` | always |  | `proposed`, `approved` or `rejected` |
+| `guard` | sometimes |  | the kind of guard proposed |
+| `ticket` | sometimes |  | the ticket filed for it, once approved |
+
 ## `created`
 
 A sweep's proposal you agreed to filed a ticket. Since 2026-11-01.
