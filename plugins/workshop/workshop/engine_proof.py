@@ -8,6 +8,7 @@ from .review import section, with_needs_you
 from .store import Run
 
 EVIDENCE = "evidence.md"  # what the reviewer judges from: never the builder's own pass or fail
+DISPUTED = "disputed.md"  # what a re-review weighs of the builder's report, without the rest of it
 
 
 class Proof:
@@ -17,6 +18,13 @@ class Proof:
         self._keep_earlier(self._report(run, step))
         (self.store.files(run) / EVIDENCE).unlink(missing_ok=True)
         self._proof_done(run, step, table_problems(criteria(self._built(run))))
+
+    def _keep_disputed(self, run: Run) -> None:
+        """Copies out the findings the builder thinks are wrong."""
+        kept = self.store.files(run) / DISPUTED
+        kept.unlink(missing_ok=True)
+        if disputed := "\n".join(section(self._built(run), "disputed")).strip():
+            kept.write_text(f"## Disputed\n\n{disputed}\n", encoding="utf-8")
 
     def _built(self, run: Run) -> str:
         """The builder's report."""

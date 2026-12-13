@@ -402,6 +402,8 @@ class Steps:
             if self.tools.agent_status(agent) == "gone":
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
+        if step.get("again"):
+            self._keep_disputed(run)
         if step.get("again") and not run.on_a_pr:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)

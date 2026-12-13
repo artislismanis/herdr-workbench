@@ -77,6 +77,18 @@ class Table(Case):
         self.assertIn("- Unverified: Says so", self.engine.handover(run))
         self.assertEqual((run.status, self.tools.created), ("done", 1))
 
+    def test_a_re_review_gets_the_disputes_without_the_verdicts(self):
+        run = self.to_proof()
+        blocking = "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n"
+        run = self.finish_agent(run, run.step_agent, "ai-review", blocking)
+        self.assertFalse((self.kept() / "disputed.md").exists())
+        run = self.finish_agent(run, run.step_agent, "implement", built() + "\n## Disputed\n\n- F1: the caller keeps them\n")
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertEqual(self.file("disputed.md"), "## Disputed\n\n- F1: the caller keeps them\n")
+        sent = self.tools.prompts[-1][1]
+        self.assertIn(str(self.kept() / "disputed.md"), sent)
+        self.assertNotIn("implement.md", sent)
+
     def test_a_ci_fix_round_is_told_to_keep_the_table(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", "ci"), self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")

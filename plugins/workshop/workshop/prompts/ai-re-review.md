@@ -20,7 +20,7 @@ A finding under `## Checked and dropped` in an earlier review was checked agains
 
 Never raise again a finding an earlier round settled, whether it was fixed, withdrawn, disputed or accepted, unless the code under it has changed since. The same problem raised again keeps its earlier id.
 
-The builder's report, `{run}/implement.md`, may list under `## Disputed` the findings it thinks are wrong and changed nothing for. Weigh each against the code. One you accept is closed as `disputed`. One you don't stays open, with a `Tried:` line saying why the dispute doesn't hold.
+`{run}/disputed.md`, if it exists, holds the builder's `## Disputed`: the findings it thinks are wrong and changed nothing for. Weigh each against the code. One you accept is closed as `disputed`. One you don't stays open, with a `Tried:` line saying why the dispute doesn't hold.
 
 Write your report to `{run}/ai-review.md`:
 
