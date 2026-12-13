@@ -12,6 +12,8 @@ Look only at what changed since that review: `git diff {since} {now}`, which inc
 
 The ticket is in `{run}/brief.md`. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
+When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`. Where it shows a bug's two test runs, read both and rerun the test with the change in place. A base run that is red for the wrong reason, such as an import error rather than the bug, is `blocking`.
+
 Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.
 
 A finding under `## Checked and dropped` in an earlier review was checked against the code and dropped. Raise it again only with new evidence the check missed, and say what that is.
@@ -20,7 +22,7 @@ Write your report to `{run}/ai-review.md`:
 
 - What you checked.
 - A `## Findings` section with only what's still open and what's new, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives the file and line. Findings stand on their own. An id is `F` and a number, never reused for another finding: a new one takes a number no earlier review used. Put no other `###` heading in this section. The kinds are:
-  - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. It goes back to the builder.
+  - `blocking`: a bug, a security problem, data loss, a requirement not met, tests that test nothing, or a skip, xfail, retry or sleep added to an existing test. It goes back to the builder.
   - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess.
   - Raise no new `note`, and leave earlier ones out: `notes.json` keeps them.
 - A `blocking` finding still open keeps its id, kind and heading, and gets one line starting `Tried:`, saying what this round did about it and why that isn't enough, or that nothing changed. Give only this round's, not an earlier one.

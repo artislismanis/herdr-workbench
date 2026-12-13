@@ -36,6 +36,13 @@ kind = "command"
 verdict = ["PASS", "FAILED"]
 then.FAILED = { goto = "implement", max = 2, prompt = "fix-qa.md" }
 
+# Holds the builder to its acceptance criteria table, and for a bug runs its regression test against the base,
+# where it has to fail, and against the change, where it has to pass. It needs the repo's `test` command.
+[step.proof]
+stage = "Test"
+kind = "proof"
+then.FAILED = { goto = "implement", max = 2, prompt = "fix-proof.md" }
+
 [step.ai-review]
 stage = "Test"
 kind = "agent"

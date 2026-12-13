@@ -126,7 +126,7 @@ class FakeThrottle:
 def to_draft(*kept):
     """The ticket pipeline up to its draft PR, plus any of the steps named that it leaves out. TicketCi, TicketCopilot and PrText cover those."""
     pipeline = load("ticket")
-    return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] != "pr-text") or s["id"] in kept]}
+    return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] not in ("pr-text", "proof")) or s["id"] in kept]}
 
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
@@ -143,6 +143,7 @@ class FakeTools:
         self.reviews, self.review_notes, self.open_already = [], None, False
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
         self.commands, self.stopped, self.limits = [], [], []
+        self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails = [], [], [], [], False
         self.touched_files, self.touched_between = [], ()
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
@@ -164,6 +165,7 @@ class FakeTools:
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
         self.copilot_on = True
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
+        self.check_files = []
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
         self.reruns = []
@@ -214,7 +216,8 @@ class FakeTools:
     def answer_thread(self, work, pr, comment, thread, body):
         self.answered_threads[thread] = (comment, body)
 
-    def start_command(self, command, work, output, finished, then="", limit=0, stack_dump=0):
+    def start_command(self, command, work, output, finished, then="", limit=0, stack_dump=0, env=None):
+        self.envs.append(env)
         self.commands.append(command)
         self.then = then
         self.limits.append((limit, stack_dump))
@@ -284,6 +287,17 @@ class FakeTools:
     def snapshot(self, work):
         self.snapshots += 1
         return self.tree or f"tree{self.snapshots}"
+
+    def proof_snapshot(self, work):
+        return self.proof_trees.pop(0) if self.proof_trees else "head-tree"
+
+    def base_tree(self, work, base, head, files):
+        return "base-tree", list(self.missing)
+
+    def lay_tree(self, work, before, after):
+        if self.lay_fails:
+            raise ToolError("git checkout-index failed")
+        self.laid.append(after)
 
     def load_threads(self, work):
         self.threads_loaded += 1
@@ -464,6 +478,9 @@ class FakeTools:
 
     def rule_changes(self, work, base):
         return list(self.rules)
+
+    def check_changes(self, work, base):
+        return list(self.check_files)
 
     def read_file(self, path):
         return self.files_on_disk.get(path)

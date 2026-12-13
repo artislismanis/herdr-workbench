@@ -79,7 +79,7 @@ class Interventions:
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
-        if word == "pass" and kind not in ("agent", "command"):
+        if word == "pass" and kind not in ("agent", "command", "proof"):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
     def _intervened(self, run: Run, what: str, step: str | None = None) -> None:
@@ -167,6 +167,7 @@ class Interventions:
         self._intervened(run, "pass")
         if run.over_budget:
             return self._carry_on(run, step, note)
+        self._note_bug(run, step)  # a tasks step passed by hand says it too
         if step["kind"] == "agent":
             try:
                 self._check_secrets(run, step)  # passing a step that stopped partway ends it too
@@ -220,6 +221,11 @@ class Interventions:
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
+        if run.proof_laid:
+            try:
+                self._restore_proof(run)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"proof restore: {failed}")
         if run.fixing:
             self._leave_head(run)
         if run.merged_by:  # the work has merged, so only the checks stop, and the ticket still follows the PR to prod
@@ -400,7 +406,7 @@ class Interventions:
         steps = run.pipeline["steps"]
         at_gate = stopped and run.current and run.current["kind"] == "gate"
         return run_fields(run) | {
-            "files": {"folder": str(files), "brief": str(files / "brief.md"), "reports": {s["id"]: str(path) for s in steps if s["kind"] in ("agent", "command") and (path := self._report(run, s)).exists()}},
+            "files": {"folder": str(files), "brief": str(files / "brief.md"), "reports": {s["id"]: str(path) for s in steps if s["kind"] in ("agent", "command", "proof") and (path := self._report(run, s)).exists()}},
             "why": run.reason if stopped else "",
             "next": self.next_action(run) if stopped else "",
             "report": str(self._report(run, steps[run.index_of(run.current["report"])])) if at_gate else "",

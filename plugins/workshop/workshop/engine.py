@@ -13,6 +13,7 @@ from .engine_interventions import Interventions
 from .engine_keeping import Keeping
 from .engine_landing import Landing
 from .engine_planning import Planning
+from .engine_proof import Proof
 from .engine_reviews import Reviews
 from .engine_rules import Rules
 from .engine_safety import Safety
@@ -28,7 +29,7 @@ from .tools import CommitRefused, Tools, slug
 
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
-class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes):
+class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Proof):
     def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
@@ -53,6 +54,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 prompt_text(name, repo_path, repo)
             except PipelineError as missing:
                 raise Park(str(missing)) from missing
+        if restart and self.store.exists(repo, key) and (left := self.store.load(repo, key)).proof_laid and Path(left.worktree).is_dir():
+            self._restore_proof(left)  # the new run keeps the worktree
         # Read now, as origin's base moving on while the fix is checked mustn't stop it.
         base_tip = self.tools.tip(repo_path, base) if resolving else ""
         old = self.store.load(repo, key) if restart and self.store.exists(repo, key) else None
@@ -99,6 +102,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.wake_at > self.clock():
                 break
             run.wake_at = 0.0
+            # A proof that stopped partway may have left the base's files, so they go back before anything reads them.
+            if run.proof_laid and run.phase != "proof-base" and run.worktree and Path(run.worktree).is_dir():
+                try:
+                    self._restore_proof(run)
+                except STOPS as stop:
+                    self._park(run, f"Putting the change's files back after the proof failed: {stop}. {self._how_to_restore(run)}")
+                    self.save(run)
+                    break
             step = run.current
             if step is None:
                 try:
@@ -133,6 +144,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._agent(run, step)
                 elif step["kind"] == "command":
                     self._command(run, step)
+                elif step["kind"] == "proof":
+                    self._proof(run, step)
                 elif step["kind"] == "ci":
                     self._ci(run, step)
                 elif step["kind"] == "copilot":
@@ -202,12 +215,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         return self._report(run, [s for s in run.pipeline["steps"] if s["kind"] == "agent"][-1])
 
     def _commit(self, run: Run, work: Path, message: str) -> None:
+        if run.proof_laid:
+            raise Park(f"The worktree may hold the base's files from the proof, so nothing is committed. {self._how_to_restore(run)}")
         self._restore_settings(run)
         self._note_commits(run, work, self.tools.commit_all(work, message) or [])
 
     def _note_commits(self, run: Run, work: Path, held: list[str]) -> None:
         """What the handover says about the branch's files. Noted now, as the board reads the handover and does no git work."""
-        self.store.event(run, "committed", rules=self.tools.rule_changes(work, run.base), held=held, secrets=self.tools.branch_secrets(work, run.base))
+        self.store.event(run, "committed", rules=self.tools.rule_changes(work, run.base), checks=self.tools.check_changes(work, run.base), held=held, secrets=self.tools.branch_secrets(work, run.base))
 
     def _note(self, run: Run, name: str, text: str) -> None:
         with (self.store.files(run) / name).open("a", encoding="utf-8") as notes:
@@ -223,6 +238,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.pane:
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
+        if run.phase.startswith("proof-"):  # the test runs in a folder that's gone
+            self.tools.stop_command(run.command_pid)
+            run.command_pid, run.phase = 0, ""
         if run.phase == "prompted":  # what its agent did went with the folder
             run.phase = ""
 
@@ -267,7 +285,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         ticket = self.source_for(run).get(run.key)
         title, body = f"{ticket.key}: {ticket.title}", ""
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
-            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work))
+            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run))
             if problem:
                 step, report = run.current, self._report(run, run.current)
                 report.write_text(f"{problem}\n\nVERDICT: FAILED\n", encoding="utf-8")

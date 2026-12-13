@@ -30,6 +30,7 @@ class Ticket:
     body: str
     url: str = ""
     context: str = ""  # other people's words, as background that never steers the agent
+    bug: bool = False  # the tracker marks it one
 
 
 @dataclass
@@ -250,10 +251,10 @@ class GitHubSource:
         return [n["name"] for n in run_json("gh", "issue", "view", key, "--json", "labels", cwd=self.repo)["labels"]]
 
     def get(self, key: str) -> Ticket:
-        i = run_json("gh", "issue", "view", key, "--json", "title,body,url,comments", cwd=self.repo)
+        i = run_json("gh", "issue", "view", key, "--json", "title,body,url,comments,labels", cwd=self.repo)
         comments = [f"{c['author']['login']}: {c['body']}" for c in i["comments"]]
         body = "\n\n".join([i["body"], *comments])
-        return Ticket(key, i["title"], body, i["url"])
+        return Ticket(key, i["title"], body, i["url"], bug=any(n["name"].lower() == "bug" for n in i.get("labels", [])))
 
     def claim(self, key: str) -> None:
         # The claimed label is what stops the next tick picking it up again.
@@ -492,10 +493,10 @@ class JiraSource:
         return self._call("GET", f"issue/{key}?fields=labels")["fields"]["labels"]
 
     def get(self, key: str) -> Ticket:
-        f = self._call("GET", f"issue/{key}?fields=summary,description,comment,attachment")["fields"]
+        f = self._call("GET", f"issue/{key}?fields=summary,description,comment,attachment,issuetype")["fields"]
         comments = [f"{c['author']['displayName']}: {c['body']}" for c in f["comment"]["comments"]]
         body = "\n\n".join([f.get("description") or "", *self._sections(f.get("attachment") or []), *comments])
-        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}")
+        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=(f.get("issuetype") or {}).get("name", "").lower() == "bug")
 
     def _sections(self, attached: list[dict[str, Any]]) -> list[str]:
         """A section too long for the description is attached in full, and the agent needs all of it. The newest copy of each wins."""
@@ -736,12 +737,14 @@ class MarkdownSource:
         pass
 
     def labels(self, key: str) -> list[str]:
-        return []
+        """From a `Labels: a, b` line, as a file has nowhere else to hold them."""
+        line = re.search(r"^Labels:(.*)$", self.body(key), re.MULTILINE | re.IGNORECASE)
+        return [name.strip() for name in line[1].split(",") if name.strip()] if line else []
 
     def get(self, key: str) -> Ticket:
         body = self.body(key)
         heading = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-        return Ticket(key, heading[1] if heading else key, body, str(self._file(key)))
+        return Ticket(key, heading[1] if heading else key, body, str(self._file(key)), bug="bug" in (name.lower() for name in self.labels(key)))
 
     def claim(self, key: str) -> None:
         self._claimed(key).parent.mkdir(exist_ok=True)

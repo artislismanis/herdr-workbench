@@ -2,11 +2,13 @@
 
 import calendar
 import contextlib
+import fnmatch
 import json
 import math
 import os
 import re
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -95,6 +97,12 @@ ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
 # Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
 RULE_FILES = {"claude.md", "review.md", "agents.md", "codeowners", ".mcp.json", ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml"}
 RULE_FOLDERS = {".claude", ".github", ".workshop", ".husky", ".githooks"}
+# Test, lint, type-check, coverage and CI config, by name.
+CHECK_FILES = (
+    "pytest.ini", "tox.ini", "setup.cfg", ".coveragerc", "conftest.py", "pyproject.toml", "mypy.ini", "ruff.toml", ".flake8", "noxfile.py",
+    "jest.config.*", "vitest.config.*", ".eslintrc*", "eslint.config.*", "tsconfig*.json", ".golangci.y*ml", "codecov.yml",
+    ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml",
+)
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
@@ -167,6 +175,13 @@ def looks_secret(path: str) -> bool:
 def sets_rules(path: str) -> bool:
     *folders, name = path.lower().split("/")
     return name in RULE_FILES or bool(RULE_FOLDERS & set(folders))
+
+
+def sets_checks(path: str) -> bool:
+    """A change here can make a proof pass by weakening what it runs."""
+    lower = path.lower()
+    name = lower.rsplit("/", 1)[-1]
+    return lower.startswith((".github/workflows/", ".circleci/")) or any(fnmatch.fnmatchcase(name, pattern) for pattern in CHECK_FILES)
 
 
 def script(command: str | list[str]) -> str:
@@ -858,6 +873,55 @@ class Tools:
             run("git", "add", "-A", "--", ".", *excludes, cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip()
 
+    def proof_snapshot(self, work: Path) -> str:
+        """Like snapshot, but with every tracked file, ignored ones too, as the proof writes a tree back over the worktree."""
+        excludes = [f":(exclude,glob)**/{g}/**" for g in GENERATED]
+        real = work / run("git", "rev-parse", "--git-path", "index", cwd=work).strip()
+        with tempfile.TemporaryDirectory() as folder:
+            if real.is_file():
+                shutil.copy2(real, f"{folder}/index")  # with its time, which git goes by to spot a file rewritten within the same second
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "add", "-A", "--", ".", *excludes, cwd=work, env=index)
+            run("git", "add", "-u", "--", ".", cwd=work, env=index)
+            return run("git", "write-tree", cwd=work, env=index).strip()
+
+    def base_tree(self, work: Path, base: str, head: str, files: list[str]) -> tuple[str, list[str]]:
+        """The base's tree with these files of head's laid over it, and those head doesn't have."""
+        missing = []
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", base, cwd=work, env=index)
+            for name in files:
+                inside = not name.startswith("/") and ".." not in name.split("/")
+                entries = _names(work, "ls-tree", "-r", head, "--", name) if inside else []
+                if not entries:
+                    missing.append(name)
+                for entry in entries:
+                    facts, _, path = entry.partition("\t")
+                    mode, _, blob = facts.split()
+                    run("git", "update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", cwd=work, env=index)
+            return run("git", "write-tree", cwd=work, env=index).strip(), missing
+
+    def lay_tree(self, work: Path, before: str, after: str) -> None:
+        """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""
+        differ = ["diff-tree", "-r", "--no-renames", "--name-only"]
+        for name in _names(work, *differ, "--diff-filter=D", before, after):
+            path = work / name
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+                for parent in path.parents:
+                    if parent == work or any(parent.iterdir()):
+                        break
+                    parent.rmdir()
+        if not (changed := _names(work, *differ, "--diff-filter=AMT", before, after)):
+            return
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", after, cwd=work, env=index)
+            done = subprocess.run(["git", "checkout-index", "-f", "-z", "--stdin"], cwd=work, env=index, input=b"".join(os.fsencode(name) + b"\0" for name in changed), capture_output=True)
+            if done.returncode != 0:
+                raise ToolError(f"git checkout-index failed: {done.stderr.decode(errors='replace').strip()}")
+
     def touched(self, work: Path, before: str, after: str) -> list[str]:
         """The files that differ between two snapshots. Trees, as a file that was already modified looks the same to git status."""
         return _names(work, "diff-tree", "-r", "--name-only", before, after)
@@ -916,10 +980,10 @@ class Tools:
             "usd": found.get("total_cost_usd"),
         }
 
-    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0) -> int:
+    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0, env: dict[str, str] | None = None) -> int:
         """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs, which also runs once the command is past its limit in seconds."""
         # Unbuffered, so the board shows Python's output as it comes, not in blocks at the end.
-        env = os.environ | {"PYTHONUNBUFFERED": "1"}
+        env = os.environ | {"PYTHONUNBUFFERED": "1"} | (env or {})
         if stack_dump:  # a stuck pytest test then says where it is, before the limit stops it. Anything else ignores it
             env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} -o faulthandler_timeout={stack_dump}".strip()
         output.write_bytes(b"")
@@ -977,6 +1041,10 @@ class Tools:
     def rule_changes(self, work: Path, base: str) -> list[str]:
         """The files that set rules which the branch changes, deletions included."""
         return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_rules(path)]
+
+    def check_changes(self, work: Path, base: str) -> list[str]:
+        """The files that set checks which the branch changes, deletions included."""
+        return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_checks(path)]
 
     def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""

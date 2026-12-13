@@ -10,6 +10,8 @@ Do not edit any file except your report.
 
 The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. Review both. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
+When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`. Where it shows a bug's two test runs, read both and rerun the test with the change in place. A base run that is red for the wrong reason, such as an import error rather than the bug, is `blocking`.
+
 Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.
 
 Write your report to `{run}/ai-review.md`:
@@ -18,7 +20,7 @@ Workshop checks each new `blocking` finding against the code before it sends wor
 
 - What you checked.
 - A `## Findings` section with what is wrong, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives the file and line. Findings stand on their own. An id is `F` and a number, and each finding has its own. Put no other `###` heading in this section. The kinds are:
-  - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. A fault you've reproduced, or one that loses or corrupts data, is `blocking` however rare its input, never a `note`. Say what you ran and what it showed. It goes back to the builder.
+  - `blocking`: a bug, a security problem, data loss, a requirement not met, tests that test nothing, or a skip, xfail, retry or sleep added to an existing test. A fault you've reproduced, or one that loses or corrupts data, is `blocking` however rare its input, never a `note`. Say what you ran and what it showed. It goes back to the builder.
   - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess. Once `{run}/answers.md` settles it, it's `blocking` until that's built, and no finding at all if the person accepted the code as it is. An answer that agrees with your recommendation means the `Bottom line:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
   - `note`: something that doesn't change behaviour, such as naming, comments, docs or structure. It sends nothing back.
 - A `## Needs you` section with anything only a person can decide, or nothing under it. A question there changes the verdict only where it's a `needs you` finding.

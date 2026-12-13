@@ -8,6 +8,7 @@ from typing import Any
 
 from . import learn
 from .pipeline import EFFORT
+from .proof import criteria
 from .shell import ToolError
 from .store import Run
 
@@ -126,7 +127,7 @@ def _agreed_as(found: dict[str, Any]) -> str:
     return f"{'remove' if found.get('remove') else 'add'}: {learn.bare(found['line'])}"
 
 
-def pr_text(path: Path, key: str, headings: list[str]) -> tuple[str, str, str]:
+def pr_text(path: Path, key: str, headings: list[str], built: str = "") -> tuple[str, str, str]:
     """The title and description pr-text wrote, and what's wrong with them, if anything."""
     lines = path.read_text(encoding="utf-8").strip().splitlines() if path.exists() else []
     if not lines:
@@ -134,6 +135,10 @@ def pr_text(path: Path, key: str, headings: list[str]) -> tuple[str, str, str]:
     title, body = lines[0].lstrip("#").strip(), "\n".join(lines[1:]).strip()
     problems = [] if title.startswith(key) else [f"The title must start with {key}: {title}"]
     problems += [f"The description has no `## {h}` heading from the template." for h in headings if not re.search(rf"^##\s+{re.escape(h)}\s*$", body, re.MULTILINE)]
+    written = {line.strip() for line in body.splitlines()}
+    problems += [f"The description is missing this row of the acceptance criteria table: {row['line']}" for row in criteria(built) or [] if row["line"] not in written]
+    if re.search(r"^##\s+How to revert\s*$", built, re.MULTILINE | re.IGNORECASE) and not re.search(r"^##\s+How to revert\s*$", body, re.MULTILINE | re.IGNORECASE):
+        problems.append("The description has no `## How to revert` section, which the builder's report has.")
     return title, body, "\n".join(problems)
 
 

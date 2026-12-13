@@ -76,7 +76,7 @@ class Validate(unittest.TestCase):
         self.rejects({"name": "x", "steps": [agent(), gate | {"section": "Design", "label": "ai"}]}, "label must be one of")
 
     def test_the_shipped_pipeline_is_valid(self):
-        self.assertEqual([s["id"] for s in load("ticket")["steps"]], ["tasks", "implement", "qa", "ai-review", "pr-text", "open-pr", "ci", "copilot"])
+        self.assertEqual([s["id"] for s in load("ticket")["steps"]], ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"])
 
     def test_the_review_pipeline_is_valid_and_can_post_nothing(self):
         steps = load("review")["steps"]
@@ -174,7 +174,7 @@ class Validate(unittest.TestCase):
         validate({"name": "x", "steps": [agent(id="a", model="opus"), agent(id="b", model="haiku", fresh=True)]})
 
     def test_the_gated_pipeline_is_valid(self):
-        self.assertEqual([s["kind"] for s in load("gated")["steps"]], ["agent", "gate", "agent", "command", "agent", "draft_pr"])
+        self.assertEqual([s["kind"] for s in load("gated")["steps"]], ["agent", "gate", "agent", "command", "proof", "agent", "draft_pr"])
 
     def test_outputs_and_publishing_are_checked(self):
         self.rejects({"name": "x", "steps": [agent(output="../secret")]}, "plain file name")
@@ -182,6 +182,12 @@ class Validate(unittest.TestCase):
 
     def test_a_gate_names_a_report(self):
         self.rejects({"name": "x", "steps": [{"id": "a", "kind": "gate"}]}, "report")
+
+    def test_a_proof_step_takes_its_limit_and_its_way_back(self):
+        step = {"id": "proof", "kind": "proof", "minutes": 5, "then": {"FAILED": {"goto": "build", "max": 2}}}
+        validate({"name": "x", "steps": [agent(), step]})
+        self.rejects({"name": "x", "steps": [agent(), step | {"prompt": "tasks.md"}]}, "takes only")
+        self.rejects({"name": "x", "steps": [agent(), step | {"then": {"PASS": {"park": "x"}}}]}, "isn't in verdict")
 
     def test_a_gate_takes_no_prompt(self):
         self.rejects({"name": "x", "steps": [agent(), {"id": "a", "kind": "gate", "report": "build", "prompt": "tasks.md"}]}, "takes only")
@@ -286,6 +292,23 @@ class Prompts(unittest.TestCase):
         for words in ("you've reproduced", "never a `note`"):
             self.assertIn(words, mine)
         self.assertIn("Raise no new `note`", prompt_text("ai-re-review.md"))
+
+    def test_a_review_method_of_your_own_keeps_the_evidence_and_flaky_test_rules(self):
+        for name in ("ai-review.md", "ai-re-review.md"):
+            (self.mine / name).write_text("Run /our-review.\n")
+            text = prompt_text(name)
+            for words in ("`{run}/evidence.md` exists, judge every acceptance criterion yourself", "red for the wrong reason", "a skip, xfail, retry or sleep added to an existing test"):
+                self.assertIn(words, text, name)
+            self.assertNotIn("implement.md", text, name)  # it holds the builder's own verdicts
+
+    def test_the_task_list_says_whether_its_a_bug(self):
+        (self.mine / "tasks.md").write_text("Plan it.\n")
+        self.assertIn("`Bug: yes` or `Bug: no`", prompt_text("tasks.md"))
+
+    def test_a_builder_method_of_your_own_keeps_the_sections_workshop_reads(self):
+        (self.mine / "implement.md").write_text("Build it.\n")
+        for words in ("| Criterion | Status | Evidence |", "## Regression test", "## How to revert"):
+            self.assertIn(words, prompt_text("implement.md"))
 
     def test_a_fix_leaves_notes_even_with_a_method_of_your_own(self):
         (self.mine / "fix.md").write_text("Fix it my way.\n")

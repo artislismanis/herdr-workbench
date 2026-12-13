@@ -907,7 +907,7 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
         mark, style = ("◐", "red" if run.landed == "dropped" else COLOURS[run.status]) if current else ("●", "green") if index < run.step or done_all(run) or (finished and not run.until) else ("○", "dim")
         verdict = finished[-1].get("verdict", "") if finished else ""
         # Solid: workshop saw the result itself. Hollow: the agent's word. Gates are yours, so unmarked.
-        source = "" if verdict in ("", "SKIPPED") else "◆" if step["kind"] in ("command", "ci") else "◇" if step["kind"] == "agent" else ""
+        source = "" if verdict in ("", "SKIPPED") else "◆" if step["kind"] in ("command", "proof", "ci") else "◇" if step["kind"] == "agent" else ""
         facts = [f"{rounds}×"] if rounds > 1 else []
         if step["id"] in took:
             facts.append(("waited " if step["kind"] == "gate" else "") + ago(took[step["id"]]))

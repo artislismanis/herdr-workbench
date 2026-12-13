@@ -96,6 +96,7 @@ Workshop looked at what the branch's commits hold, as it committed or after an a
 | `rules` | always |  | files the branch changes that set rules |
 | `held` | always |  | files left uncommitted because they look like secrets |
 | `secrets` | always |  | files in the branch's commits that look like secrets |
+| `checks` | sometimes | 2026-12-13 | files the branch changes that set tests, linting, type checks, coverage or CI |
 
 ## `conflict`
 
@@ -363,6 +364,18 @@ A new PR description a reply run drafted went out on your go, before its replies
 ## `prepared`
 
 A talk to prepare a ticket ended. Since 2026-11-01.
+
+## `proof`
+
+The proof step checked the builder's acceptance criteria, and for a bug ran its regression test. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `bug` | always |  | whether the ticket is a bug |
+| `unverified` | always |  | how many criteria the builder couldn't check |
+| `skipped` | always |  | true when a bug's test didn't run, as the repo has no `test` command |
+| `base` | always |  | the test's exit code over the base, or `timeout`, empty if it didn't run |
+| `head` | always |  | its exit code with the change, or `timeout`, empty if it didn't run |
 
 ## `pushed`
 
