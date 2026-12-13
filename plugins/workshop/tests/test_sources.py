@@ -420,7 +420,7 @@ class TicketWrites(unittest.TestCase):
 
     def test_jira_files_work_handed_on_in_the_repo_named_without_its_stage(self):
         source, calls = self.jira(), []
-        original = {"fields": {"labels": ["r", "ai", "planned", "epic-x"], "parent": {"key": "AB-1"}, "assignee": {"accountId": "me"}, "issuetype": {"id": "7"}}}
+        original = {"fields": {"labels": ["r", "ai", "ai-quarantined", "planned", "epic-x"], "parent": {"key": "AB-1"}, "assignee": {"accountId": "me"}, "issuetype": {"id": "7"}}}
         source._call = lambda method, path, body=None: calls.append((method, path, body)) or (original if method == "GET" else {"key": "AB-12"})
         self.assertEqual(source.hand_on_new("AB-10", "infra", "Grant it", "Grant SELECT.", ["planned", "designed"]), "AB-12")
         fields = calls[1][2]["fields"]

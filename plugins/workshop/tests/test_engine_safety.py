@@ -17,7 +17,7 @@ from workshop.sources import Comment  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
-from fakes import Case, HOOKS, to_draft  # noqa: E402
+from fakes import Case, FakeTickets, HOOKS, to_draft  # noqa: E402
 
 
 class Budget(Case):
@@ -865,6 +865,93 @@ class LocalSettings(Case):
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
         self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual((self.tools.servers["ws-de-1"], self.tools.servers["ws-de-1-ai-review-1"]), ([], ["local"]))
+
+
+class Quarantine(Case):
+    """A ticket quarantined after three failed runs in a row."""
+
+    def setUp(self):
+        self.limit = 3
+        super().setUp()
+        self.source = FakeTickets()
+        self.source.label, self.source.labelled = "ai", self.source.tags
+
+    def fresh_engine(self):
+        return Engine(self.tools, Store(self.root / "state"), lambda run: self.source, self.throttle, lambda: self.now, quarantine_after=lambda run: self.limit)
+
+    def fail(self, restart=True):
+        steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}]
+        run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source, restart=restart)
+        return self.park_gone(run)
+
+    def park_again(self, run):
+        return self.park_gone(self.engine.resume(run))
+
+    def events(self, kind):
+        return [e for e in self.engine.store.history() if e["type"] == kind]
+
+    def notices(self):
+        return self.tools.notes.count("Workshop: DE-1 quarantined")
+
+    def test_the_third_failure_in_a_row_labels_the_ticket_and_tells_you_once(self):
+        self.fail(restart=False)
+        self.fail()
+        self.assertEqual((self.source.tags, self.notices()), ([], 0))
+        run = self.fail()
+        self.assertEqual((self.source.tags, self.notices()), (["ai-quarantined"], 1))
+        [event] = self.events("quarantined")
+        self.assertEqual((event["runs"], len(event["reasons"])), (3, 3))
+        self.assertIn("Remove the ai-quarantined label", self.tools.bodies[self.tools.notes.index("Workshop: DE-1 quarantined")])
+        self.park_again(run)
+        self.assertEqual((len(self.events("quarantined")), self.notices()), (1, 1))
+
+    def test_dropping_the_run_that_tripped_it_lifts_it_and_the_earlier_failures_still_count(self):
+        self.fail(restart=False)
+        self.fail()
+        self.engine.drop(self.fail())
+        self.assertEqual(self.source.tags, [])
+        self.assertEqual([e["reason"] for e in self.events("released")], ["You dropped the run."])
+        self.fail()
+        self.assertEqual(self.source.tags, ["ai-quarantined"])
+
+    def test_a_run_that_finishes_after_all_lifts_it(self):
+        self.fail(restart=False)
+        self.fail()
+        run = self.engine.resume(self.fail())
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks")
+        self.assertEqual((run.status, self.source.tags), ("done", []))
+        self.assertEqual([e["reason"] for e in self.events("released")], ["The run finished."])
+
+    def test_once_you_take_the_label_off_the_count_starts_again(self):
+        self.fail(restart=False)
+        self.fail()
+        run = self.fail()
+        self.source.tags.clear()
+        self.engine.drop(run)
+        self.fail()
+        self.assertEqual((self.source.tags, self.events("released"), len(self.events("quarantined"))), ([], [], 1))
+
+    def test_a_ticket_workshop_drops_as_closed_counts(self):
+        self.limit = 1
+        self.source.is_closed = True
+        steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}]
+        self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
+        self.assertEqual(self.source.tags, ["ai-quarantined"])
+
+    def test_a_label_that_cant_be_added_is_tried_again_at_the_next_park(self):
+        self.limit = 1
+        with mock.patch.object(self.source, "tag", side_effect=ToolError("no answer")):
+            run = self.fail(restart=False)
+        self.assertEqual((run.status, self.events("quarantined"), self.notices()), ("parked", [], 0))
+        self.assertEqual([e["reason"] for e in self.events("check_failed")], ["quarantine: no answer"])
+        self.park_again(run)
+        self.assertEqual(self.source.tags, ["ai-quarantined"])
+
+    def test_0_never_quarantines(self):
+        self.limit = 0
+        for restart in (False, True, True, True):
+            self.fail(restart=restart)
+        self.assertEqual((self.source.tags, self.events("quarantined")), ([], []))
 
 if __name__ == "__main__":
     unittest.main()

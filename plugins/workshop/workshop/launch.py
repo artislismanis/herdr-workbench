@@ -129,6 +129,26 @@ def bad_budget_stop(cfg: dict[str, Any]) -> bool:
     """Checked at startup, as bad_budget is."""
     return any(not isinstance(table["budget_stop"], bool) for table in (cfg, *cfg.get("repos", {}).values()) if "budget_stop" in table)
 
+QUARANTINE_AFTER = 3  # failed runs of a ticket in a row
+
+def quarantine_after_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
+    """The repo's quarantine_after, 0 to never quarantine. A run whose repo has left the config has none."""
+
+    def find(run: Run) -> int:
+        repo = cfg.get("repos", {}).get(run.repo)
+        return 0 if repo is None else repo.get("quarantine_after", QUARANTINE_AFTER)
+
+    return find
+
+def bad_queue(cfg: dict[str, Any]) -> str:
+    """Checked at startup, as bad_commands is."""
+    for name, repo in cfg.get("repos", {}).items():
+        for key in ("quarantine_after", "max_open_prs"):
+            count = repo.get(key, 0)
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                return f"repos.{name}.{key} must be a whole number, 0 or more"
+    return ""
+
 def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
     """The repo's own time limit for qa, or 0 to keep the step's."""
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("qa_minutes", 0)
@@ -369,6 +389,13 @@ def your_pile(engine: Engine, cfg: dict[str, Any]) -> str:
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)
     return len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or your_pile(engine, cfg))
+
+def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
+    """Why the repo starts no new ticket, if its open PRs are at max_open_prs. From the run files, so it costs no calls."""
+    if not (limit := cfg["repos"][name].get("max_open_prs", 0)):
+        return ""
+    count = sum(bool(r.repo == name and r.pr and not r.on_a_pr and not r.landed and not r.merged_by) for r in engine.store.all())
+    return f"{count} open PRs, at max_open_prs" if count >= limit else ""
 
 def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
     """Makes the move q makes, for a ticket labelled in Jira itself. One it can't move says why under status."""

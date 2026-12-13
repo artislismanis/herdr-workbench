@@ -225,6 +225,7 @@ class Interventions:
         if run.merged_by:  # the work has merged, so only the checks stop, and the ticket still follows the PR to prod
             self._post(run, f"Stopped the checks after the merge. {reason}".strip())
             self.store.event(run, "dropped", reason=reason)
+            self._maybe_quarantine(run)
             self._let_go(run, keep=False)
             run.status, run.reason, run.blocked_at, run.your_turn, run.wake_at = "done", "", 0.0, False, 0.0
             run.step = len(run.pipeline["steps"])
@@ -233,6 +234,7 @@ class Interventions:
             return run
         self._post(run, f"Dropped. {reason}".strip())
         self.store.event(run, "dropped", reason=reason)
+        self._maybe_quarantine(run)
         self._let_go(run, keep=False)  # nothing runs on, so a lost worktree needs no pane
         run.status, run.landed, run.reason, run.blocked_at, run.your_turn = "done", "dropped", reason, 0.0, False
         self._move(run, "dropped")

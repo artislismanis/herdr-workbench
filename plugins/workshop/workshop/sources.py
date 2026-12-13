@@ -19,6 +19,7 @@ from .chat import Chat
 from .prs import FAILING
 from .guard import Change, check
 from .pipeline import SECTIONS, SIZES, STAGES
+from .quarantine import label_for, refusal
 from .shell import ToolError, run, run_json
 from .tools import Tools
 
@@ -170,6 +171,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       createdAt lastEditedAt
       author { login __typename }
       editor { login __typename }
+      labels(first: 100) { nodes { name } }
       blockedBy(first: 20) { nodes { number state } }
       comments(last: 100) { nodes {
         createdAt lastEditedAt body
@@ -229,7 +231,7 @@ class GitHubSource:
 
     def add_part(self, original: str, blocker: str, title: str, body: str) -> str:
         """An issue for one more PR of a design, with the original's labels, blocked by the PR before it."""
-        labels = [name for name in self.labels(original) if name not in (self.label, f"{self.label}-claimed")]
+        labels = [name for name in self.labels(original) if name not in (self.label, f"{self.label}-claimed", label_for(self.label))]
         key = run("gh", "issue", "create", "--title", title, "--body", body, *[arg for name in labels for arg in ("--label", name)], cwd=self.repo).strip().rsplit("/", 1)[-1]
         if blocker:  # a part that needs none of the others has none
             blocking = run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{blocker}", cwd=self.repo)["id"]
@@ -310,6 +312,8 @@ class GitHubSource:
     def guard(self, key: str, below: str = "") -> str:
         """Below is the blocker whose open PR the ticket starts on top of, so it doesn't hold the ticket back."""
         issue, me = self._history(key)
+        if label_for(self.label) in [n["name"] for n in issue.get("labels", {}).get("nodes", [])]:
+            return refusal(self.label)
         open_blockers = [str(b["number"]) for b in issue["blockedBy"]["nodes"] if b["state"] == "OPEN" and str(b["number"]) != below]
         if open_blockers:
             return f"blocked by #{', #'.join(open_blockers)}."
@@ -515,7 +519,7 @@ class JiraSource:
     def add_part(self, original: str, blocker: str, title: str, body: str) -> str:
         """A ticket for one more PR of a design: filed like the original, with its sections attached, and blocked by the PR before it."""
         f = self._call("GET", f"issue/{original}?fields=labels,parent,assignee,priority,issuetype,attachment")["fields"]
-        fields: dict[str, Any] = {"project": {"key": original.rsplit("-", 1)[0]}, "summary": title, "description": wiki(body), "issuetype": {"id": f["issuetype"]["id"]}, "labels": [name for name in f["labels"] if name not in (self.label, f"{self.label}-claimed")]}
+        fields: dict[str, Any] = {"project": {"key": original.rsplit("-", 1)[0]}, "summary": title, "description": wiki(body), "issuetype": {"id": f["issuetype"]["id"]}, "labels": [name for name in f["labels"] if name not in (self.label, f"{self.label}-claimed", label_for(self.label))]}
         if f.get("parent"):
             fields["parent"] = {"key": f["parent"]["key"]}
         if f.get("assignee"):
@@ -541,7 +545,7 @@ class JiraSource:
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = ()) -> str:
         """A ticket for work no ticket held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
         f = self._call("GET", f"issue/{origin}?fields=labels,parent,assignee,priority,issuetype")["fields"]
-        kept = [name for name in f["labels"] if name not in (self.label, f"{self.label}-claimed", *drop)]
+        kept = [name for name in f["labels"] if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
         if repo:
             kept = [name for name in kept if name != self.repo_name] + [repo]
         kept += [name for name in labels if name not in kept]
@@ -657,7 +661,9 @@ class JiraSource:
     def guard(self, key: str, below: str = "") -> str:
         """Below is the blocker whose open PR the ticket starts on top of, so it doesn't hold the ticket back."""
         me = self._call("GET", "myself")["accountId"]
-        f = self._call("GET", f"issue/{key}?fields=creator,created,comment,issuelinks")["fields"]
+        f = self._call("GET", f"issue/{key}?fields=creator,created,comment,issuelinks,labels")["fields"]
+        if label_for(self.label) in f.get("labels", []):
+            return refusal(self.label)
         blockers = [
             link["inwardIssue"]["key"]
             for link in f.get("issuelinks", [])

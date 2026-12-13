@@ -15,8 +15,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, probe_run, prompts, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
+from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
 
 
@@ -780,6 +781,28 @@ class PendingWrites(unittest.TestCase):
             found = pending_writes(runs)
             self.assertFalse(found.ok)
             self.assertIn("10 tries", found.detail)
+
+
+class Quarantined(unittest.TestCase):
+    CFG = {"repos": {"r": {"path": "/r", "source": "github"}}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.runs = Path(tmp.name) / "runs"
+
+    def found(self, labels):
+        source = mock.Mock(label="ai", **{"labels.side_effect": labels})
+        with mock.patch("workshop.doctor.make_source", return_value=source):
+            return quarantined(self.CFG, self.runs)
+
+    def test_a_ticket_is_listed_while_it_has_the_label(self):
+        self.assertEqual(self.found([]), Result("quarantined tickets", True))
+        self.assertFalse(self.runs.exists())
+        Store(self.runs.parent).note("r", "7", "quarantined", runs=3, reasons=["a", "b\nmore", "c"])
+        self.assertEqual(self.found([["ai-quarantined"]]), Result("quarantined tickets", True, note="r/7 after 3 failed runs: a; b; c"))
+        self.assertEqual(self.found([["ai-claimed"]]).note, "")
+        self.assertIn("r/7 after 3 failed runs (label not checked: no answer)", self.found(ToolError("no answer")).note)
 
 
 if __name__ == "__main__":
