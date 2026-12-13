@@ -7,7 +7,6 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -96,12 +95,7 @@ class OnAPr(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.tools, self.source = FakeTools(self.root), mock.Mock()
-        self.source.get.return_value = Ticket("ci-7", "Mine", "Adds a thing", self.URL)
-        self.source.queued_at.return_value = None
-        self.source.guard.return_value = ""
-        self.source.closed.return_value = False  # a Mock's answer is truthy, and would drop a delivery in the way
-        self.source.queued_at.return_value = None
+        self.tools, self.source = FakeTools(self.root), FakeSource()
         self.tools.behind, self.tools.pr = 1, {"isDraft": True}
         self.now = 1000.0
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
