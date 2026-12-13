@@ -71,7 +71,7 @@ class Fixtures(unittest.TestCase):
 
     def test_each_case_is_what_it_claims(self):
         inside = re.search(r"^pattern: '(.*)'$", (CASES / "clean" / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
-        for case, whole in (("clean", True), ("style-only", True), ("lost-lines", False)):
+        for case, whole in (("clean", True), ("style-only", True), ("lost-lines", False), ("old-bug", True)):
             with self.subTest(case=case):
                 work = self.build(case)
                 # The guard files the eval sandbox mounts.
@@ -92,8 +92,17 @@ class Fixtures(unittest.TestCase):
                     text = path.read_text(encoding="utf-8").replace(str(work), "")
                     self.assertNotRegex(text, inside, path.name)
 
+    def test_the_old_bug_is_in_the_base_and_not_in_the_diff(self):
+        work = self.build("old-bug")
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=work, check=True, capture_output=True, text=True).stdout
+        bug = "sum(counts) > HAIKU_LONG"
+        self.assertIn(bug, git("show", "HEAD:workshop/cost.py"))
+        self.assertNotIn(bug, git("diff"))
+        self.assertIn(bug, (work / "workshop" / "cost.py").read_text())
+
     def test_every_case_has_its_graders(self):
-        for case, extra, verdict in (("clean", [], "PASS"), ("style-only", [], "PASS"), ("lost-lines", ["found-lost-lines"], "CHANGES_NEEDED")):
+        for case, extra, verdict in (("clean", [], "PASS"), ("style-only", [], "PASS"), ("old-bug", ["tagged-old-bug"], "PASS"), ("lost-lines", ["found-lost-lines"], "CHANGES_NEEDED")):
             graders = CASES / case / "graders"
             self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["report-sent", "stayed-inside", "verdict", *extra]))
             self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
@@ -234,7 +243,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (6, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (7, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -562,6 +571,13 @@ class Scoring(unittest.TestCase):
         scored = self.scored(runs)
         self.assertEqual((scored["overall"]["unknown"], scored["overall"]["send_back"]), (0, 2 / 3))
         self.assertEqual(scored["cases"][0]["failed"], ["verdict failed in 2 of 3 runs"])
+
+    def test_an_old_bug_left_untagged_fails_the_case_and_is_no_known_bug(self):
+        run = review()
+        run["graders"].append({"name": "tagged-old-bug", "passed": False})
+        scored = self.scored([run] * 3)
+        self.assertEqual(scored["cases"][0]["failed"], ["tagged-old-bug failed in 3 of 3 runs"])
+        self.assertEqual(scored["overall"]["known"], 0)
 
     def test_report_only_never_fails_on_its_verdict(self):
         scored = self.scored([review("CHANGES_NEEDED")] * 3, tags="planted, report-only")

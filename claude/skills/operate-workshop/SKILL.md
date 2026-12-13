@@ -23,7 +23,7 @@ Always pass `--json`: the text changes its wording, the JSON's field names are s
 - `workshop needs-you --json`: the runs the board lists under Needs you. Each has `next` and `choices`.
 - `workshop explain --json <repo>/<key>`: one run. `why` and `next` say the stop and what to do, `choices` the commands that answer it, `report` the file a gate asks the person to read, `files` the brief and each step's report, and `events` the last moves.
 - `workshop list --json`: what is ready to start, with an `error` for a repo whose source failed.
-- `workshop stats --json`: the headline figures: first pass, cost per ticket, send-backs, stops and interventions.
+- `workshop stats --json`: the headline figures: first pass, cost per ticket, send-backs, stops and interventions, and what became of the review's findings.
 
 Read the files `explain` names before you say why a run stopped. Never guess.
 

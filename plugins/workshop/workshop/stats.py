@@ -8,6 +8,7 @@ from statistics import median
 from typing import Any
 
 from .boardview import WORK, Work, working
+from .findings import OUTCOMES
 from .learn import ASKED, BUDGET, _kind, ledger
 from .outcomes import Merged, merged_prs
 from .pipeline import SIZES
@@ -214,6 +215,27 @@ def _shadow(events: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _finding_figures(events: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
+    """What became of the review's findings: by kind, by the model that raised them and by the month they were settled. The share fixed is the precision signal, and the share disputed or dropped is the noise."""
+    found = [e for e in events if e["type"] == "finding"]
+    tables: dict[str, dict[str, dict[str, Any]]] = {}
+    for name, key in (("by_kind", lambda e: e["kind"]), ("by_model", _model_of), ("by_month", lambda e: e["at"][:7])):
+        tables[name] = {}
+        for row, some in sorted(_by(found, key).items()):
+            n = Counter(e["outcome"] for e in some)
+            tables[name][row] = {"total": len(some), **{outcome: n[outcome] for outcome in OUTCOMES}, "fixed_share": round(n["fixed"] / len(some), 4), "noise_share": round((n["disputed"] + n["dropped"]) / len(some), 4)}
+    return tables
+
+
+def _findings(events: list[dict[str, Any]]) -> list[str]:
+    lines = []
+    for name, rows in _finding_figures(events).items():
+        if rows:
+            lines.append(f"Findings {name.replace('_', ' ')}:")
+            lines += [f"  {row}: {n['total']} findings, {', '.join(f'{n[o]} {o}' for o in OUTCOMES)}; {n['fixed_share']:.0%} fixed, {n['noise_share']:.0%} disputed or dropped" for row, n in rows.items()]
+    return lines
+
+
 def _merges(events: list[dict[str, Any]]) -> list[Merged]:
     """Each merged PR with its cost: its ticket's delivery and preparing, and the runs on the PR."""
     found = merged_prs(events)
@@ -388,7 +410,7 @@ def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any]:
-    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only."""
+    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, come with both."""
     spent = [e for e in events if e["type"] == "spent"]
     head, _, _ = _headline(events, spent)
     interventions, _ = _intervention_figures(events, work)
@@ -406,6 +428,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         **tables,
         "merged_without_approval": _unapproved(events),
         "watch_calls": _watch_calls(events),
+        "findings": _finding_figures(events),
         "corrections": _corrections(events),
     }
 
@@ -427,7 +450,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if senders := _senders(events):
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
-    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _shadow(events) + _outcomes(events)
+    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _shadow(events) + _outcomes(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]

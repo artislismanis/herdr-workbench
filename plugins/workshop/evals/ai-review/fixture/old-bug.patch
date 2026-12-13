@@ -1,0 +1,13 @@
+diff --git a/workshop/cost.py b/workshop/cost.py
+index b971157..e110887 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -60,7 +60,7 @@ def usd(model: str, usage: dict[str, Any]) -> float | None:
+         return None
+     counts = (usage.get("input_tokens", 0), *writes(usage), usage.get("cache_read_input_tokens", 0), usage.get("output_tokens", 0))
+     total = sum(n * rate for n, rate in zip(counts, RATES[model], strict=True)) / 1_000_000
+-    return total * 5 if model == "claude-haiku-5-5" and sum(counts[:4]) > HAIKU_LONG else total
++    return total * 5 if model == "claude-haiku-5-5" and sum(counts) > HAIKU_LONG else total
+ 
+ 
+ def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:

@@ -1,0 +1,84 @@
+"""Every finding a run's review raised, and what became of each, kept in the run's folder. It's what the outcome events are logged from, and what stops a settled finding being raised again."""
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+FILE = "findings.json"
+SETTLED = ("fixed", "dropped", "disputed", "accepted")
+OUTCOMES = (*SETTLED, "open")
+NAMED = re.compile(r"(?<![\w/.@+-])(/?[\w.@+-]+(?:/[\w.@+-]+)*):\d+")  # the path of a "path:line"
+
+Ledger = dict[str, dict[str, Any]]
+
+
+def load(path: Path) -> Ledger:
+    """A bad file means nothing is known, not a stop."""
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def save(path: Path, ledger: Ledger) -> None:
+    partial = path.with_suffix(".tmp")
+    partial.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+    partial.replace(path)
+
+
+def named(text: str) -> list[str]:
+    return sorted(set(NAMED.findall(text)))
+
+
+def untouched(names: list[str], changed: list[str], work: Path) -> bool:
+    """Whether the code a finding is about is as it was. Any doubt says no, as hiding a bug is worse than a round spent on a repeat: a name may be only the end of a path, and one that names no file can't be told."""
+    names = [name.removeprefix(f"{work}/") for name in names]
+    if any(path == name or path.endswith(f"/{name}") for name in names for path in changed):
+        return False
+    return any((work / name).is_file() for name in names)
+
+
+def _entry(ledger: Ledger, finding: dict[str, str], step: str, round_: int, model: str) -> dict[str, Any]:
+    return ledger.setdefault(finding["id"], {"id": finding["id"], "kind": finding["kind"], "summary": finding["summary"], "files": [], "step": step, "round": round_, "model": model, "outcome": "", "reason": "", "settled": 0, "tree": "", "logged": False})
+
+
+def _settle(entry: dict[str, Any], outcome: str, reason: str, round_: int, tree: str) -> None:
+    entry.update(outcome=outcome, reason=reason, settled=round_, tree=tree)
+
+
+def take(ledger: Ledger, step: str, round_: int, model: str, tree: str, found: list[dict[str, str]], blocks_of: dict[str, str], closed: dict[str, tuple[str, str]], dropped: list[dict[str, Any]]) -> None:
+    """Adds a round's report to the ledger. Taking the same round again changes nothing."""
+    for finding in found:
+        entry = _entry(ledger, finding, step, round_, model)
+        if entry["outcome"] and entry["settled"] < round_:  # raised again, so it isn't settled after all
+            entry.update(outcome="", reason="", settled=0, tree="")
+        entry.update(kind=finding["kind"], summary=finding["summary"])  # a `needs you` becomes `blocking` once answered
+        entry["files"] = sorted({*entry["files"], *named(blocks_of.get(finding["id"], ""))})
+    for drop in dropped:  # by the check of new blocking findings, so it was one
+        entry = _entry(ledger, drop | {"kind": "blocking"}, step, round_, model)
+        if entry["outcome"] not in SETTLED:
+            entry["files"] = sorted({*entry["files"], *drop.get("files", [])})
+            _settle(entry, "dropped", drop["reason"], round_, tree)
+    for name, (how, reason) in closed.items():
+        entry = ledger.get(name)
+        if entry and entry["outcome"] not in SETTLED:
+            _settle(entry, "dropped" if how == "withdrawn" else how, reason, round_, tree)
+
+
+def finish(ledger: Ledger, how: str, reason: str, round_: int = 0, tree: str = "") -> None:
+    """Settles what's left as the run moves on: `passed` by the review, `waved` through by a person, or `ended` without finishing. A pre-existing finding is handed on, not settled here."""
+    for entry in ledger.values():
+        if entry["outcome"]:
+            continue
+        accepted = entry["kind"] != "pre-existing" and (how == "waved" or how == "passed" and entry["kind"] == "note")
+        _settle(entry, "accepted" if accepted else "open", reason, round_ or entry["round"], tree)
+
+
+def unlogged(ledger: Ledger) -> list[dict[str, Any]]:
+    """The outcomes not yet logged, marked as logged. Once each, however often a step's end runs."""
+    due = [entry for entry in ledger.values() if entry["outcome"] and not entry["logged"]]
+    for entry in due:
+        entry["logged"] = True
+    return due

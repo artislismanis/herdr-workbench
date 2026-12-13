@@ -54,7 +54,7 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "corrections"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
 
 
@@ -72,6 +72,26 @@ class WatchCalls(unittest.TestCase):
         self.assertEqual(stats_data(events)["watch_calls"], {"a": {"ticks": 20, "calls": 30, "per_tick": 1.5, "fell_back": 1}})
         self.assertIn("PR watch, GitHub calls per tick:\n  a: 20 ticks, 1.5 calls per tick, 1 fell back to single reads", stats([*LOG, *events]))
         self.assertNotIn("PR watch", stats(LOG))
+
+
+def found(kind, outcome, model="opus", month=11):
+    return {"at": f"2026-{month}-02T10:00:00Z", "type": "finding", "repo": "a", "key": "1", "step": "ai-review", "id": "F1", "kind": kind, "outcome": outcome, "round": 1, "model": model}
+
+
+class Findings(unittest.TestCase):
+    LOG = [*LOG, found("blocking", "fixed"), found("blocking", "disputed"), found("blocking", "dropped", "", 12), found("note", "accepted", month=12)]
+
+    def test_outcomes_are_grouped_by_kind_model_and_month(self):
+        data, text = stats_data(self.LOG)["findings"], stats(self.LOG)
+        self.assertEqual(data["by_kind"]["blocking"], {"total": 3, "fixed": 1, "dropped": 1, "disputed": 1, "accepted": 0, "open": 0, "fixed_share": 0.3333, "noise_share": 0.6667})
+        self.assertEqual((list(data["by_model"]), list(data["by_month"])), (["not recorded", "opus"], ["2026-11", "2026-12"]))
+        self.assertIn("Findings by kind:\n  blocking: 3 findings, 1 fixed, 1 dropped, 1 disputed, 0 accepted, 0 open; 33% fixed, 67% disputed or dropped", text)
+        self.assertIn("Findings by model:", text)
+        self.assertIn("  2026-12: 2 findings", text)
+
+    def test_a_log_with_none_shows_nothing(self):
+        self.assertEqual(stats_data(LOG)["findings"], {"by_kind": {}, "by_model": {}, "by_month": {}})
+        self.assertNotIn("Findings by", stats(LOG))
 
 
 class Data(unittest.TestCase):

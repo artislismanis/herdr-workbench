@@ -437,6 +437,110 @@ class ReviewKinds(unittest.TestCase):
                 self.checked(self.DROP)
                 self.assertEqual(self.tools.asked, [])
 
+    def outcomes(self):
+        return {e["id"]: (e["outcome"], e.get("reason", "")) for e in self.events("finding")}
+
+    def named(self):
+        """A file in the checkout for a finding to name."""
+        Path(self.run.worktree, "a.py").write_text("x\n")
+
+    FOUND = "## Findings\n\n### F1 blocking: The total is wrong\n\nIn a.py:3.\n"
+
+    def test_a_finding_reported_addressed_is_fixed_with_its_rounds_model(self):
+        spent = self.tools.spent
+        self.tools.spent = lambda *window: spent(*window) | {"model": self.model}
+        self.model = "claude-opus-5-5"  # unlike the check's, and the round that settles it
+        self.checked("F1 | KEEP | real", self.FOUND)
+        self.assertEqual(self.events("finding"), [])
+        self.built()
+        self.model = "claude-fable-5-1"
+        self.reviewed("PASS", "## Findings\n\n## Addressed\n\n- F1 fixed: a.py:3 adds up\n")
+        (event,) = self.events("finding")
+        self.assertEqual({k: event[k] for k in ("step", "id", "kind", "outcome", "reason", "round", "model")}, {"step": "ai-review", "id": "F1", "kind": "blocking", "outcome": "fixed", "reason": "a.py:3 adds up", "round": 1, "model": "claude-opus-5-5"})
+
+    def test_what_the_checker_drops_and_the_reviewer_closes_is_recorded(self):
+        self.checked(f"{self.DROP}\nF2 | KEEP | real", self.TWO + "### F3 blocking: Another\n### F4 blocking: Kept by you\n")
+        self.built()
+        self.reviewed("PASS", "## Findings\n\n## Addressed\n\n- F2 withdrawn: it's right\n- F3 disputed: the caller checks\n- F4 accepted: you keep it\n")
+        self.assertEqual(self.outcomes(), {"F1": ("dropped", "a.py:40 already returns 404"), "F2": ("dropped", "it's right"), "F3": ("disputed", "the caller checks"), "F4": ("accepted", "you keep it")})
+
+    def test_a_pass_accepts_notes_and_hands_on_what_was_there_before(self):
+        self.built()
+        self.reviewed("PASS", "## Findings\n\n### F1 note: A name\n### F2 pre-existing: An old bug\n")
+        self.assertEqual((self.run.status, self.events("sent_back"), self.events("finding")[0]["round"]), ("done", [], 1))
+        self.assertEqual({name: found[0] for name, found in self.outcomes().items()}, {"F1": "accepted", "F2": "open"})
+        self.assertNotIn("call for", "".join(text for _, text in self.tools.prompts))
+
+    def test_a_blocking_finding_a_pass_says_nothing_of_is_open(self):
+        self.checked("F1 | KEEP | real")
+        self.built()
+        self.reviewed("PASS", "## Findings\n")
+        self.assertEqual(self.outcomes(), {"F1": ("open", "")})
+
+    def test_passing_at_the_round_cap_accepts_what_is_open(self):
+        self.capped(self.BLOCKING, self.BLOCKING, self.BLOCKING)
+        self.assertEqual(self.events("finding"), [])
+        self.run = self.engine.accept(self.run, "good enough")
+        self.assertEqual(self.outcomes(), {"F1": ("accepted", "good enough")})
+
+    def test_dropping_the_run_leaves_findings_open_and_a_restart_starts_afresh(self):
+        self.checked("F1 | KEEP | real")
+        self.run.status, self.run.reason = "parked", "stopped"
+        self.run = self.engine.drop(self.run, "not worth it")
+        self.assertEqual(self.outcomes(), {"F1": ("open", "not worth it")})
+        self.run = self.engine.start("r", "1", self.root, "main", self.pipeline, self.source, restart=True)
+        self.assertFalse((self.files() / "findings.json").exists())
+        self.assertEqual(len(self.events("finding")), 1)
+
+    def test_an_outcome_is_logged_once_however_often_the_step_ends(self):
+        self.built()
+        self.reviewed("PASS", "## Findings\n\n### F1 note: A name\n")
+        review = self.run.pipeline["steps"][1]
+        self.engine._record_findings(self.run, review, "passed")
+        self.engine._record_findings(self.run, review, "waved")
+        self.assertEqual(len(self.events("finding")), 1)
+
+    def repeated(self, body=FOUND, changed=()):
+        """F1 is fixed in round 2, after another finding sends the work back, and raised again in round 3."""
+        self.built()
+        self.named()
+        self.reviewed("CHANGES_NEEDED", body)
+        self.built()
+        self.reviewed("CHANGES_NEEDED", "## Findings\n\n### F2 blocking: The name is wrong\n\n## Addressed\n\n- F1 fixed: a.py:3\n")
+        self.built()
+        self.tools.touched_files = list(changed)
+        self.reviewed("CHANGES_NEEDED", body)
+
+    def test_a_settled_finding_raised_again_on_unchanged_code_is_dropped(self):
+        self.pipeline["steps"][1]["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 5}}
+        self.run = self.engine.start("r", "1", self.root, "main", self.pipeline, self.source, restart=True)
+        self.repeated()
+        self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("ai-review", 2))
+        self.assertIn("settled in round 2 as fixed; the code under it hasn't changed", self.report())
+        self.assertEqual(findings(self.report()), [])
+        self.assertEqual([e["repeats"] for e in self.events("checked") if "repeats" in e], [["F1"]])
+        self.assertEqual(self.tools.touched_between[0], self.events_tree(2))
+        told = self.tools.prompts[-1][1]
+        self.assertIn("`VERDICT: PASS`", told)
+        sent = len(self.tools.prompts)
+        self.reviewed("PASS", self.FOUND)
+        self.assertEqual((self.run.status, len(self.tools.prompts), len(self.events("finding"))), ("done", sent, 2))
+        self.assertEqual([e["repeats"] for e in self.events("checked") if "repeats" in e], [["F1"]])
+
+    def events_tree(self, round_):
+        found = json.loads((self.files() / "findings.json").read_text())
+        return next(entry["tree"] for entry in found.values() if entry["settled"] == round_)
+
+    def test_a_settled_finding_on_changed_code_or_naming_no_file_still_blocks(self):
+        for case, body, changed in (("changed", self.FOUND, ["a.py"]), ("changed by the end of its path", self.FOUND, ["src/a.py"]), ("no file", self.BLOCKING, [])):
+            with self.subTest(case):
+                self.setUp()
+                self.pipeline["steps"][1]["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 5}}
+                self.run = self.engine.start("r", "1", self.root, "main", self.pipeline, self.source, restart=True)
+                self.repeated(body, changed)
+                self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("implement", 3))
+                self.assertNotIn("Checked and dropped", self.report())
+
     def test_your_call_parks_with_its_recommendation_first_and_the_lead_leaves_it(self):
         self.needs_you()
         self.assertEqual(self.engine.choices(self.run), ([("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"))

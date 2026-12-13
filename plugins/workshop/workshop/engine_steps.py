@@ -7,10 +7,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import learn
+from . import findings as ledger, learn
 from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, workflow_source
-from .review import decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
+from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
@@ -547,6 +547,8 @@ class Steps:
         run.cut_step, run.deadline_from = "", 0.0
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
+        if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
+            self._record_findings(run, step, "passed" if verdict == "PASS" else "")
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
@@ -601,38 +603,112 @@ class Steps:
         dropped = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []
         before = report.read_text(encoding="utf-8", errors="replace")
         text = drop_findings(before, dropped)  # again, as the reviewer may have written over it
+        told = any(d.get("repeat") for d in dropped)  # about repeats, which is once a round
+        if repeats := self._repeats(run, step, text):
+            dropped += repeats
+            saved.write_text(json.dumps(dropped), encoding="utf-8")
+            text = drop_findings(text, repeats)
+            self.store.event(run, "checked", step=step["id"], kept=[], dropped=[], repeats=[d["id"] for d in repeats])
         if text != before:
             report.write_text(text, encoding="utf-8")
-        asked = f"{step['id']}%"
         said = review_report(text)
-        if run.loops.get(asked) or said["verdict"] not in step["verdict"]:
+        if said["verdict"] not in step["verdict"]:
             return ""
-        # One raised before was checked then, or is a person's call, so it isn't second-guessed.
-        earlier = {(f["id"], f["summary"]) for path in self._numbered(report).values() for f in findings(path.read_text(encoding="utf-8", errors="replace")) or []}
-        new = [f for f in said["findings"] or [] if f["kind"] == "blocking" and (f["id"], f["summary"]) not in earlier]
-        if not new:
-            return ""
-        reasons = self._ask_checker(run, step, new, finding_blocks(text))
-        run.loops[asked] = 1  # only now, so a tick killed during the call checks again
-        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]]} for f in new if f["id"] in reasons]
-        self.store.event(run, "checked", step=step["id"], kept=[f["id"] for f in new if f["id"] not in reasons], dropped=[d["id"] for d in gone])
-        if not gone:
-            return ""
-        saved.write_text(json.dumps(dropped + gone), encoding="utf-8")
-        text = drop_findings(text, gone)
-        report.write_text(text, encoding="utf-8")
-        if (left := findings(text)) is None:  # not the same as none left
+        gone = self._drop_handled(run, step, report, text, said["findings"] or [])
+        if gone:
+            saved.write_text(json.dumps(dropped + gone), encoding="utf-8")
+            text = drop_findings(text, gone)
+            report.write_text(text, encoding="utf-8")
+        if told:
+            repeats = []
+        if not (gone or repeats) or (left := findings(text)) is None:  # not the same as none left
             return ""
         kinds = {f["kind"] for f in left}
         wanted = "NEEDS_YOU" if "needs you" in kinds else "PASS"
         if "blocking" in kinds or said["verdict"] == wanted:
             return ""
-        listed = "\n".join(f"- {d['id']}: {d['reason']}" for d in gone)
+        listed = "\n".join(f"- {d['id']}: {d['reason']}" for d in [*repeats, *gone])
+        checked = "Workshop checked your blocking findings against the code and dropped these" if not repeats else "Workshop dropped these findings, as an earlier round settled them or the code already handles them"
         return (
-            f"Workshop checked your blocking findings against the code and dropped these, which are now under `## Checked and dropped` in `{report}`:\n{listed}\n"
+            f"{checked}, which are now under `## Checked and dropped` in `{report}`:\n{listed}\n"
             f"Don't raise them again. With the findings you have left, the verdict is `VERDICT: {wanted}`: write it, with the sections that verdict needs, keep the rest as it is, "
-            f"and take the dropped findings' `blocking:` notes out of `{self.store.files(run) / 'notes.json'}`."
+            f"and take the dropped findings' notes out of `{self.store.files(run) / 'notes.json'}`."
         )
+
+    def _drop_handled(self, run: Run, step: dict[str, Any], report: Path, text: str, found: list[dict[str, str]]) -> list[dict[str, Any]]:
+        """The new blocking findings the code already handles, with why. Checked once a round."""
+        asked = f"{step['id']}%"
+        if run.loops.get(asked):
+            return []
+        # One raised before was checked then, or is a person's call, so it isn't second-guessed.
+        earlier = {(f["id"], f["summary"]) for path in self._numbered(report).values() for f in findings(path.read_text(encoding="utf-8", errors="replace")) or []}
+        new = [f for f in found if f["kind"] == "blocking" and (f["id"], f["summary"]) not in earlier]
+        if not new:
+            return []
+        blocks_of = finding_blocks(text)
+        reasons = self._ask_checker(run, step, new, blocks_of)
+        run.loops[asked] = 1  # only now, so a tick killed during the call checks again
+        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]])} for f in new if f["id"] in reasons]
+        self.store.event(run, "checked", step=step["id"], kept=[f["id"] for f in new if f["id"] not in reasons], dropped=[d["id"] for d in gone])
+        return gone
+
+    def _repeats(self, run: Run, step: dict[str, Any], text: str) -> list[dict[str, Any]]:
+        """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id."""
+        known = ledger.load(self.store.files(run) / ledger.FILE)
+        again = [(f, entry) for f in findings(text) or [] if (entry := known.get(f["id"])) and entry["outcome"] in ledger.SETTLED and entry["settled"] < self._round(run, step)]
+        if not again:
+            return []
+        work, blocks_of = Path(run.worktree), finding_blocks(text)
+        found = []
+        try:
+            now = run.checking or self.tools.snapshot(work)
+            for finding, entry in again:
+                names = sorted({*entry["files"], *ledger.named(blocks_of[finding["id"]])})
+                # From the tree that settled it, as from the one that raised it the fix would always count as a change.
+                if entry["tree"] and ledger.untouched(names, self.tools.touched(work, entry["tree"], now), work):
+                    reason = f"settled in round {entry['settled']} as {entry['outcome']}; the code under it hasn't changed"
+                    found.append({"id": finding["id"], "summary": finding["summary"], "reason": reason, "repeat": True})
+        except STOPS as failed:  # it goes through, and costs at most a round
+            self.store.event(run, "check_failed", reason=f"repeated finding: {failed}")
+        return found
+
+    def _round(self, run: Run, step: dict[str, Any]) -> int:
+        """Which round of a step this is, from the prompts it was sent. A rework round carries on counting."""
+        return sum(bool(re.fullmatch(rf"prompt-{re.escape(step['id'])}-\d+\.md", path.name)) for path in self.store.files(run).glob("prompt-*.md"))
+
+    def _record_findings(self, run: Run, step: dict[str, Any], how: str = "", reason: str = "") -> None:
+        """Takes the review's report into the ledger, and settles what's left where `how` says the run is moving on."""
+        path = self.store.files(run) / ledger.FILE
+        known = ledger.load(path)
+        report = self._report(run, step)
+        round_, tree = self._round(run, step), run.checking or run.reviewed
+        if report.exists():
+            text = report.read_text(encoding="utf-8", errors="replace")
+            saved = self.store.files(run) / CHECKED
+            dropped = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []
+            events = self.store.events(run)
+            since = max((i for i, e in enumerate(events) if e["type"] == "step" and e["step"] == step["id"] and e["state"] == "running"), default=0)
+            model = next((e.get("model", "") for e in reversed(events[since:]) if e["type"] == "spent" and e["step"] == step["id"] and not e.get("check")), "")
+            tree = tree or self.tools.snapshot(Path(run.worktree))
+            ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat")])
+        if how:
+            ledger.finish(known, how, reason, round_, tree)
+        self._log_findings(run, known)
+
+    def _close_findings(self, run: Run, reason: str) -> None:
+        """A run that ends here leaves what's unsettled open."""
+        known = ledger.load(self.store.files(run) / ledger.FILE)
+        ledger.finish(known, "ended", reason)
+        self._log_findings(run, known)
+
+    def _log_findings(self, run: Run, known: ledger.Ledger) -> None:
+        if not known:
+            return
+        due = ledger.unlogged(known)
+        ledger.save(self.store.files(run) / ledger.FILE, known)  # first, so a tick killed here loses an event and never logs it twice
+        for entry in due:
+            said = {"reason": entry["reason"]} if entry["reason"] else {}
+            self.store.event(run, "finding", step=entry["step"], id=entry["id"], kind=entry["kind"], outcome=entry["outcome"], round=entry["round"], model=entry["model"], **said)
 
     def _ask_checker(self, run: Run, step: dict[str, Any], new: list[dict[str, str]], blocks_of: dict[str, str]) -> dict[str, str]:
         """Why each finding is to be dropped, by id. Anything but a clear DROP keeps it, as a wrong drop ships a bug and a wrong keep costs a round."""

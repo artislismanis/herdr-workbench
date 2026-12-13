@@ -69,7 +69,8 @@ class Events(unittest.TestCase):
                 else:
                     self.store.note("r", "1", kind, **dict.fromkeys(given))
                 logged[kind] |= set(given)
-        self.assertEqual(spread, {"spent"}, "log what a new ** passes here too")
+        self.assertEqual(spread, {"spent", "finding"}, "log what a new ** passes here too")
+        logged["finding"].add("reason")  # spread in only where something was said
         self.store.event(self.run_, "spent", step="plan", asked=False, **self.spent_by_a_step())
         for line in (self.store.history()[-1], self.spent_by_one_call()):
             logged["spent"] |= line.keys() - events.COMMON.keys()
