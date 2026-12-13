@@ -250,6 +250,23 @@ class Loops(Case):
         self.assertIn(str(self.kept() / "qa.md"), self.sent())
         self.assertEqual(run.diagnosis, {"implement": "asked"})
 
+    def test_a_diagnostic_whose_agent_went_away_is_asked_again_on_any_retry(self):
+        for note, person in (("", True), ("The lead agent: it went away", False)):
+            with self.subTest(person=person):
+                self.setUp()
+                self.tools.replies = ["SAME | the cache"]
+                run = self.park_gone(self.qa(self.engine.retry(self.capped())))
+                run = self.engine.retry(run, note, person=person)
+                self.assertIn(DIAGNOSE, self.sent())
+                self.assertNotIn("checks failed", self.sent())
+
+    def test_your_note_after_its_agent_went_away_gets_the_fix_prompt(self):
+        self.tools.replies = ["SAME | the cache"]
+        run = self.park_gone(self.qa(self.engine.retry(self.capped())))
+        self.engine.retry(run, "Look at the lock")
+        self.assertIn("checks failed", self.sent())
+        self.assertNotIn(DIAGNOSE, self.sent())
+
     def test_a_retry_with_a_note_or_your_comment_doesnt(self):
         def noted(run):
             return self.engine.retry(run, "Look at the lock")

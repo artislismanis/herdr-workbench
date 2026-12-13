@@ -44,6 +44,11 @@ class Premise:
         path = self._premise_file(run)
         return _premise_of(path.read_text(encoding="utf-8", errors="replace") if path.exists() else "")
 
+    def _held_back(self, run: Run, step: dict[str, Any]) -> None:
+        """A step owing a diagnostic starts as that same fix round again, or a retry would send its own prompt and try blind."""
+        if run.diagnosis.get(step["id"]) == "asked":
+            run.next_prompt, run.sent_back = run.premise_round
+
     def _before_fix(self, run: Run, step: dict[str, Any], fix: str) -> str:
         """What a fix attempt is prompted with: its fix prompt, or only a diagnostic where the last two failed on one premise."""
         self._premise_file(run).unlink(missing_ok=True)  # the last round's says nothing about this one
@@ -51,7 +56,7 @@ class Premise:
         if run.diagnosis.get(key) != "asked":
             if key in run.diagnosis or len(failed) < 2 or not self._same_premise(run, step, failed[-2]["premise"], failed[-1]["premise"]):
                 return fix
-            run.diagnosis[key], run.premise_base = "asked", []
+            run.diagnosis[key], run.premise_base, run.premise_round = "asked", [], [run.next_prompt, run.sent_back]
         held = self.store.files(run) / f"held-{key}.md"  # for once the diagnostic holds
         held.write_text(fix.strip() + "\n", encoding="utf-8")
         if not run.premise_base:  # not retaken on a rule's retry, which would hide an edit made before it
@@ -120,8 +125,6 @@ class Premise:
             f"## Needs you\n\nTwo fixes failed on these premises:\n\n1. {first}\n2. {second}\n\nThe new premise: {premise or '(none given)'}\n\nWhy it wasn't accepted: {reason}\n\nThe diagnostic:\n\n{output or '(none)'}\n",
             encoding="utf-8",
         )
-        # Put back, so running it again is this same fix round, not the step's own prompt and a blind try.
-        run.next_prompt, run.sent_back = run.prompted_with[:2]
         run.phase = ""
         if not run.reviewing:
             self._let_go_of_step(run)
@@ -144,8 +147,7 @@ class Premise:
     def _new_guidance(self, run: Run) -> None:
         """A person's words are a new premise, so the loop starts again."""
         step = run.current
-        if step and run.phase == "prompted" and run.diagnosis.get(step["id"]) == "asked":
-            # Its agent was told only to diagnose, so the fix round is sent again.
-            run.next_prompt, run.sent_back = run.prompted_with[:2]
-            run.phase = ""
+        if step and run.diagnosis.get(step["id"]) == "asked":
+            self._held_back(run, step)
+            run.phase = ""  # its agent was told only to diagnose, so it's prompted again, with the fix
         run.premises, run.diagnosis, run.premise_base = {}, {}, []

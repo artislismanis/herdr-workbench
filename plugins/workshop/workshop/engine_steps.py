@@ -404,6 +404,7 @@ class Steps:
                 self._start_agent(run, agent, run.pane, step)
         if step.get("again") and not run.on_a_pr:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
+        self._held_back(run, step)
         revising = step.get("proposes") and run.revised
         prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and step.get("again")) or step["prompt"]
         if prompt == RED_CI:

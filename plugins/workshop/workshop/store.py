@@ -105,6 +105,7 @@ class Run:
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
     diagnosis: dict[str, str] = field(default_factory=dict)  # by fixing step, its one forced diagnostic: asked, then passed
     premise_base: list[str] = field(default_factory=list)  # the [head, tree] a diagnostic started on, which it mustn't change
+    premise_round: list[str] = field(default_factory=list)  # the [prompt, sender] of the fix that diagnostic holds back, so it's asked again however the step restarts
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
