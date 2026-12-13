@@ -112,6 +112,10 @@ class Run:
     rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
+    bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
+    proof_tree: str = ""  # the worktree's files as the proof found them
+    proof_base: str = ""  # the base's files with the regression test laid over them
+    proof_laid: bool = False  # the worktree may hold proof_base, so nothing else may read or commit it until it's put back
 
     @property
     def current(self) -> dict[str, Any] | None:

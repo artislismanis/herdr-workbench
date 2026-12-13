@@ -169,6 +169,7 @@ class Interventions:
         self._intervened(run, "pass")
         if run.over_budget:
             return self._carry_on(run, step, note)
+        self._note_bug(run, step)  # a tasks step passed by hand says it too
         if run.diagnosis.get(step["id"]) == "asked":
             run.diagnosis.pop(step["id"])  # the round it was asked in is passed, so nothing waits on it
         if step["kind"] == "agent":
@@ -235,6 +236,11 @@ class Interventions:
             self._close_findings(run, reason or "the run was dropped")
         except STOPS as failed:  # the numbers never stop a drop
             self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
+        if run.proof_laid:
+            try:
+                self._restore_proof(run)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"proof restore: {failed}")
         if run.fixing:
             self._leave_head(run)
         if run.merged_by:  # the work has merged, so only the checks stop, and the ticket still follows the PR to prod

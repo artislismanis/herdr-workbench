@@ -143,6 +143,8 @@ class FakeTools:
         self.reviews, self.review_notes, self.open_already = [], None, False
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
         self.commands, self.stopped, self.limits = [], [], []
+        self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked, self.edited_under = [], [], [], [], False, [], []
+        self.dead = set()  # pids of commands that were killed
         self.touched_files, self.touched_between = [], ()
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
@@ -214,11 +216,15 @@ class FakeTools:
     def answer_thread(self, work, pr, comment, thread, body):
         self.answered_threads[thread] = (comment, body)
 
-    def start_command(self, command, work, output, finished, then="", limit=0, stack_dump=0):
+    def start_command(self, command, work, output, finished, then="", limit=0, stack_dump=0, env=None):
+        self.envs.append(env)
         self.commands.append(command)
         self.then = then
         self.limits.append((limit, stack_dump))
         return 4242
+
+    def running(self, pid):
+        return pid not in self.dead
 
     def stop_command(self, pid):
         self.stopped.append(pid)
@@ -284,6 +290,23 @@ class FakeTools:
     def snapshot(self, work):
         self.snapshots += 1
         return self.tree or f"tree{self.snapshots}"
+
+    def proof_snapshot(self, work):
+        return self.proof_trees.pop(0) if self.proof_trees else "head-tree"
+
+    def base_tree(self, work, base, head, files):
+        return "base-tree", list(self.missing)
+
+    def in_the_way(self, work, head, base):
+        return list(self.blocked)
+
+    def lay_tree(self, work, before, after):
+        if self.lay_fails:
+            raise ToolError("git checkout-index failed")
+        self.laid.append(after)
+
+    def kept_edits(self, work, base, head):
+        return list(self.edited_under)
 
     def load_threads(self, work):
         self.threads_loaded += 1

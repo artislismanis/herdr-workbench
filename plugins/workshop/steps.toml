@@ -37,6 +37,8 @@ verdict = ["PASS", "FAILED"]
 then.FAILED = { goto = "implement", max = 2, prompt = "fix-qa.md" }
 
 # Holds the builder to its acceptance criteria table, and writes the reviewer the evidence without its verdicts.
+# For a bug it also runs the regression test at the base, where it has to fail, and with the change, where it has
+# to pass. That part needs the repo's `test` command.
 [step.proof]
 stage = "Test"
 kind = "proof"

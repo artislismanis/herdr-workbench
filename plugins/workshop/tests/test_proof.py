@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.proof import criteria, table_problems  # noqa: E402
+from workshop.proof import bug_flag, criteria, regression, table_problems  # noqa: E402
 
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
 
@@ -39,6 +39,24 @@ class Criteria(unittest.TestCase):
         self.assertIn("B: the status is done", problems[1])
         self.assertIn("C: a pass needs evidence.", problems)
         self.assertIn("D: a pass needs evidence.", problems)
+
+
+class Regression(unittest.TestCase):
+    def test_reads_the_test_and_its_files(self):
+        text = "## Regression test\n\n- Test: `tests/test_cost.py::test_keeps`\n- Files: `./tests/test_cost.py`, tests/helpers.py\n"
+        self.assertEqual(regression(text), ("tests/test_cost.py::test_keeps", ["tests/test_cost.py", "tests/helpers.py"]))
+
+    def test_both_lines_are_needed(self):
+        self.assertIsNone(regression("## Regression test\n\nTest: a::b\n"))
+        self.assertIsNone(regression("Test: a\nFiles: b\n"))
+
+
+class Bug(unittest.TestCase):
+    def test_the_task_lists_line(self):
+        for said in ("Bug: yes", "- Bug: yes", "**Bug:** yes"):
+            self.assertTrue(bug_flag(f"# Tasks\n\n{said}\n"), said)
+        for said in ("Bug: no", "Fixes the bug: yes, mostly", ""):
+            self.assertFalse(bug_flag(said), said)
 
 
 if __name__ == "__main__":

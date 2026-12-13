@@ -52,6 +52,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         reason = "" if override else source.guard(key, below) if below else source.guard(key)  # type: ignore[call-arg]  # only ticket sources stack
         if reason:
             raise Park(f"{key}: {reason}")
+        if restart and self.store.exists(repo, key) and (left := self.store.load(repo, key)).proof_laid:
+            self._restore_proof(left)  # the new run keeps the worktree
         for name in prompts_of(pipeline):  # before the claim, so a missing prompt costs nothing
             try:
                 prompt_text(name, repo_path, repo)
@@ -68,6 +70,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if old:
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
+            run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
@@ -105,6 +108,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.wake_at > self.clock():
                 break
             run.wake_at = 0.0
+            # A proof that stopped partway may have left the base's files, so they go back before anything reads them.
+            if run.proof_laid and run.phase != "proof-base" and run.worktree and Path(run.worktree).is_dir():
+                try:
+                    self._restore_proof(run)
+                except STOPS as stop:
+                    self._park(run, f"Putting the change's files back after the proof failed: {stop}. {self._how_to_restore(run)}")
+                    self.save(run)
+                    break
             step = run.current
             if step is None:
                 try:
@@ -210,6 +221,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         return self._report(run, [s for s in run.pipeline["steps"] if s["kind"] == "agent"][-1])
 
     def _commit(self, run: Run, work: Path, message: str) -> None:
+        if run.proof_laid:
+            raise Park(f"The worktree may hold the base's files from the proof, so nothing is committed. {self._how_to_restore(run)}")
         self._restore_settings(run)
         self._note_commits(run, work, self.tools.commit_all(work, message) or [])
 
@@ -231,6 +244,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.pane:
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
+        run.proof_laid = False  # the base's files went with the folder
+        if run.phase.startswith("proof-"):  # the test runs in a folder that's gone
+            if run.command_pid:
+                self.tools.stop_command(run.command_pid)
+            run.command_pid, run.phase = 0, ""
         if run.phase == "prompted":  # what its agent did went with the folder
             run.phase = ""
 

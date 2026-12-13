@@ -48,6 +48,8 @@ class Landing:
             try:
                 if run.command_pid:
                     self.tools.stop_command(run.command_pid)
+                    run.command_pid = 0
+                self._restore_proof(run)  # a delivery's checkout outlives its fix
                 self._let_go(run, keep=False)
                 self._end_wait(run)
                 run.status, run.landed, run.reason, run.phase = "done", how, "", ""
