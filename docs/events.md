@@ -352,11 +352,12 @@ gh couldn't reach GitHub after a few tries, so the step stays where it was for t
 
 ## `parked`
 
-A run stopped because something went wrong. Since 2026-10-31.
+A run stopped because something went wrong, or your no at a gate left it nowhere to go. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | why, as text |
+| `yours` | sometimes | 2026-12-13 | whether your no at a gate stopped it |
 
 ## `passed`
 
@@ -375,6 +376,25 @@ A review was posted to its PR. Since 2026-11-01.
 
 A new PR description a reply run drafted went out on your go, before its replies. Since 2026-12-06.
 
+## `premise_checked`
+
+A diagnostic run after two fixes failed on one premise was checked, before any third fix. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `supported` | always |  | whether the fix went ahead |
+| `reason` | always |  | why, from the judge or workshop's own check |
+
+## `premise_compared`
+
+The premises of a step's last two failed fixes were compared. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `same` | always |  | whether they match, so a diagnostic comes first |
+
 ## `prepared`
 
 A talk to prepare a ticket ended. Since 2026-11-01.
@@ -388,6 +408,15 @@ Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields. 
 | `issue` | sometimes | 2026-11-30 | `ci` or `conflict` |
 | `commit` | sometimes | 2026-11-30 | the head it pushed |
 | `undo` | sometimes | 2026-11-30 | the commands that revert what it pushed, newest first, empty if the branch's old head isn't known |
+
+## `quarantined`
+
+A ticket failed `quarantine_after` runs in a row, so it was labelled to keep it from being run again. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `runs` | always |  | how many failed in a row |
+| `reasons` | always |  | a list of why each one stopped, oldest first |
 
 ## `queued`
 
@@ -417,6 +446,14 @@ You said no at a gate. Since 2026-10-31.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `note` | always |  | what you wrote with it, which may be empty |
+
+## `released`
+
+The run that got a ticket quarantined was dropped by you or finished, so the quarantine was lifted. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
 
 ## `reopened`
 
@@ -592,7 +629,7 @@ You said no to a sweep's proposal. Since 2026-11-01.
 
 ## `spent`
 
-What a round of an agent step, a lead agent's look, a chat call or a check of a review's findings used. Since 2026-10-31.
+What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings or a judging of fix premises used. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -609,7 +646,7 @@ What a round of an agent step, a lead agent's look, a chat call or a check of a 
 | `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it |
 | `launch` | sometimes | 2026-12-06 | `trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory |
 | `models` | sometimes | 2026-11-29 | every model a chat call, a lead agent's look or a finding check used |
-| `check` | sometimes | 2026-12-07 | `true` for the check of a review's blocking findings, which is no round of its step |
+| `check` | sometimes | 2026-12-07 | `true` for the check of a review's blocking findings or a judging of fix premises, which is no round of its step |
 
 ## `split`
 

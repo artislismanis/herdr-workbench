@@ -46,7 +46,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop stats [--json]` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
-| `workshop doctor [--no-launch] [--probe]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. It lists the ticket writes in `pending.json` still being retried, and fails on one given up on. `--no-launch` skips the last two. `--probe` starts one haiku agent as a step does (the run folder added, a prompt read from a file) and has it write a file, which costs one small turn. It reports the time to take the prompt and the turn, and fails with the screen on a trust prompt or plan mode. Run it after an upgrade of Claude Code or herdr. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
+| `workshop doctor [--no-launch] [--probe]` | Finds what would stop a run. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. It lists the ticket writes in `pending.json` still being retried, and fails on one given up on. It lists the tickets still [quarantined](#a-ticket-that-keeps-failing), with why each run stopped. `--no-launch` skips the last two. `--probe` starts one haiku agent as a step does (the run folder added, a prompt read from a file) and has it write a file, which costs one small turn. It reports the time to take the prompt and the turn, and fails with the screen on a trust prompt or plan mode. Run it after an upgrade of Claude Code or herdr. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
 
@@ -67,6 +67,8 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 `choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures and the findings' outcomes only. Shadow verdicts, outcomes by month, cache writes, setup tokens, the cost split and prepare cost by size are text only.
 
 A `decide` run stopped as planned, at a gate, with a question or over its budget (see Cost). A `fix` run stopped because something went wrong. Neither counts towards `max_active`, so agents can keep starting tickets while your pile grows. `max_waiting` stops that: with that many items waiting on you, no new tickets or sweeps start, and the board says `held`. Reviews and replies you start yourself still run. It's off by default.
+
+`max_open_prs`, in a repo's table, limits the PRs rather than your pile: while that many of the repo's delivery PRs are open and unmerged, drafts included, the timer starts none of its tickets, and `workshop status` says why. It's counted from workshop's run files, so a run still on its way to a PR doesn't count yet, and as many as `max_active` can start below the limit. Sweeps, reviews, replies, fixes and your own `workshop start` still run. It's off by default.
 
 ## Safety
 
@@ -216,6 +218,8 @@ A finding settled as anything but `open` and raised again is moved to `## Checke
 A finding can give its location first, as in `### F1 (a.py:3) blocking: one line` or `- F1 (a.py:3) blocking: one line`.
 
 A report whose verdict doesn't match its findings goes back to the reviewer once a round, and after that the verdict stands. A report with a finding written some other way than those, or its `###` heading, under `## Findings` isn't checked. When the rounds run out, the report's `## Needs you` lists each blocking finding still open and what each round tried on it. A pipeline that gives `ai-review` its own `verdict` list needs `NEEDS_YOU` in it, with a `then.NEEDS_YOU` rule, or such a verdict stops the run as invalid, and the report isn't checked.
+
+No third fix goes in on a theory that has failed twice. Each fix after a failed `qa`, CI or review states its premise, a line on what it believes is wrong. A fix counts as failed until the check that sent it passes. When the last two failed ones rest on the same premise, which a `sonnet` call judges, the next round may only run a diagnostic: the failing check with more output, a minimal repro or a probe. A second call checks that its output supports a new premise. If it does, the same agent fixes on that premise in the same round, and if not, the run stops for you with both premises and the output. A loop gets one diagnostic, and no limit on rounds changes. It starts again when you retry with a note, answer a question, reject at a gate or ask for rework. A bare retry or resume doesn't, and nor does the lead agent.
 
 Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `subagent_model` and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. Workshop's steps start with:
 
@@ -487,6 +491,12 @@ A stopped run always has a way out: `a` or `d` on the board, or from the termina
 At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`, and so does answering with `workshop answer`.
 
 Terminal actions happen at once. Comments made on the ticket itself are read on the next `tick` or `workshop refresh`, because nothing tells workshop about them sooner. Everything leaves a comment, so the ticket holds the full history. Guidance from a person gives the step a fresh set of review rounds, and every step can read it. `/ai` follows `comment_prefix`. Only your own unedited comment counts, and gates still need `approve` or `reject` from the terminal.
+
+## A ticket that keeps failing
+
+After 3 runs of a ticket in a row that stopped as `fix`, or that workshop dropped, workshop labels it `<label>-quarantined` (`ai-quarantined` with the default label) and tells you once, with why each run stopped. A run starts when the ticket is claimed, by `workshop start` or `--restart`, so one that's retried and stops again counts once. A run that finishes resets the count. One you drop doesn't count, and neither does a stop as `decide`, or one your no at a gate caused. If the run that reached the limit is later dropped by you or finishes, the label comes off again.
+
+`workshop start`, `--restart` included, refuses a quarantined ticket. Remove the label to let it run again: the count starts over. `workshop start <repo> <key> --override` runs it with the label on. Markdown intents have no labels, so nothing is refused there: you're told, and the file stays claimed. Set `quarantine_after` in the repo's table for another number, or 0 to turn it off. `workshop doctor` lists the quarantined tickets.
 
 ## Deploy
 

@@ -12,7 +12,7 @@ from .boardview import waiting as runs_waiting
 from .chat import CHAT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, locked, no_room, queue_held, read_limits, repo_of, running, save_skipped, stack_on, work_of
+from .launch import PATIENCE, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, work_of
 from .pipeline import PipelineError
 from .remind import remind
 from .review import needs_you
@@ -479,6 +479,9 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
         source = make_source(name, repo, cfg.get("jira", {}))
         for key in engine.in_order(name, source.ready()):
             if engine.store.exists(name, key) or being_prepared(engine, name, key):
+                continue
+            if held := open_prs_held(engine, cfg, name):
+                skipped[f"{name}/{key}"] = held  # by ticket, which status and the board's Backlog both look up
                 continue
             below = None
             if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason)):

@@ -22,7 +22,13 @@ class FixingCi(OnAPr):
     def start(self):
         return self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True)
 
+    def theory(self, run):
+        """A new premise each round, judged different, so these loops reach their own limits and no diagnostic is forced."""
+        (self.engine.store.files(run) / "premise.md").write_text(f"PREMISE: cause {len(self.tools.prompts)}\n")
+        self.tools.replies = ["DIFFERENT | another cause"]
+
     def agent_says(self, run, verdict):
+        self.theory(run)
         (self.engine.store.files(run) / "fix-ci.md").write_text(f"test failed: a typo\n\nVERDICT: {verdict}\n")
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
@@ -242,9 +248,10 @@ class ThreePushes(OnAPr):
         self.tools.tips = {"their-branch": "before"}
         self.tools.ci = self.RED
 
-    start, agent_says = FixingCi.start, FixingCi.agent_says
+    start, agent_says, theory = FixingCi.start, FixingCi.agent_says, FixingCi.theory
 
     def tried(self, run, said):
+        self.theory(run)
         (self.engine.store.files(run) / "fix-ci.md").write_text(f"## Handover\n- {said}\n\nVERDICT: FIXED\n")
         self.tools.statuses[run.agent] = "idle"
         return self.later(self.engine.advance(run))

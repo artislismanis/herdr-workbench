@@ -1359,8 +1359,10 @@ class SelfReview(Case):
     def test_the_agreed_plan_is_built_checked_and_reviewed_again(self):
         run = self.to_draft()
         (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        run.premises, run.diagnosis = {"implement": [{"sender": "qa", "premise": "x"}]}, {"implement": "passed"}
         run = self.engine.rework(run)
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.premises, run.diagnosis), ({}, {}))  # your plan is a new premise
         self.assertIn("rework-plan.md", self.tools.prompts[-1][1])
         self.assertFalse((self.kept() / "rework.md").exists())
         run = self.finish_agent(run, run.step_agent, "implement")

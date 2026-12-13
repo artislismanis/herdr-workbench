@@ -22,7 +22,7 @@ from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
 
 
 class Filling(unittest.TestCase):
-    def tick(self, ready, max_active=2, held=lambda active: "", max_waiting=0, pile=()):
+    def tick(self, ready, max_active=2, held=lambda active: "", max_waiting=0, pile=(), repos=None, check=lambda *_: None, skipped=None):
         started = []
         engine = mock.Mock()
         engine.store.all.return_value = list(pile)
@@ -39,15 +39,15 @@ class Filling(unittest.TestCase):
             cli_patch("read_limits"),
             cli_patch("advance_all"),
             cli_patch("ask_lead"),
-            cli_patch("check_tickets"),
+            cli_patch("check_tickets", side_effect=check),
             cli_patch("check_outcomes"),
             cli_patch("poll"),
-            cli_patch("save_skipped"),
+            cli_patch("save_skipped", side_effect=(skipped if skipped is not None else {}).update),
             cli_patch("make_source", return_value=source),
             cli_patch("running", side_effect=lambda _: started),
             cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None: started.append(key)),
         ):
-            cli.tick(engine, {"repos": {"r": {}}, "max_active": max_active, "max_waiting": max_waiting})
+            cli.tick(engine, {"repos": repos or {"r": {}}, "max_active": max_active, "max_waiting": max_waiting})
         return started
 
     def test_one_tick_fills_every_free_slot_and_no_more(self):
@@ -57,6 +57,26 @@ class Filling(unittest.TestCase):
         stopped = mock.Mock(status="parked", pr="u", preparing=False)
         self.assertEqual(self.tick(["1"], max_waiting=1, pile=[stopped]), [])
         self.assertEqual(self.tick(["1"], max_waiting=2, pile=[stopped]), ["1"])
+
+    def open_pr(self, **more):
+        return mock.Mock(**{"repo": "r", "status": "done", "pr": "u", "preparing": False, "on_a_pr": False, "landed": "", "merged_by": ""} | more)
+
+    def test_max_open_prs_holds_a_repos_new_tickets_and_says_why(self):
+        for run in (self.open_pr(), self.open_pr(status="running", current={"kind": "ci"})):
+            skipped = {}
+            self.assertEqual(self.tick(["1"], pile=[run], repos={"r": {"max_open_prs": 1}}, skipped=skipped), [])
+            self.assertEqual(skipped, {"r/1": "1 open PRs, at max_open_prs"})
+        self.assertEqual(self.tick(["1"], pile=[self.open_pr()], repos={"r": {"max_open_prs": 2}}), ["1"])
+
+    def test_max_open_prs_holds_only_its_own_repo(self):
+        skipped = {}
+        self.assertEqual(self.tick(["1"], pile=[self.open_pr()], repos={"r": {"max_open_prs": 1}, "s": {"max_open_prs": 1}}, skipped=skipped), ["1"])
+        self.assertEqual(list(skipped), ["r/1"])
+
+    def test_a_merge_frees_the_slot_on_the_same_tick(self):
+        run = self.open_pr()
+        merge = lambda *_: setattr(run, "landed", "merged")
+        self.assertEqual(self.tick(["1"], pile=[run], repos={"r": {"max_open_prs": 1}}, check=merge), ["1"])
 
     def test_limits_are_checked_before_each_start(self):
         self.assertEqual(self.tick(["1", "2"], held=lambda active: "held" if active else ""), ["1"])

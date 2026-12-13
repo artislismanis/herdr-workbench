@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.__main__ import budget_for, budget_stops_for, main  # noqa: E402
+from workshop.__main__ import budget_for, budget_stops_for, main, quarantine_after_for  # noqa: E402
 from workshop.review import decisions  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import HeadMoved  # noqa: E402
@@ -472,6 +472,18 @@ class Cli(unittest.TestCase):
                 code, err = self.run_main("status")
                 self.assertEqual(code, 1)
                 self.assertIn("budget_stop", err)
+
+    def test_a_quarantine_after_or_max_open_prs_that_isnt_a_whole_number_of_0_or_more_is_refused(self):
+        for line, name in (("quarantine_after = -1", "quarantine_after"), ('max_open_prs = "2"', "max_open_prs"), ("max_open_prs = true", "max_open_prs")):
+            with self.subTest(line=line):
+                self.config.write_text(f'[repos.r]\npath = "/"\n{line}\n', encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 1)
+                self.assertIn(f"repos.r.{name}", err)
+
+    def test_a_repo_quarantines_after_3_unless_it_says_otherwise(self):
+        find = quarantine_after_for({"repos": {"a": {}, "b": {"quarantine_after": 5}, "c": {"quarantine_after": 0}}})
+        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("a", "b", "c", "gone")], [3, 5, 0, 0])
 
     def test_a_repos_budget_stop_beats_the_top_levels_and_it_stops_by_default(self):
         find = budget_stops_for({"budget_stop": False, "repos": {"a": {}, "b": {"budget_stop": True}}})

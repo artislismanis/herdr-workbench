@@ -15,13 +15,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .engine_base import PENDING
+from .engine_base import PENDING, STOPS
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
 from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
+from .quarantine import label_for, standing
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
+from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, token_env
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
@@ -504,6 +506,26 @@ def pending_writes(runs: Path) -> Result:
     return Result("ticket writes", True, note=f"still retrying: {listed(found)}" if found else "")
 
 
+def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
+    """The quarantined tickets: those logged as such that still have the label, where their source has labels."""
+    listed = []
+    history = Store(runs.parent).history() if (runs.parent / "events.jsonl").exists() else []  # a Store makes its folder, and doctor writes nothing
+    for (name, key), event in standing(history).items():
+        if name not in cfg["repos"]:
+            continue
+        unsure = ""
+        try:
+            source = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
+            label = getattr(source, "label", "")  # a folder of intent files has none, so its quarantine stands as logged
+            if label and label_for(label) not in source.labels(key):
+                continue
+        except STOPS as failed:
+            unsure = f" (label not checked: {failed})"
+        stops = "; ".join(reason.strip().partition("\n")[0] for reason in event["reasons"])
+        listed.append(f"{name}/{key} after {event['runs']} failed runs{unsure}: {stops}")
+    return Result("quarantined tickets", True, note=". ".join(listed))
+
+
 def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str) -> Result:
     """The probe on the first configured repo, once the tools it needs are known to work."""
     if broken:
@@ -525,6 +547,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         broken = [r.name for r in results[-1:] if not r.ok]
     if runs:
         results.append(pending_writes(runs))  # after broken, as a write given up on blocks no other check
+        results.append(quarantined(cfg, runs))
     used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token)
