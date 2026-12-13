@@ -36,6 +36,8 @@ A case is a folder under `free/` with two files. It has no `case.yaml` or `promp
 
 Write the calls by hand: run the case, and each missing one is named with its `argv`, ready to paste. So when a GraphQL query changes, the case names the new hash.
 
+`free/recorded/gh.json` holds one real round of reads, and `test_free_lane.py` holds the hand-written answers to its keys and types. The writes and the two GraphQL reads aren't in it, so their shapes are unconfirmed. So a read with a new `--json` field or endpoint needs recording again, into that file.
+
 To record real answers instead, on your machine, point the shim at a new cassette and run the calls through it:
 
 ```bash
