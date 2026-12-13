@@ -122,6 +122,34 @@
       "argv": [
         "pr",
         "view",
+        "https://github.com/acme/widgets/pull/2",
+        "--json",
+        "headRefOid,statusCheckRollup"
+      ],
+      "stdout": {
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "statusCheckRollup": [
+          {
+            "__typename": "CheckRun",
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/acme/widgets/actions/runs/1"
+          },
+          {
+            "__typename": "StatusContext",
+            "context": "lint",
+            "state": "SUCCESS",
+            "targetUrl": "https://github.com/acme/widgets/actions/runs/2"
+          }
+        ]
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
         "https://github.com/acme/widgets/pull/3",
         "--json",
         "headRefOid,statusCheckRollup"
@@ -196,7 +224,9 @@
         "pr",
         "merge",
         "https://github.com/acme/widgets/pull/1",
-        "--squash"
+        "--squash",
+        "--match-head-commit",
+        "1111111111111111111111111111111111111111"
       ],
       "stdout": "",
       "code": 0
