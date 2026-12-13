@@ -113,7 +113,7 @@ A learn sweep's proposal to guard against a recurring mistake was put to you, or
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `correction` | always |  | its key, such as `review:blocking:app.py` |
-| `state` | always |  | `proposed`, `approved` or `rejected` |
+| `state` | always |  | `proposed`, `approved`, `rejected` or `released` (released: its ticket was closed before any run took it) |
 | `guard` | sometimes |  | the kind of guard proposed |
 | `ticket` | sometimes |  | the ticket filed for it, once approved |
 

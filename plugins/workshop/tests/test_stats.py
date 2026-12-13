@@ -60,10 +60,11 @@ ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
 
 class Corrections(unittest.TestCase):
     def test_open_proposals_are_listed_by_repo_and_the_rest_counted(self):
-        events = [at("correction", "sweep-learn-1", 9, 10, correction=key, state=state, **fields) for key, state, fields in (("stop:ci", "proposed", {}), ("qa:a.py", "approved", {"ticket": "42"}), ("qa:b.py", "approved", {"ticket": "43"}), ("qa:c.py", "rejected", {}))]
+        events = [at("correction", "sweep-learn-1", 9, 10, correction=key, state=state, **fields) for key, state, fields in (("stop:ci", "proposed", {}), ("qa:a.py", "approved", {"ticket": "42"}), ("qa:b.py", "approved", {"ticket": "43"}), ("qa:c.py", "rejected", {}), ("qa:d.py", "approved", {"ticket": "44"}))]
         events.append(at("landed", "43", 10, 10, state="merged"))
-        self.assertEqual(stats_data(events)["corrections"], {"a": {"open": {"qa:a.py": "approved as 42, not landed", "stop:ci": "waiting for you"}, "landed": 1, "rejected": 1}})
-        self.assertIn("Corrections:\n  a: 1 landed, 1 rejected\n    qa:a.py: approved as 42, not landed\n    stop:ci: waiting for you", stats([*events, spent("1", "build")]))
+        events.append(at("dropped", "44", 10, 11, reason="Not now"))
+        self.assertEqual(stats_data(events)["corrections"], {"a": {"open": {"qa:a.py": "approved as 42, not landed", "stop:ci": "waiting for you"}, "landed": 1, "rejected": 1, "released": 1}})
+        self.assertIn("Corrections:\n  a: 1 landed, 1 rejected, 1 released\n    qa:a.py: approved as 42, not landed\n    stop:ci: waiting for you", stats([*events, spent("1", "build")]))
 
 
 class WatchCalls(unittest.TestCase):

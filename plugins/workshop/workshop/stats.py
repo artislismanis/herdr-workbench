@@ -355,20 +355,20 @@ def _unapproved(events: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _corrections(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Each repo's corrections: those still open, and how many landed or were rejected."""
+    """Each repo's corrections: those still open, and how many landed, were rejected or were released."""
     found = {}
     for repo in sorted({e["repo"] for e in events if e["type"] == "correction"}):
         records = ledger(events, repo)
         waiting = {key: "waiting for you" if one["state"] == "proposed" else f"approved as {one.get('ticket')}, not landed" for key, one in sorted(records.items()) if one["state"] in ("proposed", "approved")}
         ended = Counter(one["state"] for one in records.values())
-        found[repo] = {"open": waiting, "landed": ended["landed"], "rejected": ended["rejected"]}
+        found[repo] = {"open": waiting, "landed": ended["landed"], "rejected": ended["rejected"], "released": ended["released"]}
     return found
 
 
 def _corrected(events: list[dict[str, Any]]) -> list[str]:
     lines = []
     for repo, one in _corrections(events).items():
-        lines.append(f"  {repo}: {one['landed']} landed, {one['rejected']} rejected")
+        lines.append(f"  {repo}: {one['landed']} landed, {one['rejected']} rejected, {one['released']} released")
         lines += [f"    {key}: {what}" for key, what in one["open"].items()]
     return ["Corrections:", *lines] if lines else []
 
