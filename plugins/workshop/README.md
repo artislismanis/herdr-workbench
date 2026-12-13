@@ -39,6 +39,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
 | `workshop pass <key> [note]` | Accepts a stopped agent or command step and moves on |
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |
+| `workshop tidy <key>` | Tries again to remove the worktree and workspace of a landed run that kept them, and says why if it still keeps them. If you removed the worktree yourself, it clears it from the run, a dropped one too |
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
 | `workshop fix-conflict <url>` | Merges the base into your conflicting PR: see Keeping a PR green |
 | `workshop list [--json]` | Ready tickets |
@@ -88,7 +89,7 @@ A `decide` run stopped as planned, at a gate, with a question or over its budget
 
 `a` on a PR in the Review tab, or `workshop pr <url>`, reviews it with AI. The repo needs a `[repos]` table with its path, found by its origin. Workshop checks out the PR's own branch and runs the repo's `qa` command, then a fresh read-only agent writes a report and a draft review, and hunk opens with those notes against where the PR branched. A failing `qa` becomes a finding. Shape the review in hunk, then `prefix+shift+u` posts it, with the choice of comment, approve, request changes or draft.
 
-When a run's PR merges or closes, its worktree and workspace go too, and `wt` deletes the branch if it merged. A worktree with uncommitted changes, or commits that aren't on the PR, stays, and the event log says why.
+When a run's PR merges or closes, its worktree and workspace go too, and `wt` deletes the branch if it merged. A worktree with uncommitted changes, or commits that aren't on the PR, stays, and the event log says why. One that is only behind the PR, such as after "Update branch" on GitHub, goes too. `workshop tidy <key>` tries again on one that stayed.
 
 A review starts silent by default, so nobody sees it until you post. `[review]` in the config sets `mode`, `silent` or `claimed`, and `claim`, how a review shows as yours: `none`, `github-reviewer` or `github-assignee`. `none` is the default, for teams that assign reviewers themselves. `a` on the board uses your mode and `A` the other, and `m` claims a review already going. While a review is silent, each refresh watches the PR, and if someone else reviews or comments you're told once and the run shows it. The draft stays for you to drop or post. Posting shows anything new first, then after your go the claim goes out just before the review.
 

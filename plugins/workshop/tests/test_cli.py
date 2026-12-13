@@ -435,6 +435,12 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("Usage: workshop", err)
 
+    def test_tidy_refuses_a_run_that_isnt_done(self):
+        self.config.write_text("[repos]\n", encoding="utf-8")
+        cli.Store(cli.state_root()).save(cli.Run("r", "7", "/x", "main", {"steps": [{"id": "implement"}]}, status="running"))
+        code, err = self.run_main("tidy", "7")
+        self.assertEqual((code, err), (1, "workshop: 7 is working, not done.\n"))
+
     def test_an_unknown_run_is_said_plainly(self):
         self.config.write_text("[repos]\n", encoding="utf-8")
         code, err = self.run_main("explain", "r/9")
