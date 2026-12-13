@@ -15,7 +15,13 @@ from workshop.store import Run, Store  # noqa: E402
 
 DAY = 86400
 NOW = 1_800_000_000.0
-FINDING = "The query has no tenant check.\n\nVERDICT: CHANGES_NEEDED\n"
+
+
+def found(where, what="The query has no tenant check.", kind="blocking"):
+    return f"## Findings\n\n### F1 ({where}) {kind}: {what}\n\nVERDICT: CHANGES_NEEDED\n"
+
+
+FINDING = found("app/query.py:3")
 ONE_OFF = "A typo in the log line.\n\nVERDICT: CHANGES_NEEDED\n"
 
 
@@ -66,7 +72,88 @@ class Gathering(unittest.TestCase):
         sweep = a_run(self.store, self.root, key, sweeping="learn")
         learn.gather(self.store, sweep, now)
         files = self.store.files(sweep)
-        return (files / "rounds.md").read_text(), (files / "rounds-earlier.md").read_text(), json.loads((files / "rounds.json").read_text())
+        index = json.loads((files / "rounds.json").read_text())
+        self.corrections = index.pop("corrections")
+        return (files / "rounds.md").read_text(), (files / "rounds-earlier.md").read_text(), index
+
+    def test_a_file_with_findings_on_two_prs_is_a_correction(self):
+        failed_rounds(self.store, self.root, NOW)
+        new = self.gather()[0]
+        self.assertEqual(list(self.corrections), ["review:blocking:app.query.py"])
+        one = self.corrections["review:blocking:app.query.py"]
+        self.assertEqual((sorted(one["prs"]), one["runs"], one["state"]), ([f"https://x/pull/{n}" for n in (11, 12, 13)], ["11", "12", "13"], ""))
+        self.assertIn("| `review:blocking:app.query.py` | 3 | 11, 12, 13 |", new)
+
+    def test_two_runs_of_one_pr_are_no_correction(self):
+        for key in ("11", "fix-11"):
+            a_run(self.store, self.root, key, pr="https://x/pull/11", files=[("ai-review.md", FINDING, NOW - 50)])
+        self.gather()
+        self.assertEqual(self.corrections, {})
+
+    def test_the_area_is_the_notes_then_the_heading_then_the_text_and_else_nothing(self):
+        for key in ("11", "12"):
+            work = f"/trees/{key}"
+            a_run(self.store, self.root, key, worktree=work, files=[
+                ("ai-review.md", f"## Findings\n\n### F1 blocking: Unscoped.\n\nSee {work}/db/Deep Query.py and `{work}/db/rows.py:9`.\n\n### F2 needs you: A redesign.\n\nVERDICT: NEEDS_YOU\n", NOW - 50),
+                ("security.md", "## Findings\n\n### F1 blocking: No file at all, see https://x.com:443/a\n\n### F2 (a.py:1) note: Fine.\n\n## Checked and dropped\n\n- (b.py:2)\n\nVERDICT: CHANGES_NEEDED\n", NOW - 50),
+            ])
+        self.gather()
+        self.assertEqual(list(self.corrections), ["review:blocking:db.rows.py"])
+        for key in ("11", "12"):
+            put(self.store, self.store.load("r", key), "notes-1.json", json.dumps([{"file": "db/query.py", "line": 4, "note": "needs you: redesign"}]), NOW - 50)
+        self.gather()
+        self.assertEqual(list(self.corrections), ["review:blocking:db.rows.py", "review:needs-you:db.query.py"])
+
+    def test_stops_and_failed_qa_are_corrections_by_kind_and_file(self):
+        for key in ("11", "12"):
+            a_run(self.store, self.root, key, files=[("qa-1.md", "tests/test_tenant.py:8: AssertionError", NOW - 300)])
+            log(self.store, key, "step", NOW - 299, step="qa", state="done", verdict="FAILED")
+            log(self.store, key, "parked", NOW - 200, reason="qa ran past its time limit")
+            log(self.store, key, "parked", NOW - 100, reason="Something odd")
+        new = self.gather()[0]
+        self.assertEqual(list(self.corrections), ["qa:tests.test_tenant.py", "stop:time-limit"])
+        self.assertIn("### stopped, time limit", new)
+        self.assertNotIn("Something odd", new)
+
+    KEY = "review:blocking:app.query.py"
+
+    def record(self, at, state, run="sweep-learn-1", **fields):
+        log(self.store, run, "correction", at, correction=self.KEY, state=state, **fields)
+
+    def held(self):
+        row = next(line for line in self.gather()[0].splitlines() if line.startswith(f"| `{self.KEY}`"))
+        return row.split("| ")[-1].rstrip(" |")
+
+    def test_a_key_is_open_until_its_sweep_ends_or_its_guard_lands(self):
+        failed_rounds(self.store, self.root, NOW)
+        self.record(NOW - 90, "proposed")
+        self.assertIn("already proposed", self.held())
+        log(self.store, "sweep-learn-1", "dropped", NOW - 80, reason="Not now")
+        self.assertEqual(self.held(), "yes")
+        self.record(NOW - 70, "proposed")
+        log(self.store, "sweep-learn-1", "swept", NOW - 60)  # ended with no answer for it
+        self.assertEqual(self.held(), "yes")
+        self.record(NOW - 50, "approved", ticket="42")
+        log(self.store, "42", "landed", NOW - 40, state="closed")
+        self.assertIn("approved as 42", self.held())
+        log(self.store, "42", "landed", NOW - 30, state="merged")
+        self.assertIn("landed", self.held())
+
+    def test_a_rejected_key_comes_back_only_once_it_shows_on_two_prs_again(self):
+        failed_rounds(self.store, self.root, NOW)  # PRs 11, 12 and 13, one, two and three days ago
+        self.record(NOW - 90, "rejected")
+        self.assertIn("you rejected it", self.held())
+        a_run(self.store, self.root, "18", files=[("ai-review.md", FINDING, NOW - 80)])
+        self.assertIn("you rejected it", self.held())  # one new PR
+        a_run(self.store, self.root, "19", files=[("ai-review.md", FINDING, NOW - 70)])
+        self.assertEqual(self.held(), "yes")
+
+    def test_a_dropped_proposal_leaves_an_earlier_rejection_standing(self):
+        failed_rounds(self.store, self.root, NOW)
+        self.record(NOW - 90, "rejected")
+        self.record(NOW - 80, "proposed", run="sweep-learn-3")
+        log(self.store, "sweep-learn-3", "dropped", NOW - 70, reason="Not now")
+        self.assertIn("you rejected it", self.held())
 
     def test_the_digest_has_this_repos_failed_rounds_of_the_last_90_days(self):
         failed_rounds(self.store, self.root, NOW)

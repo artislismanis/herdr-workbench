@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from test_learn import DAY, a_run, failed_rounds, log  # noqa: E402
+from test_learn import DAY, a_run, failed_rounds, found, log, put  # noqa: E402
 from workshop import lead, learn  # noqa: E402
 from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
@@ -287,8 +287,10 @@ class Sweeps(unittest.TestCase):
 class Learning(unittest.TestCase):
     """The learn sweep, on three runs with the same finding and one with a one-off."""
 
-    SAME = {"action": "create", "title": "Check the tenant", "body": "Add this line to CLAUDE.md.", "why": "Keeps failing", "runs": ["11", "12", "13"]}
-    ONCE = {"action": "create", "title": "Mind the typos", "body": "Body", "why": "A typo", "runs": ["14"]}
+    GUARD = {"guard": "test", "test": "A query without a tenant fails.", "check": "The query helper refuses one."}
+    SAME = {"action": "create", "title": "Check the tenant", "body": "Add this line to CLAUDE.md.", "why": "Keeps failing", "key": "review:blocking:app.query.py", **GUARD}
+    OTHER = {**SAME, "title": "Other", "key": "review:blocking:app.rows.py"}
+    ONCE = {"action": "decision", "line": "Mind the typos.", "why": "A typo", "runs": ["14"]}
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -303,6 +305,8 @@ class Learning(unittest.TestCase):
         self.now = time.time()  # the store stamps its events with the real time
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
         failed_rounds(self.engine.store, self.root, self.now)
+        for key in ("12", "13"):  # a second correction
+            put(self.engine.store, self.engine.store.load("r", key), "security.md", found("app/rows.py:5", "Unbounded."), self.now - 2.5 * DAY)
 
     def start(self):
         return self.engine.start("r", "sweep-learn-2", self.root, "main", load("sweep-learn"), self.source, sweeping="learn")
@@ -329,6 +333,7 @@ class Learning(unittest.TestCase):
         prompt = self.tools.prompts[-1][1]
         self.assertIn(f"{files}/rounds-earlier.md", prompt)
         self.assertIn('"runs"', prompt)
+        self.assertIn("`review:blocking:app.query.py`", (files / "rounds.md").read_text())
 
     def test_the_finding_in_three_runs_is_asked_with_all_three_and_the_one_off_is_not(self):
         run = self.swept(self.ONCE, self.SAME)
@@ -337,17 +342,17 @@ class Learning(unittest.TestCase):
         self.assertEqual(self.refused(), ["a finding on one PR isn't a rule yet"])
         self.assertEqual(self.engine.approve(run).landed, "swept")
         self.ticket.create.assert_called_once()
-        self.assertIn("Add this line to CLAUDE.md.\n\nSeen in: 11, 12, 13", self.ticket.create.call_args.args[1])
+        self.assertIn("seen on 3 PRs\n\nSeen in: 11, 12, 13", self.ticket.create.call_args.args[1])
         self.assertEqual(self.logged("created")[0]["title"], "Check the tenant")
 
     def test_runs_on_the_same_pr_are_one(self):
         a_run(self.engine.store, self.root, "fix-11", pr="https://x/pull/11", files=[("ai-review.md", "Again.\n\nVERDICT: CHANGES_NEEDED\n", self.now - 60)])
-        run = self.swept({**self.SAME, "runs": ["11", "fix-11"]}, {**self.SAME, "runs": ["11", "12", "fix-11"]})
+        run = self.swept({**self.ONCE, "runs": ["11", "fix-11"]}, {**self.ONCE, "runs": ["11", "12", "fix-11"]})
         self.assertIn("From: 11, 12, fix-11 (2 PRs)", self.engine.proposal(run))
         self.assertEqual(len(self.refused()), 1)
 
     def test_a_run_without_rounds_isnt_asked(self):
-        run = self.swept({**self.SAME, "runs": ["11", "99"]}, {**self.SAME, "runs": []}, {"action": "close", "key": "1", "why": "Done"})
+        run = self.swept({**self.ONCE, "runs": ["11", "99"]}, {**self.ONCE, "runs": []}, {"action": "close", "key": "1", "why": "Done"})
         self.assertEqual(self.refused(), ["it cites runs that have no rounds: 99", "it cites no runs", "a learn sweep proposes only new tickets and standing decisions"])
         self.assertEqual((run.status, run.landed), ("done", "swept"))
         self.ticket.create.assert_not_called()
@@ -355,9 +360,55 @@ class Learning(unittest.TestCase):
     def test_old_rounds_alone_arent_proposed_again(self):
         log(self.engine.store, "sweep-learn-1", "claimed", self.now - 1.5 * DAY)
         log(self.engine.store, "sweep-learn-1", "swept", self.now - 1.4 * DAY)
-        run = self.swept({**self.SAME, "runs": ["12", "13"]}, self.SAME)
-        self.assertEqual(self.refused(), ["nothing it cites is new since the last sweep"])
+        run = self.swept(self.OTHER, self.SAME)  # only PRs 12 and 13 have the other, from days before that sweep
+        self.assertEqual(self.refused(), ["nothing behind it is new since the last sweep"])
         self.assertEqual(run.reason, "1 of 1: Create a ticket: Check the tenant?")
+
+    def corrections(self):
+        return [(e["correction"], e["state"], e.get("ticket")) for e in self.engine.store.history() if e["type"] == "correction"]
+
+    def test_a_key_is_proposed_once(self):
+        run = self.swept(self.SAME, {**self.SAME, "title": "Again"})
+        self.assertEqual(self.refused(), ["another proposal here has the same key"])
+        run.status = "running"  # as a resume at the gate would
+        self.engine.advance(run)
+        self.assertEqual(self.corrections(), [(self.SAME["key"], "proposed", None)])
+        self.engine.start("r", "sweep-learn-3", self.root, "main", load("sweep-learn"), self.source, sweeping="learn")
+        later = self.engine.store.load("r", "sweep-learn-3")
+        self.agent_writes(later, [self.SAME])
+        why = [e["why"] for e in self.engine.store.history() if e["type"] == "not_asked" and e["key"] == "sweep-learn-3"]
+        self.assertEqual(why, ["it's already proposed and waiting for you"])
+
+    def test_a_yes_files_a_ticket_with_the_test_and_guard_in_its_done_when(self):
+        run = self.engine.approve(self.swept(self.SAME))
+        self.assertEqual(run.landed, "swept")
+        self.assertEqual(
+            self.ticket.create.call_args.args[1],
+            "Add this line to CLAUDE.md.\n\n## Done when\n\n"
+            "- A test that fails on the mistake and passes once the guard is in: A query without a tenant fails.\n"
+            "- The guard (test): The query helper refuses one.\n\n"
+            "Correction: review:blocking:app.query.py, seen on 3 PRs\n\nSeen in: 11, 12, 13\n\nProposed by workshop's learn sweep.",
+        )
+        self.assertEqual(self.corrections()[-1], (self.SAME["key"], "approved", "9"))
+
+    def test_your_no_is_in_the_ledger(self):
+        self.engine.reject(self.swept(self.SAME), "n")
+        self.assertEqual(self.corrections()[-1], (self.SAME["key"], "rejected", None))
+
+    def test_a_guard_has_to_say_what_it_is_and_how_it_fails(self):
+        prompt = {**self.SAME, "guard": "prompt"}
+        for given, why in (
+            ({**self.SAME, "key": "review:blocking:nowhere.py"}, "it names no correction from the rounds"),
+            ({**self.SAME, "guard": "", "test": ""}, "it has no guard, test"),
+            ({**self.SAME, "guard": "hope"}, "its guard isn't one of lint, test, qa, standard, prompt"),
+            (prompt, "a prompt line needs a `because`, saying why nothing deterministic fits"),
+        ):
+            with self.subTest(why):
+                self.setUp()
+                self.swept(given)
+                self.assertEqual((self.refused(), self.corrections()), ([why], []))
+        self.setUp()
+        self.assertEqual(self.swept({**prompt, "because": "It's a judgement."}).status, "waiting")
 
     def test_nothing_left_to_ask_ends_quietly(self):
         run = self.swept(self.ONCE)
@@ -383,31 +434,33 @@ class Learning(unittest.TestCase):
         self.assertIn("keys from `rounds.json`", (self.engine.store.files(run) / "prompt-sweep-1.md").read_text())
         run = self.agent_writes(run, [{**self.SAME, "body": "Shorter."}])
         self.assertEqual(run.landed, "swept")
-        self.assertIn("Shorter.\n\nSeen in: 11, 12, 13", self.ticket.create.call_args.args[1])
+        self.assertIn("Shorter.\n\n## Done when", self.ticket.create.call_args.args[1])
 
     def test_a_rewrite_the_rounds_dont_back_is_skipped_not_done(self):
-        run = self.agent_writes(self.guided(), [{**self.SAME, "runs": ["14"]}])
+        run = self.agent_writes(self.guided(), [{**self.SAME, "key": "review:blocking:nowhere.py"}])
         self.assertEqual((run.landed, len(self.refused())), ("swept", 1))
         self.ticket.create.assert_not_called()
 
     def forget(self, run, key):
         path = self.engine.store.files(run) / "rounds.json"
-        path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != key}))
+        index = json.loads(path.read_text())
+        del index["corrections"][key]
+        path.write_text(json.dumps(index))
 
     def test_nothing_is_taken_out_once_youve_answered(self):
-        run = self.engine.approve(self.swept({**self.SAME, "runs": ["11", "12"]}, {**self.SAME, "title": "Other", "runs": ["12", "13"]}))
-        self.forget(run, "13")
+        run = self.engine.approve(self.swept(self.SAME, self.OTHER))
+        self.forget(run, self.OTHER["key"])
         self.engine.approve(run)
         self.assertEqual(self.refused(), [])
         self.assertEqual([call.args[0] for call in self.ticket.create.call_args_list], ["Check the tenant", "Other"])
 
     def test_a_retry_doesnt_take_out_what_was_already_done(self):
-        both = [{**self.SAME, "runs": ["11", "12"]}, {**self.SAME, "title": "Other", "runs": ["12", "13"]}]
+        both = [self.SAME, self.OTHER]
         run = self.engine.approve(self.engine.reject(self.swept(*both), "Say it shorter"))
         self.ticket.create.side_effect = ["50", ToolError("no network"), "51"]
         run = self.agent_writes(run, both)
         self.assertEqual((run.status, run.applied), ("parked", [1]))
-        self.forget(run, "11")
+        self.forget(run, self.SAME["key"])
         run.status = "running"  # as a resume would
         run = self.engine.advance(run)
         self.assertEqual((run.landed, self.refused(), self.ticket.create.call_count), ("swept", [], 3))

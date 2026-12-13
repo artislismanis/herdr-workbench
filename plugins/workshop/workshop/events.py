@@ -64,6 +64,12 @@ EVENTS = {
     "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
     "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets"), "secrets": Field("files in the branch's commits that look like secrets")}),
     "conflict": Event("2026-11-23", "Moving a stacked branch hit a conflict, so an agent step was added to resolve it.", {"onto": ONTO}),
+    "correction": Event(
+        "2026-12-13",
+        "A learn sweep's proposal to guard against a recurring mistake was put to you, or you answered it.",
+        {"correction": Field("its key, such as `review:blocking:app.py`"), "state": Field("`proposed`, `approved` or `rejected`")},
+        {"guard": Field("the kind of guard proposed"), "ticket": Field("the ticket filed for it, once approved")},
+    ),
     "created": Event("2026-11-01", "A sweep's proposal you agreed to filed a ticket.", {"ticket": TICKET}, {"title": Field("the ticket's title", "2026-12-01")}),
     "decision_kept": Event("2026-11-22", "You kept an answer as a standing decision for the repo, or a sweep wrote or removed one you agreed."),
     "deployed": Event("2026-11-01", "A merged PR was first seen in an environment.", {"environment": Field("`preprod` or `prod`")}),

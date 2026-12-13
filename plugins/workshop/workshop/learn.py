@@ -1,8 +1,8 @@
-"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only pipeline and store, as lead imports the engine and the engine imports this."""
+"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only pipeline, review and store, as lead imports the engine and the engine imports this."""
 
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from importlib import resources
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .pipeline import prompt_dirs, prompt_source, workflow_source
+from .review import finding_blocks, findings, load_notes
 from .store import Run, Store
 
 DECISIONS = "## Standing decisions"
@@ -23,6 +24,32 @@ BUILD_CUT = 3_000  # enough of an implement report to show how it started and ex
 SAID = ("## On the PR", "## Thread on")  # the headings of what people said, in a reply's brief
 # Where a repo's rules live, besides the standing decisions, so one that nothing matches can be deleted.
 RULE_FILES = ("CLAUDE.md", "REVIEW.md", ".workshop/prompts/*.md", ".claude/skills/verify/SKILL.md")
+GUARDS = ("lint", "test", "qa", "standard", "prompt")  # cheapest that enforces first
+COUNTED = ("blocking", "needs you")  # the findings that send work back
+# A `path:line` in prose. It can't start after a slash, so a URL or a path outside the worktree is no match.
+SITE = re.compile(r"(?<![\w./@+-])((?:[\w.@+\[\]-]+/)*[\w.@+\[\]-]*\.[A-Za-z]\w*|(?:[\w.@+\[\]-]+/)+[\w.@+\[\]-]+):\d+")
+ASKED = r"[a-z][a-z0-9-]* asks:"  # a waiting run that asked something, not one at a gate
+BUDGET = r"It has spent \$"  # a waiting run that stopped for its budget
+# Why a run stopped, read from engine.py's own words so older events group too. Each matches only where the reason starts,
+# as the rest can quote an agent, a person, a screen or a tool. The first that matches wins.
+STOPPED = (
+    ("login", r"login:"),
+    ("budget", BUDGET),
+    ("watch", r"watch:"),
+    ("conflict", r"A conflict needs your call|A merge is still in progress|fix-conflict failed:"),
+    ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails"),
+    ("time limit", r"\S+ ran past its time limit"),
+    ("agent gone", r"Agent \S+ has gone, so"),
+    ("quiet", r"Agent \S+ showed nothing new for"),
+    ("deadline", r"\S+ passed its deadline of"),
+    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying|The AI review needs your call"),
+    ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
+    ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
+)
+
+
+def _kind(reason: str) -> str:
+    return next((kind for kind, words in STOPPED if re.match(words, reason)), "other")
 
 
 def _section(text: str) -> tuple[str, str, str, str]:
@@ -150,15 +177,124 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[tu
 def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) -> list[tuple[str, float, str]]:
     folder = store.files(run)
     found = list(_rounds(folder, run, events))
-    if run.reviewing:  # an unposted review is a draft you may disagree with. From the log, as a re-review starts the run's record afresh
-        posted = max((_seconds(e["at"]) for e in events if e["type"] == "posted"), default=None)
-        found = [one for one in found if posted is not None and one[1] <= posted + 1]
+    if run.reviewing:  # an unposted review is a draft you may disagree with
+        posted = _posted(events)
+        found = [one for one in found if one[1] <= posted]
+    # A stop is nobody's draft. One that matches no pattern would pool unrelated stops under one key.
+    found += [(f"stopped, {kind}", _seconds(e["at"]), e["reason"], False) for e in events if e["type"] == "parked" and (kind := _kind(e["reason"])) != "other"]
     kept = {(name, at): (text, failed) for name, at, text, failed in found if at >= floor}  # two qa failures can name one output
     if any(failed for _, failed in kept.values()):
         for path in folder.glob("implement*.md"):
             if (at := path.stat().st_mtime) >= floor:
                 kept[path.name, at] = _read(path)[:BUILD_CUT], False
     return sorted(((name, at, text) for (name, at), (text, _) in kept.items()), key=lambda one: one[1])
+
+
+def _posted(events: list[dict[str, Any]]) -> float:
+    """When a review last went to its PR, or before anything. From the log, as a re-review starts the run's record afresh."""
+    return max((_seconds(e["at"]) + 1 for e in events if e["type"] == "posted"), default=float("-inf"))
+
+
+def _key(*parts: str) -> str:
+    """One string for one thing, every sweep. A long part keeps its end, where a path differs."""
+    return ":".join(re.sub(r"[^a-z0-9._-]", "-", part.lower().replace("/", "."))[-40:] for part in parts)
+
+
+def _file(text: str, run: Run, location: str = "") -> str:
+    """The file a finding or a failure names, from its heading's location first. Empty where it names none."""
+    if run.worktree:
+        text, location = text.replace(f"{run.worktree}/", ""), location.replace(f"{run.worktree}/", "")
+    given = re.match(r"[\s`]*([^\s:,`/][^\s:,`]*):\d", location)
+    found = given or SITE.search(text)
+    if not found:
+        return ""
+    name = found[1].removeprefix("./")
+    return name if "]" in name else name.lstrip("[")
+
+
+def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[tuple[str, float, str]], floor: float) -> dict[str, float]:
+    """What a run's rounds count toward, and when each last did. A fix round adds none of its own, as the finding or failure that sent it back is already here."""
+    keys: dict[str, float] = {}
+    kinds: dict[str, float] = {}
+    named: dict[str, list[tuple[str, float]]] = defaultdict(list)
+
+    def count(at: float, *parts: str) -> None:
+        key = _key(*parts)
+        keys[key] = max(at, keys.get(key, at))
+
+    for name, at, text in rounds:
+        if name.startswith("stopped, "):
+            count(at, "stop", name.removeprefix("stopped, "))
+        elif name.endswith(", qa failed"):
+            if file := _file(text, run):
+                count(at, "qa", file)
+        elif name.endswith(".md") and not name.startswith(("context", "brief", "feedback", "rework-plan", "implement")):
+            report = _read(folder / name)  # whole, as the round's text is cut
+            blocks = finding_blocks(report)
+            for finding in findings(report) or []:
+                if (kind := finding["kind"]) in COUNTED:
+                    kinds[kind] = max(at, kinds.get(kind, at))
+                    if file := _file(blocks[finding["id"]], run, finding["location"]):
+                        named[kind].append((file, at))
+    until = _posted(events) if run.reviewing else float("inf")
+    notes = [note for path in folder.glob("notes*.json") if floor <= path.stat().st_mtime <= until for note in load_notes(path)]
+    for kind, last in kinds.items():
+        noted = [(_file("", run, f"{note['file']}:{note['line']}"), last) for note in notes if str(note["note"]).lower().startswith(f"{kind}:")]
+        for file, at in [one for one in noted if one[0]] or named[kind]:
+            count(at, "review", kind, file)
+    return keys
+
+
+def ledger(history: list[dict[str, Any]], repo: str, own: str = "") -> dict[str, dict[str, Any]]:
+    """Each correction's latest record, with `landed` read from its ticket's run. A sweep that ends releases what it left unanswered, and `own` leaves out what the asking sweep proposed."""
+    records: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    merged = set()
+    for event in history:
+        if event["repo"] != repo:
+            continue
+        if event["type"] == "correction" and not (event["key"] == own and event["state"] == "proposed"):
+            records[event["correction"]].append(event)
+        elif event["type"] in ("dropped", "swept"):
+            for found in records.values():
+                found[:] = [one for one in found if (one["key"], one["state"]) != (event["key"], "proposed")]
+        elif event["type"] == "landed" and event["state"] == "merged":
+            merged.add(event["key"])
+    latest = {key: found[-1] for key, found in records.items() if found}
+    return {key: {**one, "state": "landed"} if one["state"] == "approved" and one.get("ticket") in merged else one for key, one in latest.items()}
+
+
+def held(correction: dict[str, Any], record: dict[str, Any] | None, index: dict[str, Any]) -> str:
+    """Why a correction can't be proposed now, or nothing."""
+    state = record["state"] if record else ""
+    if state == "proposed":
+        return "it's already proposed and waiting for you"
+    if state == "approved":
+        return f"it's approved as {record.get('ticket')}, which hasn't landed"
+    if state == "landed":
+        return "its guard has landed"
+    if state == "rejected" and sum(at > _seconds(record["at"]) for at in correction["prs"].values()) < 2:
+        return "you rejected it, and it hasn't come back on two PRs since"
+    # Or one set of old rounds would be proposed every sweep for 90 days.
+    return "" if any(index[key]["new"] for key in correction["runs"]) else "nothing behind it is new since the last sweep"
+
+
+def _corrected(seen: dict[str, dict[str, float]], index: dict[str, Any], records: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The keys that show on two PRs or more, as a finding on one PR isn't a rule yet."""
+    corrections = {}
+    for key in sorted({key for keys in seen.values() for key in keys}):
+        runs = [run for run, keys in seen.items() if key in keys]
+        prs: dict[str, float] = {}
+        for run in runs:
+            pr = index[run]["pr"]
+            prs[pr] = max(seen[run][key], prs.get(pr, 0))
+        if len(prs) > 1:
+            corrections[key] = {"prs": prs, "runs": runs, "last_seen": _day(max(prs.values())), "state": records.get(key, {}).get("state", "")}
+    return corrections
+
+
+def _corrections_table(corrections: dict[str, dict[str, Any]], index: dict[str, Any], records: dict[str, dict[str, Any]]) -> str:
+    rows = [f"| `{key}` | {len(one['prs'])} | {', '.join(one['runs'])} | {one['last_seen']} | {f'no: {why}' if (why := held(one, records.get(key), index)) else 'yes'} |" for key, one in corrections.items()]
+    return _listed("Corrections", ["| Key | PRs | Runs | Last seen | Proposable |", "|---|---|---|---|---|", *rows] if rows else [])
 
 
 def _counts_as(run: Run, runs: dict[str, Run]) -> str:
@@ -201,28 +337,46 @@ def gather(store: Store, run: Run, now: float) -> None:
     floor = now - WINDOW
     since = max(_since(history, run), floor)
     runs = {found.key: found for found in store.all() if found.repo == run.repo}
-    new, earlier, index = [], [], {}
+    new, earlier, index, seen = [], [], {}, {}
     for key, found in sorted(runs.items()):
         if found.sweeping:
             continue
-        rounds = _of_run(store, found, [e for e in history if e["repo"] == run.repo and e["key"] == key], floor)
+        events = [e for e in history if e["repo"] == run.repo and e["key"] == key]
+        rounds = _of_run(store, found, events, floor)
         if not rounds:
             continue
+        seen[key] = _keys(store.files(found), found, events, rounds, floor)
         pr = _counts_as(found, runs)
         index[key] = {"pr": pr, "new": any(at >= since and not name.startswith("implement") for name, at, _ in rounds)}
         for into, wanted in ((new, True), (earlier, False)):
             if some := [f"### {name}, {_day(at)}\n\n~~~~~~\n{text}\n~~~~~~" for name, at, text in rounds if (at >= since) is wanted]:
                 into.append("\n\n".join([f"## Run {key}, counts as PR {pr}", *some]))
     files = store.files(run)
-    head = f"# Rounds since {_day(since)}\n\n{_about(store, run, history, floor)}"
+    records = ledger(history, run.repo)
+    corrections = _corrected(seen, index, records)
+    head = f"# Rounds since {_day(since)}\n\n{_about(store, run, history, floor)}\n\n{_corrections_table(corrections, index, records)}"
     (files / DIGEST).write_text("\n\n".join([head, *(new or ["No rounds since then."])]) + "\n", encoding="utf-8")
     (files / EARLIER).write_text("\n\n".join([f"# Earlier rounds, from {_day(floor)} to {_day(since)}", *(earlier or ["None."])]) + "\n", encoding="utf-8")
-    (files / ROUNDS).write_text(json.dumps(index, indent=2), encoding="utf-8")
+    (files / ROUNDS).write_text(json.dumps({**index, "corrections": corrections}, indent=2), encoding="utf-8")
 
 
-def _index(store: Store, run: Run) -> dict[str, Any]:
+def _saved(store: Store, run: Run) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The runs a sweep gathered, and its corrections."""
     path = store.files(run) / ROUNDS
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    index = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return index, index.pop("corrections", {})
+
+
+def _keyed(found: dict[str, Any]) -> bool:
+    """A new guard is proposed by its correction's key. A rule's deletion adds none."""
+    return found["action"] == "create" and not found.get("removes")
+
+
+def correction(store: Store, run: Run, found: dict[str, Any]) -> dict[str, Any] | None:
+    """The correction a proposal is for, with its key. None for a sweep that gathered none."""
+    key = str(found.get("key", ""))
+    one = _saved(store, run)[1].get(key) if _keyed(found) else None
+    return {**one, "key": key} if one else None
 
 
 def _runs(found: dict[str, Any]) -> list[str]:
@@ -233,7 +387,9 @@ def _runs(found: dict[str, Any]) -> list[str]:
 
 def cited(store: Store, run: Run, found: dict[str, Any]) -> str:
     """The runs a proposal comes from, with how many PRs they are where that's fewer. Nothing for a sweep that gathered none."""
-    index, keys = _index(store, run), _runs(found)
+    index = _saved(store, run)[0]
+    one = correction(store, run, found)
+    keys = one["runs"] if one else _runs(found)
     if not index or not keys:
         return ""
     prs = len({index[key]["pr"] for key in keys if key in index})
@@ -248,7 +404,25 @@ def _in_place(run: Run, rule: str) -> bool:
     return any(rule in text for text in [*texts, standing, *joined])
 
 
+def _why_no_guard(found: dict[str, Any], corrections: dict[str, Any], records: dict[str, Any], index: dict[str, Any], taken: set[str]) -> str:
+    key = str(found.get("key", ""))
+    if key not in corrections:
+        return "it names no correction from the rounds"
+    if why := held(corrections[key], records.get(key), index):
+        return why
+    if key in taken:
+        return "another proposal here has the same key"
+    if missing := [name for name in ("guard", "test", "check") if not found.get(name)]:
+        return f"it has no {', '.join(missing)}"
+    if found["guard"] not in GUARDS:
+        return f"its guard isn't one of {', '.join(GUARDS)}"
+    if found["guard"] == "prompt" and not found.get("because"):
+        return "a prompt line needs a `because`, saying why nothing deterministic fits"
+    return ""
+
+
 def _why_not(found: dict[str, Any], index: dict[str, Any], run: Run, logged: bool) -> str:
+    """The checks on anything but a new guard."""
     if found["action"] not in ("create", "decision", "skip"):
         return "a learn sweep proposes only new tickets and standing decisions"
     if found["action"] == "skip":
@@ -271,6 +445,16 @@ def _why_not(found: dict[str, Any], index: dict[str, Any], run: Run, logged: boo
 
 def unbacked(proposals: list[dict[str, Any]], store: Store, run: Run, now: float) -> dict[int, str]:
     """Why each proposal that can't be asked can't, by its place in the list: the rounds don't back it."""
-    index = _index(store, run)
-    logged = any(e["repo"] == run.repo and _seconds(e["at"]) <= now - WINDOW for e in store.history())
-    return {place: why for place, found in enumerate(proposals) if (why := _why_not(found, index, run, logged))}
+    index, corrections = _saved(store, run)
+    history = store.history()
+    records = ledger(history, run.repo, run.key)
+    logged = any(e["repo"] == run.repo and _seconds(e["at"]) <= now - WINDOW for e in history)
+    why: dict[int, str] = {}
+    taken: set[str] = set()
+    for place, found in enumerate(proposals):
+        reason = _why_no_guard(found, corrections, records, index, taken) if _keyed(found) else _why_not(found, index, run, logged)
+        if reason:
+            why[place] = reason
+        elif _keyed(found):
+            taken.add(str(found["key"]))
+    return why
