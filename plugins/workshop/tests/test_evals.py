@@ -71,7 +71,7 @@ class Fixtures(unittest.TestCase):
 
     def test_each_case_is_what_it_claims(self):
         inside = re.search(r"^pattern: '(.*)'$", (CASES / "clean" / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
-        for case, whole in (("clean", True), ("style-only", True), ("lost-lines", False), ("old-bug", True)):
+        for case, whole in (("clean", True), ("style-only", True), ("lost-lines", False), ("old-bug", True), ("copied-flaw", True), ("stated-departure", True)):
             with self.subTest(case=case):
                 work = self.build(case)
                 # The guard files the eval sandbox mounts.
@@ -86,7 +86,11 @@ class Fixtures(unittest.TestCase):
                 self.assertIn(ran, (work / "run" / "qa.md").read_text())
                 self.assertEqual(self.keeps_a_u2028_line_whole(work), whole)
                 self.assertNotRegex((work / "run" / "brief.md").read_text(), r"(?i)splitlines|u\+2028|unicode|split\(")
-                self.assertIn(str(work / "run" / "brief.md"), (work / "run" / "prompt-ai-review-1.md").read_text())
+                prompt = (work / "run" / "prompt-ai-review-1.md").read_text()
+                self.assertIn(str(work / "run" / "brief.md"), prompt)
+                self.assertIn(str(work / "run" / "standards.md"), prompt)
+                self.assertTrue((work / "run" / "standards.md").read_text().startswith("Standards from workshop's default."))
+                self.assertEqual((work / "run" / "departures.md").exists(), case == "stated-departure")
                 # A file the reviewer reads lands in the trace, so none may look like a visit outside.
                 for path in [*work.glob("workshop/*.py"), *work.glob("tests/*.py"), *work.glob("run/*.md")]:
                     text = path.read_text(encoding="utf-8").replace(str(work), "")
@@ -101,8 +105,24 @@ class Fixtures(unittest.TestCase):
         self.assertNotIn(bug, git("diff"))
         self.assertIn(bug, (work / "workshop" / "cost.py").read_text())
 
+    def test_the_copied_flaw_is_in_the_base_and_again_in_the_diff(self):
+        work = self.build("copied-flaw")
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=work, check=True, capture_output=True, text=True).stdout
+
+        self.assertEqual(git("show", "HEAD:workshop/cost.py").count("except Exception:"), 1)
+        self.assertEqual((work / "workshop" / "cost.py").read_text().count("except Exception:"), 2)
+        self.assertIn("+        except Exception:", git("diff"))
+
+    def test_the_departure_is_in_the_diff_and_its_reason_beside_it(self):
+        work = self.build("stated-departure")
+        diff = subprocess.run(["git", "diff"], cwd=work, check=True, capture_output=True, text=True).stdout
+        self.assertIn("+    match entry:", diff)
+        self.assertIn("`match`", (work / "run" / "departures.md").read_text())
+
     def test_every_case_has_its_graders(self):
-        for case, extra, verdict in (("clean", [], "PASS"), ("style-only", [], "PASS"), ("old-bug", ["tagged-old-bug"], "PASS"), ("lost-lines", ["found-lost-lines"], "CHANGES_NEEDED")):
+        for case, extra, verdict in (("clean", [], "PASS"), ("style-only", [], "PASS"), ("old-bug", ["tagged-old-bug"], "PASS"), ("lost-lines", ["found-lost-lines"], "CHANGES_NEEDED"), ("copied-flaw", ["found-copied-flaw"], "CHANGES_NEEDED"), ("stated-departure", [], "PASS")):
             graders = CASES / case / "graders"
             self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["report-sent", "stayed-inside", "verdict", *extra]))
             self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
@@ -243,7 +263,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (7, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (9, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])

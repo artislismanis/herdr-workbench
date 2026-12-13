@@ -1,0 +1,20 @@
+diff --git a/workshop/cost.py b/workshop/cost.py
+index b971157..e7306f2 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -77,9 +77,12 @@ def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:
+ def messages(folder: Path, since: float, until: float) -> dict[str, dict[str, Any]]:
+     found: dict[str, dict[str, Any]] = {}
+     for path in folder.glob("**/*.jsonl"):
+-        for at, message in turns(path):
+-            if since <= at <= until and "id" in message:
+-                found[message["id"]] = message  # One message spans several lines; the last holds its final count.
++        try:
++            for at, message in turns(path):
++                if since <= at <= until and "id" in message:
++                    found[message["id"]] = message  # One message spans several lines; the last holds its final count.
++        except Exception:  # one transcript mustn't stop a tick
++            continue
+     return found
+ 
+ 
