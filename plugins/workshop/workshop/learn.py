@@ -2,12 +2,13 @@
 
 import json
 import re
+import shutil
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .pipeline import prompt_dirs, prompt_source, workflow_source
 from .review import finding_blocks, findings, load_notes
@@ -16,11 +17,10 @@ from .store import Run, Store
 DECISIONS = "## Standing decisions"
 WINDOW = 90 * 86400  # how far back a finding still counts with a newer one
 DIGEST, EARLIER, ROUNDS = "rounds.md", "rounds-earlier.md", "rounds.json"
+COPIES = "rounds"  # each round's report, whole, in the sweep's folder, which the two digests index
 # What a report says when its round didn't simply pass.
 FAILING = {"CHANGES_NEEDED", "FAILED", "REQUEST_CHANGES", "COMMENTS", "FIXED", "RERUN", "NEEDS_YOU", "REPLIED", "REWORK"}
-REPORT_CUT = 8_000  # characters from the start of a file, where its findings are
-QA_CUT = 3_000  # characters from the end of a failed qa's output, where the failure is
-BUILD_CUT = 3_000  # enough of an implement report to show how it started and exercised the app
+QA_TAIL = 3_000  # where a failed qa's key is read, from the end of its output, not what the sweep sees
 SAID = ("## On the PR", "## Thread on")  # the headings of what people said, in a reply's brief
 # Where a repo's rules live, besides the standing decisions, so one that nothing matches can be deleted.
 RULE_FILES = ("CLAUDE.md", "REVIEW.md", ".workshop/prompts/*.md", ".claude/skills/verify/SKILL.md")
@@ -146,8 +146,17 @@ def _unsaid(text: str, said: Counter[str]) -> str:
     return "\n\n".join(fresh)
 
 
-def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[tuple[str, float, str, bool]]:
-    """A run's rounds worth learning from: what each is, when it was, what it says and whether it's a failure rather than a comment."""
+class Round(NamedTuple):
+    name: str
+    at: float
+    text: str  # what keys are read from, and for a round with no file or only part of one, what the sweep gets
+    failed: bool  # rather than a comment
+    source: Path | None = None  # the file it's from, and none for what only the log has
+    part: bool = False  # only what's new in a reply's brief
+
+
+def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[Round]:
+    """A run's rounds worth learning from."""
     reports = {path: _read(path) for path in sorted(folder.glob("*.md")) if not path.name.startswith("prompt-")}
     said: Counter[str] = Counter()
     for path, text in sorted(reports.items(), key=lambda one: one[0].stat().st_mtime):  # oldest first, and by name brief-10 would come before brief-2
@@ -157,37 +166,38 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[tu
         # A review's COMMENT is a finding only once it's yours to have posted, which the caller sees to.
         failed = bool(found) and found[-1] in FAILING | ({"COMMENT"} if run.reviewing else set())
         if comments or mine or failed:
-            if comments and path.name.startswith("brief"):
+            part = comments and path.name.startswith("brief")
+            if part:
                 # It opens with your own description, which isn't what people said, and alone there's nothing to learn from.
                 start = min((at for mark in SAID if (at := text.find(f"\n{mark}")) >= 0), default=-1)
                 if start < 0 or not (text := _unsaid(text[start:], said)):
                     continue
-            yield path.name, path.stat().st_mtime, text[:REPORT_CUT].strip(), not comments
+            yield Round(path.name, path.stat().st_mtime, text, not comments, path, part)
     # qa writes no verdict, and its exit file holds only the last one, so the log says which outputs failed.
     outputs = sorted(((path.stat().st_mtime, path) for path in folder.glob("qa*.md")), reverse=True)
     for event in events:
         if event["type"] == "step" and event.get("step") == "qa" and event.get("verdict") == "FAILED":
             if found_at := next(((at, path) for at, path in outputs if at <= _seconds(event["at"]) + 1), None):
-                yield f"{found_at[1].name}, qa failed", found_at[0], _read(found_at[1])[-QA_CUT:], True
+                yield Round(f"{found_at[1].name}, qa failed", found_at[0], _read(found_at[1])[-QA_TAIL:], True, found_at[1])
         elif event["type"] in ("rejected", "passed"):
             what = "you rejected it" if event["type"] == "rejected" else f"you passed the stopped {event['step']} step"
-            yield what, _seconds(event["at"]), event["note"] or "No note.", True
+            yield Round(what, _seconds(event["at"]), event["note"] or "No note.", True)
 
 
-def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) -> list[tuple[str, float, str]]:
+def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) -> list[Round]:
     folder = store.files(run)
     found = list(_rounds(folder, run, events))
     if run.reviewing:  # an unposted review is a draft you may disagree with
         posted = _posted(events)
-        found = [one for one in found if one[1] <= posted]
+        found = [one for one in found if one.at <= posted]
     # A stop is nobody's draft. One that matches no pattern would pool unrelated stops under one key.
-    found += [(f"stopped, {kind}", _seconds(e["at"]), e["reason"], False) for e in events if e["type"] == "parked" and (kind := _kind(e["reason"])) != "other"]
-    kept = {(name, at): (text, failed) for name, at, text, failed in found if at >= floor}  # two qa failures can name one output
-    if any(failed for _, failed in kept.values()):
+    found += [Round(f"stopped, {kind}", _seconds(e["at"]), e["reason"], False) for e in events if e["type"] == "parked" and (kind := _kind(e["reason"])) != "other"]
+    kept = {(one.name, one.at): one for one in found if one.at >= floor}  # two qa failures can name one output
+    if any(one.failed for one in kept.values()):
         for path in folder.glob("implement*.md"):
             if (at := path.stat().st_mtime) >= floor:
-                kept[path.name, at] = _read(path)[:BUILD_CUT], False
-    return sorted(((name, at, text) for (name, at), (text, _) in kept.items()), key=lambda one: one[1])
+                kept[path.name, at] = Round(path.name, at, _read(path), False, path)
+    return sorted(kept.values(), key=lambda one: one.at)
 
 
 def _posted(events: list[dict[str, Any]]) -> float:
@@ -212,7 +222,7 @@ def _file(text: str, run: Run, location: str = "") -> str:
     return name if "]" in name else name.lstrip("[")
 
 
-def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[tuple[str, float, str]], floor: float) -> dict[str, float]:
+def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[Round], floor: float) -> dict[str, float]:
     """What a run's rounds count toward, and when each last did. A fix round adds none of its own, as the finding or failure that sent it back is already here."""
     keys: dict[str, float] = {}
     kinds: dict[str, float] = {}
@@ -223,7 +233,7 @@ def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[tup
         key = _key(*parts)
         keys[key] = max(at, keys.get(key, at))
 
-    for name, at, text in rounds:
+    for name, at, text, *_ in rounds:
         if name.startswith("stopped, "):
             count(at, "stop", name.removeprefix("stopped, "))
         elif name.endswith(", qa failed"):
@@ -231,7 +241,7 @@ def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[tup
                 count(at, "qa", file)
         elif name.endswith(".md") and not name.startswith(("context", "brief", "feedback", "rework-plan", "implement")):
             reviewed = max(at, reviewed)
-            report = _read(folder / name)  # whole, as the round's text is cut
+            report = _read(folder / name)
             blocks = finding_blocks(report)
             for finding in findings(report) or []:
                 if (kind := finding["kind"]) in COUNTED:
@@ -363,8 +373,29 @@ def _about(store: Store, run: Run, history: list[dict[str, Any]], floor: float) 
     )
 
 
+def _entry(one: Round, copies: Path) -> str:
+    """A round in a digest: a line that links its report, copied whole, as the sweep's agent can't follow a link into another run's folder. What only the log has is written out."""
+    if one.source is None:
+        return f"### {one.name}, {_day(one.at)}\n\n~~~~~~\n{one.text}\n~~~~~~"
+    copies.mkdir(parents=True, exist_ok=True)
+    copy, note = copies / one.source.name, ""
+    if one.part:
+        whole = copies / f"{one.source.stem}.whole.md"
+        shutil.copyfile(one.source, whole)
+        copy.write_text(f"{one.text}\n", encoding="utf-8")
+        note = f" (only what's new since the earlier briefs of this run; your own description and what was already said are left out; the whole brief: `{whole}`)"
+    else:
+        shutil.copyfile(one.source, copy)
+    found = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", _read(one.source), re.MULTILINE)
+    verdict = f", {found[-1]}" if found else ""
+    return f"- {one.name}, {_day(one.at)}{verdict}, {copy.stat().st_size:,} bytes: `{copy}`{note}"
+
+
 def gather(store: Store, run: Run, now: float) -> None:
-    """Writes this repo's failed rounds of the last 90 days into the sweep's folder: those since the last sweep, the rest to search, and the PR each run counts as."""
+    """Writes this repo's failed rounds of the last 90 days into the sweep's folder: each report whole, an index of those since the last sweep, one of the rest, and the PR each run counts as."""
+    files = store.files(run)
+    if (files / COPIES).exists():  # from a gather before a restart, whose window was another
+        shutil.rmtree(files / COPIES)
     history = store.history()
     floor = now - WINDOW
     since = max(_since(history, run), floor)
@@ -379,11 +410,10 @@ def gather(store: Store, run: Run, now: float) -> None:
             continue
         seen[key] = _keys(store.files(found), found, events, rounds, floor)
         pr = _counts_as(found, runs)
-        index[key] = {"pr": pr, "new": any(at >= since and not name.startswith("implement") for name, at, _ in rounds)}
+        index[key] = {"pr": pr, "new": any(one.at >= since and not one.name.startswith("implement") for one in rounds)}
         for into, wanted in ((new, True), (earlier, False)):
-            if some := [f"### {name}, {_day(at)}\n\n~~~~~~\n{text}\n~~~~~~" for name, at, text in rounds if (at >= since) is wanted]:
+            if some := [_entry(one, files / COPIES / key) for one in rounds if (one.at >= since) is wanted]:
                 into.append("\n\n".join([f"## Run {key}, counts as PR {pr}", *some]))
-    files = store.files(run)
     records = ledger(history, run.repo)
     corrections = _corrected(seen, index, records)
     head = f"# Rounds since {_day(since)}\n\n{_about(store, run, history, floor)}\n\n{_corrections_table(corrections, index, records)}"

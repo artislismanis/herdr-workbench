@@ -330,7 +330,7 @@ class Learning(unittest.TestCase):
 
     def test_the_rounds_are_in_its_folder_before_its_agent_is_asked(self):
         files = self.engine.store.files(self.start())
-        self.assertIn("no tenant check", (files / "rounds.md").read_text())
+        self.assertIn(f"`{files / 'rounds' / '11' / 'ai-review-1.md'}`", (files / "rounds.md").read_text())
         prompt = self.tools.prompts[-1][1]
         self.assertIn(f"{files}/rounds-earlier.md", prompt)
         self.assertIn('"runs"', prompt)
