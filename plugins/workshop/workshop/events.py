@@ -72,7 +72,7 @@ EVENTS = {
     "correction": Event(
         "2026-12-13",
         "A learn sweep's proposal to guard against a recurring mistake was put to you, or you answered it.",
-        {"correction": Field("its key, such as `review:blocking:app.py`"), "state": Field("`proposed`, `approved` or `rejected`")},
+        {"correction": Field("its key, such as `review:blocking:app.py`"), "state": Field("`proposed`, `approved`, `rejected` or `released` (released: its ticket was closed before any run took it)")},
         {"guard": Field("the kind of guard proposed"), "ticket": Field("the ticket filed for it, once approved")},
     ),
     "created": Event("2026-11-01", "A sweep's proposal you agreed to filed a ticket.", {"ticket": TICKET}, {"title": Field("the ticket's title", "2026-12-01")}),

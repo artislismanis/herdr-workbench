@@ -145,10 +145,48 @@ class Gathering(unittest.TestCase):
         log(self.store, "sweep-learn-1", "swept", NOW - 60)  # ended with no answer for it
         self.assertEqual(self.held(), "yes")
         self.record(NOW - 50, "approved", ticket="42")
-        log(self.store, "42", "landed", NOW - 40, state="closed")
         self.assertIn("approved as 42", self.held())
         log(self.store, "42", "landed", NOW - 30, state="merged")
         self.assertIn("landed", self.held())
+
+    RELEASED = "its ticket 42 was closed or dropped"
+
+    def approved(self):
+        failed_rounds(self.store, self.root, NOW)
+        self.record(NOW - 90, "approved", ticket="42")
+
+    def test_a_closed_pr_releases_its_key(self):
+        self.approved()
+        log(self.store, "42", "landed", NOW - 80, state="closed")
+        self.assertIn(self.RELEASED, self.held())
+
+    def test_a_dropped_run_releases_its_key(self):
+        self.approved()
+        log(self.store, "prep-42", "dropped", NOW - 80, reason="Not now")
+        self.assertIn("approved as 42", self.held())
+        log(self.store, "42", "dropped", NOW - 70, reason="The ticket was closed.")
+        self.assertIn(self.RELEASED, self.held())
+
+    def test_a_released_key_comes_back_only_once_it_shows_on_two_prs_since(self):
+        self.approved()
+        a_run(self.store, self.root, "18", files=[("ai-review.md", FINDING, NOW - 80)])
+        log(self.store, "42", "dropped", NOW - 70, reason="Not now")  # after that PR, so it doesn't count
+        a_run(self.store, self.root, "19", files=[("ai-review.md", FINDING, NOW - 60)])
+        self.assertIn(self.RELEASED, self.held())
+        a_run(self.store, self.root, "20", files=[("ai-review.md", FINDING, NOW - 50)])
+        self.assertEqual(self.held(), "yes")
+
+    def test_a_merge_blocks_a_release(self):
+        self.approved()
+        log(self.store, "42", "merged", NOW - 80)
+        log(self.store, "42", "dropped", NOW - 70, reason="The checks after the merge")
+        self.assertIn("approved as 42", self.held())
+
+    def test_a_restarted_run_holds_its_key_again(self):
+        self.approved()
+        log(self.store, "42", "dropped", NOW - 80, reason="Not now")
+        log(self.store, "42", "claimed", NOW - 70, restart=True)
+        self.assertIn("approved as 42", self.held())
 
     def test_a_rejected_key_comes_back_only_once_it_shows_on_two_prs_again(self):
         failed_rounds(self.store, self.root, NOW)  # PRs 11, 12 and 13, one, two and three days ago

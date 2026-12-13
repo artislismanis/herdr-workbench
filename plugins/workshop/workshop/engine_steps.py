@@ -373,6 +373,7 @@ class Steps:
         self._guard_hooks(run)
         last = self._keep_earlier(self._report(run, step))
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
+            self._release_keys(run)  # first, so the rounds show what it freed
             learn.gather(self.store, run, self.clock())
         if run.on_a_pr or step.get("again"):  # a later round writes over the notes, and a re-review starts from them
             self._keep_earlier(self.store.files(run) / "notes.json")

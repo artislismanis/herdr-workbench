@@ -1134,6 +1134,10 @@ class SweepSource:
     def closed(self, key: str) -> bool:
         return False
 
+    def filed_closed(self, key: str) -> bool:
+        """Whether a ticket in the tracker is closed, as `closed` answers for the sweep itself."""
+        return self.tickets.closed(key)
+
     def ready(self) -> list[str]:
         return []
 

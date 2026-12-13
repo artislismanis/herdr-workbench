@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from test_learn import DAY, a_run, failed_rounds, found, log, put  # noqa: E402
+from test_learn import DAY, FINDING, a_run, failed_rounds, found, log, put  # noqa: E402
 from workshop import lead, learn  # noqa: E402
 from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
@@ -301,6 +301,7 @@ class Learning(unittest.TestCase):
         self.tools, self.ticket = FakeTools(self.root), mock.Mock()
         self.ticket.backlog.return_value = []
         self.ticket.create.return_value = "9"
+        self.ticket.closed.return_value = False  # a bare Mock's answer is truthy, which would release every approved key
         self.source = SweepSource(self.ticket, "learn", [])
         self.now = time.time()  # the store stamps its events with the real time
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
@@ -390,6 +391,34 @@ class Learning(unittest.TestCase):
             "Correction: review:blocking:app.query.py, seen on 3 PRs\n\nSeen in: 11, 12, 13\n\nProposed by workshop's learn sweep.",
         )
         self.assertEqual(self.corrections()[-1], (self.SAME["key"], "approved", "9"))
+
+    def sweep_again(self):
+        self.engine.start("r", "sweep-learn-3", self.root, "main", load("sweep-learn"), self.source, sweeping="learn")
+        return self.agent_writes(self.engine.store.load("r", "sweep-learn-3"), [self.SAME])
+
+    def test_a_ticket_closed_before_any_run_releases_its_key(self):
+        self.engine.approve(self.swept(self.SAME))
+        self.ticket.closed.return_value = True
+        for key in ("18", "19"):  # ahead of the release's time, which is the real one
+            a_run(self.engine.store, self.root, key, files=[("ai-review.md", FINDING, self.now + 60)])
+        run = self.sweep_again()
+        self.assertEqual(self.corrections()[-2:], [(self.SAME["key"], "released", "9"), (self.SAME["key"], "proposed", None)])
+        self.assertEqual(run.reason, "1 of 1: Create a ticket: Check the tenant?")
+
+    def test_a_ticket_with_a_run_isnt_asked_about(self):
+        self.engine.approve(self.swept(self.SAME))
+        a_run(self.engine.store, self.root, "9")
+        self.sweep_again()
+        self.ticket.closed.assert_not_called()
+
+    def test_a_failed_ask_leaves_the_key_held(self):
+        self.engine.approve(self.swept(self.SAME))
+        self.ticket.closed.side_effect = ToolError("no network")
+        self.sweep_again()
+        history = self.engine.store.history()
+        self.assertEqual([e["reason"] for e in history if e["type"] == "check_failed"], ["no network"])
+        self.assertEqual(self.corrections()[-1], (self.SAME["key"], "approved", "9"))
+        self.assertEqual([e["why"] for e in history if e["type"] == "not_asked" and e["key"] == "sweep-learn-3"], ["it's approved as 9, which hasn't landed"])
 
     def test_your_no_is_in_the_ledger(self):
         self.engine.reject(self.swept(self.SAME), "n")
