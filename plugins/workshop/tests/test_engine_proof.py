@@ -259,9 +259,38 @@ class Bugs(Proving):
         self.tools.dead = {4242}
         run = self.past_the_limit(run)
         self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1], self.tools.stopped), ("parked", False, "head-tree", []))
-        self.assertIn("ended without an exit code", run.reason)
+        self.assertIn("ended without a readable exit code", run.reason)
         self.tools.dead = set()
         self.assertEqual(self.engine.retry(run).phase, "proof-base")
+
+    def test_an_exit_file_with_no_code_in_it_is_never_a_result(self):
+        for side in ("base", "head"):
+            for said in ("", "\0\0"):
+                with self.subTest(side=side, said=said):
+                    self.setUp()
+                    run = self.to_proof()
+                    if side == "head":
+                        run = self.ran(run, "base", 1)
+                    (self.kept() / f"proof-{side}.exit").write_text(said, encoding="utf-8")
+                    run = self.engine.advance(run)  # the command is still there, so it may be mid-write
+                    self.assertEqual((run.status, run.phase), ("running", f"proof-{side}"))
+                    self.tools.dead = {4242}
+                    run = self.engine.advance(run)
+                    self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1]), ("parked", False, "head-tree"))
+                    self.assertIn("without a readable exit code", run.reason)
+
+    def test_an_exit_file_still_empty_past_the_limit_isnt_a_timeout(self):
+        run = self.to_proof()
+        (self.kept() / "proof-base.exit").write_text("", encoding="utf-8")
+        run = self.past_the_limit(run)
+        self.assertEqual((run.status, self.tools.stopped, len(self.tools.commands)), ("parked", [4242], 1))
+
+    def test_a_base_result_emptied_during_the_head_run_parks(self):
+        run = self.ran(self.to_proof(), "base", 0)
+        (self.kept() / "proof-base.exit").write_text("", encoding="utf-8")
+        run = self.ran(run, "head", 0)
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertIn("base run no longer has a readable exit code", run.reason)
 
     def test_the_repos_qa_minutes_limit_each_run(self):
         self.engine.qa_minutes_for = lambda run: 90

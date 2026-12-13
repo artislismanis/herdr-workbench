@@ -1,5 +1,6 @@
 """The proof step: holds the builder to its acceptance criteria table, runs a bug's regression test at the base and with the change, and gives the reviewer the evidence without the builder's verdicts."""
 
+import re
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,14 @@ EVIDENCE = "evidence.md"  # what the reviewer judges from: never the builder's o
 DISPUTED = "disputed.md"  # what a re-review weighs of the builder's report, without the rest of it
 TAIL = 40  # lines of each run's output in the report
 GREEN_AT_BASE = "The test passes at the base, and a test that passes there proves nothing."
+
+
+def _exit_result(finished: Path) -> str:
+    """The exit code, or `timeout`. Empty where the file holds neither, as when it's missing, still being written, or lost in a crash."""
+    if not finished.exists():
+        return ""
+    said = finished.read_text(encoding="utf-8", errors="replace").strip()
+    return said if re.fullmatch(r"[0-9]+|timeout", said) else ""
 
 
 class Proof:
@@ -105,13 +114,17 @@ class Proof:
         files, side = self.store.files(run), run.phase.removeprefix("proof-")
         finished = files / f"{run.phase}.exit"
         work = Path(run.worktree)
-        # Asked for twice, as it can end between the two looks.
-        killed = not finished.exists() and not (run.command_pid and self.tools.running(run.command_pid)) and not finished.exists()
-        if not killed and not finished.exists():
+        # Asked before the file is read, as the command can end in between.
+        alive = bool(run.command_pid and self.tools.running(run.command_pid))
+        result = _exit_result(finished)
+        if not result and alive:
             if self.clock() - run.started_at <= self._proof_limit(run, step):
                 return
+            ended = finished.exists()  # looked at before the stop, which can leave a code of its own
             self.tools.stop_command(run.command_pid)
-            finished.write_text("timeout\n", encoding="utf-8")
+            if not ended:
+                finished.write_text("timeout\n", encoding="utf-8")
+                result = "timeout"
         run.command_pid, run.phase = 0, ""
         # Looked for before the restore writes over them. The raise below restores, as every stop here does.
         edited = self.tools.kept_edits(work, run.proof_base, run.proof_tree) if side == "base" and run.proof_laid else []
@@ -119,8 +132,8 @@ class Proof:
         if edited:
             named = ", ".join(f"{path} (blob {blob})" if blob else f"{path} (gone)" for path, blob in edited)
             lost = f"\n\nThese files changed while the base's were laid: {named}. The change's files were put back over them. `git cat-file -p <blob> > <path>` gets an edit back."
-        if killed:
-            raise Park(f"The proof's {side} run ended without an exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.{lost}")
+        if not result:
+            raise Park(f"The proof's {side} run ended without a readable exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.{lost}")
         if edited:
             raise Park(f"The proof's base run can't be trusted, as the files under it changed. Retry to run it again.{lost}")
         self._restore_proof(run)
@@ -134,7 +147,9 @@ class Proof:
         if side == "base":
             self._run_test(run, step, "head")
             return
-        results = {name: (files / f"proof-{name}.exit").read_text(encoding="utf-8").strip() for name in ("base", "head")}
+        results = {name: _exit_result(files / f"proof-{name}.exit") for name in ("base", "head")}
+        if not results["base"]:  # read again, as a crash since can have emptied it
+            raise Park("The proof's base run no longer has a readable exit code. Retry to run it again.")
         problems = [GREEN_AT_BASE] if results["base"] == "0" else []
         if results["head"] != "0":
             problems.append("With the change the test " + ("ran past its time limit." if results["head"] == "timeout" else f"fails, with exit code {results['head']}."))
