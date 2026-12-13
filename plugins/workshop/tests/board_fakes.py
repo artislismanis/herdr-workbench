@@ -38,4 +38,4 @@ def joined(lines):
     return "\n".join(texts(lines))
 
 def pr(url="u", move="you", mine=False, state="needs review", **fields):
-    return {"repo": "r", "number": 7, "title": "A change", "url": url, "author": "them", "mine": mine, "move": move, "state": state, "checks": "SUCCESS", "threads": 0, "reviews": {}, "waiting_on": [], "beaten": [], "updated": "2026-11-01T10:00:00Z", **fields}
+    return {"repo": "r", "number": 7, "title": "A change", "url": url, "head": "abc1234def", "author": "them", "mine": mine, "move": move, "state": state, "checks": "SUCCESS", "threads": 0, "reviews": {}, "waiting_on": [], "beaten": [], "updated": "2026-11-01T10:00:00Z", **fields}

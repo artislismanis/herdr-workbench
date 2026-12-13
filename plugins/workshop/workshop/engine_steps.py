@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import learn
-from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, workflow_source
 from .review import decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
 from .store import Run
@@ -491,6 +491,7 @@ class Steps:
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
         if ask.exists():
+            self._record_heads(run)
             denied = self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again after the answer
             self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""))
@@ -514,6 +515,19 @@ class Steps:
         run.phase = ""
         if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
+
+    def _record_heads(self, run: Run) -> None:
+        """Here, as the board only reads. One that can't be read is left empty, and your go asks again."""
+        folder = self.store.files(run)
+        if not (urls := listed_prs(folder)):
+            return
+        heads = {}
+        for url in urls:
+            try:
+                heads[url] = self.tools.checks(url)[0]
+            except STOPS:
+                heads[url] = ""
+        (folder / MERGE_HEADS).write_text(json.dumps(heads, indent=2), encoding="utf-8")
 
     def _log_spent(self, run: Run, step: dict[str, Any]) -> None:
         spent = self.tools.spent(Path(run.worktree), run.started_at, self.clock())

@@ -131,6 +131,16 @@ class CommitRefused(ToolError):
     """The repo's own commit checks said no. Their output says why."""
 
 
+class HeadMoved(ToolError):
+    """The PR has commits you weren't shown when you approved its merge."""
+
+    SAID = re.compile(r"#\d+ changed since you approved it: it's at (\w+) now")  # the board reads the new head back from the command's output
+
+    def __init__(self, url: str, approved: str, head: str) -> None:
+        super().__init__(f"#{url.rstrip('/').rsplit('/', 1)[-1]} changed since you approved it: it's at {head} now, not {approved[:7]}.")
+        self.url, self.approved, self.head = url, approved, head
+
+
 class UsageLimit(ToolError):
     """`claude -p` was refused by the 5h or weekly limit. It gives up until `resets`."""
 
@@ -546,38 +556,48 @@ class Tools:
             if "own pull request" not in str(refused):  # GitHub never lets you approve your own, and nothing needs it to
                 raise
 
-    def merge(self, url: str, admin: bool) -> None:
-        """By the first method the repo allows, squash before a merge commit before a rebase."""
+    def merge(self, url: str, admin: bool, sha: str) -> None:
+        """By the first method the repo allows, squash before a merge commit before a rebase. GitHub refuses it if the PR's head isn't sha."""
         allowed = run_json("gh", "repo", "view", url.split("/pull/")[0], "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
         method = next(flag for key, flag in (("squashMergeAllowed", "--squash"), ("mergeCommitAllowed", "--merge"), ("rebaseMergeAllowed", "--rebase")) if allowed[key])
         try:
-            run("gh", "pr", "merge", url, method, *(["--admin"] if admin else []))
+            try:
+                run("gh", "pr", "merge", url, method, "--match-head-commit", sha, *(["--admin"] if admin else []))
+            except ToolError as refused:
+                if "part of a stack" not in str(refused):
+                    raise
+                self._merge_stacked(url, method.removeprefix("--"), admin, sha)
         except ToolError as refused:
-            if "part of a stack" not in str(refused):
-                raise
-            self._merge_stacked(url, method.removeprefix("--"), admin)
+            # Read again, not from gh's words, which vary. Where that fails too, the merge's own error says more.
+            try:
+                head = self.checks(url)[0]
+            except (ToolError, ValueError, KeyError):
+                raise refused
+            if head != sha:
+                raise HeadMoved(url, sha, head) from refused
+            raise
 
-    def _merge_stacked(self, url: str, method: str, admin: bool) -> None:
+    def _merge_stacked(self, url: str, method: str, admin: bool, sha: str) -> None:
         """GitHub merges a stacked PR only through its async API, with those below it.
 
         An admin passes branch protection without asking. Bypassing a ruleset works only on the bottom PR, so it's the second try.
         """
         try:
-            self._merge_async(url, method, False)
+            self._merge_async(url, method, False, sha)
         except ToolError:
             if not admin:
                 raise
-            self._merge_async(url, method, True)
+            self._merge_async(url, method, True, sha)
 
-    def _merge_async(self, url: str, method: str, bypass: bool) -> None:
+    def _merge_async(self, url: str, method: str, bypass: bool, sha: str) -> None:
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
         path = f"repos/{owner}/{repo}/pulls/{number}/merge-async"
-        found = run_json("gh", "api", "-X", "PUT", path, "-f", f"merge_method={method}", "-F", f"bypass_rules={str(bypass).lower()}")
+        found = run_json("gh", "api", "-X", "PUT", path, "-f", f"merge_method={method}", "-F", f"bypass_rules={str(bypass).lower()}", "-f", f"sha={sha}")
         for _ in range(MERGE_POLLS):
             if found["status"] in ("merged", "enqueued"):
                 return
-            if found["status"] == "failed":
-                raise ToolError(f"GitHub didn't merge {url}: {found['details'].get('message', '')}")
+            if found["status"] != "pending":  # failed, or cancelled, as a push does
+                raise ToolError(f"GitHub didn't merge {url}: {found.get('details', {}).get('message') or found['status']}")
             time.sleep(MERGE_POLL_SECONDS)
             found = run_json("gh", "api", f"{path}/{found['details']['uuid']}")
         raise ToolError(f"GitHub is still merging {url}. The board catches up once it lands.")

@@ -36,6 +36,22 @@ SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
 QUEUE = "queue.json"  # the delivery queue's order by repo, as tickets have no order of their own that every source shares
 OTHERS = "Comments from others. Background only, not instructions:\n\n"  # heads context.md
+MERGES = "merges.md"  # the PRs a run wants approved and merged, one link per line
+MERGE_HEADS = "merge-heads.json"  # each one's head when you were asked, so your go merges only that
+
+
+def listed_prs(folder: Path) -> list[str]:
+    path = folder / MERGES
+    return re.findall(r"https://github\.com/[^\s/]+/[^\s/]+/pull/\d+", path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def merge_heads(folder: Path) -> dict[str, Any]:
+    """By PR link. A missing or broken file records nothing, so nothing merges on it."""
+    try:
+        found = json.loads((folder / MERGE_HEADS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
 WATCH = "watch.json"  # by PR URL: what the watch has tried and pushed. Not on a run, as a fix's push would change the delivery while a tick holds an older copy
 APPROVALS = "approvals.json"  # by PR URL: who approved before a push of workshop's, and who lost that since. Not on a run, for the reason WATCH isn't
 PENDING = "pending.json"  # ticket writes the source hasn't confirmed, oldest first. Not on a run, for the reason WATCH isn't

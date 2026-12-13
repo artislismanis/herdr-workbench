@@ -343,9 +343,23 @@ class Keys(unittest.TestCase):
     def test_a_run_that_lists_prs_offers_to_approve_and_merge_them(self):
         self.stopped(status="waiting")
         (self.store.files(self.board.runs[0]) / "merges.md").write_text("https://github.com/o/r/pull/1\nhttps://github.com/o/r/pull/2\n", encoding="utf-8")
+        (self.store.files(self.board.runs[0]) / "merge-heads.json").write_text('{"https://github.com/o/r/pull/1": "abc1234def"}', encoding="utf-8")
         self.board.press(ord("a"))
         self.assertEqual(self.board.asking.options[0][:2], ("Approve and merge the 2 PRs listed", "merge-listed"))
+        self.assertIn("#1 at abc1234", self.board.asking.context)
+        self.assertIn("#2 with no commit recorded, so it asks again", self.board.asking.context)
         self.assertEqual(self.sent(), ("merge-listed", "1"))
+
+    def test_heads_that_changed_under_an_open_card_arent_merged(self):
+        self.stopped(status="waiting")
+        folder = self.store.files(self.board.runs[0])
+        (folder / "merges.md").write_text("https://github.com/o/r/pull/1\n", encoding="utf-8")
+        (folder / "merge-heads.json").write_text('{"https://github.com/o/r/pull/1": "abc1234def"}', encoding="utf-8")
+        self.board.press(ord("a"))
+        (folder / "merge-heads.json").write_text('{"https://github.com/o/r/pull/1": "def5678abc"}', encoding="utf-8")
+        self.board.press(10)
+        self.tools.workshop.assert_not_called()
+        self.assertIn("changed since this card opened", self.board.message)
 
     def answered_with_lead(self, left):
         self.stopped(status="waiting")
@@ -836,12 +850,52 @@ class Keys(unittest.TestCase):
         self.assertIn("M merge", self.board.footer().text)
         url = self.board.picked[1]
         self.board.press(ord("M"))
-        self.assertTrue(self.board.asking.question.startswith("Merge #"))
-        self.assertNotIn("admin", self.board.asking.question)
+        self.assertEqual(self.board.asking.question, "Merge #u at abc1234?")
         with mock.patch("workshop.board.threading.Thread") as thread:
             self.board.press(10)
             thread.call_args.kwargs["target"]()
-        self.tools.workshop.assert_called_once_with("merge", url)
+        self.tools.workshop.assert_called_once_with("merge", url, "abc1234def")
+
+    def test_a_row_with_no_head_offers_no_merge(self):
+        self.on_pr(mine=True, state="approved", head="")
+        self.assertNotIn("M merge", self.board.footer().text)
+
+    def refused(self):
+        """Presses enter on the open card, and the merge finds the PR has moved."""
+        self.tools.workshop.side_effect = lambda *args: (_ for _ in ()).throw(ToolError("workshop merge failed: workshop: #9 changed since you approved it: it's at def5678abc now, not abc1234.")) if args[0] == "merge" else None
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(10)
+            thread.call_args_list[0].kwargs["target"]()
+        self.board.carry_on()
+
+    def test_a_refused_merge_asks_again_once_at_the_new_head(self):
+        self.on_pr(mine=True, state="approved")
+        url = self.board.picked[1]
+        self.board.press(ord("M"))
+        self.refused()
+        self.assertEqual(self.board.asking.question, "#u changed since you approved it. Merge it at def5678?")
+        self.assertEqual(self.board.asking.options[0][1:], ("merge", "def5678abc"))
+        self.refused()
+        self.assertEqual(self.tools.workshop.call_args.args, ("merge", url, "def5678abc"))
+        self.assertIsNone(self.board.asking)
+        self.assertIn("changed since you approved it", self.board.message)
+        self.board.press(ord("M"))  # a new go, so it can ask again
+        self.refused()
+        self.assertIsNotNone(self.board.asking)
+
+    def test_a_refused_merge_opens_nothing_over_another_card(self):
+        self.on_pr(mine=True, state="approved")
+        self.board.press(ord("M"))
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(10)
+        self.tools.workshop.side_effect = ToolError("workshop merge failed: workshop: #9 changed since you approved it: it's at def5678abc now, not abc1234.")
+        other = self.board.merge_ask("https://github.com/o/r/pull/2", "0000000")
+        self.board.begin_note(other)
+        with mock.patch("workshop.board.threading.Thread"):
+            thread.call_args.kwargs["target"]()
+        self.board.carry_on()
+        self.assertIs(self.board.asking, other)
+        self.assertIsNone(self.board.moved)
 
     def test_a_draft_or_someone_elses_pr_offers_no_merge(self):
         for fields in ({"mine": True, "state": "draft"}, {"mine": False, "state": "approved"}):
