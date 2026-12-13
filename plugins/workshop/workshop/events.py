@@ -110,7 +110,7 @@ EVENTS = {
     "not_asked": Event("2026-12-01", "A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you.", {"what": Field("what it would have done"), "why": Field("its reason")}),
     "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
     "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
-    "parked": Event("2026-10-31", "A run stopped because something went wrong.", {"reason": REASON}),
+    "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13")}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR."),
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),

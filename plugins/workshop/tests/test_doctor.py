@@ -804,6 +804,11 @@ class Quarantined(unittest.TestCase):
         self.assertEqual(self.found([["ai-claimed"]]).note, "")
         self.assertIn("r/7 after 3 failed runs (label not checked: no answer)", self.found(ToolError("no answer")).note)
 
+    def test_an_intent_file_has_no_label_so_its_quarantine_is_listed_as_logged(self):
+        cfg = {"repos": {"md": {"path": "/r", "source": "markdown", "intents": "/r/intents"}}}
+        Store(self.runs.parent).note("md", "idea", "quarantined", runs=3, reasons=["a"])
+        self.assertEqual(quarantined(cfg, self.runs).note, "md/idea after 3 failed runs: a")
+
 
 if __name__ == "__main__":
     unittest.main()

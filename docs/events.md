@@ -327,11 +327,12 @@ gh couldn't reach GitHub after a few tries, so the step stays where it was for t
 
 ## `parked`
 
-A run stopped because something went wrong. Since 2026-10-31.
+A run stopped because something went wrong, or your no at a gate left it nowhere to go. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | why, as text |
+| `yours` | sometimes | 2026-12-13 | whether your no at a gate stopped it |
 
 ## `passed`
 

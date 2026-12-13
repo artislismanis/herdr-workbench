@@ -938,6 +938,24 @@ class Quarantine(Case):
         self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
         self.assertEqual(self.source.tags, ["ai-quarantined"])
 
+    def reject(self, restart=True):
+        steps = [{"id": "approve", "kind": "gate", "report": "approve"}]
+        run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source, restart=restart)
+        return self.engine.reject(run, "no")
+
+    def test_your_reject_at_a_gate_with_nowhere_to_go_doesnt_count(self):
+        self.limit = 1
+        self.assertEqual(self.reject(restart=False).status, "parked")
+        self.assertEqual((self.source.tags, self.events("quarantined")), ([], []))
+
+    def test_your_reject_in_the_run_that_tripped_it_leaves_it_quarantined(self):
+        self.limit = 1
+        steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "approve"}]
+        run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
+        run = self.engine.resume(self.park_gone(run))
+        run = self.engine.reject(self.finish_agent(run, run.step_agent or run.agent, "tasks"), "no")
+        self.assertEqual((run.status, self.source.tags, self.events("released")), ("parked", ["ai-quarantined"], []))
+
     def test_a_label_that_cant_be_added_is_tried_again_at_the_next_park(self):
         self.limit = 1
         with mock.patch.object(self.source, "tag", side_effect=ToolError("no answer")):

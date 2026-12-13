@@ -37,6 +37,14 @@ class Streak(unittest.TestCase):
         self.assertEqual(self.count(*FAILED, *dropped, *FAILED), 2)
         self.assertEqual(latest(events(*dropped), "r", "7"), "skip")
 
+    def test_a_run_your_reject_stopped_neither_counts_nor_resets_it(self):
+        rejected = events("claimed", "parked", "resumed", "parked")
+        rejected[-1]["yours"] = True
+        self.assertEqual(latest(rejected, "r", "7"), "rejected")
+        found = outcomes(events(*FAILED) + rejected + events(*FAILED), "r", "7")
+        self.assertEqual(len(streak(found)), 2)
+        self.assertEqual(latest(rejected + events("resumed", "parked"), "r", "7"), "failed")
+
     def test_a_run_workshop_dropped_counts(self):
         self.assertEqual(self.count("claimed", "dropped:closed", "claimed", "parked"), 2)
 

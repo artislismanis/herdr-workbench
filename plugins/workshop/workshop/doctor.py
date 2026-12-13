@@ -507,7 +507,7 @@ def pending_writes(runs: Path) -> Result:
 
 
 def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
-    """The tickets quarantine keeps from running: those logged as such that still have the label."""
+    """The quarantined tickets: those logged as such that still have the label, where their source has labels."""
     listed = []
     history = Store(runs.parent).history() if (runs.parent / "events.jsonl").exists() else []  # a Store makes its folder, and doctor writes nothing
     for (name, key), event in standing(history).items():
@@ -516,7 +516,8 @@ def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
         unsure = ""
         try:
             source = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
-            if label_for(getattr(source, "label", "")) not in source.labels(key):
+            label = getattr(source, "label", "")  # a folder of intent files has none, so its quarantine stands as logged
+            if label and label_for(label) not in source.labels(key):
                 continue
         except STOPS as failed:
             unsure = f" (label not checked: {failed})"

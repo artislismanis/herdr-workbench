@@ -306,7 +306,7 @@ class Interventions:
             else:
                 raise Park(f"Rejected at {step['id']}: {note}")
         except Park as stop:
-            self._park(run, str(stop))
+            self._park(run, str(stop), yours=True)
         self.save(run)
         return self.advance(run)
 

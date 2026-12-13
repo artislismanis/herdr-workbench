@@ -23,13 +23,15 @@ def _runs(events: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
 
 
 def _outcome(run: list[dict[str, Any]]) -> tuple[str, str]:
-    """How a run ended, and why if it failed. One you dropped, or one still going or waiting on you, is a skip."""
+    """How a run ended, and why if it failed. One you dropped, or one still going or waiting on you, is a skip. One your no at a gate stopped is rejected."""
     if any(e["type"] == "intervened" and e["what"] == "drop" for e in run):
         return "skip", ""
     if any(e["type"] == "finished" for e in run):
         return "success", ""
-    stops = [e["reason"] for e in run if e["type"] in ("parked", "dropped")]
-    return ("failed", stops[-1]) if stops else ("skip", "")
+    stops = [e for e in run if e["type"] in ("parked", "dropped")]
+    if not stops:
+        return "skip", ""
+    return ("rejected", "") if stops[-1].get("yours") else ("failed", stops[-1]["reason"])
 
 
 def latest(history: list[dict[str, Any]], repo: str, key: str) -> str:
@@ -51,7 +53,7 @@ def outcomes(history: list[dict[str, Any]], repo: str, key: str) -> list[tuple[s
 
 
 def streak(found: list[tuple[str, str]]) -> list[str]:
-    """Why each of the runs that failed in a row, up to the latest, did. A skip neither counts nor breaks the row."""
+    """Why each of the runs that failed in a row, up to the latest, did. A skipped or rejected run neither counts nor breaks the row."""
     reasons: list[str] = []
     for outcome, reason in reversed(found):
         if outcome == "success":

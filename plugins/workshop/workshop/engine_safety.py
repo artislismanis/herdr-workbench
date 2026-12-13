@@ -82,7 +82,7 @@ class Safety:
 
     def _release_quarantine(self, run: Run, outcome: str) -> None:
         """The run that tripped it no longer counts, as you dropped it or it finished after all."""
-        if outcome == "failed":
+        if outcome not in ("success", "skip"):
             return
         source = self.source_for(run)
         if label := getattr(source, "label", ""):
