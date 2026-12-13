@@ -297,11 +297,16 @@ class Prompts(unittest.TestCase):
         for name in ("ai-review.md", "ai-re-review.md"):
             (self.mine / name).write_text("Run /our-review.\n")
             text = prompt_text(name)
-            self.assertIn("`{run}/evidence.md` exists, judge every acceptance criterion yourself", text, name)
+            for words in ("`{run}/evidence.md` exists, judge every acceptance criterion yourself", "red for the wrong reason"):
+                self.assertIn(words, text, name)
             self.assertNotIn("implement.md", text, name)  # it holds the builder's own verdicts
 
+    def test_the_task_list_says_whether_its_a_bug(self):
+        (self.mine / "tasks.md").write_text("Plan it.\n")
+        self.assertIn("`Bug: yes` or `Bug: no`", prompt_text("tasks.md"))
+
     def test_prompts_of_your_own_keep_the_sections_workshop_reads(self):
-        for name, words in (("implement.md", ("| Criterion | Status | Evidence |", "## How to revert")), ("pr-text.md", ("`## Testing`", "## How to revert"))):
+        for name, words in (("implement.md", ("| Criterion | Status | Evidence |", "## Regression test", "## How to revert")), ("pr-text.md", ("`## Testing`", "## How to revert"))):
             (self.mine / name).write_text("Do it our way.\n")
             for word in words:
                 self.assertIn(word, prompt_text(name), name)

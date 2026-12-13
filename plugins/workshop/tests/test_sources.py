@@ -508,6 +508,21 @@ class TicketEdits(unittest.TestCase):
             source = GitHubSource(Path("/repo"), "ai")
             self.assertEqual((source.body("3"), source.labels("3")), ("Just this", ["x"]))
 
+    def test_a_github_bug_label_marks_the_ticket_a_bug(self):
+        for labels, bug in (([{"name": "Bug"}], True), ([{"name": "bugfix-later"}], False), ([], False)):
+            found = {"title": "T", "body": "B", "url": "u", "comments": [], "labels": labels}
+            with mock.patch("workshop.sources.run_json", return_value=found) as gh:
+                self.assertEqual(GitHubSource(Path("/repo"), "ai").get("3").bug, bug, labels)
+            self.assertIn("labels", gh.call_args.args[-1])
+
+    def test_a_jira_bug_issue_type_marks_the_ticket_a_bug(self):
+        source = JiraSource("r", "ai", [], {"base_url": "https://j.test", "email": "e", "token": "t"})
+        for kind, bug in (("Bug", True), ("Story", False)):
+            fields = {"summary": "S", "description": "D", "comment": {"comments": []}, "issuetype": {"name": kind}}
+            with mock.patch.object(source, "_call", return_value={"fields": fields}) as call:
+                self.assertEqual(source.get("A-1").bug, bug, kind)
+            self.assertIn("issuetype", call.call_args_list[0].args[1])
+
     def test_jira_rewrites_and_tags(self):
         source = JiraSource("r", "ai", [], {"base_url": "https://j.test", "email": "e", "token": "t"})
         with mock.patch.object(source, "_call", return_value={"fields": {"description": None, "labels": ["x"]}}) as call:

@@ -9,6 +9,7 @@ Write the PR description to `{run}/implement.md`: what changed and why, and what
 The description also has these sections, which workshop reads, so keep their form:
 
 - `## Acceptance criteria`: a table with the columns `| Criterion | Status | Evidence |`, with a row for each item in the ticket's Done when, or each requirement where it has none. Status is `pass`, `fail` or `unverified`. Evidence is something a person can rerun: a test's name, a command and what it printed, or a file and line. A `pass` needs evidence, and a `fail` sends the work back. Say `unverified` where you couldn't check.
+- `## Regression test`, only where the task list says `Bug: yes`: a `Test:` line with the id the repo's test command takes, such as `tests/test_cost.py::test_keeps_lines`, and a `Files:` line with the test files to lay over the base, comma separated. The test must fail without your fix, for the bug's own reason, and pass with it.
 - `## How to revert`: usually `Revert the squash commit.` Say more where a data, schema or config change makes it more than that.
 
 Run evals that cost model usage, such as prompt evals against a real model, only when the ticket asks for a measurement, and within the budget it names: stop at its cap and report what you have. Otherwise leave them to CI. Keep the whole report in `{run}/evals/`, and put the numbers in the PR description, with how many runs they rest on.

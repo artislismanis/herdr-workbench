@@ -1,4 +1,4 @@
-"""What the builder's report says about proof. Parsing only: no files, no git."""
+"""What the builder's report and the task list say about proof. Parsing only: no files, no git."""
 
 import re
 
@@ -7,6 +7,7 @@ from .review import section
 STATUSES = ("pass", "fail", "unverified")
 NOTHING = {"", "-", "–", "—", "n/a", "none"}  # evidence that is none
 CELL = re.compile(r"(?<!\\)\|")  # an escaped pipe belongs to its cell
+BUG = re.compile(r"^[-*\s]*\**Bug\**\s*:\**\s*yes\b", re.IGNORECASE | re.MULTILINE)
 
 
 def criteria(text: str) -> list[dict[str, str]] | None:
@@ -24,6 +25,23 @@ def criteria(text: str) -> list[dict[str, str]] | None:
         found = "|".join(evidence).strip().strip("|").strip()
         rows.append({"criterion": criterion, "status": status.strip("*`").strip().lower(), "evidence": "" if found.lower() in NOTHING else found, "line": line})
     return rows
+
+
+def regression(text: str) -> tuple[str, list[str]] | None:
+    """The test and the files to lay over the base, from `## Regression test`. None unless both are there."""
+    said = {}
+    for line in section(text, "regression test"):
+        if match := re.match(r"^[-*\s]*\**(Test|Files)\**\s*:\**\s*(.+?)\s*$", line):
+            said[match[1]] = match[2]
+    test = said.get("Test", "").strip("`")
+    files = [name.strip().strip("`").removeprefix("./") for name in said.get("Files", "").split(",")]
+    files = [name for name in files if name]
+    return (test, files) if test and files else None
+
+
+def bug_flag(tasks: str) -> bool:
+    """Whether the task list says `Bug: yes`."""
+    return bool(BUG.search(tasks))
 
 
 def table_problems(rows: list[dict[str, str]] | None) -> list[str]:

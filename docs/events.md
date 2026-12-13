@@ -413,11 +413,15 @@ A talk to prepare a ticket ended. Since 2026-11-01.
 
 ## `proof`
 
-The proof step checked the builder's acceptance criteria. Since 2026-12-13.
+The proof step checked the builder's acceptance criteria, and for a bug ran its regression test. Since 2026-12-13.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
+| `bug` | always | 2026-12-13 | whether the ticket is a bug |
 | `unverified` | always |  | how many criteria the builder couldn't check |
+| `skipped` | always | 2026-12-13 | true when a bug's test didn't run, as the repo has no `test` command |
+| `base` | always | 2026-12-13 | the test's exit code over the base, or `timeout`, empty if it didn't run |
+| `head` | always | 2026-12-13 | its exit code with the change, or `timeout`, empty if it didn't run |
 
 ## `pushed`
 

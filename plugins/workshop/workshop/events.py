@@ -152,7 +152,17 @@ EVENTS = {
         },
     ),
     "quarantined": Event("2026-12-13", "A ticket failed `quarantine_after` runs in a row, so it was labelled to keep it from being run again.", {"runs": Field("how many failed in a row"), "reasons": Field("a list of why each one stopped, oldest first")}),
-    "proof": Event("2026-12-13", "The proof step checked the builder's acceptance criteria.", {"unverified": Field("how many criteria the builder couldn't check")}),
+    "proof": Event(
+        "2026-12-13",
+        "The proof step checked the builder's acceptance criteria, and for a bug ran its regression test.",
+        {
+            "bug": Field("whether the ticket is a bug", "2026-12-13"),
+            "unverified": Field("how many criteria the builder couldn't check"),
+            "skipped": Field("true when a bug's test didn't run, as the repo has no `test` command", "2026-12-13"),
+            "base": Field("the test's exit code over the base, or `timeout`, empty if it didn't run", "2026-12-13"),
+            "head": Field("its exit code with the change, or `timeout`, empty if it didn't run", "2026-12-13"),
+        },
+    ),
     "queued": Event("2026-11-01", "A talk about a ticket settled its place in the queue, or took it out.", {"place": Field("`out`, or the place agreed as text, counted from 1")}),
     "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
     "rejected": Event("2026-10-31", "You said no at a gate.", {"note": NOTE}),
