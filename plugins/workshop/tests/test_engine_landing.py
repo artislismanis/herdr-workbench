@@ -294,6 +294,69 @@ class Deploy(unittest.TestCase):
         run = self.engine.land(self.engine.store.load(run.repo, run.key))
         self.assertEqual((len(self.tools.asked_reach), run.deployed), (asked + 1, "prod"))
 
+    def land_with_pr_head(self, head):
+        self.merged("main")
+        self.tools.pr["headRefOid"] = head
+        run = self.engine.land(self.delivered(pane="w5M:1"))
+        return run, [(e["type"], e.get("reason", "")) for e in self.engine.store.history() if e["type"] in ("tidied", "kept_worktree")]
+
+    def test_a_checkout_at_the_prs_head_is_tidied(self):
+        run, logged = self.land_with_pr_head("one")
+        self.assertEqual((run.worktree, self.tools.removed, self.tools.closed_workspaces, logged), ("", [self.tools.work], ["w5M:1"], [("tidied", "")]))
+
+    def test_a_checkout_only_behind_the_prs_head_is_tidied(self):
+        self.tools.behind_pr = True
+        run, logged = self.land_with_pr_head("updated")
+        self.assertEqual((run.worktree, self.tools.removed, self.tools.closed_workspaces, logged), ("", [self.tools.work], ["w5M:1"], [("tidied", "")]))
+
+    def test_a_checkout_with_commits_that_arent_on_the_pr_stays(self):
+        run, logged = self.land_with_pr_head("other")
+        self.assertEqual((run.worktree, self.tools.removed, logged), (str(self.tools.work), [], [("kept_worktree", "it has commits that aren't on the PR")]))
+
+    def test_a_checkout_behind_the_pr_with_uncommitted_changes_stays(self):
+        self.tools.behind_pr = self.tools.remove_fails = True
+        run, logged = self.land_with_pr_head("updated")
+        self.assertEqual((run.worktree, logged), (str(self.tools.work), [("kept_worktree", "wt: worktree has uncommitted changes")]))
+
+    def test_tidy_removes_a_kept_checkout_once_its_on_the_pr(self):
+        run, _ = self.land_with_pr_head("updated")
+        with self.assertRaisesRegex(ToolError, "Kept .*: it has commits that aren't on the PR"):
+            self.engine.tidy(run)
+        self.tools.behind_pr = True
+        self.assertIn("Tidied 7", self.engine.tidy(run))
+        self.assertEqual((self.engine.store.load("r", "7").worktree, self.tools.removed), ("", [self.tools.work]))
+
+    def test_tidy_clears_a_checkout_removed_by_hand_without_asking_github(self):
+        run = self.delivered(pane="w5M:1", agent="a", step_pane="w5M:2", step_agent="b", landed="merged", merged_by="ann")
+        shutil.rmtree(run.worktree)
+        with mock.patch.object(self.tools, "pr_state", side_effect=ToolError("GitHub is down")):
+            self.engine.tidy(run)
+        kept = self.engine.store.load("r", "7")
+        self.assertEqual((kept.worktree, kept.pane, kept.agent, kept.step_pane, kept.step_agent), ("", "", "", "", ""))
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces), ([], ["w5M:1"]))
+        self.assertIn("tidied", [e["type"] for e in self.engine.store.history()])
+        self.assertEqual(self.engine.tidy(kept), "7 has no worktree left to tidy.")
+
+    def test_tidy_leaves_a_checkout_that_may_still_be_needed(self):
+        for fields, why in (
+            ({"status": "running"}, "not done"),
+            ({"status": "parked"}, "not done"),
+            ({"opened": False}, "waiting for you"),
+            ({}, "still in review"),
+            ({"landed": "dropped"}, "was dropped"),
+        ):
+            run = replace(self.delivered(), **fields)
+            with self.subTest(why), self.assertRaisesRegex(ToolError, why):
+                self.engine.tidy(run)
+        self.assertEqual(self.tools.removed, [])
+
+    def test_tidy_leaves_a_checkout_another_run_shares(self):
+        run = self.delivered(landed="merged")
+        self.engine.store.save(replace(run, key="fix-7"))
+        with self.assertRaisesRegex(ToolError, "shares its worktree with r/fix-7"):
+            self.engine.tidy(run)
+        self.assertEqual(self.tools.removed, [])
+
     def test_preprod_is_told_once(self):
         self.merged("dev")
         run = self.engine.land(self.delivered())

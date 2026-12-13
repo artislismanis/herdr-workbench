@@ -157,6 +157,7 @@ class FakeTools:
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denied = []
         self.heads, self.ancestor = ["one", "two"], True
+        self.behind_pr = False
         self.ci, self.ci_head = [], ""
         self.marked = {}
         self.talks, self.focused = [], ""
@@ -306,6 +307,9 @@ class FakeTools:
 
     def contains(self, work, commit):
         return self.ancestor
+
+    def on_pr(self, work, url, pr_head):
+        return self.head(work) == pr_head or self.behind_pr
 
     def tracked_changes(self, work):
         return list(self.tracked)

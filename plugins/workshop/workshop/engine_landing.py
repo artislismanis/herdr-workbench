@@ -172,13 +172,37 @@ class Landing:
         self._move(run, "merged")
         self.save(run)
 
-    def _tidy(self, run: Run, landed_head: str = "") -> None:
+    def tidy(self, run: Run) -> str:
+        """Tries again to take away the checkout and workspace of a run that's over, and says why if they stay."""
+        over = run.landed or run.merged_by
+        refused = (
+            f"is {run.label}, not done" if run.status != "done"
+            else "is waiting for you to finish it" if run.with_you
+            else "was dropped, so its worktree is yours to keep or delete" if run.landed == "dropped"
+            else "has a PR still in review, which needs its checkout" if not (over or run.on_a_pr)
+            else ""
+        )
+        if refused:
+            raise ToolError(f"{run.key} {refused}.")
         if not run.worktree:
-            return
-        """A landed run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head that isn't the PR's has commits nobody pushed."""
+            return f"{run.key} has no worktree left to tidy."
+        if other := next((r for r in self.store.all() if (r.repo, r.key) != (run.repo, run.key) and r.worktree == run.worktree), None):
+            raise ToolError(f"{run.key} shares its worktree with {other.repo}/{other.key}, so it stays.")
+        head, path = "", run.worktree
+        # As when it landed: only a delivery's checkout holds the PR's commits. One removed by hand needs no answer from GitHub.
+        if Path(path).is_dir() and run.pr and not run.on_a_pr and not run.branch.endswith(AFTER_BRANCH):
+            head = self.tools.pr_state(run.pr)["headRefOid"]
+        if kept := self._tidy(run, head):
+            raise ToolError(f"Kept {path}: {kept}")
+        return f"Tidied {run.key}: worktree removed and workspace closed."
+
+    def _tidy(self, run: Run, landed_head: str = "") -> str:
+        """A landed run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head the PR's head doesn't contain has commits nobody pushed. Says why it stayed, or nothing."""
+        if not run.worktree:
+            return ""
         try:
             if Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
-                if landed_head and self.tools.head(Path(run.worktree)) != landed_head:
+                if landed_head and not self.tools.on_pr(Path(run.worktree), run.pr, landed_head):
                     raise ToolError("it has commits that aren't on the PR")
                 self.tools.remove_worktree(Path(run.repo_path), Path(run.worktree))
             self._forget_settings(run.worktree)
@@ -190,6 +214,8 @@ class Landing:
             self.tools.close_workspace(pane)  # last, as it can be the workspace this is running in
         except STOPS as failed:
             self.store.event(run, "kept_worktree", reason=str(failed))
+            return str(failed)
+        return ""
 
     def _open_fix_pr(self, run: Run, report: Path) -> None:
         """Opens the draft for a fix made after the merge, as the agent's token can't. The file is the agent's, so nothing in it is taken on trust."""
