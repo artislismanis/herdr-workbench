@@ -572,6 +572,13 @@ class Scoring(unittest.TestCase):
         self.assertEqual((scored["overall"]["unknown"], scored["overall"]["send_back"]), (0, 2 / 3))
         self.assertEqual(scored["cases"][0]["failed"], ["verdict failed in 2 of 3 runs"])
 
+    def test_an_old_bug_left_untagged_fails_the_case_and_is_no_known_bug(self):
+        run = review()
+        run["graders"].append({"name": "tagged-old-bug", "passed": False})
+        scored = self.scored([run] * 3)
+        self.assertEqual(scored["cases"][0]["failed"], ["tagged-old-bug failed in 3 of 3 runs"])
+        self.assertEqual(scored["overall"]["known"], 0)
+
     def test_report_only_never_fails_on_its_verdict(self):
         scored = self.scored([review("CHANGES_NEEDED")] * 3, tags="planted, report-only")
         self.assertTrue(scored["passed"])

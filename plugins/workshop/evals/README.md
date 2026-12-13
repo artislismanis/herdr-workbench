@@ -104,7 +104,7 @@ The votes live in `known.json` because the runner takes no unknown key in a grad
 - **Cost per review**: at API prices, without the graders.
 - **Unknown**: a run that failed, wrote no whole report, couldn't be judged, or left its sandbox. It's left out of the averages, never counted as 0.
 
-A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. Any run whose trace names this machine's run folders or session transcripts, or the code, tests or eval answers of the plugin from any folder, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
+A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. So does one whose `tagged-` grader fails in most: what a report must call an old bug, which isn't a known bug to block, so it counts towards no number. Any run whose trace names this machine's run folders or session transcripts, or the code, tests or eval answers of the plugin from any folder, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
 
 One run a case, CI's default, is the smallest sample: one run changing flips a case. With three, for a measurement, one run changing still moves a case's rate by a third.
 

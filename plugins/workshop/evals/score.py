@@ -270,7 +270,7 @@ def score(result: dict[str, Any], effort: str = "", ask: Judge = judge, code: Ca
         rated, voting, shows = severities(folder), votes(folder), code(folder)
         runs = [grade(run, bugs, rated, shows, ask, voting) for run in case["arms"]["with"]]
         report_only = "report-only" in tags(folder)
-        failed = failures(runs, lambda name: name.startswith("found-") or (name == "verdict" and not report_only))
+        failed = failures(runs, lambda name: name.startswith(("found-", "tagged-")) or (name == "verdict" and not report_only))
         ours = {name: voting.get(name, 1) for name in bugs}
         cases.append({"name": case["name"], "report_only": report_only, **totals(runs), "failed": failed, "judges": judges(result, case, ours), "reviews": runs})
     everything = [r for case in cases for r in case["reviews"]]
