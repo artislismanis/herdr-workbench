@@ -476,9 +476,9 @@ Terminal actions happen at once. Comments made on the ticket itself are read on 
 
 ## A ticket that keeps failing
 
-After 3 runs of a ticket in a row that stopped as `fix`, or that workshop dropped, workshop labels it `<label>-quarantined` (`ai-quarantined` with the default label) and tells you once, with why each run stopped. A run starts when the ticket is claimed, by `workshop start` or `--restart`, so one that's retried and stops again counts once. A run that finishes resets the count. One you drop doesn't count, and neither does a stop as `decide`. If the run that reached the limit is later dropped by you or finishes, the label comes off again.
+After 3 runs of a ticket in a row that stopped as `fix`, or that workshop dropped, workshop labels it `<label>-quarantined` (`ai-quarantined` with the default label) and tells you once, with why each run stopped. A run starts when the ticket is claimed, by `workshop start` or `--restart`, so one that's retried and stops again counts once. A run that finishes resets the count. One you drop doesn't count, and neither does a stop as `decide`, or one your no at a gate caused. If the run that reached the limit is later dropped by you or finishes, the label comes off again.
 
-`workshop start`, `--restart` included, refuses a quarantined ticket. Remove the label to let it run again: the count starts over. `workshop start <repo> <key> --override` runs it with the label on. Markdown intents have no labels, so there you're only told, and the file stays claimed. Set `quarantine_after` in the repo's table for another number, or 0 to turn it off. `workshop doctor` lists the quarantined tickets.
+`workshop start`, `--restart` included, refuses a quarantined ticket. Remove the label to let it run again: the count starts over. `workshop start <repo> <key> --override` runs it with the label on. Markdown intents have no labels, so nothing is refused there: you're told, and the file stays claimed. Set `quarantine_after` in the repo's table for another number, or 0 to turn it off. `workshop doctor` lists the quarantined tickets.
 
 ## Deploy
 
