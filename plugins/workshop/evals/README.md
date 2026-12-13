@@ -46,6 +46,8 @@ It runs your real `gh`, with your login. Trim what it wrote to the fields worksh
 
 Blind grading of two prompts' output, without knowing which wrote which, is a later step.
 
+The paid lane has no leak canary or held-out cases yet. Until it does, `stayed-inside` below is what catches a run that read the answers.
+
 ## Run the paid lane
 
 ```bash
