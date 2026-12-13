@@ -605,6 +605,17 @@ class Learning(unittest.TestCase):
         self.assertEqual(run.applied, [1, 2, 3, 4])
         self.assert_approved_three_done(run, path)
 
+    def test_an_approved_item_the_rework_added_stops_the_run_too(self):
+        run, four, _ = self.four_answered()
+        run = self.agent_writes(run, [*four[:3], {**four[3], "line": "Name it."}, {**self.DECISION, "line": "Fifth line."}])
+        self.assertTrue(run.reason.startswith("5 of 5:"), run.reason)
+        with mock.patch("workshop.learn.unbacked", lambda *_: {4: "a rule changed"}):
+            run = self.engine.approve(run)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("You approved proposal 5, Add the standing decision: Fifth line.", run.reason)
+        self.assertEqual([e["decided"] for e in self.logged("not_asked")], ["do"])
+        self.ticket.create.assert_not_called()
+
     def test_only_what_the_rework_changed_is_checked_again(self):
         run, four, path = self.four_answered()
         with mock.patch("workshop.learn.unbacked", lambda proposals, *_: dict.fromkeys(range(len(proposals)), "no")):

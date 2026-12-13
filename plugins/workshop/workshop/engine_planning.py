@@ -315,7 +315,7 @@ class Planning:
             else:
                 self.store.event(run, "not_asked", what=what, why=why[place])
         if approved:
-            was = answered or proposals  # named as you saw it
+            was = answered + proposals[len(answered) :]  # named as you saw it, and one the rework added as it is
             named = " ".join(f"You approved proposal {place + 1}, {self._what(run, was[place])}, but its rework isn't backed: {why[place]}." for place in approved)
             raise Park(f"{named} Drop the sweep, or put the version you approved back in {self.store.files(run) / 'proposals.json'} and retry.")
         if run.revised:
