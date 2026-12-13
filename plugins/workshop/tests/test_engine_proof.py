@@ -231,6 +231,16 @@ class Bugs(Proving):
         self.assertEqual((logged["bug"], logged["base"], logged["head"], logged["skipped"]), (True, "1", "0", False))
         self.assertIn("evidence.md", self.tools.prompts[-1][1])
 
+    def test_a_report_rewritten_during_the_base_run_cant_swap_the_test(self):
+        run = self.to_proof()
+        other = "\n\n## Regression test\n\nTest: tests/test_b.py::other\nFiles: tests/test_b.py"
+        (self.kept() / "implement.md").write_text(built(regression=other), encoding="utf-8")
+        self.ran(self.ran(run, "base", 1), "head", 0)
+        self.assertEqual([env["TEST"] for env in self.tools.envs], ["tests/test_a.py::test_keeps"] * 2)
+        proof = self.file("proof.md")
+        self.assertIn("TEST=tests/test_a.py::test_keeps", proof)
+        self.assertNotIn("test_b", proof)
+
     def test_green_at_the_base_blocks(self):
         self.assertIn("proves nothing", self.sent_back(self.proved(0, 0)))
 

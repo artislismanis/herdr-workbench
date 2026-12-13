@@ -115,6 +115,7 @@ class Run:
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them
+    proof_test: str = ""  # the test both runs are of, so a report rewritten between them can't swap it
     proof_laid: bool = False  # the worktree may hold proof_base, so nothing else may read or commit it until it's put back
 
     @property

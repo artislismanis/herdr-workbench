@@ -81,18 +81,18 @@ class Proof:
         elif kept := self.tools.in_the_way(work, run.proof_tree, run.proof_base):
             raise Park(f"The proof's base run would write over files that git doesn't hold for this change, such as ignored ones: {', '.join(kept)}. Move them out of {work}, then retry.")
         else:
-            run.proof_laid = True
+            run.proof_laid, run.proof_test = True, test[0]  # pinned, so both runs are of the one test
             self.save(run)  # before a file moves, so a tick killed here still puts them back
             self.tools.lay_tree(work, run.proof_tree, run.proof_base)
-            self._run_test(run, step, "base", test[0])
+            self._run_test(run, step, "base")
             self.store.event(run, "step", step=step["id"], state="running")
 
-    def _run_test(self, run: Run, step: dict[str, Any], side: str, test: str) -> None:
+    def _run_test(self, run: Run, step: dict[str, Any], side: str) -> None:
         files = self.store.files(run)
         finished = files / f"proof-{side}.exit"
         finished.unlink(missing_ok=True)
         # No bytecode, as a file swapped within a second can keep its size, and Python would run the old one.
-        env = {"TEST": test, "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {"TEST": run.proof_test, "PYTHONDONTWRITEBYTECODE": "1"}
         run.command_pid = self.tools.start_command(run.commands["test"], Path(run.worktree), files / f"proof-{side}.log", finished, "workshop advance", limit=self._proof_limit(run, step), env=env)
         run.phase, run.started_at = f"proof-{side}", self.clock()
         self.save(run)  # or a tick that died now would lose the test's pid, and the next would swap files under it
@@ -131,21 +131,18 @@ class Proof:
                 f"The proof's {side} run {CHANGED}: {touched}. The files before it are tree {run.proof_tree}, and now {now}. "
                 f"`git diff {run.proof_tree} {now}` shows the changes, `git show {run.proof_tree}:<path> > <path>` restores a file, and delete one that's new."
             )
-        built = regression(self._built(run))
-        if not built:
-            raise Park("The builder's report no longer names its regression test.")
         if side == "base":
-            self._run_test(run, step, "head", built[0])
+            self._run_test(run, step, "head")
             return
         results = {name: (files / f"proof-{name}.exit").read_text(encoding="utf-8").strip() for name in ("base", "head")}
         problems = [GREEN_AT_BASE] if results["base"] == "0" else []
         if results["head"] != "0":
             problems.append("With the change the test " + ("ran past its time limit." if results["head"] == "timeout" else f"fails, with exit code {results['head']}."))
         red = "ran past its time limit at the base" if results["base"] == "timeout" else "red at the base"
-        runs = [self._run_report(run, name, built[0], results[name]) for name in ("base", "head")]
+        runs = [self._run_report(run, name, results[name]) for name in ("base", "head")]
         self._proof_done(run, step, problems, f"{red}, green with the change.", runs=runs, results=results)
 
-    def _run_report(self, run: Run, side: str, test: str, result: str) -> str:
+    def _run_report(self, run: Run, side: str, result: str) -> str:
         log = self.store.files(run) / f"proof-{side}.log"
         tail = ""
         if log.exists():
@@ -153,7 +150,7 @@ class Proof:
                 tail = "".join(deque(lines, TAIL)).rstrip()
         ended = "stopped at its time limit" if result == "timeout" else f"exit code {result}"
         title = "Base: the change's test files over the base" if side == "base" else "Head: the change"
-        return f"## {title}\n\n`{run.commands['test']}` with `TEST={test}`: {ended}. The full output is in `{log}`.\n\n~~~~\n{tail}\n~~~~"
+        return f"## {title}\n\n`{run.commands['test']}` with `TEST={run.proof_test}`: {ended}. The full output is in `{log}`.\n\n~~~~\n{tail}\n~~~~"
 
     def _keep_disputed(self, run: Run) -> None:
         """Copies out the findings the builder thinks are wrong."""
