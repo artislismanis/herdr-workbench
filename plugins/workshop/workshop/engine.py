@@ -18,6 +18,7 @@ from .engine_rules import Rules
 from .engine_safety import Safety
 from .engine_steps import Steps
 from .engine_writes import Writes
+from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .review import decisions
 from .shell import Offline
@@ -82,6 +83,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
+        self._close_findings(run, "the run was restarted")
+        self._keep_earlier(self.store.files(run) / FINDINGS)  # a new claim settles nothing from the last
         if old and below and below != old.below and run.worktree:
             self._write_brief(run)  # its branch starts from somewhere new
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)

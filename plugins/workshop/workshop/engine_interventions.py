@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .cost import figures, summary
-from .engine_base import OTHERS, Park, REVIEW_CALL, STOPS, WAITING, _agreed_as
+from .engine_base import OTHERS, Park, REVIEW_CALL, STOPS, WAITING, _agreed_as, _sorts_findings
 from .store import Run, run_fields
 
 
@@ -177,6 +177,11 @@ class Interventions:
                 return run
         self._post(run, f"Passed {step['id']} by hand. {note}".strip())
         self.store.event(run, "passed", step=step["id"], note=note)
+        if _sorts_findings(step):
+            try:
+                self._record_findings(run, step, "waved", note or "passed by hand")
+            except STOPS as failed:  # the numbers never stop a pass
+                self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.reason, run.blocked_at, run.next_prompt, run.cut_step, run.wake_at = "running", "", 0.0, "", "", 0.0
@@ -220,6 +225,12 @@ class Interventions:
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
+        try:
+            if run.current and _sorts_findings(run.current):  # what a round that stopped partway raised
+                self._record_findings(run, run.current)
+            self._close_findings(run, reason or "the run was dropped")
+        except STOPS as failed:  # the numbers never stop a drop
+            self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         if run.fixing:
             self._leave_head(run)
         if run.merged_by:  # the work has merged, so only the checks stop, and the ticket still follows the PR to prod
@@ -410,7 +421,7 @@ class Interventions:
             "agent": run.agent,
             "step_pane": run.step_pane,
             "step_agent": run.step_agent,
-            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow")][-8:]],
+            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow", "finding")][-8:]],
             "cost": figures(events),
         }
 

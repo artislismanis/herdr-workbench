@@ -61,13 +61,14 @@ Something workshop tried between steps failed, such as reading a PR or asking th
 
 ## `checked`
 
-A review's new blocking findings were checked against the code. Since 2026-12-07.
+A review's new blocking findings were checked against the code, or findings an earlier round had settled were raised again. Since 2026-12-07.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `step` | always |  | the step's id |
 | `kept` | always |  | the ids that still send work back |
 | `dropped` | always |  | the ids moved to the report's Checked and dropped |
+| `repeats` | sometimes | 2026-12-13 | the ids dropped as settled in an earlier round, with the code under them unchanged |
 
 ## `ci_started`
 
@@ -142,6 +143,20 @@ A stopped run was ended without finishing. Since 2026-10-31.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | why, as text |
+
+## `finding`
+
+A finding of a delivery's ai-review got its outcome. Once a finding in each claim. Since 2026-12-13.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the review step's id |
+| `id` | always |  | the finding's id, such as `F1` |
+| `kind` | always |  | `blocking`, `note`, `needs you` or `pre-existing` |
+| `outcome` | always |  | `fixed`, `dropped`, `disputed`, `accepted` or `open` |
+| `round` | always |  | the round of the step that raised it |
+| `model` | always |  | the model of that round, empty if not recorded |
+| `reason` | sometimes |  | what was said as it was settled |
 
 ## `finished`
 

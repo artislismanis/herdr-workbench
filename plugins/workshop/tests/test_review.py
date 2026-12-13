@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.review import decisions, drop_findings, finding_blocks, findings, load_notes, place, review_report, risk_view, with_needs_you  # noqa: E402
+from workshop.review import addressed, decisions, drop_findings, finding_blocks, findings, load_notes, place, review_report, risk_view, with_needs_you  # noqa: E402
 
 FILES = [{"path": "a.py", "hunks": [{"newRange": [3, 5]}, {"newRange": [10, 10]}]}]
 
@@ -246,6 +246,16 @@ class CheckedFindings(unittest.TestCase):
     def test_a_drop_that_would_lose_another_finding_is_not_made(self):
         with mock.patch("workshop.review._spans", return_value=[({"id": "F1", "summary": "Total"}, 2, 9)]):
             self.assertEqual(drop_findings(self.REPORT, self.GONE), self.REPORT)
+
+
+class Outcomes(unittest.TestCase):
+    def test_a_pre_existing_finding_parses_either_way(self):
+        report = "## Findings\n\n### F3 pre-existing: Old\n\n- F4 (a.py:3) pre-existing: Older\n\nVERDICT: PASS\n"
+        self.assertEqual([(f["id"], f["kind"], f["location"]) for f in findings(report)], [("F3", "pre-existing", ""), ("F4", "pre-existing", "a.py:3")])
+
+    def test_addressed_bullets_give_each_outcome_and_skip_a_malformed_one(self):
+        report = "## Addressed\n\n- F1 fixed: a.py:3 checks it\n- F2 Withdrawn: it can't happen\n* F3 disputed: the caller checks\n- F4 accepted:\n- F5 is fixed now\n- F6: fixed\n\n## Handover\n\n- F7 fixed: not here\n"
+        self.assertEqual(addressed(report), {"F1": ("fixed", "a.py:3 checks it"), "F2": ("withdrawn", "it can't happen"), "F3": ("disputed", "the caller checks"), "F4": ("accepted", "")})
 
 
 if __name__ == "__main__":

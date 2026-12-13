@@ -11,11 +11,13 @@ SAFE = ("new tests", "docs", "logging", "refactor with no behaviour change", "de
 HEADING = re.compile(r"^(#{1,6})(?:\s+(.*?))?\s*$")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 WHERE = r"\(([^()]*:\d+[^()]*)\)"  # the "(path:line)" a reviewer may put after the id
-FINDING = re.compile(rf"^(F\d+) +(?:{WHERE} +)?(blocking|note|needs you): +(.+)$", re.IGNORECASE)
+FINDING = re.compile(rf"^(F\d+) +(?:{WHERE} +)?(blocking|note|needs you|pre-existing): +(.+)$", re.IGNORECASE)
 # The one bullet that counts: with its location first, it can only be meant as a finding.
-BULLET = re.compile(rf"^[-*] +(F\d+) +{WHERE} +(blocking|note|needs you): +(.+)$", re.IGNORECASE)
+BULLET = re.compile(rf"^[-*] +(F\d+) +{WHERE} +(blocking|note|needs you|pre-existing): +(.+)$", re.IGNORECASE)
 # A line that reads as a finding, however it's marked up.
-SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*(?:\([^()]*:\d+[^()]*\)[^A-Za-z0-9]*)?(?:blocking|note|needs you)\b[*_` ]*(?:[:|)\]–—-]|$)", re.IGNORECASE)
+SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*(?:\([^()]*:\d+[^()]*\)[^A-Za-z0-9]*)?(?:blocking|note|needs you|pre-existing)\b[*_` ]*(?:[:|)\]–—-]|$)", re.IGNORECASE)
+# How a re-review says what became of a finding it closed.
+ADDRESSED = re.compile(r"^[-*] +(F\d+) +(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
 BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Background|Bottom line|Ask):\*{0,2}\s*(.+)$")
 
@@ -105,6 +107,11 @@ def findings(text: str) -> list[dict[str, str]] | None:
     """What's under `## Findings`: each one's id, kind, summary, location and what was last tried. The reviewer writes this by hand, so no section or anything odd means none are known, which isn't the same as none."""
     parsed = _parsed(text)
     return None if parsed is None else [finding for _, finding in parsed[0]]
+
+
+def addressed(text: str) -> dict[str, tuple[str, str]]:
+    """How each finding under `## Addressed` was closed, and what was said, by id. A bullet written any other way says nothing, so its finding isn't settled."""
+    return {match[1].upper(): (match[2].lower(), match[3].strip()) for line in section(text, "addressed") if (match := ADDRESSED.match(line))}
 
 
 def _spans(text: str) -> list[tuple[dict[str, str], int, int]]:

@@ -52,7 +52,12 @@ EVENTS = {
             "note": NOTE,
         },
     ),
-    "checked": Event("2026-12-07", "A review's new blocking findings were checked against the code.", {"step": STEP, "kept": Field("the ids that still send work back"), "dropped": Field("the ids moved to the report's Checked and dropped")}),
+    "checked": Event(
+        "2026-12-07",
+        "A review's new blocking findings were checked against the code, or findings an earlier round had settled were raised again.",
+        {"step": STEP, "kept": Field("the ids that still send work back"), "dropped": Field("the ids moved to the report's Checked and dropped")},
+        {"repeats": Field("the ids dropped as settled in an earlier round, with the code under them unchanged", "2026-12-13")},
+    ),
     "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}),
     "ci_started": Event("2026-11-22", "The repo's `ci` command was run to start checks on a draft PR."),
     "claimed": Event(
@@ -69,6 +74,19 @@ EVENTS = {
     "deployed": Event("2026-11-01", "A merged PR was first seen in an environment.", {"environment": Field("`preprod` or `prod`")}),
     "discarded": Event("2026-12-01", "A read-only step changed files that were clean before it, so workshop put them back and took its report.", {"step": STEP, "paths": Field("the files put back or removed")}),
     "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
+    "finding": Event(
+        "2026-12-13",
+        "A finding of a delivery's ai-review got its outcome. Once a finding in each claim.",
+        {
+            "step": Field("the review step's id"),
+            "id": Field("the finding's id, such as `F1`"),
+            "kind": Field("`blocking`, `note`, `needs you` or `pre-existing`"),
+            "outcome": Field("`fixed`, `dropped`, `disputed`, `accepted` or `open`"),
+            "round": Field("the round of the step that raised it"),
+            "model": Field("the model of that round, empty if not recorded"),
+        },
+        {"reason": Field("what was said as it was settled")},
+    ),
     "finished": Event(
         "2026-10-31",
         "A run delivered its PR.",

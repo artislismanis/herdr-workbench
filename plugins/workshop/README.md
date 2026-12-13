@@ -62,9 +62,9 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 | `needs-you` | `runs` | The run fields, `next` (what to do) and `choices` |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless its source failed) |
-| `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `sent_back`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back` |
+| `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `sent_back`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share` |
 
-`choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures only. Shadow verdicts, outcomes by month, cache writes, setup tokens, the cost split and prepare cost by size are text only.
+`choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures and the findings' outcomes only. Shadow verdicts, outcomes by month, cache writes, setup tokens, the cost split and prepare cost by size are text only.
 
 A `decide` run stopped as planned, at a gate, with a question or over its budget (see Cost). A `fix` run stopped because something went wrong. Neither counts towards `max_active`, so agents can keep starting tickets while your pile grows. `max_waiting` stops that: with that many items waiting on you, no new tickets or sweeps start, and the board says `held`. Reviews and replies you start yourself still run. It's off by default.
 
@@ -195,8 +195,23 @@ A read-only step that comes round again in a delivery, such as after a CI rerun,
 | `blocking` | A bug, a security problem, data loss, a requirement not met, or tests that test nothing. A fault the reviewer reproduced, or one that loses data, blocks however rare its input | `CHANGES_NEEDED` sends it back to `implement`, which fixes only these |
 | `note` | Something that doesn't change behaviour, such as naming, comments, docs or structure | Nothing is sent back. It waits in hunk at self-review, for you to keep or drop |
 | `needs you` | A redesign, a bigger scope, or a security fix the reviewer can't see how to make | `NEEDS_YOU` stops the run for you. Go with its recommendation, pass it as it is, or say what to do instead, and the review runs again with your answer |
+| `pre-existing` | A fault already there at the base, whatever the change does, as the reviewer finds it with git. A line outside the diff isn't the test: a change that breaks a caller it didn't touch still blocks | Nothing is sent back. It's in the handover and the notes as a candidate follow-up: workshop files no ticket for it itself |
+
+A finding names the class of bug and every place in the diff where it occurs, so that one round of fixes clears it. A builder that thinks a `blocking` finding is wrong changes nothing for it and says why under `## Disputed`, and the next review decides.
 
 Before a new `blocking` finding sends work back, a cheaper model (`sonnet`) checks it against the code, reading callers and guards outside the diff too. It's a call of its own, so the reviewer doesn't judge its own findings, and it runs once a round, only when there's a new blocking finding. When in doubt it keeps the finding, as it does if the call fails. A dropped one moves to `## Checked and dropped` in `ai-review.md`, with the reason. If none is left to send back, the reviewer is asked to finish its report to match.
+
+Each finding gets an outcome, kept in the run's `findings.json` and logged as a `finding` event, once a finding in each claim:
+
+| Outcome | When |
+|---|---|
+| `fixed` | A later review lists it under `## Addressed` as fixed |
+| `dropped` | The check above dropped it, or the reviewer withdrew it |
+| `disputed` | The builder or you said it's wrong, and the review agreed |
+| `accepted` | Kept as it is: by your answer, by your `pass` at the review, or as a `note` still there when the review passes |
+| `open` | Still unsettled when the run was dropped or restarted, a `pre-existing` finding handed on at a pass, or a finding a pass says nothing of |
+
+A finding settled as anything but `open` and raised again is moved to `## Checked and dropped`, unless a file it names as `path:line` has changed since the round that settled it, or it names no file that can be found. It's the same finding by its id, so one that comes back under a new id gets through: the prompts, not the code, keep a reviewer to the earlier id.
 
 A finding can give its location first, as in `### F1 (a.py:3) blocking: one line` or `- F1 (a.py:3) blocking: one line`.
 
@@ -578,6 +593,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
 | Setup tokens by step | The first turn's input of a new agent, before it has done anything, as an average before and after the trimmed launch, such as `12,310 after (4)` |
 | PR watch, GitHub calls per tick | For each repo that watches, the ticks with a watched PR, the GitHub reads the watch made per tick, and the ticks that fell back to single reads. Logged about hourly |
+| Findings by kind, by model, by month | What became of the review's findings (see Pipelines): each outcome's count, the share fixed, which is how often the review was right, and the share disputed or dropped, which is its noise. By the model that raised them, and the month they were settled |
 | Why runs stopped | By kind: login, budget, watch, conflict, round cap, time limit, agent gone, question, Copilot, CI or other |
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |

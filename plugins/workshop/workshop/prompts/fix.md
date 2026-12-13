@@ -2,7 +2,7 @@ The {sender} step asked for changes. Fix what it found, nothing else. Check your
 
 <!-- workshop -->
 
-Its report is `{report}`. Where it marks its findings by kind, fix only the `blocking` ones, and leave each `note` to the person. Where it marks none, fix what it found. {commits}
+Its report is `{report}`. Where it marks its findings by kind, fix only the `blocking` ones, and leave each `note` to the person, and each `pre-existing` one too. If you think a `blocking` finding is wrong, change no code for it: list it in your report under `## Disputed`, as `- F1: why`, and the reviewer decides. Where it marks none, fix what it found. {commits}
 
 When you're done, write `{out}` again, updated for what you changed.
 
