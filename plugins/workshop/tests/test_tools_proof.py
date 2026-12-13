@@ -91,6 +91,33 @@ class RedToGreen(unittest.TestCase):
         self.tools.lay_tree(self.work, base, head)
         self.assertEqual(self.read("tests_new/test_add.py"), TEST)
 
+    def in_the_way(self):
+        head = self.tools.proof_snapshot(self.work)
+        base, _ = self.tools.base_tree(self.work, self.base, head, [])
+        return self.tools.in_the_way(self.work, head, base)
+
+    def test_what_the_change_holds_is_never_in_the_way(self):
+        self.assertEqual(self.in_the_way(), [])
+
+    def test_an_ignored_file_where_the_base_has_one_is_in_the_way_and_left_alone(self):
+        self.git("rm", "-q", "--cached", "add.py")
+        self.write(".gitignore", "*.log\n.env\nadd.py\n")
+        self.write("add.py", "my own\n")
+        self.assertEqual(self.in_the_way(), ["add.py"])
+        self.assertEqual(self.read("add.py"), "my own\n")
+
+    def test_an_ignored_file_where_the_base_needs_a_folder_or_inside_one_it_needs_gone_is_in_the_way(self):
+        self.write("conf/a.txt", "a\n")
+        self.write("build", "b\n")
+        self.git("add", "conf", "build")
+        self.git("commit", "-qm", "more base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.git("rm", "-rq", "conf", "build")
+        self.write(".gitignore", "*.log\n.env\nconf\n")
+        self.write("conf", "mine\n")
+        self.write("build/out.log", "mine too\n")
+        self.assertEqual(self.in_the_way(), ["build/out.log", "conf"])
+
     def test_a_listed_file_the_change_doesnt_have_is_missing(self):
         head = self.tools.proof_snapshot(self.work)
         _, missing = self.tools.base_tree(self.work, self.base, head, ["no/such.py", "../outside.py", "/etc/hosts", ".env"])

@@ -143,7 +143,7 @@ class FakeTools:
         self.reviews, self.review_notes, self.open_already = [], None, False
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
         self.commands, self.stopped, self.limits = [], [], []
-        self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails = [], [], [], [], False
+        self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked = [], [], [], [], False, []
         self.dead = set()  # pids of commands that were killed
         self.touched_files, self.touched_between = [], ()
         self.changed, self.commits, self.pushes = [], [], 0
@@ -297,6 +297,9 @@ class FakeTools:
 
     def base_tree(self, work, base, head, files):
         return "base-tree", list(self.missing)
+
+    def in_the_way(self, work, head, base):
+        return list(self.blocked)
 
     def lay_tree(self, work, before, after):
         if self.lay_fails:

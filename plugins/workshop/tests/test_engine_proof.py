@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import shutil
 import unittest
 
 from fakes import Case, Ticket, to_draft
@@ -99,6 +100,14 @@ class Bugs(Proving):
         self.tools.missing = ["tests/test_a.py"]
         self.assertIn("lists tests/test_a.py", self.sent_back(self.to_proof(bug="yes")))
         self.assertEqual(self.tools.laid, [])
+
+    def test_a_file_of_yours_where_the_base_has_one_stops_the_run_before_anything_is_laid(self):
+        self.tools.blocked = ["config.json"]
+        run = self.to_proof(bug="yes")
+        self.assertEqual((run.status, run.proof_laid, self.tools.laid, self.tools.commands), ("parked", False, [], []))
+        self.assertIn("config.json", run.reason)
+        self.tools.blocked = []
+        self.assertEqual(self.engine.retry(run).phase, "proof-base")
 
     def test_red_at_the_base_and_green_with_the_change_passes(self):
         run = self.to_proof(bug="yes")
@@ -237,6 +246,34 @@ class Interrupted(Proving):
         self.tools.lay_fails = False
         run = self.engine.retry(run)
         self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1]), ("running", False, "head-tree"))
+
+    def test_a_checkout_that_went_and_couldnt_be_made_again_is_never_restored_into(self):
+        def fails(*args, **kwargs):
+            raise OSError("disk full")
+
+        run = self.to_proof(bug="yes")
+        shutil.rmtree(run.worktree)
+        self.tools.worktree = fails
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.worktree, run.proof_laid), ("parked", "", False))
+        self.engine.drop(run)
+        self.assertEqual(self.tools.laid, ["base-tree"])
+
+    def test_an_empty_worktree_is_never_restored_into(self):
+        for stop in ("drop", "restart"):
+            with self.subTest(stop=stop):
+                self.setUp()
+                run = self.to_proof(bug="yes")
+                self.tools.lay_fails = True
+                run = self.ran(run, "base", 1)
+                self.tools.lay_fails = False
+                run.worktree = ""
+                self.engine.save(run)
+                if stop == "drop":
+                    self.engine.drop(run)
+                else:
+                    self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source, restart=True, commands=self.commands)
+                self.assertEqual(self.tools.laid, ["base-tree"])
 
     def test_dropping_a_run_puts_the_files_back(self):
         run = self.to_proof(bug="yes")

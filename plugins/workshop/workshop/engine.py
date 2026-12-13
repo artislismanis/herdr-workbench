@@ -54,7 +54,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 prompt_text(name, repo_path, repo)
             except PipelineError as missing:
                 raise Park(str(missing)) from missing
-        if restart and self.store.exists(repo, key) and (left := self.store.load(repo, key)).proof_laid and Path(left.worktree).is_dir():
+        if restart and self.store.exists(repo, key) and (left := self.store.load(repo, key)).proof_laid:
             self._restore_proof(left)  # the new run keeps the worktree
         # Read now, as origin's base moving on while the fix is checked mustn't stop it.
         base_tip = self.tools.tip(repo_path, base) if resolving else ""
@@ -239,6 +239,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.pane:
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
+        run.proof_laid = False  # the base's files went with the folder
         if run.phase.startswith("proof-"):  # the test runs in a folder that's gone
             self.tools.stop_command(run.command_pid)
             run.command_pid, run.phase = 0, ""

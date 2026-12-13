@@ -902,6 +902,23 @@ class Tools:
                     run("git", "update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip(), missing
 
+    def in_the_way(self, work: Path, head: str, base: str) -> list[str]:
+        """The files on disk that laying base over head would overwrite or delete, and head doesn't hold, so nothing could put them back."""
+        held = set(_names(work, "ls-tree", "-r", "--name-only", head))
+        found = set()
+        for name in _names(work, "diff-tree", "-r", "--no-renames", "--name-only", "--diff-filter=A", head, base):
+            path = work
+            for part in Path(name).parts:
+                path = path / part
+                if path.is_symlink() or not path.is_dir():
+                    if os.path.lexists(path) and (at := path.relative_to(work).as_posix()) not in held:
+                        found.add(at)
+                    break
+            else:  # a folder where base has a file, which goes with all that's in it
+                inside = (Path(folder) / entry for folder, folders, names in os.walk(path) for entry in [*names, *(f for f in folders if (Path(folder) / f).is_symlink())])
+                found.update(at for file in inside if (at := file.relative_to(work).as_posix()) not in held)
+        return sorted(found)
+
     def lay_tree(self, work: Path, before: str, after: str) -> None:
         """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""
         differ = ["diff-tree", "-r", "--no-renames", "--name-only"]

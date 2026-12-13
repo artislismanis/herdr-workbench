@@ -42,7 +42,8 @@ class Proof:
 
     def _restore_proof(self, run: Run) -> None:
         """Puts the change's files back where a base run left the base's."""
-        if not run.proof_laid:
+        # An empty path is the current folder to Path and git, and that's someone else's checkout.
+        if not run.proof_laid or not run.worktree or not Path(run.worktree).is_dir():
             return
         self.tools.lay_tree(Path(run.worktree), run.proof_base, run.proof_tree)
         run.proof_laid = False
@@ -78,6 +79,8 @@ class Proof:
             self._proof_done(run, step, problems, "")
         elif not run.commands.get("test"):
             self._proof_done(run, step, [], "unverified. The repo has no `test` command, so the regression test wasn't run.", skipped=True)
+        elif kept := self.tools.in_the_way(work, run.proof_tree, run.proof_base):
+            raise Park(f"The proof's base run would write over files that git doesn't hold for this change, such as ignored ones: {', '.join(kept)}. Move them out of {work}, then retry.")
         else:
             run.proof_laid = True
             self.save(run)  # before a file moves, so a tick killed here still puts them back
