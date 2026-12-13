@@ -92,6 +92,7 @@ class Table(Case):
         run = self.finish_agent(run, run.step_agent, "implement", built() + "\nVERDICT: RERUN\n")
         self.assertNotEqual(run.current["id"], "implement")
         self.assertNotIn("proof", run.loops)
+        self.assertEqual(len([e for e in self.engine.store.events(run) if e["type"] == "proof"]), 2)
 
     def test_the_copilot_fix_is_told_to_keep_the_table(self):
         self.assertIn("has `## Acceptance criteria` and `## How to revert`, both sections too", prompt_text("fix-copilot.md"))
