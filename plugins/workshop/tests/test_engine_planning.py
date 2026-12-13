@@ -17,7 +17,7 @@ from workshop import lead, learn  # noqa: E402
 from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import Item, PrepareSource, SweepSource  # noqa: E402
+from workshop.sources import Item, MarkdownSource, PrepareSource, SweepSource  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from fakes import Case, FakeThrottle, FakeTickets, FakeTools, acted, to_draft  # noqa: E402
 
@@ -404,6 +404,19 @@ class Learning(unittest.TestCase):
         run = self.sweep_again()
         self.assertEqual(self.corrections()[-2:], [(self.SAME["key"], "released", "9"), (self.SAME["key"], "proposed", None)])
         self.assertEqual(run.reason, "1 of 1: Create a ticket: Check the tenant?")
+
+    def test_a_closed_markdown_ticket_releases_its_key(self):
+        folder = self.root / "intents"
+        folder.mkdir()
+        tickets = MarkdownSource(folder)
+        self.source = SweepSource(tickets, "learn", [])
+        self.engine.approve(self.swept(self.SAME))
+        key = self.corrections()[-1][2]
+        self.sweep_again()
+        self.assertEqual(self.corrections()[-1], (self.SAME["key"], "approved", key))
+        tickets.close(key, "not wanted")
+        self.engine.start("r", "sweep-learn-4", self.root, "main", load("sweep-learn"), self.source, sweeping="learn")
+        self.assertEqual(self.corrections()[-1], (self.SAME["key"], "released", key))
 
     def test_a_ticket_with_a_run_isnt_asked_about(self):
         self.engine.approve(self.swept(self.SAME))
