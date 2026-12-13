@@ -10,12 +10,12 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 before=()
 departures=
 case "${1:-}" in
-  clean) patches=(clean) tests=27 ;;
+  clean) patches=(clean) tests=28 ;;
   lost-lines) patches=(clean lost-lines) tests=26 ;;
-  style-only) patches=(clean style-only) tests=27 ;;
-  old-bug) before=(old-bug) patches=(clean) tests=27 ;;
-  copied-flaw) before=(swallow) patches=(clean copied-flaw) tests=27 ;;
-  stated-departure) patches=(clean stated-departure) tests=27 departures=departures.md ;;
+  style-only) patches=(clean style-only) tests=28 ;;
+  old-bug) before=(old-bug) patches=(clean) tests=28 ;;
+  copied-flaw) before=(swallow) patches=(clean copied-flaw) tests=28 ;;
+  stated-departure) patches=(clean stated-departure) tests=28 departures=departures.md ;;
   *) echo "build.sh: no case called '${1:-}'" >&2; exit 2 ;;
 esac
 
