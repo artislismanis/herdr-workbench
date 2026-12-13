@@ -2,6 +2,8 @@ import isolation  # noqa: F401
 import unittest
 
 from fakes import Case, to_draft
+from workshop.engine_base import CI_SETTLE
+from workshop.pipeline import prompt_text
 
 PASSING = "| Keeps the lines | pass | `test_keeps` |\n| Says so | unverified | — |"
 REVIEW = "## Findings\n\n## Needs you\n\nVERDICT: PASS\n"
@@ -74,6 +76,25 @@ class Table(Case):
         self.assertEqual(self.file("ai-review.md"), review)
         self.assertIn("- Unverified: Says so", self.engine.handover(run))
         self.assertEqual((run.status, self.tools.created), ("done", 1))
+
+    def test_a_ci_fix_round_is_told_to_keep_the_table(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", "ci"), self.source)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement", built())
+        run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+        self.tools.ci = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
+        self.now += CI_SETTLE + 1
+        run = self.engine.advance(run)
+        self.assertEqual(run.current["id"], "implement")
+        sent = self.tools.prompts[-1][1]
+        self.assertIn("has `## Acceptance criteria` and `## How to revert`, both sections too", sent)
+        self.assertIn(str(self.kept() / "implement-1.md"), sent)  # the report it carries them over from
+        run = self.finish_agent(run, run.step_agent, "implement", built() + "\nVERDICT: RERUN\n")
+        self.assertNotEqual(run.current["id"], "implement")
+        self.assertNotIn("proof", run.loops)
+
+    def test_the_copilot_fix_is_told_to_keep_the_table(self):
+        self.assertIn("has `## Acceptance criteria` and `## How to revert`, both sections too", prompt_text("fix-copilot.md"))
 
     def test_a_parked_proof_can_be_passed_by_hand(self):
         run = self.to_proof("Done.")
