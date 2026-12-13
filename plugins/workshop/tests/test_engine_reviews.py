@@ -447,12 +447,16 @@ class ReviewKinds(unittest.TestCase):
     FOUND = "## Findings\n\n### F1 blocking: The total is wrong\n\nIn a.py:3.\n"
 
     def test_a_finding_reported_addressed_is_fixed_with_its_rounds_model(self):
+        spent = self.tools.spent
+        self.tools.spent = lambda *window: spent(*window) | {"model": self.model}
+        self.model = "claude-opus-5-5"  # unlike the check's, and the round that settles it
         self.checked("F1 | KEEP | real", self.FOUND)
         self.assertEqual(self.events("finding"), [])
         self.built()
+        self.model = "claude-fable-5-1"
         self.reviewed("PASS", "## Findings\n\n## Addressed\n\n- F1 fixed: a.py:3 adds up\n")
         (event,) = self.events("finding")
-        self.assertEqual({k: event[k] for k in ("step", "id", "kind", "outcome", "reason", "round", "model")}, {"step": "ai-review", "id": "F1", "kind": "blocking", "outcome": "fixed", "reason": "a.py:3 adds up", "round": 1, "model": "claude-sonnet-5-5"})
+        self.assertEqual({k: event[k] for k in ("step", "id", "kind", "outcome", "reason", "round", "model")}, {"step": "ai-review", "id": "F1", "kind": "blocking", "outcome": "fixed", "reason": "a.py:3 adds up", "round": 1, "model": "claude-opus-5-5"})
 
     def test_what_the_checker_drops_and_the_reviewer_closes_is_recorded(self):
         self.checked(f"{self.DROP}\nF2 | KEEP | real", self.TWO + "### F3 blocking: Another\n### F4 blocking: Kept by you\n")

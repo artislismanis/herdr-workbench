@@ -17,7 +17,7 @@ BULLET = re.compile(rf"^[-*] +(F\d+) +{WHERE} +(blocking|note|needs you|pre-exis
 # A line that reads as a finding, however it's marked up.
 SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*(?:\([^()]*:\d+[^()]*\)[^A-Za-z0-9]*)?(?:blocking|note|needs you|pre-existing)\b[*_` ]*(?:[:|)\]–—-]|$)", re.IGNORECASE)
 # How a re-review says what became of a finding it closed.
-ADDRESSED = re.compile(r"^[-*] +(F\d+) +(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
+ADDRESSED = re.compile(rf"^[-*] +(F\d+) +(?:{WHERE} +)?(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
 BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Background|Bottom line|Ask):\*{0,2}\s*(.+)$")
 
@@ -111,7 +111,7 @@ def findings(text: str) -> list[dict[str, str]] | None:
 
 def addressed(text: str) -> dict[str, tuple[str, str]]:
     """How each finding under `## Addressed` was closed, and what was said, by id. A bullet written any other way says nothing, so its finding isn't settled."""
-    return {match[1].upper(): (match[2].lower(), match[3].strip()) for line in section(text, "addressed") if (match := ADDRESSED.match(line))}
+    return {match[1].upper(): (match[3].lower(), match[4].strip()) for line in section(text, "addressed") if (match := ADDRESSED.match(line))}
 
 
 def _spans(text: str) -> list[tuple[dict[str, str], int, int]]:

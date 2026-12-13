@@ -26,7 +26,7 @@ Write your report to `{run}/ai-review.md`:
 - A `## Findings` section with only what's still open and what's new, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives the file and line. Findings stand on their own. An id is `F` and a number, never reused for another finding: a new one takes a number no earlier review used. Put no other `###` heading in this section. The kinds are:
   - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. It goes back to the builder.
   - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess.
-  - `pre-existing`: the fault is already there at the base, whatever this change does. Check it against the base with git: a line outside the diff isn't the test, as a change that breaks a caller it didn't touch is `blocking`. It sends nothing back.
+  - `pre-existing`: the fault is already there at the base, whatever this change does. Check it against `{from}` with git: a line outside the diff isn't the test, as a change that breaks a caller it didn't touch is `blocking`. It sends nothing back.
   - Raise no new `note`, and leave earlier ones out: `notes.json` keeps them.
 - A finding names the class of bug and every place in the diff where it occurs, each as `path:line`, not only the first, so that one round of fixes clears it.
 - A `blocking` finding still open keeps its id, kind and heading, and gets one line starting `Tried:`, saying what this round did about it and why that isn't enough, or that nothing changed. Give only this round's, not an earlier one.

@@ -254,7 +254,7 @@ class Outcomes(unittest.TestCase):
         self.assertEqual([(f["id"], f["kind"], f["location"]) for f in findings(report)], [("F3", "pre-existing", ""), ("F4", "pre-existing", "a.py:3")])
 
     def test_addressed_bullets_give_each_outcome_and_skip_a_malformed_one(self):
-        report = "## Addressed\n\n- F1 fixed: a.py:3 checks it\n- F2 Withdrawn: it can't happen\n* F3 disputed: the caller checks\n- F4 accepted:\n- F5 is fixed now\n- F6: fixed\n\n## Handover\n\n- F7 fixed: not here\n"
+        report = "## Addressed\n\n- F1 fixed: a.py:3 checks it\n- F2 Withdrawn: it can't happen\n* F3 disputed: the caller checks\n- F4 (a.py:9) accepted:\n- F5 is fixed now\n- F6: fixed\n\n## Handover\n\n- F7 fixed: not here\n"
         self.assertEqual(addressed(report), {"F1": ("fixed", "a.py:3 checks it"), "F2": ("withdrawn", "it can't happen"), "F3": ("disputed", "the caller checks"), "F4": ("accepted", "")})
 
 
