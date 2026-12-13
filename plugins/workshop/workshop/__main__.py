@@ -1,9 +1,8 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | refresh | board | open-board | lead"""
 
 import fcntl
 import json
 import os
-import re
 import subprocess
 import sys
 import termios
@@ -22,6 +21,7 @@ from .boardview import Work, full_pile, heading, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, ci_state, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
+from .engine_base import MERGE_HEADS, MERGES, listed_prs, merge_heads
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import FOLLOW_UP_FIELDS, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_liveness, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, queue_held, read_limits, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
@@ -47,13 +47,31 @@ SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
 
 
-def merge(engine: Engine, cfg: dict[str, Any], url: str) -> str:
-    """With admin override where the repo's table says merge = "admin", so you can merge alone. GitHub records who."""
-    admin = cfg["repos"][repo_of(cfg, url)[0]].get("merge") == "admin"
+def head_moved(engine: Engine, repo: str, url: str, approved: str, head: str) -> tools.HeadMoved:
+    refusal = tools.HeadMoved(url, approved, head)
+    log_refusal(engine, repo, refusal)
+    return refusal
+
+
+def log_refusal(engine: Engine, repo: str, refusal: tools.HeadMoved) -> None:
+    run = next((r for r in engine.store.all() if r.pr == refusal.url), None)
+    engine.store.note(repo, run.key if run else "merge", "merge_refused", pr=refusal.url, approved=refusal.approved, head=refusal.head)
+
+
+def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "") -> str:
+    """With admin override where the repo's table says merge = "admin", so you can merge alone. GitHub records who.
+
+    Only the commit at sha, the one you were shown. Without it, the one its checks are read at here.
+    """
+    repo = repo_of(cfg, url)[0]
+    head, checks = engine.tools.checks(url)
+    if sha and sha != head and not (len(sha) >= 7 and head.startswith(sha)):
+        raise head_moved(engine, repo, url, sha, head)
+    admin = cfg["repos"][repo].get("merge") == "admin"
     if not admin and engine.tools.pr_state(url)["reviewDecision"] != "APPROVED":
         raise ToolError(f'{url} isn\'t approved. merge = "admin" in its repo\'s table merges it without.')
     # Admin override skips GitHub's own rules, so these stand in for them.
-    if (state := ci_state(engine.tools.checks(url)[1])) in ("failed", "pending"):
+    if (state := ci_state(checks)) in ("failed", "pending"):
         raise ToolError(f"{url} has checks {state}. Merge once they pass.")
     if below := next((r.below for r in engine.store.all() if r.pr == url and r.below), ""):
         raise ToolError(f"{url} sits on the PR for {below}. Merge that one first.")
@@ -61,7 +79,11 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str) -> str:
         raise ToolError(f"{order.key} merges only after: {order.merge_after} Once that's true, clear it with workshop merge-after {order.repo}/{order.key}.")
     if threads := engine.tools.open_threads(url):
         raise ToolError(f"{url} has {threads} open thread{'s' * (threads > 1)}. Resolve them first.")
-    engine.tools.merge(url, admin)
+    try:
+        engine.tools.merge(url, admin, head)
+    except tools.HeadMoved as refusal:
+        log_refusal(engine, repo, refusal)
+        raise
     if run := next((r for r in engine.store.all() if r.pr == url and r.status == "done" and not r.landed), None):
         engine.land(run)  # at once, rather than at the next tick
     return f"Merged {url}" + (" with admin override." if admin else ".")
@@ -75,28 +97,63 @@ def merge_after(engine: Engine, run: Run, order: str) -> str:
     return f"{run.key} merges only after: {run.merge_after}" if run.merge_after else f"{run.key} has no merge order now."
 
 
-MERGES = "merges.md"  # the PRs a run wants approved and merged, one link per line
-
-
 def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run) -> str:
-    """The PRs a run listed, approved and merged on your go. The agent never does it, so auto mode has nothing to refuse."""
-    path = engine.store.files(run) / MERGES
-    urls = re.findall(r"https://github\.com/[^\s/]+/[^\s/]+/pull/\d+", path.read_text(encoding="utf-8")) if path.exists() else []
-    if not urls:
+    """The PRs a run listed, approved and merged on your go. The agent never does it, so auto mode has nothing to refuse.
+
+    Each merges only at the head recorded when you were asked. One that has moved, or has none, is asked about again, once.
+    """
+    folder = engine.store.files(run)
+    if not (urls := listed_prs(folder)):
         raise ToolError(f"{run.key} lists no PRs to merge.")
-    done, failed = [], []
+    heads = merge_heads(folder)
+    done, failed = list(heads.get("done", [])), list(heads.get("failed", []))  # from before it asked again
+    moved: dict[str, tuple[str, str]] = {}  # each one's head now, and why it wasn't merged
     for url in urls:
         try:
             if engine.tools.pr_state(url)["state"] != "MERGED":
+                approved, head = heads.get(url, ""), engine.tools.checks(url)[0]
+                if not approved:
+                    moved[url] = head, "no commit was recorded when you were asked"
+                    continue
+                # An approval goes on whatever is there, so a push already made stops before yours does.
+                if head != approved:
+                    raise head_moved(engine, repo_of(cfg, url)[0], url, approved, head)
                 engine.tools.approve(url, f"{engine.mark}Approved for {run.key} on your go in workshop.")
-                merge(engine, cfg, url)
+                merge(engine, cfg, url, approved)
             done.append(url)
+        except tools.HeadMoved as refusal:
+            moved[url] = refusal.head, str(refusal)
         except STOPS as stop:
-            failed.append(f"{url}: {stop}")
-    path.unlink()
+            failed.append(f"{url}: {' '.join(str(stop).split())}")
+    if moved and not heads.get("reasked"):
+        (folder / MERGES).write_text("".join(f"{url}\n" for url in moved), encoding="utf-8")
+        record = {url: head for url, (head, _) in moved.items()} | {"reasked": True, "done": done, "failed": failed}
+        (folder / MERGE_HEADS).write_text(json.dumps(record, indent=2), encoding="utf-8")
+        brief = asked_again(run, {url: head for url, (head, _) in moved.items()}, heads, done, failed)
+        engine.ask_again(run, brief)
+        return brief
+    failed += [f"{url}: {why}" for url, (_, why) in moved.items()]
+    (folder / MERGES).unlink()
+    (folder / MERGE_HEADS).unlink(missing_ok=True)
     text = "\n".join([f"Approved and merged: {', '.join(done) or 'none'}.", *([f"Not merged: {'; '.join(failed)}"] if failed else [])])
     engine.answer(run, text, who="Workshop, on the person's go,", where="with merge-listed")
     return text
+
+
+def asked_again(run: Run, moved: dict[str, str], heads: dict[str, Any], done: list[str], failed: list[str]) -> str:
+    """A whole brief, or the card would fall back on the step's report, which asks about the old commits."""
+    number = {url: f"#{url.rsplit('/', 1)[-1]}" for url in moved}
+    changed = [f"{number[url]} {'changed since you approved it' if heads.get(url) else 'had no commit recorded'}, now at {head[:7]}." for url, head in moved.items()]
+    merged = f"Merged: {', '.join(done) or 'none'}."
+    others = [f"Also not merged: {'; '.join(failed)}."] if failed else []
+    asks = " and ".join(f"{number[url]} at {head[:7]}" for url, head in moved.items())
+    return "\n".join([
+        f"What: merging the PRs {run.key} listed.",
+        "Why: your go merges only the commit you were shown.",
+        f"Background: {' '.join([merged, *changed, *others])}",
+        "Bottom line: look at what's there now, then approve and merge it.",
+        f"Ask: Approve and merge {asks}?",
+    ])
 
 
 def take_me_to(engine: Engine, run: Run) -> None:
@@ -284,7 +341,7 @@ def main(argv: list[str]) -> int:
             case "rerequest":
                 waited(root, lambda: rerequest(engine, cfg, argv[1]))
             case "merge":
-                waited(root, lambda: print(merge(engine, cfg, argv[1])))
+                waited(root, lambda: print(merge(engine, cfg, argv[1], argv[2] if len(argv) > 2 else "")))
             case "reply":
                 waited(root, lambda: print(engine.explain(begin_reply(engine, cfg, argv[1]))))
             case "fix-ci":

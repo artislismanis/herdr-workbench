@@ -407,6 +407,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         asks = [item["Ask"] for item in decisions(reason)[1] if "Ask" in item]  # the brief is for the card, and the ticket keeps the record
         self._tell(run, "Workshop needs a decision: " + " ".join(asks) if asks else f"Workshop is waiting: {reason}")
 
+    def ask_again(self, run: Run, brief: str) -> None:
+        """A question workshop puts itself, such as after a refused merge. It waits as an agent's does, and the agent isn't resumed."""
+        self._ask_file(run).write_text(f"{brief}\n", encoding="utf-8")
+        self._wait(run, brief)
+        self.save(run)
+
     def _block(self, run: Run) -> None:
         run.blocked_at = self.clock()
         self._move(run, "blocked")

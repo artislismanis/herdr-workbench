@@ -130,6 +130,7 @@ def classify(pr: dict[str, Any], me: str, requested: bool = False, merged: bool 
         "number": pr["number"],
         "title": pr["title"],
         "url": pr["url"],
+        "head": head,
         "author": author,
         "me": me,
         "mine": mine,
