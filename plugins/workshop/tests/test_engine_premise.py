@@ -189,6 +189,12 @@ class RedThreeTimes(OnAPr):
         self.diagnose(run, status="unknown")
         self.assertIn("holds", self.sent())
 
+    def test_a_diagnostic_round_ends_on_its_premise_with_a_background_task_left_open(self):
+        run = self.gated("a stale cache", "a stale cache", "SUPPORTED | yes")
+        self.tools.pending = {"bash-1"}
+        self.diagnose(run)
+        self.assertIn("holds", self.sent())
+
     def asked(self, who="A person"):
         """A question answered in the second fix round, after one failed premise is on record."""
         run = self.fix(self.start(), "a stale cache")

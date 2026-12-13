@@ -111,8 +111,8 @@ class Steps:
         if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
             tail = self._tail(run)
             raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes." + (f" Its pane: {tail}" if tail else ""))
-        # The report ends the step, even with a background task the transcript never closed, such as one it killed.
-        if status not in ("working", "blocked", "gone") and not self._reported(run, step) and self.tools.background(Path(run.worktree), run.started_at):
+        # The report, or a diagnostic's premise.md, ends the round, even with a background task the transcript never closed, such as one it killed.
+        if status not in ("working", "blocked", "gone") and not self._reported(run, step) and not self._diagnosed(run, step) and self.tools.background(Path(run.worktree), run.started_at):
             status = "working"  # it ended its turn to wait for its own background work, and wakes when that's done
         if status == "working":
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
