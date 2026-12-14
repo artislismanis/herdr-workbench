@@ -126,7 +126,7 @@ class Keeping:
             what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.resolving else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
             self._commit(run, work, message)
             unpushed = self.tools.unpushed(work, run.branch)
-            config = self._fix_checks(run, work) if unpushed else []
+            config = self._fix_checks(run, work) if unpushed and run.fixing else []  # a delivery's handover names its own
             if config or unpushed and not self.tools.pr_state(run.pr)["isDraft"]:  # a draft too, as a fix has no handover to carry it
                 why = f"changes check config: {', '.join(config)}" if config else "is ready, and the PR is open to your team"
                 self._wait(run, f"The {what} fix {why}. Check it, then push it or say what to change.")

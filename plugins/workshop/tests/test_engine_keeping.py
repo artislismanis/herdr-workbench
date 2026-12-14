@@ -530,6 +530,11 @@ class TicketCi(Case):
         self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
         return run
 
+    def test_a_delivery_that_changes_check_config_still_pushes_its_draft(self):
+        self.tools.behind = 1  # its ci step has a commit to push
+        self.tools.edited_checks["origin/workshop/de-1"] = ["pytest.ini"]
+        self.at_ci()  # which asserts it's pushed, not waiting
+
     def later(self, run, seconds=CI_SETTLE + 1):
         self.now += seconds
         return self.engine.advance(run)
