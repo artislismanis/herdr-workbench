@@ -296,9 +296,11 @@ Workshop looks for a pipeline in `pipelines/` and a step's prompt in `prompts/`,
 
 A team takes up your way of working by moving your files from the first folder to the second. `workshop doctor` lists the files in use and where each came from.
 
+A pipeline of yours replaces the shipped one of the same name whole, so a step workshop later adds to its own doesn't reach yours. `workshop doctor` warns of each shipped step yours doesn't list. Name a step in `skips`, such as `skips = ["proof"]` at the top of the file, to leave it out on purpose and silence the warning.
+
 ## Changing a pipeline
 
-Write a pipeline with the shipped one's name, in one of the folders above. List the steps in the order you want, put your own steps among them, and change a setting of workshop's step with a `[step.<name>]` table. The rest of the step stays workshop's, so improvements to it still reach you:
+Write a pipeline with the shipped one's name, in one of the folders above. List the steps in the order you want, put your own steps among them, and change a setting of workshop's step with a `[step.<name>]` table. The rest of the step stays workshop's, so improvements to it still reach you, though steps workshop adds later don't:
 
 ```toml
 ticket_stage = "Plan and Design"

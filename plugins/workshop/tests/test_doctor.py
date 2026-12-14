@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
-from workshop.pipeline import blocks  # noqa: E402
+from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
 
@@ -534,6 +535,33 @@ class Prompts(unittest.TestCase):
             found, loaded = pipelines("r", tmp / "r", ["ticket", "review"])
             self.assertEqual((found.ok, found.note, len(loaded)), (False, "ticket from yours for this repo", 1))
             self.assertEqual(found.detail, "ticket: workshop has no step called securty, so define it with [step.securty]")
+
+    def checked(self, ticket):
+        """A repo's checks, where its ticket pipeline is this file."""
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        mine = tmp / "repos" / "r" / "pipelines"
+        mine.mkdir(parents=True)
+        (mine / "ticket.toml").write_text(ticket)
+        with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}), mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+            return {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, False, [])}
+
+    def test_warns_of_a_shipped_step_your_pipeline_lacks(self):
+        found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\n')
+        warned = [r for r in found.values() if r.note.startswith("warning:") and "`proof`" in r.note]
+        self.assertEqual([(r.ok, "ticket pipeline has no" in r.note) for r in warned], [(True, True)])
+        ours = tomllib.loads((SHIPPED / "ticket.toml").read_text())["steps"]
+        self.assertIn(", ".join(f"`{s}`" for s in ours if s not in ("tasks", "implement", "qa", "ai-review", "open-pr")), warned[0].note)
+
+    def test_a_step_named_in_skips_is_not_warned_of(self):
+        found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\nskips = ["proof", "pr-text", "ci", "copilot"]\n')
+        self.assertTrue(found["r pipelines"].ok, found["r pipelines"].detail)
+        self.assertEqual([r.note for r in found.values() if "pipeline has no" in r.note], [])
+
+    def test_a_pipeline_with_every_shipped_step_is_not_warned_of(self):
+        found = self.checked((SHIPPED / "ticket.toml").read_text())
+        self.assertTrue(found["r pipelines"].ok, found["r pipelines"].detail)
+        self.assertEqual([r.note for r in found.values() if "pipeline has no" in r.note], [])
 
 
 TOKEN = "agent-token-for-tests"

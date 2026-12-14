@@ -22,6 +22,12 @@ class Validate(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError, text):
             validate(raw)
 
+    def test_skips_lists_step_names(self):
+        raw = {"name": "x", "steps": [agent()]}
+        self.assertEqual(validate(raw | {"skips": ["proof"]})["skips"], ["proof"])
+        for skips in ("proof", [1], ["Proof"]):
+            self.rejects(raw | {"skips": skips}, "skips lists step names")
+
     def test_every_shipped_pipeline_loads_with_its_prompts(self):
         empty = tempfile.mkdtemp()
         names = sorted(f.stem for f in SHIPPED.glob("*.toml"))
