@@ -544,8 +544,34 @@ class Prompts(unittest.TestCase):
         mine = tmp / "repos" / "r" / "pipelines"
         mine.mkdir(parents=True)
         (mine / "ticket.toml").write_text(ticket)
-        with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}), mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+        with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
             return {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, False, [])}
+
+    def assert_fails_on(self, found, file):
+        """The pipelines check names the file and the line, and the checks after it still run."""
+        self.assertFalse(found["r pipelines"].ok)
+        self.assertIn(str(file), found["r pipelines"].detail)
+        self.assertIn("line 2", found["r pipelines"].detail)
+        self.assertLessEqual({"r pipeline steps", "r prompts", "r workflow", "r source"}, set(found))
+
+    def test_a_shipped_override_that_wont_parse_fails_its_check_alone(self):
+        found = self.checked("# mine\nsteps = \n")
+        self.assert_fails_on(found, "repos/r/pipelines/ticket.toml")
+        self.assertEqual((found["r pipeline steps"].ok, found["r pipeline steps"].note), (True, ""))
+
+    def test_a_repos_own_pipeline_that_wont_parse_fails_its_check(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        mine = tmp / ".workshop" / "pipelines"
+        mine.mkdir(parents=True)
+        for text in (b"# mine\nsteps = \n", b"# mine\n\xff"):  # bad TOML, then bad UTF-8
+            (mine / "mine.toml").write_bytes(text)
+            with mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
+                found = {r.name: r for r in _repo("r", {"path": str(tmp), "pipeline": "mine"}, {}, False, [])}
+            if b"\xff" in text:
+                self.assertIn(f"{mine / 'mine.toml'}: ", found["r pipelines"].detail)
+            else:
+                self.assert_fails_on(found, mine / "mine.toml")
 
     def test_warns_of_a_shipped_step_your_pipeline_lacks(self):
         found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\n')

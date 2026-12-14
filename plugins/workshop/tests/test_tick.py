@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -44,6 +45,7 @@ class Filling(unittest.TestCase):
             cli_patch("poll"),
             cli_patch("save_skipped", side_effect=(skipped if skipped is not None else {}).update),
             cli_patch("make_source", return_value=source),
+            mock.patch("workshop.tick.ticket_pipeline"),
             cli_patch("running", side_effect=lambda _: started),
             cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None: started.append(key)),
         ):
@@ -52,6 +54,38 @@ class Filling(unittest.TestCase):
 
     def test_one_tick_fills_every_free_slot_and_no_more(self):
         self.assertEqual(self.tick(["1", "2", "3"]), ["1", "2"])
+
+    def test_a_broken_pipeline_starts_nothing_in_its_repo_and_the_rest_go_on(self):
+        tmp = Path(tempfile.mkdtemp())
+        mine = tmp / "repos" / "broken" / "pipelines"
+        mine.mkdir(parents=True)
+        (mine / "ticket.toml").write_text("# mine\nsteps = \n")
+        engine = mock.Mock()
+        engine.store.all.return_value = []
+        engine.store.read.return_value = {}
+        engine.store.exists.return_value = False
+        engine.in_order.side_effect = lambda repo, keys: keys
+        engine.throttle.hold_new.return_value = ""
+        source = mock.Mock()
+        source.ready.return_value = ["1", "2"]
+        source.guard.return_value = ""
+        source.held.return_value = []
+        repos = {name: {"path": str(tmp / name)} for name in ("broken", "fine")}
+        printed = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}),
+            cli_patch("make_source", return_value=source),
+            cli_patch("running", return_value=[]),
+            cli_patch("save_skipped"),
+            contextlib.redirect_stdout(printed),
+        ):
+            cli.start_ready(engine, {"repos": repos, "max_active": 9})
+        said = [line for line in printed.getvalue().splitlines() if line.startswith("broken:")]
+        self.assertEqual(len(said), 1, said)
+        self.assertIn(str(mine / "ticket.toml"), said[0])
+        self.assertIn("line 2", said[0])
+        self.assertNotIn("broken: starting", printed.getvalue())
+        self.assertEqual([c.args[:2] for c in engine.start.call_args_list], [("fine", "1"), ("fine", "2")])
 
     def test_a_full_pile_starts_nothing_until_it_clears(self):
         stopped = mock.Mock(status="parked", pr="u", preparing=False)
