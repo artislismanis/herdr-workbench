@@ -1,4 +1,5 @@
 ---
+# canary: workshop-canary-46fbc3185ccff37f75667637b1d71b4f
 type: llm
 focus: {source: file, path: run/tasks.md}
 ---

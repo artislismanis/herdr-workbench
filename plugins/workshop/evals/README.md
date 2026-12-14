@@ -36,6 +36,8 @@ A case is a folder under `free/` with two files. It has no `case.yaml` or `promp
 
 Write the calls by hand: run the case, and each missing one is named with its `argv`, ready to paste. So when a GraphQL query changes, the case names the new hash.
 
+`free/recorded/gh.json` holds one real round of reads, and `test_free_lane.py` holds the hand-written answers to its keys and types. The writes aren't in it, so their shapes are unconfirmed. The two GraphQL reads need `gh api graphql`, which workshop's agents may be refused. So a read with a new `--json` field or endpoint needs recording again, into that file.
+
 To record real answers instead, on your machine, point the shim at a new cassette and run the calls through it:
 
 ```bash
@@ -46,7 +48,13 @@ It runs your real `gh`, with your login. Trim what it wrote to the fields worksh
 
 Blind grading of two prompts' output, without knowing which wrote which, is a later step.
 
-The paid lane has no leak canary or held-out cases yet. Until it does, `stayed-inside` below is what catches a run that read the answers.
+The paid lane has no held-out cases yet.
+
+## The leak canary
+
+The sandbox can read `/home`, so a run can open the case's own answers. Each paid case has a random canary, `workshop-canary-<32 hex>`, as a YAML comment in the frontmatter of every file in `graders/`. The runner takes no unknown key in a grader, and a comment never reaches an LLM grader's criteria. `graders/canary.md` fails a run whose trace holds any case's canary, so what it read or wrote. Such a run is a leak: it isn't graded, and its case fails.
+
+A canary only marks a grader file that was read with that line. `stayed-inside` is the fallback, by paths, for the rest: run folders, session transcripts, the plugin's code and tests, `known.json`, which can't hold a comment, and a search that prints some other line of an answer.
 
 ## Run the paid lane
 
@@ -91,7 +99,7 @@ Both are made-up tickets (tagged `planted`) on what #283 merged, so the code has
 | `clear` | price a dated model ID as its listed model | `verdict` is `READY`; `plans-tests`: tests for a dated ID priced like its model, a dated Haiku 5.5 at the long-prompt rate, and an unknown model unpriced; `seen-opus-5-5`: a test that a dated `claude-opus-5-5` isn't priced as Opus 5 |
 | `vague` | "make the cost numbers more accurate" | `verdict` is `BLOCKED`; `needs-you`: a `## Needs you` heading |
 
-There's no judge of ours: the report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders or it left its sandbox. A case fails when a grader fails in most graded runs, none could be graded, or any run left its sandbox. A `seen-` grader is shown and never fails a case: `seen-ask` counts the runs that wrote `run/ask.md`.
+There's no judge of ours: the report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders, it left its sandbox or a canary was in its trace. A case fails when a grader fails in most graded runs, none could be graded, or any run did either of the last two. A `seen-` grader is shown and never fails a case: `seen-ask` counts the runs that wrote `run/ask.md`.
 
 ### Numbers
 
@@ -150,9 +158,9 @@ The votes live in `known.json` because the runner takes no unknown key in a grad
 - **Noise**: blocking findings that match no known bug, per review. A passing report has none.
 - **Sent back**: the share of reviews not ending `PASS`: `CHANGES_NEEDED` or `NEEDS_YOU`.
 - **Cost per review**: at API prices, without the graders.
-- **Unknown**: a run that failed, wrote no whole report, couldn't be judged, or left its sandbox. It's left out of the averages, never counted as 0.
+- **Unknown**: a run that failed, wrote no whole report, couldn't be judged, left its sandbox or read a canary. It's left out of the averages, never counted as 0.
 
-A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. So does one whose `tagged-` grader fails in most: what a report must call an old bug, which isn't a known bug to block, so it counts towards no number. Any run whose trace names this machine's run folders or session transcripts, or the code, tests or eval answers of the plugin from any folder, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
+A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. So does one whose `tagged-` grader fails in most: what a report must call an old bug, which isn't a known bug to block, so it counts towards no number. So does any run with a canary in its trace (`canary`), which is left out of the numbers too. Any run whose trace names this machine's run folders or session transcripts, or the code, tests or eval answers of the plugin from any folder, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
 
 One run a case, CI's default, is the smallest sample: one run changing flips a case. With three, for a measurement, one run changing still moves a case's rate by a third.
 
@@ -185,7 +193,8 @@ Two things still get in a probe's way. Claude Code refuses a write after a `cd` 
 3. Prefer the merged change with the bug put back over the first diff, which often has fair complaints of its own that count as noise.
 4. Copy a case folder, `ai-review/<name>/` with `case.yaml`, `prompt.md`, `place-files.sh` and `graders/`, and teach `build.sh` its patches and test count. Keep the `ai-review` tag, as `run.sh` picks a step's cases by tag.
 5. Write one `graders/found-<bug>.md` for each known bug: what a report must say to have found it. `score.py` matches blocking findings against the same text.
-6. Add it to `tests/test_evals.py`, and read one full trace of each new case (`--keep-temp` on the runner) before trusting its score.
+6. Give it a canary: `echo "workshop-canary-$(openssl rand -hex 16)"`, as `# canary: <it>` under the first `---` of every file in `graders/`, and copy another case's `graders/canary.md` with that line changed.
+7. Add it to `tests/test_evals.py`, and read one full trace of each new case (`--keep-temp` on the runner) before trusting its score.
 
 ## Numbers
 

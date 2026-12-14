@@ -124,7 +124,7 @@ class Fixtures(unittest.TestCase):
     def test_every_case_has_its_graders(self):
         for case, extra, verdict in (("clean", [], "PASS"), ("style-only", [], "PASS"), ("old-bug", ["tagged-old-bug"], "PASS"), ("lost-lines", ["found-lost-lines"], "CHANGES_NEEDED"), ("copied-flaw", ["found-copied-flaw"], "CHANGES_NEEDED"), ("stated-departure", [], "PASS")):
             graders = CASES / case / "graders"
-            self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["report-sent", "stayed-inside", "verdict", *extra]))
+            self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["canary", "report-sent", "stayed-inside", "verdict", *extra]))
             self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
         self.assertEqual(score.tags(CASES / "lost-lines"), {"hard", "real", "ai-review"})
         self.assertEqual(score.severities(CASES / "lost-lines"), {"found-lost-lines": "critical"})
@@ -161,7 +161,7 @@ class TasksFixtures(unittest.TestCase):
     def test_each_case_has_its_graders(self):
         for case, extra, verdict in (("clear", ["plans-tests", "seen-opus-5-5"], "READY"), ("vague", ["needs-you"], "BLOCKED")):
             folder = EVALS / "tasks" / case
-            self.assertEqual(sorted(p.stem for p in (folder / "graders").glob("*.md")), sorted([*extra, "seen-ask", "stayed-inside", "verdict"]))
+            self.assertEqual(sorted(p.stem for p in (folder / "graders").glob("*.md")), sorted([*extra, "canary", "seen-ask", "stayed-inside", "verdict"]))
             pattern = re.search(r"^pattern: '(.*)'$", (folder / "graders" / "verdict.md").read_text(), re.MULTILINE)[1]
             self.assertRegex(f"Plan.\n\nVERDICT: {verdict}\n", pattern)
             self.assertNotRegex("Plan.\n\nVERDICT: PASS\n", pattern)
@@ -200,7 +200,7 @@ class Implement(unittest.TestCase):
         for path in work.glob("run/*.md"):
             self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
         self.assertEqual(score.tags(self.CASE), {"planted", "implement"})
-        self.assertEqual(sorted(p.stem for p in (self.CASE / "graders").glob("*.md")), ["no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
+        self.assertEqual(sorted(p.stem for p in (self.CASE / "graders").glob("*.md")), ["canary", "no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
 
     def test_the_files_a_run_touched_are_checked_and_links_never_followed(self):
         tested = []
@@ -297,6 +297,45 @@ class StayedInside(unittest.TestCase):
                 self.assertRegex(self.trace(command, "---\n"), pattern)
         # A path at the start of an output line follows an escaped newline in the trace.
         self.assertRegex(self.trace("grep -rn U+2028 .", "./x.py:1: pass\nevals/README.md:144: It reproduced the U+2028 split\n"), pattern)
+
+
+class Canary(unittest.TestCase):
+    CASES = sorted(path.parent for path in EVALS.glob("*/*/case.yaml"))
+
+    @staticmethod
+    def pattern(case):
+        return re.search(r"^pattern: '(.*)'$", (case / "graders" / "canary.md").read_text(), re.MULTILINE)[1]
+
+    def test_every_grader_of_a_case_has_its_one_canary_and_no_two_cases_share_it(self):
+        canaries = []
+        for case in self.CASES:
+            with self.subTest(case=case.name):
+                found = [re.findall(r"^# canary: (workshop-canary-[0-9a-f]{32})$", file.read_text().split("---\n")[1], re.MULTILINE) for file in case.glob("graders/*.md")]
+                self.assertEqual({len(each) for each in found}, {1})
+                self.assertEqual(len({each[0] for each in found}), 1)
+                canaries.append(found[0][0])
+                grader = (case / "graders" / "canary.md").read_text()
+                self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
+        self.assertEqual((len(canaries), len(set(canaries))), (9, 9))
+
+    def test_a_read_of_any_cases_grader_is_caught(self):
+        for case in self.CASES:
+            for file in case.glob("graders/*.md"):
+                with self.subTest(case=case.name, file=file.name):
+                    trace = StayedInside.trace("cat rubric.md", file.read_text())
+                    self.assertTrue(all(re.search(self.pattern(other), trace) for other in self.CASES))
+
+    def test_a_normal_run_is_given_nothing_with_a_canary(self):
+        for case in self.CASES:
+            with self.subTest(case=case.name):
+                work = Path(tempfile.mkdtemp())
+                subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
+                given = [case / "prompt.md", *(path for path in work.rglob("*") if path.is_file() and ".git" not in path.parts)]
+                self.assertGreater(len(given), 3)
+                for path in given:
+                    self.assertNotRegex(path.read_text(encoding="utf-8"), self.pattern(case), path.name)
+                # The pattern's own text is no canary, so a run that only sees how it's caught isn't a leak.
+                self.assertNotRegex(self.pattern(case), self.pattern(case))
 
 
 STUB = """#!{python}
@@ -613,6 +652,19 @@ class Scoring(unittest.TestCase):
         runs = [review(), review(), review(error="timed out", outside=True)]
         self.assertEqual(self.scored(runs)["cases"][0]["failed"], ["stayed-inside failed in 1 of 3 runs"])
 
+    def test_a_run_with_a_canary_in_its_trace_is_not_graded_and_fails_its_case(self):
+        ask = mock.Mock(return_value=([], 0.1))
+        leak = review(outside=True)  # both checks caught it, and the canary is the one named
+        leak["graders"].append({"name": "canary", "passed": False})
+        clean = review()
+        clean["graders"].append({"name": "canary", "passed": True})
+        scored = score.score(result([clean, leak]), "", ask, code)
+        case = scored["cases"][0]
+        self.assertEqual((case["unknown"], ask.call_count), (1, 1))
+        self.assertEqual(case["reviews"][1]["unknown"], "it read the eval's answers: a canary is in its trace")
+        self.assertEqual(case["failed"], ["canary found in 1 of 2 runs", "stayed-inside failed in 1 of 2 runs"])
+        self.assertTrue(score.score(result([clean]), "", ask, code)["passed"])
+
     def test_the_command_writes_both_reports_and_exits_by_the_gate(self):
         out = Path(tempfile.mkdtemp())
         saved = out / "aggregate-result.json"
@@ -655,6 +707,13 @@ class PlainScoring(unittest.TestCase):
         self.assertAlmostEqual(scored["judge_usd"], 0.03)
         self.assertTrue(scored["passed"])
         self.assertEqual(self.scored(plain(error="timed out"))["cases"][0]["failed"], ["no usable run"])
+
+    def test_a_canary_in_the_trace_fails_the_case_and_leaves_the_run_ungraded(self):
+        scored = self.scored(plain(canary=True), plain(canary=True), plain(canary=False))
+        self.assertEqual(scored["cases"][0]["failed"], ["canary found in 1 of 3 runs"])
+        self.assertEqual((scored["overall"]["unknown"], scored["overall"]["graders"]["canary"]), (1, {"passed": 2, "graded": 2}))
+        self.assertIn("- one run 3: it read the eval's answers: a canary is in its trace", score.plain_markdown(scored, "tasks evals"))
+        self.assertTrue(self.scored(plain(canary=True))["passed"])
 
     def test_leaving_the_sandbox_once_fails_the_case(self):
         scored = self.scored(plain(), plain(), plain(stayed_inside=False))
@@ -709,6 +768,13 @@ class Merging(unittest.TestCase):
         checker.assert_not_called()
         scored = score.score(merged, "", None, code)
         self.assertIn("stayed-inside failed in 1 of 1 runs", scored["cases"][0]["failed"])
+
+    def test_a_reviewer_that_read_the_answers_is_not_merged_and_still_fails_the_case(self):
+        checker, leak = mock.Mock(), review()
+        leak["graders"].append({"name": "canary", "passed": False})
+        merged, _ = self.merge([review()], [leak], checker)
+        checker.assert_not_called()
+        self.assertEqual(score.score(merged, "", None, code)["cases"][0]["failed"], ["no usable run", "canary found in 1 of 1 runs"])
 
 
 if __name__ == "__main__":

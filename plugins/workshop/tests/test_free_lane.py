@@ -136,9 +136,81 @@ class Shipped(unittest.TestCase):
         self.assertEqual([*FREE.rglob("case.yaml"), *FREE.rglob("prompt.md")], [])
 
     def test_no_cassette_holds_an_email_address_or_a_token(self):
-        for case in CASES:
-            text = (case / "gh.json").read_text(encoding="utf-8")
-            self.assertIsNone(re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|gh[a-z]_[A-Za-z0-9]{20}|github_pat_", text), case.name)
+        for cassette in FREE.glob("*/gh.json"):
+            text = cassette.read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|gh[a-z]_[A-Za-z0-9]{20}|github_pat_", text), cassette.parent.name)
+
+
+def calls(folder: Path) -> list:
+    return json.loads((folder / "gh.json").read_text(encoding="utf-8"))["calls"]
+
+
+def read(argv: list) -> tuple:
+    """What a call reads, whichever repo and PR it asks about: its command with its fields, endpoint or query."""
+    if "--json" in argv:
+        return (*argv[:2], argv[argv.index("--json") + 1])
+    if argv[1] == "graphql":
+        return ("graphql", argv[-1])
+    return (argv[0], re.sub(r"/\d+(?=/|$)", "/N", argv[1]))
+
+
+def unlike(hand, real: list, path: str = "") -> list:
+    """Where a hand-written value has a key or a type that none of the recorded ones at its place has. null fits anything.
+    A list's item is held to the recorded items of its __typename or event."""
+    real = [value for value in real if value is not None]
+    if hand is None:
+        return []
+    if not (fits := [value for value in real if type(value) is type(hand)]):
+        return [f"{path}: {type(hand).__name__}, and GitHub gave {sorted({type(value).__name__ for value in real}) or 'none'}"]
+    if isinstance(hand, dict):
+        found = []
+        for key, value in hand.items():
+            held = [each[key] for each in fits if key in each]
+            found += unlike(value, held, f"{path}.{key}") if held and value is not None else [] if held else [f"{path}.{key}: GitHub gave no such key"]
+        return found
+    if isinstance(hand, list):
+        kind = lambda item: (item.get("__typename") or item.get("event")) if isinstance(item, dict) else None  # noqa: E731
+        items = [item for value in fits for item in value]
+        return [each for item in hand for each in unlike(item, [other for other in items if kind(other) == kind(item)], f"{path}[{kind(item) or ''}]")]
+    return []
+
+
+class Recorded(unittest.TestCase):
+    """The hand-written answers against one real round of reads, in free/recorded/."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.real = {read(call["argv"]): call["stdout"] for call in calls(FREE / "recorded")}
+        cls.hand = [(case.name, call) for case in CASES for call in calls(case)]
+
+    def test_every_hand_written_read_has_a_recorded_shape_or_is_named_here(self):
+        unconfirmed = set()
+        for name, call in self.hand:
+            what = read(call["argv"])
+            if what in self.real:
+                with self.subTest(case=name, read=what):
+                    self.assertEqual(unlike(call["stdout"], [self.real[what]]), [])
+            else:
+                unconfirmed.add(" ".join(what[:2]))
+        writes = {"pr create", "pr edit", "pr merge", "pr review"}  # they change GitHub, and answer a URL or nothing
+        self.assertEqual(unconfirmed, writes)
+
+    def test_copilot_is_spelled_as_github_spells_it(self):
+        def said(answers):
+            """Copilot's login as the timeline and as a review give it."""
+            timeline = {e["requested_reviewer"]["login"] for out in answers if isinstance(out, list) for page in out if isinstance(page, list) for e in page if e["event"] == "review_requested"}
+            reviews = [r for out in answers if isinstance(out, dict) for r in [*out.get("latestReviews", []), *out.get("data", {}).get("repository", {}).get("pullRequest", {}).get("reviews", {}).get("nodes", [])]]
+            bot = lambda logins: {login for login in logins if login.lower().startswith("copilot")}  # noqa: E731
+            return bot(timeline), bot(r["author"]["login"] for r in reviews)
+
+        self.assertEqual(said([call["stdout"] for _, call in self.hand]), said(self.real.values()))
+
+    def test_a_shape_github_doesnt_give_is_found(self):
+        checks = next(out for what, out in self.real.items() if what[-1] == "headRefOid,statusCheckRollup")
+        status = {"__typename": "StatusContext", "context": "lint", "state": "SUCCESS"}
+        self.assertEqual(unlike({"statusCheckRollup": [status]}, [checks]), [])
+        self.assertEqual(unlike({"statusCheckRollup": [status | {"name": "lint"}]}, [checks]), [".statusCheckRollup[StatusContext].name: GitHub gave no such key"])
+        self.assertIn("dict, and GitHub gave ['str']", unlike({"headRefOid": {}}, [checks])[0])
 
 
 if __name__ == "__main__":
