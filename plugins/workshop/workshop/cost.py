@@ -323,10 +323,11 @@ def _since_claim(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def by_step(events: Iterable[dict[str, Any]]) -> dict[str, float]:
-    """This run's dollars by step, largest first, the lead agent's looks included. An unpriced round counts as 0."""
+    """This run's dollars by step, largest first, the lead agent's looks included. An unpriced round counts as 0. A scorer's grade is left out, as it mustn't use up the run's budget."""
     found: Counter[str] = Counter()
     for e in _since_claim(events):
-        found[e["step"]] += e["usd"] or 0
+        if not e.get("scorer"):
+            found[e["step"]] += e["usd"] or 0
     return dict(found.most_common())
 
 
