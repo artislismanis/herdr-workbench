@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -549,7 +550,8 @@ class Prompts(unittest.TestCase):
         found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\n')
         warned = [r for r in found.values() if r.note.startswith("warning:") and "`proof`" in r.note]
         self.assertEqual([(r.ok, "ticket pipeline has no" in r.note) for r in warned], [(True, True)])
-        self.assertIn("`proof`, `pr-text`, `ci`, `copilot`", warned[0].note)
+        ours = tomllib.loads((SHIPPED / "ticket.toml").read_text())["steps"]
+        self.assertIn(", ".join(f"`{s}`" for s in ours if s not in ("tasks", "implement", "qa", "ai-review", "open-pr")), warned[0].note)
 
     def test_a_step_named_in_skips_is_not_warned_of(self):
         found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\nskips = ["proof", "pr-text", "ci", "copilot"]\n')
