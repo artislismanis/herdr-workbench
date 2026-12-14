@@ -27,7 +27,9 @@ SLASH_COMMENTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".java", 
 QUOTES = "'\"`"
 JS_LIKE = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
-BEFORE_REGEX = re.compile(r"(^|[(,=:\[!&|?{;]|=>|(?<![\w$.])return)\s*$")  # where a / starts a regex, and doesn't divide
+BEFORE_REGEX = re.compile(r"(^|[(,=:\[!&|?{;]|=>|(?<![\w$.])(return|typeof|void|delete|in|instanceof|new|throw|case|do|else|default))\s*$")  # where a / starts a regex, and doesn't divide
+BEFORE_MAYBE_REGEX = re.compile(r"(?<![\w$.])(of|await|yield)\s*$")  # these can be names too, so `of / 2` divides
+HEAD = re.compile(r"(?<![\w$.])(if|for|for\s+await|while|with)\s*$")  # a statement follows its ), so a / there starts a regex
 REGEX = re.compile(r"/(?!\*)(?:\\.|\[(?:\\.|[^\\\]])*\]|[^\\/\[])+/")
 
 
@@ -72,6 +74,7 @@ def _code(line: str, path: str) -> tuple[str, str]:
     if slashes and DOC_LINE.match(line):  # inside a block comment, up to where it closes
         line = line.partition("*/")[2].strip()
     blanked, kept, at = "", "", 0
+    parens, head_end = [], None  # whether each open ( is a head's, and where in `blanked` the last head closed
     while at < len(line):
         rest = line[at:]
         if rest[0] in QUOTES:
@@ -83,11 +86,15 @@ def _code(line: str, path: str) -> tuple[str, str]:
             blanked, kept, at = blanked + " ", kept + " ", at + rest.index("*/", 2) + 2
         elif slashes and rest.startswith("//"):
             break
-        elif suffix in JS_LIKE and BEFORE_REGEX.search(blanked) and (regex := REGEX.match(rest)):  # its quotes open no string
+        elif suffix in JS_LIKE and (regex := REGEX.match(rest)) and (BEFORE_REGEX.search(blanked) or len(blanked.rstrip()) == head_end or BEFORE_MAYBE_REGEX.search(blanked) and not rest[1].isspace()):  # its quotes open no string
             blanked, kept, at = blanked + regex[0], kept + regex[0], at + len(regex[0])
         elif suffix in HASH_COMMENTS and rest[0] == "#" and (suffix not in SHELL_LIKE or not at or line[at - 1].isspace()):
             break
         else:
+            if rest[0] == "(":
+                parens.append(bool(HEAD.search(blanked)))
+            elif rest[0] == ")" and parens and parens.pop():
+                head_end = len(blanked) + 1
             blanked, kept, at = blanked + rest[0], kept + rest[0], at + 1
     return blanked.strip(), kept.strip()
 

@@ -129,6 +129,16 @@ class Weakenings(unittest.TestCase):
         self.blocks("skip", 'const re = /[\'"]/; it.skip(\'x\')', 's.replace(/\\\\/"/g, q); it.skip(\'x\')', 'return /[/\']/.test(s) || it.skip(\'x\')', "const half = a / 2; it.skip('/y')", path="web/a.test.ts")
         self.passes("web/a.test.ts", "const n = a / 2; // it.skip(", "f(a) / 2 + 'it.skip(' / 3", "x = /* it's */ 1 // xit(")
 
+    def test_a_regex_after_a_reserved_word_hides_nothing(self):
+        words = ("typeof", "void", "delete", "in", "instanceof", "new", "throw", "case", "do", "else", "default", "of", "yield", "await")
+        self.blocks("skip", *(word + " /'/; it.skip('x')" for word in words), path="web/a.test.ts")
+        self.passes("web/a.test.ts", "of / 2 + 'it.skip(' / 3", "await / 2 + 'it.skip(' / 3", "yield / 2 + 'it.skip(' / 3", "a.in / 2 + 'it.skip(' / 3", "margin / 2 + 'it.skip(' / 3")
+
+    def test_a_regex_after_an_if_or_for_head_hides_nothing(self):
+        heads = ("if (x)", "for (;;)", "while (f(a))", "with (o)", "for await (x of y)", "if (/[)]/.test(s))")
+        self.blocks("skip", *(head + " /'/.test(s) && it.skip('x')" for head in heads), path="web/a.test.ts")
+        self.passes("web/a.test.ts", "x.if(a) / 2 + 'it.skip(' / 3", "if (x) y = (a) / 2 + 'it.skip(' / 3")
+
     def test_an_unknown_kind_of_file_has_no_comments_to_strip(self):
         self.blocks("sleep", "# time.sleep(1)", path="tests/a.txt")
 
