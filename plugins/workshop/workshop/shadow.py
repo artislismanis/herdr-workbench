@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .tools import sets_rules
+from .tools import sets_checks, sets_rules
 
 Files = list[tuple[str, int | None, int | None]]  # path, lines added and deleted, None for a binary file
 PER_FILE = 10
@@ -61,6 +61,7 @@ def _named(*words: str) -> tuple[str, ...]:
 
 BUILT_IN = (
     _never("files that set rules", test=sets_rules),
+    _never("files that set checks", test=sets_checks),
     _never("CI", "**/.gitlab-ci.yml", "**/Jenkinsfile", "**/.circleci/**", "**/.buildkite/**", "**/azure-pipelines.yml"),
     _never("auth", *_named("auth", "login", "session", "permission")),
     _never("billing", *_named("billing", "payment", "invoice")),

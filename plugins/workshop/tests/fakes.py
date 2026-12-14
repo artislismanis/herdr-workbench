@@ -161,6 +161,7 @@ class FakeTools:
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
         self.copilot_on = True
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
+        self.check_files = []
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
         self.reruns = []
@@ -485,6 +486,9 @@ class FakeTools:
 
     def rule_changes(self, work, base):
         return list(self.rules)
+
+    def check_changes(self, work, base):
+        return list(self.check_files)
 
     def read_file(self, path):
         return self.files_on_disk.get(path)

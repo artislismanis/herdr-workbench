@@ -159,6 +159,13 @@ class RedToGreen(unittest.TestCase):
         done.wait()
         self.assertEqual((self.tools.running(os.getpid()), self.tools.running(done.pid)), (True, False))
 
+    def test_check_changes_names_committed_check_config(self):
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.write("pyproject.toml", "[tool.ruff]\n")
+        self.git("add", "pyproject.toml")
+        self.git("commit", "-qm", "config")
+        self.assertEqual(self.tools.check_changes(self.work, "main"), ["pyproject.toml"])
+
 
 if __name__ == "__main__":
     unittest.main()

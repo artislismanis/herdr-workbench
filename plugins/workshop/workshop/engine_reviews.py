@@ -169,7 +169,7 @@ class Reviews:
         if rated and rated.get("percentile") is not None:  # none until there are enough past runs
             said = [*said, _risk_line(rated)]
         if found := next((e for e in reversed(events) if e["type"] == "committed"), None):
-            labels = (("rules", "Sets rules"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
+            labels = (("rules", "Sets rules"), ("checks", "Changes checks"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
             said += [f"- {label}: {', '.join(found[name])}" for name, label in labels if found.get(name)]
         return "\n".join(said)
 

@@ -67,7 +67,7 @@ EVENTS = {
         {"queued_at": Field("when the ticket joined the queue, in epoch seconds, null where the source can't say, it's from before the ticket's last merge, or it isn't a ticket run", "2026-12-01")},
     ),
     "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
-    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets"), "secrets": Field("files in the branch's commits that look like secrets")}),
+    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets"), "secrets": Field("files in the branch's commits that look like secrets")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
     "conflict": Event("2026-11-23", "Moving a stacked branch hit a conflict, so an agent step was added to resolve it.", {"onto": ONTO}),
     "correction": Event(
         "2026-12-13",

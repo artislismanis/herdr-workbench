@@ -2,6 +2,7 @@
 
 import calendar
 import contextlib
+import fnmatch
 import json
 import math
 import os
@@ -96,6 +97,13 @@ ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
 # Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
 RULE_FILES = {"claude.md", "review.md", "agents.md", "codeowners", ".mcp.json", ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml"}
 RULE_FOLDERS = {".claude", ".github", ".workshop", ".husky", ".githooks"}
+# Test, lint, type-check, coverage and CI config, by name in lower case, and the folders CI reads.
+CHECK_FILES = (
+    "pytest.ini", "tox.ini", "setup.cfg", ".coveragerc", "conftest.py", "pyproject.toml", "mypy.ini", "ruff.toml", ".flake8", "noxfile.py",
+    "jest.config.*", "vitest.config.*", ".eslintrc*", "eslint.config.*", "tsconfig*.json", ".golangci.y*ml", "codecov.yml",
+    ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml",
+)
+CHECK_FOLDERS = (".github/workflows/", ".circleci/")
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
@@ -168,6 +176,12 @@ def looks_secret(path: str) -> bool:
 def sets_rules(path: str) -> bool:
     *folders, name = path.lower().split("/")
     return name in RULE_FILES or bool(RULE_FOLDERS & set(folders))
+
+
+def sets_checks(path: str) -> bool:
+    low = path.lower()
+    name = low.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in CHECK_FILES) or any(f"/{folder}" in f"/{low}" for folder in CHECK_FOLDERS)
 
 
 def script(command: str | list[str]) -> str:
@@ -1099,6 +1113,10 @@ class Tools:
     def rule_changes(self, work: Path, base: str) -> list[str]:
         """The files that set rules which the branch changes, deletions included."""
         return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_rules(path)]
+
+    def check_changes(self, work: Path, base: str) -> list[str]:
+        """The files that set tests, linting, type checks, coverage or CI which the branch changes, deletions included."""
+        return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_checks(path)]
 
     def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""

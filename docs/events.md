@@ -97,6 +97,7 @@ Workshop looked at what the branch's commits hold, as it committed or after an a
 | `rules` | always |  | files the branch changes that set rules |
 | `held` | always |  | files left uncommitted because they look like secrets |
 | `secrets` | always |  | files in the branch's commits that look like secrets |
+| `checks` | sometimes | 2026-12-13 | files the branch changes that set tests, linting, type checks, coverage or CI |
 
 ## `conflict`
 
