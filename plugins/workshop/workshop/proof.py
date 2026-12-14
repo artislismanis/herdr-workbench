@@ -1,13 +1,22 @@
-"""What the builder's report and the task list say about proof. Parsing only: no files, no git."""
+"""What the builder's report, the task list and the diff of its tests say about proof. Parsing only: no files, no git."""
 
 import re
 
 from .review import section
+from .shadow import is_test
 
 STATUSES = ("pass", "fail", "unverified")
 NOTHING = {"", "-", "–", "—", "n/a", "none"}  # evidence that is none
 CELL = re.compile(r"(?<!\\)\|")  # an escaped pipe belongs to its cell
 BUG = re.compile(r"^[-*\s]*\**Bug\**\s*:\**\s*yes\b", re.IGNORECASE | re.MULTILINE)
+# Ways to get a test past without fixing anything. Calls, decorators and raises only, as tests often say "skip" or "retry".
+WEAKENINGS = {
+    "skip": re.compile(r"^\s*@(unittest\.)?skip|\bmark\.skip|\braise\s+(unittest\.)?SkipTest\b|\bpytest\.importorskip\(|\bpytest\.skip\(|\bself\.skipTest\(|\b(it|test|describe)\.skip\b\s*[.(`]|\b(xit|xdescribe|xtest)\(|\bt\.Skip(Now|f)?\("),
+    "xfail": re.compile(r"\bpytest\.xfail\(|\bmark\.xfail\b|^\s*@(xfail|(unittest\.)?expectedFailure)\b|\b(it|test)\.failing\(|\btest\.fails\("),
+    "retry": re.compile(r"\bmark\.flaky\b|^\s*@(flaky|retry)\b|--reruns\b|\bretryTimes\(|\bthis\.retries\(|\bretries[\"']?\s*:\s*[1-9]"),
+    "sleep": re.compile(r"\b(time|asyncio|trio|Thread)\.sleep\(|(?<![.\w])sleep\(\s*[\d.]|\btime\.Sleep\(|^\s*sleep\s+\.?\d|\bwaitForTimeout\("),
+}
+BATS_SKIP = re.compile(r"^\s*skip(\s|$)")
 
 
 def criteria(text: str) -> list[dict[str, str]] | None:
@@ -42,6 +51,26 @@ def regression(text: str) -> tuple[str, list[str]] | None:
 def bug_flag(tasks: str) -> bool:
     """Whether the task list says `Bug: yes`."""
     return bool(BUG.search(tasks))
+
+
+def weakenings(diff: str) -> list[tuple[str, str]]:
+    """Each skip, xfail, retry or sleep that a `-U0` diff adds to a test file: `path: line`, which a pass is remembered by, and the problem for the builder."""
+    found, path, header = [], "", True
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            path, header = "", True
+        elif header and line.startswith("+++ "):
+            path = line[4:].rstrip("\t\r").strip('"').removeprefix("b/")
+        elif line.startswith("@@"):
+            header = False
+        elif not header and line.startswith("+") and is_test(path):
+            added = line[1:].strip()
+            kind = next((kind for kind, pattern in WEAKENINGS.items() if pattern.search(added)), "")
+            if not kind and path.endswith(".bats") and BATS_SKIP.match(added):
+                kind = "skip"
+            if kind:
+                found.append((f"{path}: {added}", f"{path}: {kind} added to an existing test: `{added}`"))
+    return found
 
 
 def table_problems(rows: list[dict[str, str]] | None) -> list[str]:

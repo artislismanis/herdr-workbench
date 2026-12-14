@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.proof import bug_flag, criteria, regression, table_problems  # noqa: E402
+from workshop.proof import bug_flag, criteria, regression, table_problems, weakenings  # noqa: E402
 
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
 
@@ -57,6 +57,55 @@ class Bug(unittest.TestCase):
             self.assertTrue(bug_flag(f"# Tasks\n\n{said}\n"), said)
         for said in ("Bug: no", "Fixes the bug: yes, mostly", ""):
             self.assertFalse(bug_flag(said), said)
+
+
+def diff(path, *lines):
+    return "\n".join([f"diff --git a/{path} b/{path}", "index 1..2 100644", f"--- a/{path}", f"+++ b/{path}", "@@ -1,0 +2 @@ def test_x():", *lines, ""])
+
+
+class Weakenings(unittest.TestCase):
+    def blocks(self, kind, *lines, path="tests/test_a.py"):
+        for line in lines:
+            with self.subTest(line=line):
+                said = f"{path}: {kind} added to an existing test: `{line.strip()}`"
+                self.assertEqual(weakenings(diff(path, f"+{line}")), [(f"{path}: {line.strip()}", said)])
+
+    def test_a_skip_is_blocked(self):
+        self.blocks("skip", "    @unittest.skip('later')", "@unittest.skipIf(True, '')", "@skipUnless(posix, '')", "        self.skipTest('no git')", "    pytest.skip('no')", "@pytest.mark.skipif(True, reason='')", "@mark.skip")
+        self.blocks("skip", "    raise unittest.SkipTest('x')", "    raise SkipTest('x')", "pytest.importorskip('numpy')")
+        self.blocks("skip", "it.skip('adds', () => {})", "describe.skip.each(rows)('adds', f)", "xit('adds')", "xdescribe('adds')", "xtest('adds')", path="web/a.spec.ts")
+        self.blocks("skip", "\tt.Skip(\"flaky\")", "\tt.Skipf(\"%s\", why)", "\tt.SkipNow()", path="a_test.go")
+        self.blocks("skip", '  skip "needs jq"', "skip", "  skip needs jq", path="tests/a.bats")
+
+    def test_an_xfail_is_blocked(self):
+        self.blocks("xfail", "@pytest.mark.xfail", "    pytest.xfail('bug')", "    @unittest.expectedFailure", "@expectedFailure")
+        self.blocks("xfail", "it.failing('adds', f)", "test.failing('adds', f)", "test.fails('adds', f)", path="web/a.test.ts")
+
+    def test_a_retry_is_blocked(self):
+        self.blocks("retry", "@pytest.mark.flaky(reruns=2)", "@flaky", "    @retry(3)", "ARGS = ['--reruns', '2']", "@mark.flaky(reruns=3)")
+        self.blocks("retry", "jest.retryTimes(3)", "this.retries(2)", "test.describe.configure({ retries: 2 })", path="web/a.test.ts")
+
+    def test_a_sleep_is_blocked(self):
+        self.blocks("sleep", "    time.sleep(1)", "    await asyncio.sleep(0.1)", "    await trio.sleep(1)", "Thread.sleep(100);", "    sleep(1)", "    await sleep(0.5)")
+        self.blocks("sleep", "\ttime.Sleep(time.Second)", path="a_test.go")
+        self.blocks("sleep", "  sleep 2", "sleep .5", path="tests/a.bats")
+        self.blocks("sleep", "await page.waitForTimeout(500)", path="web/a.spec.ts")
+
+    def test_the_same_line_outside_a_test_file_isnt_flagged(self):
+        self.assertEqual(weakenings(diff("app/poll.py", "+    time.sleep(1)")), [])
+
+    def test_a_removed_line_or_a_header_isnt_flagged(self):
+        self.assertEqual(weakenings(diff("tests/test_a.py", "-    time.sleep(1)", "-@unittest.skip")), [])
+        self.assertEqual(weakenings(diff("tests/xit(1).py", "+    pass")), [])
+
+    def test_look_alikes_arent_flagged(self):
+        for line in ("self.reruns = []", 'self.assertEqual(state, "SKIPPED")', "engine.retry(run)", "def test_a_skip_and_a_retry(self):", "def f(retries: int = 0):", "retries: 0", "skip = True", "skip=1", "self.sleep(1)", "def sleep(self, s):", "asleep(1)", "sleep(delay)", 'self.assertIn("xfail", said)', "exit(1)"):
+            with self.subTest(line=line):
+                self.assertEqual(weakenings(diff("tests/test_a.py", f"+    {line}")), [])
+
+    def test_each_file_of_a_diff_is_read_under_its_own_name(self):
+        two = diff("tests/test a.py\t", "+time.sleep(1)") + diff("app.py", "+time.sleep(2)")
+        self.assertEqual([added for added, _ in weakenings(two)], ["tests/test a.py: time.sleep(1)"])
 
 
 if __name__ == "__main__":

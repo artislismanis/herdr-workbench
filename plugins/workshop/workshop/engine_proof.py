@@ -1,12 +1,12 @@
 """The proof step: holds the builder to its acceptance criteria table, runs a bug's regression test at the base and with the change, and gives the reviewer the evidence without the builder's verdicts."""
 
 import re
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 from typing import Any
 
 from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
-from .proof import criteria, regression, table_problems
+from .proof import criteria, regression, table_problems, weakenings
 from .review import section, with_needs_you
 from .shell import Offline
 from .store import Run
@@ -71,6 +71,15 @@ class Proof:
         (self.store.files(run) / EVIDENCE).unlink(missing_ok=True)
         text = self._built(run)
         problems = table_problems(criteria(text))
+        work = Path(run.worktree)
+        run.flagged_tests = []  # this round's, as a pass keeps them
+        waved = Counter(run.waved_tests)  # one for each line you passed, so the same line added again still blocks
+        for added, problem in weakenings(self.tools.test_edits(work, self.tools.fork_point(work, run.base))):
+            if waved[added]:
+                waved[added] -= 1
+            else:
+                run.flagged_tests.append(added)
+                problems.append(problem)
         if not run.bug:
             self._proof_done(run, step, problems)
             return
@@ -81,7 +90,6 @@ class Proof:
         if not test:
             self._proof_done(run, step, [*problems, "The ticket is a bug, and there's no `## Regression test` with a `Test:` line and a `Files:` line."])
             return
-        work = Path(run.worktree)
         run.proof_tree = self.tools.proof_snapshot(work)
         run.proof_base, missing = self.tools.base_tree(work, self.tools.fork_point(work, run.base), run.proof_tree, test[1])
         problems += [f"`## Regression test` lists {name}, which isn't among the change's files." for name in missing]

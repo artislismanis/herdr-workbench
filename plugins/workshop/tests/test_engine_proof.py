@@ -6,6 +6,19 @@ from fakes import Case, Ticket, to_draft
 from workshop.engine_base import CI_SETTLE, Park
 from workshop.pipeline import load, prompt_text
 
+WEAKENED = {
+    "skip": "@unittest.skip('later')",
+    "xfail": "@unittest.expectedFailure",
+    "retry": "@flaky",
+    "sleep": "time.sleep(1)",
+}
+
+
+def edited(*lines):
+    """A `-U0` diff that adds these lines to an existing test file."""
+    return "\n".join(["diff --git a/tests/test_a.py b/tests/test_a.py", "--- a/tests/test_a.py", "+++ b/tests/test_a.py", "@@ -1,0 +2 @@", *(f"+{line}" for line in lines), ""])
+
+
 PASSING = "| Keeps the lines | pass | `test_keeps` |\n| Says so | unverified | — |"
 REVIEW = "## Findings\n\n## Needs you\n\nVERDICT: PASS\n"
 
@@ -119,6 +132,69 @@ class Table(Case):
         run = self.finish_agent(run, run.step_agent, "implement", "Done.")
         self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
+
+
+class Weakened(Case):
+    def to_proof(self, *kept, bug="no"):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", *kept), self.source, commands={"test": 'pytest "$TEST"'})
+        run = self.finish_agent(run, "ws-de-1", "tasks", f"Bug: {bug}\nVERDICT: READY\n")
+        return self.finish_agent(run, run.step_agent, "implement", built(regression=TEST))
+
+    def assert_sent_back(self, run, line):
+        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])  # fix-proof.md
+        self.assertIn(f"`{line}`", (self.kept() / "proof.md").read_text(encoding="utf-8"))
+
+    def test_each_weakening_sends_the_work_back(self):
+        for kind, line in WEAKENED.items():
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.tools.test_diff = edited(line)
+                self.assert_sent_back(self.to_proof(), line)
+                self.assertIn(f"tests/test_a.py: {kind} added to an existing test", (self.kept() / "proof.md").read_text(encoding="utf-8"))
+
+    def test_each_weakening_blocks_a_bug_before_any_test_runs(self):
+        for kind, line in WEAKENED.items():
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.tools.test_diff = edited(line)
+                self.assert_sent_back(self.to_proof(bug="yes"), line)
+                self.assertEqual((self.tools.commands, self.tools.laid), ([], []))
+
+    def test_a_passed_line_stays_passed_after_a_ci_fix_and_a_new_one_doesnt(self):
+        line = WEAKENED["sleep"]
+        self.tools.test_diff = edited(line)
+        run = self.to_proof("ci")
+        run = self.finish_agent(run, run.step_agent, "implement", built())
+        run = self.finish_agent(run, run.step_agent, "implement", built())
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        run = self.engine.accept(run)
+        self.assertEqual(run.current["id"], "ai-review")
+
+        def ci_fix(run):
+            run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+            self.tools.ci = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
+            self.now += CI_SETTLE + 1
+            run = self.engine.advance(run)
+            self.assertEqual(run.current["id"], "implement")
+            return self.finish_agent(run, run.step_agent, "implement", built() + "\nVERDICT: RERUN\n")
+
+        run = ci_fix(run)
+        self.assertNotIn(run.current["id"], ("implement", "proof"))
+        self.assertEqual([e["state"] for e in self.engine.store.events(run) if e["type"] == "step" and e["step"] == "proof"][-1], "done")
+        self.assertEqual(len([e for e in self.engine.store.events(run) if e["type"] == "proof"]), 4)
+        for new in (WEAKENED["skip"], line):  # a second copy of the passed line is new too
+            with self.subTest(new=new):
+                self.setUp()
+                self.tools.test_diff = edited(line)
+                run = self.to_proof("ci")
+                run = self.finish_agent(run, run.step_agent, "implement", built())
+                run = self.finish_agent(run, run.step_agent, "implement", built())
+                run = self.engine.accept(run)
+                self.tools.test_diff = edited(line, new)
+                run = ci_fix(run)
+                self.assertEqual((run.current["id"], run.status), ("proof", "parked"))  # the pass came after both rounds, so it's yours again
+                self.assertEqual(run.flagged_tests, [f"tests/test_a.py: {new}"])
 
 
 class Proving(Case):

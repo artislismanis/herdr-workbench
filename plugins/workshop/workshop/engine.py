@@ -228,7 +228,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _note_commits(self, run: Run, work: Path, held: list[str]) -> None:
         """What the handover says about the branch's files. Noted now, as the board reads the handover and does no git work."""
-        self.store.event(run, "committed", rules=self.tools.rule_changes(work, run.base), held=held, secrets=self.tools.branch_secrets(work, run.base))
+        self.store.event(run, "committed", rules=self.tools.rule_changes(work, run.base), checks=self.tools.check_changes(work, run.base), held=held, secrets=self.tools.branch_secrets(work, run.base))
 
     def _note(self, run: Run, name: str, text: str) -> None:
         with (self.store.files(run) / name).open("a", encoding="utf-8") as notes:

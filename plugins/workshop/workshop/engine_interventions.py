@@ -180,6 +180,8 @@ class Interventions:
                 self._park(run, str(stop))
                 self.save(run)
                 return run
+        if step["kind"] == "proof":
+            run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         self._post(run, f"Passed {step['id']} by hand. {note}".strip())
         self.store.event(run, "passed", step=step["id"], note=note)
         if _sorts_findings(step):
