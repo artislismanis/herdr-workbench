@@ -26,8 +26,8 @@ class Refused(ValueError):
 COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
-    "repo": Field("the repo's name in your config, or `chat` for a chat call"),
-    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, or `merge` for a merge of a PR with no run"),
+    "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
+    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -249,6 +249,7 @@ EVENTS = {
     "thread_held": Event("2026-12-04", "The watch stopped answering one thread on a PR.", {"thread": Field("`pr` for the PR's own comments, else the id of the thread's first comment"), "reason": Field("`three tries` or `needs you`")}),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
     "unparked": Event("2026-12-01", "A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step.", {"step": STEP, "reason": Field("why it had parked")}),
+    "unresolved": Event("2026-12-14", "A tick found a host that doesn't resolve, so it did nothing, or found that names resolve again. Logged when that changes, not every tick.", {"reason": Field("which hosts and nameservers, empty once names resolve again")}),
     "watch_stopped": Event("2026-11-30", "The watch on a delivery's PR ended.", {"reason": Field("`merged`, `closed`, `dropped`, `removed`, `turned off` or `days up`")}),
     "watch_read": Event("2026-12-08", "What the PR watch read from GitHub for a repo in about an hour of ticks.", {"ticks": Field("how many ticks had a watched PR"), "calls": Field("the GitHub reads the watch made in them, batched queries included"), "fell_back": Field("the ticks whose batched query failed, so each PR was read on its own")}),
     "watching": Event("2026-11-30", "The watch began on a delivery's PR, or began again after it was turned off."),

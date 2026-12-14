@@ -35,7 +35,7 @@ from .stats import stats, stats_data
 from .store import SIZING, Run, Store, run_fields
 from .system import Meter, agents_open
 from .throttle import Throttle, hours_of, usage_path
-from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
+from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
 from .tools import Tools, temp_folder
 from .usage import sample
 
@@ -263,7 +263,7 @@ def show_doctor(cfg: dict[str, Any], launch: bool, probe: bool) -> int:
     results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg), probe)
     for r in results:
         said = r.note if r.ok else r.detail
-        print(f"{'ok  ' if r.ok else 'FAIL'} {r.name}{': ' + said if said else ''}")
+        print(f"{'skip' if r.skipped else 'ok  ' if r.ok else 'FAIL'} {r.name}{': ' + said if said else ''}")
     return 0 if all(r.ok for r in results) else 1
 
 

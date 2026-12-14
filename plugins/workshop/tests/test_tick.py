@@ -553,7 +553,7 @@ class CheckOutcomes(unittest.TestCase):
 
     def tick(self):
         quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
-        with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source):
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
             cli.timed_tick(self.engine, self.cfg, self.root)
 
     def test_a_tick_reads_with_the_lock_free_and_logs_what_it_read(self):
@@ -604,6 +604,45 @@ class CheckOutcomes(unittest.TestCase):
         self.now = self.AT + 16 * 86400
         self.look()
         self.tools.base_log.assert_not_called()
+
+class NameCheck(unittest.TestCase):
+    CFG = {"repos": {}, "jira": {"base_url": "https://x.test"}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.engine = mock.Mock(store=Store(self.root), tools=FakeTools(self.root))
+
+    def ticks(self, *down, times=1):
+        """What the ticks printed, and whether each went on to tick, poll and warm."""
+        self.engine.tools.unresolved_hosts = list(down)
+        out = io.StringIO()
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in ("read_limits", "warm_tickets", "warm_watched", "look_outcomes", "consult_lead", "check_chat", "tick", "poll")}) as made, contextlib.redirect_stdout(out):
+            made["warm_watched"].return_value = {}
+            for _ in range(times):
+                cli.timed_tick(self.engine, self.CFG, self.root)
+        return [line for line in out.getvalue().splitlines() if "DNS" in line], [made[name].call_count for name in ("tick", "poll", "warm_watched")]
+
+    def logged(self):
+        return [(e["repo"], e["key"], e["reason"]) for e in self.engine.store.history() if e["type"] == "unresolved"]
+
+    def test_an_outage_is_logged_once_and_stops_each_tick(self):
+        printed, ran = self.ticks("api.github.com", "x.test", times=2)
+        self.assertEqual(ran, [0, 0, 0])
+        (reason,) = [reason for _, _, reason in self.logged()]
+        self.assertIn("DNS can't resolve api.github.com, x.test", reason)
+        self.assertEqual(self.logged()[0][:2], ("workshop", "dns"))
+        self.assertEqual(printed, [f"{reason}, so this tick did nothing"])
+
+    def test_recovering_is_logged_and_the_next_outage_again(self):
+        self.ticks("x.test")
+        printed, ran = self.ticks(times=2)
+        self.assertEqual((printed, ran), (["DNS resolves again"], [2, 2, 2]))
+        self.assertEqual(self.logged()[-1], ("workshop", "dns", ""))
+        self.ticks("x.test")
+        self.assertEqual(len(self.logged()), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
