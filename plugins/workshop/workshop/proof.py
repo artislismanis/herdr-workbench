@@ -24,6 +24,10 @@ HASH_COMMENTS = {".py", ".sh", ".bash", ".bats", ".rb", ".yml", ".yaml", ".toml"
 SHELL_LIKE = {".sh", ".bash", ".bats", ".yml", ".yaml"}  # where a # inside a word, as in $#, is no comment
 SLASH_COMMENTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".java", ".kt", ".rs", ".swift", ".c", ".cc", ".cpp", ".cs", ".scala", ".dart", ".php"}
 QUOTES = "'\"`"
+JS_LIKE = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
+BEFORE_REGEX = re.compile(r"(^|[(,=:\[!&|?{;]|=>|(?<![\w$.])return)\s*$")  # where a / starts a regex, and doesn't divide
+REGEX = re.compile(r"/(?!\*)(?:\\.|\[(?:\\.|[^\\\]])*\]|[^\\/\[])+/")
 
 
 def criteria(text: str) -> list[dict[str, str]] | None:
@@ -64,7 +68,7 @@ def _code(line: str, path: str) -> tuple[str, str]:
     """An added line without its comments: once with what its strings hold blanked, once with it kept."""
     suffix = Path(path).suffix.lower()
     slashes = suffix in SLASH_COMMENTS
-    if slashes and line.startswith("*"):  # inside a block comment, up to where it closes
+    if slashes and DOC_LINE.match(line):  # inside a block comment, up to where it closes
         line = line.partition("*/")[2].strip()
     blanked, kept, at = "", "", 0
     while at < len(line):
@@ -78,6 +82,8 @@ def _code(line: str, path: str) -> tuple[str, str]:
             blanked, kept, at = blanked + " ", kept + " ", at + rest.index("*/", 2) + 2
         elif slashes and rest.startswith("//"):
             break
+        elif suffix in JS_LIKE and BEFORE_REGEX.search(blanked) and (regex := REGEX.match(rest)):  # its quotes open no string
+            blanked, kept, at = blanked + regex[0], kept + regex[0], at + len(regex[0])
         elif suffix in HASH_COMMENTS and rest[0] == "#" and (suffix not in SHELL_LIKE or not at or line[at - 1].isspace()):
             break
         else:
