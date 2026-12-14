@@ -58,7 +58,7 @@ EVENTS = {
         {"step": STEP, "kept": Field("the ids that still send work back"), "dropped": Field("the ids moved to the report's Checked and dropped")},
         {"repeats": Field("the ids dropped as settled in an earlier round, with the code under them unchanged", "2026-12-13")},
     ),
-    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}),
+    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}, {"scorer": Field("the scorer that failed, where one did", "2026-12-14")}),
     "ci_started": Event("2026-11-22", "The repo's `ci` command was run to start checks on a draft PR."),
     "claimed": Event(
         "2026-10-31",
@@ -194,6 +194,19 @@ EVENTS = {
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check")},
     ),
     "sent_back": Event("2026-11-08", "A step's verdict sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it"), "verdict": Field("what that step said")}),
+    "scored": Event(
+        "2026-12-14",
+        "A scorer graded a sampled delivery. Nothing acts on it.",
+        {
+            "scorer": Field("the scorer's name"),
+            "target": Field("the step it graded, or `run` for the whole run"),
+            "label": Field("the label it gave"),
+            "score": Field("that label's score"),
+            "passed": Field("whether the score reached the pass mark"),
+            "step_model": Field("the model of the graded step's last round, `implement`'s for a whole run, empty if not recorded"),
+            "week": Field("the ISO week the delivery finished, such as `2026-W50`"),
+        },
+    ),
     "settings_restored": Event("2026-11-28", "An agent changed the checkout's local Claude settings, and workshop put them back.", {"copy": Field("where the changed file was kept, empty if it had been deleted")}),
     "shadow": Event(
         "2026-11-30",
@@ -220,9 +233,9 @@ EVENTS = {
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",
-        "What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings or a judging of fix premises used.",
+        "What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
         {
-            "step": Field("the step's id, `lead`, or a chat call's name"),
+            "step": Field("the step's id, `lead`, `score`, or a chat call's name"),
             "turns": Field("the agent's turns"),
             "model": Field("the model most turns used, empty if there were none", "2026-11-01"),
             "tokens_in": Field("input tokens, cache writes and reads included"),
@@ -237,7 +250,8 @@ EVENTS = {
             "setup_tokens": Field("the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it", "2026-11-28"),
             "launch": Field("`trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory", "2026-12-06"),
             "models": Field("every model a chat call, a lead agent's look or a finding check used", "2026-11-29"),
-            "check": Field("`true` for the check of a review's blocking findings or a judging of fix premises, which is no round of its step", "2026-12-07"),
+            "check": Field("`true` for the check of a review's blocking findings a judging of fix premises or a scorer's grade, none of which is a round of a step", "2026-12-07"),
+            "scorer": Field("the scorer whose grade this paid for", "2026-12-14"),
         },
     ),
     "split": Event("2026-11-22", "A design that needs more than one PR filed a ticket for each of the rest.", {"parts": Field("their keys, in build order")}),

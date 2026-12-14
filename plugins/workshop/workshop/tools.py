@@ -1108,7 +1108,7 @@ class Tools:
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
-    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT) -> dict[str, Any]:
+    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
@@ -1116,10 +1116,11 @@ class Tools:
         env = os.environ | token_env(self.agent_token) if self.agent_token else None
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
         reach = [*(["--add-dir", *map(str, add_dirs)] if add_dirs else []), *(["--setting-sources", "user"] if user_settings_only else [])]
+        cap = ["--max-budget-usd", str(max_usd)] if max_usd else []
         # Your own settings can allow more than a call asks for, so a call that reads a checkout has no other tools at all.
         only = ["--tools", ",".join(tools)] if add_dirs and tools else []
         try:
-            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *reach, *only, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
+            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         try:

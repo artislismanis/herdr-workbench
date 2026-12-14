@@ -18,7 +18,7 @@ The board is where you work. Open it with `prefix+shift+b`. You don't need to ke
 | Deploy | A merge to `dev` or `preprod` shows as `preprod`. A merge to `main` or `master` shows as `in prod` and closes the ticket. [`M`](../plugins/workshop/README.md#deploy) merges only the head commit you confirmed. After a merge the worktree goes, and [`workshop tidy <key>`](../plugins/workshop/README.md#commands) retries one that stayed | Do any listed release steps, then answer |
 | Maintain | Scheduled sweeps look at dependencies, docs, the backlog, logs and what keeps failing. The [`learn` sweep](../plugins/workshop/README.md#maintain) proposes one guard for each thing that keeps coming back, and only once | Approve or skip what they propose |
 
-Workshop also logs what an [automatic approval](../plugins/workshop/README.md#shadow-verdict) would have decided at each gate and handover, which `workshop stats` sets beside what you did, and nothing acts on it yet.
+Workshop also logs what an [automatic approval](../plugins/workshop/README.md#shadow-verdict) would have decided at each gate and handover, which `workshop stats` sets beside what you did, and nothing acts on it yet. After delivery, a [scorer](../plugins/workshop/README.md#scorers) you set up grades a sample of the work to show drift in `stats`, and nothing acts on that either.
 
 Delivery owns a ticket until your self-review lets it go with `prefix+shift+u`. From then the PR is managed on the Review tab, and Delivery keeps one line saying `in review`. A review ends in a merge, and the ticket moves to the Operate tab.
 

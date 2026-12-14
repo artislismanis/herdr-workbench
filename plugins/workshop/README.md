@@ -63,9 +63,9 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 | `needs-you` | `runs` | The run fields, `next` (what to do) and `choices` |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless its source failed) |
-| `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `sent_back`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share` |
+| `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `sent_back`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings`, `corrections`, `scores` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share`. `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`, each a name to `scored`, `passed`, `pass_share`, `mean_score` |
 
-`choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures and the findings' outcomes only. Shadow verdicts, outcomes by month, cache writes, setup tokens, the cost split and prepare cost by size are text only.
+`choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures, the findings' outcomes and the scores only. Shadow verdicts, outcomes by month, cache writes, setup tokens, the cost split and prepare cost by size are text only.
 
 A `decide` run stopped as planned, at a gate, with a question or over its budget (see Cost). A `fix` run stopped because something went wrong. Neither counts towards `max_active`, so agents can keep starting tickets while your pile grows. `max_waiting` stops that: with that many items waiting on you, no new tickets or sweeps start, and the board says `held`. Reviews and replies you start yourself still run. It's off by default.
 
@@ -629,7 +629,7 @@ Each agent step records its turns, tokens, minutes and API-equivalent dollars, r
 
 All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a line. [docs/events.md](../../docs/events.md) lists each event and its fields, and workshop refuses to log one that isn't there or lacks a field it must have. For your own questions, use `jq` or DuckDB, such as `duckdb -c "select type, count(*) from read_json_auto('~/.local/state/workshop/events.jsonl') group by 1"`. A new event goes in `workshop/events.py`, then `cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md` rewrites the page.
 
-`max_usd` in the config limits what one run spends, in the same dollars. It's off by default. Set it at the top level, or in a repo's table, which wins, with 0 turning it off for that repo. Each run counts from when it was claimed, so `--restart` and a new sweep or re-review start at nothing. Preparing, reviews and sweeps are runs too, and a ticket's preparing has a budget of its own. The lead agent's looks at a run count towards it.
+`max_usd` in the config limits what one run spends, in the same dollars. It's off by default. Set it at the top level, or in a repo's table, which wins, with 0 turning it off for that repo. Each run counts from when it was claimed, so `--restart` and a new sweep or re-review start at nothing. Preparing, reviews and sweeps are runs too, and a ticket's preparing has a budget of its own. The lead agent's looks at a run count towards it. A [scorer's](#scorers) grades don't.
 
 - At 80% you get one notification with the spend by step, and the run carries on.
 - At 100% the run stops as `decide`, with the spend by step. `a` on the board offers to carry on with another `max_usd` or to run the step again, and `d` drops it. Raising `max_usd` applies to a run already going, from the next step it finishes.
@@ -654,6 +654,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Setup tokens by step | The first turn's input of a new agent, before it has done anything, as an average before and after the trimmed launch, such as `12,310 after (4)` |
 | PR watch, GitHub calls per tick | For each repo that watches, the ticks with a watched PR, the GitHub reads the watch made per tick, and the ticks that fell back to single reads. Logged about hourly |
 | Findings by kind, by model, by month | What became of the review's findings (see Pipelines): each outcome's count, the share fixed, which is how often the review was right, and the share disputed or dropped, which is its noise. By the model that raised them, and the month they were settled |
+| Scores, by repo, by step model, by week | Each [scorer's](#scorers) grades: how many, how many passed and the mean score. The week is the ISO week the delivery finished |
 | Why runs stopped | By kind: login, budget, watch, conflict, round cap, time limit, agent gone, question, Copilot, CI or other |
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |
@@ -685,6 +686,32 @@ paths = ["src/api/**"]
 verdict = "comments"
 override = { percentile = 3, confidence = 9 }
 ```
+
+## Scorers
+
+A scorer grades a sample of real deliveries against a rubric with a cheap model, so quality that drifts, or a repo that does worse than the others, shows in `workshop stats`. It only records a score: it never sends work back, stops a run, notifies you or writes to a ticket or PR. There are none until you add one:
+
+```toml
+[[scorers]]
+name = "standards"
+labels = { good = 1.0, fair = 0.5, poor = 0.0 }
+pass_mark = 0.5
+```
+
+| Key | What it is | Default |
+|---|---|---|
+| `name` | What `stats` calls it. Each scorer needs its own | |
+| `labels` | The labels it can give, each with a score. At least one must reach `pass_mark` and one fall short | |
+| `pass_mark` | The score that passes | |
+| `rubric` | A Markdown file, from the config's folder if the path is relative | The repo's [standards](#changing-how-a-step-works), as the build and review steps resolve them |
+| `target` | A step's id, or `run` for the whole run | `run` |
+| `sampling` | The percentage of deliveries graded | 20 |
+| `max_usd` | The cost cap of one score, in API-equivalent dollars | 0.5 |
+| `model` | The model that grades | `claude-haiku-5-5` |
+
+Each tick decides once for every new delivery, at its first handover, whether each scorer takes it, then grades at most two, after its other work. A delivery that finished before the scorer's first tick is never graded, and sweeps, reviews, replies and CI and conflict fixes aren't either. While the usage limits hold new agent steps, a sampled delivery waits. The scorer gets the diff from the branch point to the handover, the ticket and each step's report, or just the target step's, with read-only tools and the run's folder. A long diff or report is cut. A run whose pipeline didn't run the target step isn't graded by that scorer.
+
+A failed call, a reply that isn't one of the labels or a reached cap records no score and isn't tried again: the event log has `check_failed`. A grade the usage limit refuses is made after the reset. `workshop doctor` names a scorer whose config is wrong, and that one doesn't run. The spend shows as the `score` step in `stats`, and counts towards cost per ticket, but not towards a run's budget, rounds or first pass, and a run's own cost on the board and in `explain` leaves it out.
 
 ## Running it on a schedule
 
