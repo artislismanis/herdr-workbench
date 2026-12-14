@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import itertools
 import json
 import os
 import subprocess
@@ -117,6 +118,11 @@ class Scoring(Case):
         shown = "\n".join("".join(span.text for span in line.spans) for line in drill(run, events, "t", "", "", 120))
         self.assertIn("$0.20", shown)
         self.assertNotIn("$0.25", shown)
+        self.assertNotIn("scored", shown.split("Log")[-1])
+        self.assertNotIn("scored", [e["type"] for e in self.engine.facts(run)["events"]])
+        split = stats(self.engine.store.history()).split("Cost split by step, finished tickets:\n")[1]
+        steps = [line.split(":")[0].strip() for line in itertools.takewhile(lambda line: line.startswith("  "), split.splitlines())]
+        self.assertEqual(steps, ["implement"])
 
     def test_a_grade_alone_makes_no_ticket_one_to_measure(self):
         self.engine.store.note("repo", "DE-9", "finished", pr="p", head="h", fork="f")
