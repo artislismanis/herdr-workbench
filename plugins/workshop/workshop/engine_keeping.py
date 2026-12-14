@@ -107,6 +107,14 @@ class Keeping:
     def _shares_checkout(self, run: Run) -> bool:
         return any(r.worktree == run.worktree for r in self.store.all() if r.key != run.key)
 
+    def _fix_checks(self, run: Run, work: Path) -> list[str]:
+        """The check config the fix itself changes. A conflict's is what differs from both sides, as the merge brings in the base's own."""
+        found = self.tools.check_edits(work, f"origin/{run.branch}")
+        if run.resolving:
+            new = set(self.tools.check_edits(work, run.base_tip))
+            found = [path for path in found if path in new]
+        return found
+
     def _ci(self, run: Run, step: dict[str, Any]) -> None:
         """Pushes the fix and watches the PR's checks. A draft is yours alone, so its fix goes straight out. Once your team can see the PR, it waits for your go."""
         work = Path(run.worktree)
@@ -117,8 +125,11 @@ class Keeping:
                 raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge origin/{run.base} in {work} and commit it, then retry, or drop this run and run workshop fix-conflict again.")
             what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.resolving else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
             self._commit(run, work, message)
-            if self.tools.unpushed(work, run.branch) and not self.tools.pr_state(run.pr)["isDraft"]:
-                self._wait(run, f"The {what} fix is ready, and the PR is open to your team. Check it, then push it or say what to change.")
+            unpushed = self.tools.unpushed(work, run.branch)
+            config = self._fix_checks(run, work) if unpushed and run.fixing else []  # a delivery's handover names its own
+            if config or unpushed and not self.tools.pr_state(run.pr)["isDraft"]:  # a draft too, as a fix has no handover to carry it
+                why = f"changes check config: {', '.join(config)}" if config else "is ready, and the PR is open to your team"
+                self._wait(run, f"The {what} fix {why}. Check it, then push it or say what to change.")
                 try:
                     self.tools.open_review(run.pane, work, f"origin/{run.branch}", True)
                 except STOPS as failed:  # the diff is in the workspace either way
