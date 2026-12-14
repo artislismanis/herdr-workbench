@@ -71,7 +71,7 @@ def merge(first: dict[str, Any], second: dict[str, Any], checker: Check = check,
             caught = {g["name"] for run in pair for g in run["graders"] if g["name"] in score.LEAKS and not g["passed"]}
             graders = [{"name": "report-sent", "passed": bool(score.VERDICT.search(merged)), "evidence": merged}, *({"name": name, "passed": name not in caught} for name in score.LEAKS)]
             runs.append({"costUsd": cost, "judgeCostUsd": 0, "error": error or None, "graders": graders})
-        cases.append({**case, "arms": {"with": runs}})
+        cases.append({**{k: v for k, v in case.items() if k != "reused"}, "arms": {"with": runs}})  # the pair is scored anew
     models = " + ".join(result["suite"].get("modelOverride") or "default" for result in (first, second))
     total = sum(run["costUsd"] for case in cases for run in case["arms"]["with"])
     return {**first, "suite": {**first["suite"], "modelOverride": models}, "costUsd": total, "cases": cases}, checking
