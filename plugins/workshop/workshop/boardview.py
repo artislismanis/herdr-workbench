@@ -972,7 +972,7 @@ def merging_line(pending: dict[str, Any] | None, width: int) -> list[Line]:
 
 
 def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, files: str, width: int, reports: tuple[str, ...] = (), stopped: tuple[str, str] = ("", ""), earlier: bool = False, handover: str = "", brief: str = "", alive: list[Line] | None = None, suggest: str = "", budget: str = "", merging: dict[str, Any] | None = None) -> list[Line]:
-    spent = [e for e in events if e["type"] == "spent"]
+    spent = [e for e in events if e["type"] == "spent" and not e.get("scorer")]  # a grade changes nothing a run shows
     prices = [e["usd"] for e in spent]
     total = f"{sum(e['minutes'] for e in spent):.1f} min  " + ("unpriced" if None in prices else f"${sum(prices):.2f}") if spent else ""
     lines = wrapped(f"{name(run)}  {title}", width, "bold")

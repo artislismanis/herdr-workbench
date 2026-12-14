@@ -434,7 +434,7 @@ def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any]:
-    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, come with both."""
+    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, and the scorers' grades come with both."""
     spent = [e for e in events if e["type"] == "spent"]
     head, _, _ = _headline(events, spent)
     interventions, _ = _intervention_figures(events, work)

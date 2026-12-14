@@ -8,7 +8,7 @@ from typing import Any
 
 from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
-from .launch import config_path, locked, waited
+from .launch import PATIENCE, config_path, locked
 from .pipeline import contract_text, standards
 from .shadow import claims
 from .shell import ToolError
@@ -193,7 +193,7 @@ def score(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
         except UsageLimit as limited:
             engine.store.note(delivery.repo, delivery.key, "check_failed", reason=f"scorer {scorer.name}: {limited}", scorer=scorer.name)
             until = limited.resets + RETRY_AFTER
-            waited(root, lambda: _put_off(engine, ident, until))
+            locked(root, lambda: _put_off(engine, ident, until), PATIENCE)  # no one is waiting on a grade, so it says nothing
         except (*STOPS, TypeError) as failed:  # not tried again: a sampled point isn't worth a second call
             engine.store.note(delivery.repo, delivery.key, "check_failed", reason=f"scorer {scorer.name}: {failed}", scorer=scorer.name)
 

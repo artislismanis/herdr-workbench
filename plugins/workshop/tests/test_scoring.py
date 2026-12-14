@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fakes import Case  # noqa: E402
 
 from workshop import scoring  # noqa: E402
-from workshop.boardview import moved_at  # noqa: E402
-from workshop.cost import total  # noqa: E402
+from workshop.boardview import drill, moved_at  # noqa: E402
+from workshop.cost import figures, total  # noqa: E402
 from workshop.doctor import Result, doctor  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -112,6 +112,11 @@ class Scoring(Case):
             self.assertEqual(after[key], before[key])
         self.assertEqual((moved_at(self.engine.store.history()), total(self.engine.store.events(run))), (age, budget))
         self.assertEqual(after["by_step"]["score"]["usd"], 0.05)
+        events = self.engine.store.events(run)
+        self.assertEqual([r["step"] for r in figures(events)["rounds"]], ["implement"])
+        shown = "\n".join("".join(span.text for span in line.spans) for line in drill(run, events, "t", "", "", 120))
+        self.assertIn("$0.20", shown)
+        self.assertNotIn("$0.25", shown)
 
     def test_a_grade_alone_makes_no_ticket_one_to_measure(self):
         self.engine.store.note("repo", "DE-9", "finished", pr="p", head="h", fork="f")

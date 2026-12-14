@@ -706,7 +706,7 @@ pass_mark = 0.5
 
 Each tick decides once for every new delivery, at its first handover, whether each scorer takes it, then grades at most two, after its other work. A delivery that finished before the scorer's first tick is never graded, and sweeps, reviews, replies and CI and conflict fixes aren't either. While the usage limits hold new agent steps, a sampled delivery waits. The scorer gets the diff from the branch point to the handover, the ticket and each step's report, or just the target step's, with read-only tools and the run's folder. A long diff or report is cut. A run whose pipeline didn't run the target step isn't graded by that scorer.
 
-A failed call, a reply that isn't one of the labels or a reached cap records no score and isn't tried again: the event log has `check_failed`. A grade the usage limit refuses is made after the reset. `workshop doctor` names a scorer whose config is wrong, and that one doesn't run. The spend shows as the `score` step in `stats`, and counts towards cost per ticket, but not towards a run's budget, rounds or first pass.
+A failed call, a reply that isn't one of the labels or a reached cap records no score and isn't tried again: the event log has `check_failed`. A grade the usage limit refuses is made after the reset. `workshop doctor` names a scorer whose config is wrong, and that one doesn't run. The spend shows as the `score` step in `stats`, and counts towards cost per ticket, but not towards a run's budget, rounds or first pass, and a run's own cost on the board and in `explain` leaves it out.
 
 ## Running it on a schedule
 

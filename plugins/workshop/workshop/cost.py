@@ -312,22 +312,21 @@ def line(label: str, s: dict[str, Any]) -> str:
 
 
 def _since_claim(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A run's key is used again by --restart, sweeps and re-reviews, so the log holds older runs' spend too."""
+    """A run's key is used again by --restart, sweeps and re-reviews, so the log holds older runs' spend too. A scorer's grade of it is left out, as that mustn't use up its budget."""
     rounds: list[dict[str, Any]] = []
     for e in events:
         if e["type"] == "claimed":
             rounds = []
-        elif e["type"] == "spent":
+        elif e["type"] == "spent" and not e.get("scorer"):
             rounds.append(e)
     return rounds
 
 
 def by_step(events: Iterable[dict[str, Any]]) -> dict[str, float]:
-    """This run's dollars by step, largest first, the lead agent's looks included. An unpriced round counts as 0. A scorer's grade is left out, as it mustn't use up the run's budget."""
+    """This run's dollars by step, largest first, the lead agent's looks included. An unpriced round counts as 0."""
     found: Counter[str] = Counter()
     for e in _since_claim(events):
-        if not e.get("scorer"):
-            found[e["step"]] += e["usd"] or 0
+        found[e["step"]] += e["usd"] or 0
     return dict(found.most_common())
 
 
@@ -347,7 +346,7 @@ ROUND_FIELDS = ("turns", "tokens_in", "tokens_out", "minutes", "usd")
 
 def figures(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """Every round a run spent and their total, as data. `summary` writes its text from this, so the two can't differ. `usd` is None for a round with no price."""
-    rounds = [e for e in events if e["type"] == "spent"]
+    rounds = [e for e in events if e["type"] == "spent" and not e.get("scorer")]
     total = {k: sum(e[k] for e in rounds) for k in ROUND_FIELDS[:-1]}
     total["usd"] = None if any(e["usd"] is None for e in rounds) else sum(e["usd"] for e in rounds)
     return {"rounds": [{"step": e["step"] + (" check" if e.get("check") else "")} | {k: e[k] for k in ROUND_FIELDS} for e in rounds], "total": total}
