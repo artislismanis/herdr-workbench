@@ -10,6 +10,10 @@ from workshop.proof import bug_flag, criteria, regression, table_problems, weake
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
 
 
+# Built into the samples, so a diff of this file doesn't read as adding a skip to proof's own check.
+SKIP, XIT = "it.skip", "xit"
+
+
 def report(rows):
     return f"Changed it.\n\n## Acceptance criteria\n\n{HEAD}{rows}\n\n## How to revert\n\nRevert the squash commit.\n"
 
@@ -102,6 +106,55 @@ class Weakenings(unittest.TestCase):
         for line in ("self.reruns = []", 'self.assertEqual(state, "SKIPPED")', "engine.retry(run)", "def test_a_skip_and_a_retry(self):", "def f(retries: int = 0):", "retries: 0", "skip = True", "skip=1", "self.sleep(1)", "def sleep(self, s):", "asleep(1)", "sleep(delay)", 'self.assertIn("xfail", said)', "exit(1)"):
             with self.subTest(line=line):
                 self.assertEqual(weakenings(diff("tests/test_a.py", f"+    {line}")), [])
+
+    def passes(self, path, *lines):
+        for line in lines:
+            with self.subTest(path=path, line=line):
+                self.assertEqual(weakenings(diff(path, f"+{line}")), [])
+
+    def test_a_pattern_in_a_string_doesnt_count(self):
+        self.passes("tests/test_a.py", 'x = "time.sleep(1)"', "x = 'it\\'s time.sleep(1)'", 'said = """pytest.skip(\'no\')"""')
+        self.passes("web/a.test.ts", "const x = `xit(${name})`;")
+
+    def test_a_pattern_in_a_comment_doesnt_count(self):
+        self.passes("tests/test_a.py", "# @pytest.mark.skip", "x = 1  # then time.sleep(1)", "# don't time.sleep(1)")
+        self.passes("web/a.test.ts", "// it.skip(", "/* xit( */", "* it.skip('adds')", "f() /* xit( */ // test.skip(")
+        self.passes("tests/a.bats", "true  # skip this")
+
+    def test_a_comment_marker_in_a_string_or_a_word_hides_nothing(self):
+        self.blocks("sleep", "'#'; time.sleep(1)", 'url = "http://x"; time.sleep(1)')
+        self.blocks("sleep", 'f("//"); await sleep(1)', "/* why */ await sleep(1)", "* done */ await sleep(1)", path="web/a.test.ts")
+        self.blocks("sleep", "echo $#; time.sleep(1)", path="tests/a.sh")
+
+    def test_a_line_starting_with_a_dereference_is_no_comment(self):
+        self.blocks("sleep", "*p = 1; time.Sleep(1)", path="a_test.go")
+
+    def test_a_quote_in_a_regex_hides_nothing(self):
+        self.blocks("skip", 'const re = /[\'"]/; it.skip(\'x\')', 's.replace(/\\\\/"/g, q); it.skip(\'x\')', 'return /[/\']/.test(s) || it.skip(\'x\')', "const half = a / 2; it.skip('/y')", path="web/a.test.ts")
+        self.blocks("skip", "} /'/.test(s) && " + SKIP + "('y')", "x = (a) /'/; " + SKIP + "('y')", "/[//]/.test(s) || " + SKIP + "('x')", path="web/a.test.ts")
+        self.blocks("skip", "const n = a / 2; // " + SKIP + "(", "f(a) / 2 + '" + SKIP + "(' / 3", path="web/a.test.ts")
+        self.passes("web/a.test.ts", "x = /* it's */ 1 // " + XIT + "(")
+
+    def test_a_regex_after_a_reserved_word_hides_nothing(self):
+        words = ("typeof", "void", "delete", "in", "instanceof", "new", "throw", "case", "do", "else", "default", "of", "yield", "await")
+        self.blocks("skip", *(word + " /'/; it.skip('x')" for word in words), path="web/a.test.ts")
+        self.blocks("skip", "of / 2 + '" + SKIP + "(' / 3", "proof/2 + '" + SKIP + "(' / 3", "await / 2 + '" + SKIP + "(' / 3", "yield / 2 + '" + SKIP + "(' / 3", "a.in / 2 + '" + SKIP + "(' / 3", "margin / 2 + '" + SKIP + "(' / 3", path="web/a.test.ts")
+
+    def test_a_regex_after_an_if_or_for_head_hides_nothing(self):
+        heads = ("if (x)", "for (;;)", "while (f(a))", "with (o)", "for await (x of y)", "if (/[)]/.test(s))")
+        self.blocks("skip", *(head + " /'/.test(s) && it.skip('x')" for head in heads), path="web/a.test.ts")
+        self.blocks("skip", "x.if(a) / 2 + '" + SKIP + "(' / 3", "if (x) y = (a) / 2 + '" + SKIP + "(' / 3", path="web/a.test.ts")
+
+    def test_an_unknown_kind_of_file_has_no_comments_to_strip(self):
+        self.blocks("sleep", "# time.sleep(1)", path="tests/a.txt")
+
+    def test_a_quote_that_never_closes_leaves_the_line_counting(self):
+        self.blocks("sleep", 'x = """ + time.sleep(1)')
+
+    def test_a_retry_set_in_a_string_still_counts(self):
+        self.blocks("retry", "ARGS = ['--reruns', '2']", "OPTIONS = {'retries': 2}")
+        self.blocks("retry", '{ "retries": 2 }', path="tests/a.json")
+        self.passes("tests/test_a.py", "# --reruns 2", 'x = "retries: 2"')
 
     def test_each_file_of_a_diff_is_read_under_its_own_name(self):
         two = diff("tests/test a.py\t", "+time.sleep(1)") + diff("app.py", "+time.sleep(2)")

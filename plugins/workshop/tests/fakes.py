@@ -104,6 +104,12 @@ class OnAPr(unittest.TestCase):
         self.now += seconds
         return self.engine.advance(run)
 
+
+def edited(*lines):
+    """A `-U0` diff that adds these lines to an existing test file."""
+    return "\n".join(["diff --git a/tests/test_a.py b/tests/test_a.py", "--- a/tests/test_a.py", "+++ b/tests/test_a.py", "@@ -1,0 +2 @@", *(f"+{line}" for line in lines), ""])
+
+
 def acted(engine):
     return [(e["what"], e["step"]) for e in engine.store.history() if e["type"] == "intervened"]
 
@@ -163,6 +169,7 @@ class FakeTools:
         self.copilot_on = True
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
         self.check_files, self.test_diff = [], ""
+        self.edited_checks, self.test_diffs = {}, {}  # by the commit compared against
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
         self.busy = 0  # how many starts herdr refuses because the pane isn't a free shell yet
@@ -247,8 +254,9 @@ class FakeTools:
     def fork_point(self, work, base):
         return "abc123"
 
-    def test_edits(self, work, fork):
-        return self.test_diff
+    def test_edits(self, work, fork, added=False):
+        diff = self.test_diffs.get(fork, self.test_diff)
+        return diff if added or "--- /dev/null" not in diff else ""
 
     since: int | Exception | None = 0  # lines changed since the handover
     timeline_events: list | Exception = []
@@ -523,6 +531,9 @@ class FakeTools:
 
     def check_changes(self, work, base):
         return list(self.check_files)
+
+    def check_edits(self, work, old):
+        return list(self.edited_checks.get(old, []))
 
     def read_file(self, path):
         return self.files_on_disk.get(path)
