@@ -9,6 +9,7 @@ from typing import Any
 from . import learn
 from .pipeline import EFFORT
 from .proof import criteria
+from .review import section
 from .shell import ToolError
 from .store import Run
 
@@ -137,6 +138,8 @@ def pr_text(path: Path, key: str, headings: list[str], built: str = "") -> tuple
     problems += [f"The description has no `## {h}` heading from the template." for h in headings if not re.search(rf"^##\s+{re.escape(h)}\s*$", body, re.MULTILINE)]
     written = {line.strip() for line in body.splitlines()}
     problems += [f"The description is missing this row of the acceptance criteria table: {row['line']}" for row in criteria(built) or [] if row["line"] not in written]
+    carried = {line.strip() for line in section(body, "departures")}
+    problems += [f"The description is missing this line of `## Departures`: {line}" for found in section(built, "departures") if (line := found.strip()) not in carried]
     if not re.search(r"^##\s+How to revert\s*$", body, re.MULTILINE | re.IGNORECASE):
         problems.append("The description has no `## How to revert` section.")
     return title, body, "\n".join(problems)

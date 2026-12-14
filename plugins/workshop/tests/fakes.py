@@ -140,6 +140,7 @@ class FakeTools:
         self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked, self.edited_under = [], [], [], [], False, [], []
         self.dead = set()  # pids of commands that were killed
         self.touched_files, self.touched_between = [], ()
+        self.edited_files = []
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
         self.pr = ""
@@ -224,6 +225,9 @@ class FakeTools:
 
     def stop_command(self, pid):
         self.stopped.append(pid)
+
+    def edits(self, work, since, path):
+        return path in self.edited_files
 
     def touched(self, work, before, after):
         self.touched_between = (before, after)
@@ -497,7 +501,7 @@ class FakeTools:
         return self.files_on_disk.get(path)
 
     def file_at(self, work, ref, path):
-        return self.files_at.get(ref)
+        return self.files_at.get((ref, path), self.files_at.get(ref))
 
     diff: list = []
 

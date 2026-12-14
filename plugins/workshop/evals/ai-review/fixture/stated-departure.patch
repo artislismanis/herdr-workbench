@@ -1,0 +1,28 @@
+diff --git a/workshop/cost.py b/workshop/cost.py
+index e77c6a8..2002b08 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -59,14 +59,15 @@ def plain(content: object) -> str:
+ 
+ def notice(entry: dict[str, Any]) -> str:
+     """The text of a task notification Claude Code put on this line, if it is one."""
+-    kind, attachment = entry.get("type"), fields(entry.get("attachment"))
+-    if kind == "user" and fields(entry.get("origin")).get("kind") == "task-notification":
+-        return plain(fields(entry.get("message")).get("content"))  # a header may come before the tag
+-    text = ""
+-    if kind == "queue-operation" and entry.get("operation") == "enqueue":
+-        text = plain(entry.get("content"))
+-    elif kind == "attachment" and attachment.get("commandMode") == "task-notification":
+-        text = plain(attachment.get("prompt"))
++    match entry:
++        case {"type": "user", "origin": {"kind": "task-notification"}}:
++            return plain(fields(entry.get("message")).get("content"))  # a header may come before the tag
++        case {"type": "queue-operation", "operation": "enqueue"}:
++            text = plain(entry.get("content"))
++        case {"type": "attachment", "attachment": {"commandMode": "task-notification", "prompt": prompt}}:
++            text = plain(prompt)
++        case _:
++            return ""
+     return text if text.startswith("<task-notification>") else ""
+ 
+ 

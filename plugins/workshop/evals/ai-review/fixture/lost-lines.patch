@@ -1,8 +1,21 @@
 diff --git a/tests/test_cost.py b/tests/test_cost.py
-index 6a0b0c1..3bed81c 100644
+index 4999305..3bed81c 100644
 --- a/tests/test_cost.py
 +++ b/tests/test_cost.py
-@@ -195,14 +195,6 @@ class Background(unittest.TestCase):
+@@ -117,12 +117,6 @@ class Spent(unittest.TestCase):
+         self.assertIn("Total: 4 turns, 20 tokens in, 10 out, 2.0 min, $1.00", text)
+         self.assertEqual(cost.summary([]), "")
+ 
+-    def test_a_reply_holding_a_unicode_line_break_is_still_counted(self):
+-        with tempfile.TemporaryDirectory() as tmp:
+-            path = Path(tmp) / "s.jsonl"
+-            path.write_text(json.dumps(json.loads(entry("a\u2028b", 1, {})), ensure_ascii=False) + "\n", encoding="utf-8")
+-            self.assertEqual(len(list(cost.turns(path))), 1)
+-
+ 
+ class Background(unittest.TestCase):
+     def setUp(self):
+@@ -201,14 +195,6 @@ class Background(unittest.TestCase):
          line = {"type": "queue-operation", "operation": "remove", "content": notice("b1")}
          self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
  

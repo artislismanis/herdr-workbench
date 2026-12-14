@@ -19,7 +19,7 @@ from .engine_base import PENDING, STOPS
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
-from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, standards, workflow_source
 from .quarantine import label_for, standing
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
@@ -211,6 +211,12 @@ def workflow(name: str, path: Path) -> Result:
     """Which workflow.md the repo's agents get, so a file in the wrong folder shows by its absence."""
     file = workflow_source(path, name)
     return Result(f"{name} workflow", True, note=str(file) if file else "workshop's own")
+
+
+def standards_in_use(name: str, path: Path, base: str) -> Result:
+    """Which standards the repo's changes are judged by, as workflow() does for workflow.md."""
+    source, _ = standards(name, path, f"origin/{base}", Tools().file_at)
+    return Result(f"{name} standards", True, note=source.replace("`", ""))
 
 
 def worktree_files(name: str, path: Path) -> Result:
@@ -457,7 +463,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     found, loaded = pipelines(name, path, named)
     used += loaded
-    results += [found, prompts(name, path, loaded), workflow(name, path), worktree_files(name, path), repo_settings(name, path)]
+    results += [found, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
     results.append(source_check(name, repo, jira))
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))

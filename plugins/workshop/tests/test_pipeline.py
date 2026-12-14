@@ -293,6 +293,19 @@ class Prompts(unittest.TestCase):
             self.assertIn(words, mine)
         self.assertIn("Raise no new `note`", prompt_text("ai-re-review.md"))
 
+    def test_a_method_of_your_own_keeps_the_standards_and_the_rules_about_them(self):
+        for name, words in (
+            ("implement.md", ("`{standards}`", "`## Departures`")),
+            ("ai-review.md", ("`{standards}`", "`{run}/departures.md`", "never softens a correctness, security, edge-case or test finding", "Unconfirmed:")),
+            ("ai-re-review.md", ("`{standards}`", "`{run}/departures.md`", "A fault you've reproduced, or one that loses or corrupts data, is `blocking`", "Unconfirmed:")),
+            ("pr-text.md", ("`## Departures`",)),
+            ("sweep-learn.md", ("`{standards}`", "`.workshop/standards.md`", "`Check:`")),
+        ):
+            (self.mine / name).write_text("Run /our-method.\n")
+            text = prompt_text(name)
+            for word in words:
+                self.assertIn(word, text, name)
+
     def test_a_review_method_of_your_own_still_judges_the_evidence(self):
         for name in ("ai-review.md", "ai-re-review.md"):
             (self.mine / name).write_text("Run /our-review.\n")

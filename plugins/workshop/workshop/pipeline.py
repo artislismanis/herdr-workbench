@@ -5,7 +5,7 @@ import re
 import tomllib
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 KINDS = ("agent", "gate", "command", "proof", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
@@ -24,16 +24,23 @@ RULE_KEYS = {"goto", "max", "prompt", "park", "last"}
 SHIPPED = Path(__file__).resolve().parent.parent / "pipelines"
 STEPS = SHIPPED.parent / "steps.toml"  # workshop's steps, which pipelines list by name
 MARK = "<!-- workshop -->"  # above it, how to do the step, which a repo or you can replace; below, how it reports back
+STANDARDS = SHIPPED.parent / "standards.md"  # the rules a repo without its own is judged by. Not in prompts/, where each .md is a step's prompt
+REPO_STANDARDS = ".workshop/standards.md"  # a repo's own, only ever read from the base branch, so a change can't relax the rules it's judged by
 
 
 class PipelineError(ValueError):
     pass
 
 
+def _repos() -> Path:
+    """Where your settings for each repo live."""
+    return Path(os.environ.get("WORKSHOP_REPOS", "~/.config/workshop/repos")).expanduser()
+
+
 def folders(kind: str, path: Path | None = None, repo: str = "") -> list[tuple[str, Path]]:
     """Where your and a repo's pipelines or prompts live, the first with the file winning: yours for this repo, the repo's, then yours for every repo."""
     # The repo's main checkout, never a run's worktree: a PR under review can't rewrite its own reviewer.
-    repos = Path(os.environ.get("WORKSHOP_REPOS", "~/.config/workshop/repos")).expanduser()
+    repos = _repos()
     mine = Path(os.environ.get(f"WORKSHOP_{kind.upper()}", f"~/.config/workshop/{kind}")).expanduser()
     return ([("yours for this repo", repos / repo / kind)] if repo else []) + ([("repo", path / ".workshop" / kind)] if path else []) + [("yours", mine)]
 
@@ -49,6 +56,20 @@ def prompt_dirs(path: Path | None = None, repo: str = "") -> list[tuple[str, Pat
 def workflow_source(path: Path | None = None, repo: str = "") -> Path | None:
     """Your workflow choices: the first workflow.md beside the prompt folders. One file, never merged, so the whole set reads in one place."""
     return next((file for _, folder in prompt_dirs(path, repo) if (file := folder.parent / "workflow.md").is_file()), None)
+
+
+def standards(repo: str, path: Path | None, ref: str, file_at: Callable[[Path, str, str], str | None]) -> tuple[str, str]:
+    """The standards a change is judged by, and where they came from: the first of yours for this repo, the repo's at `ref`, and workshop's default."""
+    if repo and (mine := _repos() / repo / "standards.md").is_file():
+        return f"`{mine}`", mine.read_text(encoding="utf-8", errors="replace")
+    if path and (text := file_at(path, ref, REPO_STANDARDS)) is not None:
+        return f"`{REPO_STANDARDS}` at `{ref}`", text
+    return "workshop's default", STANDARDS.read_text(encoding="utf-8")
+
+
+def write_standards(target: Path, source: str, text: str) -> None:
+    """The snapshot agents read, headed by where it came from, so they and a person can tell which applied."""
+    target.write_text(f"Standards from {source}.\n\n{text.strip()}\n", encoding="utf-8")
 
 
 def approvals_source(path: Path | None = None, repo: str = "") -> Path | None:
