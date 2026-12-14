@@ -7,7 +7,7 @@ from typing import Any
 
 from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
 from .pipeline import REPO_STANDARDS
-from .proof import criteria, regression, table_problems, weakenings
+from .proof import criteria, regression, table_problems, weakened, weakenings
 from .review import section, with_needs_you
 from .shell import Offline
 from .store import Run
@@ -75,14 +75,7 @@ class Proof:
         text = self._built(run)
         problems = table_problems(criteria(text))
         work = Path(run.worktree)
-        run.flagged_tests = []  # this round's, as a pass keeps them
-        waved = Counter(run.waved_tests)  # one for each line you passed, so the same line added again still blocks
-        for added, problem in weakenings(self.tools.test_edits(work, self.tools.fork_point(work, run.base))):
-            if waved[added]:
-                waved[added] -= 1
-            else:
-                run.flagged_tests.append(added)
-                problems.append(problem)
+        problems += self._unwaved(run, weakenings(self.tools.test_edits(work, self.tools.fork_point(work, run.base))))
         if not run.bug:
             self._proof_done(run, step, problems)
             return
@@ -106,6 +99,52 @@ class Proof:
             self.tools.lay_tree(work, run.proof_tree, run.proof_base)
             self._run_test(run, step, "base")
             self.store.event(run, "step", step=step["id"], state="running")
+
+    def _unwaved(self, run: Run, found: list[tuple[str, str]]) -> list[str]:
+        """The problems among these weakenings, less the lines you passed. The lines are kept, as a pass lets them by."""
+        run.flagged_tests, problems = [], []  # this round's only
+        waved = Counter(run.waved_tests)  # one for each line you passed, so the same line added again still blocks
+        for added, problem in found:
+            if waved[added]:
+                waved[added] -= 1
+            else:
+                run.flagged_tests.append(added)
+                problems.append(problem)
+        return problems
+
+    def _block_weakened(self, run: Run, step: dict[str, Any]) -> bool:
+        """Sends a reply or fix back before qa where it weakens an existing test itself, as these have no proof step. Whether it did."""
+        work = Path(run.worktree)
+        found = weakenings(self.tools.test_edits(work, f"origin/{run.branch}"))
+        if run.resolving:  # only lines new to both sides, as the merge brings in the base's own
+            new = Counter(added for added, _ in weakenings(self.tools.test_edits(work, run.base_tip)))
+            ours = Counter(added for added, _ in found) & new
+            problems_by_line = dict(found)
+            found = [(added, problems_by_line[added]) for added in ours.elements()]
+        if not (problems := self._unwaved(run, found)):
+            return False
+        report = self._report(run, step)
+        self._keep_earlier(report)
+        listed = "\n".join(f"- {problem}" for problem in problems)
+        report.write_text(f"# Weakened tests\n\n{listed}\n\nTake each of these out and fix the cause instead. The `{step['id']}` command didn't run.\n\nVERDICT: FAILED\n", encoding="utf-8")
+        self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
+        if rule := step.get("then", {}).get("FAILED"):
+            self._follow(run, step, rule, "FAILED", f"See {report}.")
+            return True
+        raise Park(f"{step['id']} failed. See {report}.")
+
+    def _say_weakened(self, run: Run, step: dict[str, Any]) -> None:
+        """Lists under Needs you what someone else's PR weakens in its tests, as nothing can be sent back. The whole PR, as one still in it still matters."""
+        report = self._report(run, step)
+        if not run.reviewing or step.get("prompt") != "review-pr.md" or not report.exists() or not run.worktree:
+            return
+        work = Path(run.worktree)
+        found = weakened(self.tools.test_edits(work, self.tools.fork_point(work, run.base)))
+        text = report.read_text(encoding="utf-8", errors="replace")
+        said = section(text, "needs you")
+        lines = dict.fromkeys(f"- Adds {'an' if kind == 'xfail' else 'a'} {kind} to an existing test: `{path}: {added}`" for path, kind, added in found)
+        if added := [line for line in lines if line not in said]:
+            report.write_text(with_needs_you(text, added), encoding="utf-8")
 
     def _run_test(self, run: Run, step: dict[str, Any], side: str) -> None:
         files = self.store.files(run)

@@ -2,7 +2,7 @@ import isolation  # noqa: F401
 import shutil
 import unittest
 
-from fakes import Case, Ticket, to_draft
+from fakes import Case, Ticket, edited, to_draft
 from workshop.engine_base import CI_SETTLE, Park
 from workshop.pipeline import load, prompt_text
 
@@ -12,11 +12,6 @@ WEAKENED = {
     "retry": "@flaky",
     "sleep": "time.sleep(1)",
 }
-
-
-def edited(*lines):
-    """A `-U0` diff that adds these lines to an existing test file."""
-    return "\n".join(["diff --git a/tests/test_a.py b/tests/test_a.py", "--- a/tests/test_a.py", "+++ b/tests/test_a.py", "@@ -1,0 +2 @@", *(f"+{line}" for line in lines), ""])
 
 
 PASSING = "| Keeps the lines | pass | `test_keeps` |\n| Says so | unverified | — |"

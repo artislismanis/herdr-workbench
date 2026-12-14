@@ -288,6 +288,8 @@ class Steps:
         finished, checked = report.with_suffix(".exit"), report.with_suffix(".preflight")
         qa = step["id"] == "qa"
         if run.phase == "":
+            if qa and run.on_a_pr and not run.reviewing and self._block_weakened(run, step):
+                return
             if not run.commands.get(step["id"]):
                 self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
                 run.step += 1
@@ -601,6 +603,7 @@ class Steps:
         self._note_bug(run, step)
         self._say_unverified(run, step)
         self._say_standards_changed(run, step)
+        self._say_weakened(run, step)
         rule = step.get("then", {}).get(verdict)
         if rule is None:
             self._check_passed(run, step["id"])

@@ -104,6 +104,12 @@ class OnAPr(unittest.TestCase):
         self.now += seconds
         return self.engine.advance(run)
 
+
+def edited(*lines):
+    """A `-U0` diff that adds these lines to an existing test file."""
+    return "\n".join(["diff --git a/tests/test_a.py b/tests/test_a.py", "--- a/tests/test_a.py", "+++ b/tests/test_a.py", "@@ -1,0 +2 @@", *(f"+{line}" for line in lines), ""])
+
+
 def acted(engine):
     return [(e["what"], e["step"]) for e in engine.store.history() if e["type"] == "intervened"]
 
