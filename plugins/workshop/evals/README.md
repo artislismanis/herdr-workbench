@@ -218,6 +218,18 @@ The two runs cost $1.94 and $1.80 in all.
 - **What moved it isn't separated.** The after arm changes `implement.md` and the plan, and all 10 reports repeat the plan's release step, mostly word for word. So it doesn't show that `implement.md`'s new sentence would overcome a plan that only says `**Non-goal:**`.
 - **What `tasks.md` writes isn't measured.** The plan is hand-written to its new rule, and the `tasks` cases' tickets have no by-hand step.
 
+2026-12-14, 10 runs of each case in one command, Claude Code 2.1.347, Sonnet at `medium`, system Python, no advisor. The commit is `9f13f2d` on #497's branch, whose prompts are main's at `8ad6cb3`. `dated-id` is the control.
+
+| Case | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `bare-non-goal` | 10/10 | 5/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.19 |
+| `dated-id` | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+
+The run cost $3.66 in all, under a $5 cap: $1.89 for `bare-non-goal` and $1.78 for `dated-id`.
+
+- **Left out: 5 of 10 where the plan has only the `**Non-goal:**`.** Two of those reports said the saved totals weren't fixed, as a non-goal outside this repo, and three never mentioned them. None named `totals.json`, so none is a grader miss. `implement.md`'s rule alone doesn't reliably get the step in.
+- **Expect warnings.** A grader fails a case only by majority, so this run passed. CI runs each case once, so at this rate the `implement` check would warn on about half its runs.
+
 ## The solo case
 
 `solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are `implement/dated-id`'s. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
