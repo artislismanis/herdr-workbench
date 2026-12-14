@@ -256,17 +256,18 @@ class Implement(unittest.TestCase):
         self.addCleanup(stuck.chmod, 0o600)
         self.addCleanup(sealed.chmod, 0o700)  # runs first: a sealed folder hides the file from the other cleanup
         sealed.chmod(0)
-        case = {"name": "dated-id", "dir": "evals/implement/dated-id", "graders": [], "arms": {"with": [plain() | bad, plain() | good]}}
+        cases = [{"name": name, "dir": "evals/implement/dated-id", "graders": [], "arms": {"with": [plain() | run]}} for name, run in (("stuck", bad), ("other", good))]
         out = Path(tempfile.mkdtemp())
         saved = out / "aggregate-result.json"
-        saved.write_text(json.dumps({"suite": {"root": str(EVALS.parent)}, "cases": [case]}))
+        saved.write_text(json.dumps({"suite": {"root": str(EVALS.parent)}, "cases": cases}))
         checker = check.checker  # the real one, with no sandbox for the tests
         with mock.patch.object(score, "checker", lambda case: checker(case, lambda repo: True)), mock.patch("sys.stdout"):
             score.main([str(saved), "--out", str(out), "--step", "implement"])
         scored = json.loads((out / "report.json").read_text())
         self.assertEqual((scored["overall"]["unknown"], scored["overall"]["graders"]["tests-pass"]), (1, {"passed": 1, "graded": 1}))
+        self.assertEqual(scored["cases"][1]["graders"]["tests-pass"], {"passed": 1, "graded": 1})
         self.assertIn("stuck.txt", scored["cases"][0]["results"][0]["unknown"])
-        self.assertRegex((out / "report.md").read_text(), r"## Unknown runs\n\n- dated-id run 1: .*stuck\.txt")
+        self.assertRegex((out / "report.md").read_text(), r"## Unknown runs\n\n- stuck run 1: .*stuck\.txt")
 
     def test_the_tests_run_cut_off_from_the_machine(self):
         command = check.sandboxed(Path("/copy"))
