@@ -132,7 +132,7 @@ EVENTS = {
         },
     ),
     "move_failed": Event("2026-10-31", "The ticket couldn't be moved to match its run.", {"move": Field("where it was to go"), "reason": REASON}, retired={"stage": Field("where it was to go, before `move`")}),
-    "not_asked": Event("2026-12-01", "A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved stops the run instead.", {"what": Field("what it would have done"), "why": Field("its reason")}, {"decided": Field("your answer, `do` or `guide`, where you had given one", "2026-12-13")}),
+    "not_asked": Event("2026-12-01", "A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved that your guidance had the agent change stops the run instead, and one it added is skipped and listed as left alone.", {"what": Field("what it would have done"), "why": Field("its reason")}, {"decided": Field("your answer, `do` or `guide`, where you had given one", "2026-12-13")}),
     "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
     "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13")}),

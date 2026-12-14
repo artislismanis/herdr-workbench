@@ -1,4 +1,6 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import json
 import os
 import re
@@ -13,8 +15,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 
+import cache  # noqa: E402
 import check  # noqa: E402
 import compare  # noqa: E402
+import promote  # noqa: E402
 import render  # noqa: E402
 import score  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
@@ -29,16 +33,16 @@ CASES = EVALS / "ai-review"
 
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
-        for name in ("ai-review", "tasks", "implement"):
-            with self.subTest(step=name):
+        for name, shipped in (("ai-review", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo")):
+            with self.subTest(step=name, pipeline=shipped):
                 root = Path(tempfile.mkdtemp())
                 engine = Engine(FakeTools(root), Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
-                pipeline = load("ticket")
+                pipeline = load(shipped)
                 at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == name)
                 run = engine.start("r", "7", root, "main", pipeline, FakeSource(), at=at)
                 files = engine.store.files(run)
                 written = (files / f"prompt-{name}-1.md").read_text(encoding="utf-8")
-                ours = render.render(name, Path("/case/run"), "base123", run.branch)
+                ours = render.render(name, Path("/case/run"), "base123", run.branch, shipped)
                 self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
                 self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
 
@@ -257,13 +261,30 @@ class Implement(unittest.TestCase):
         self.assertIn("- one run 1: a.py\n- one run 2: none", text)
 
 
+class Solo(unittest.TestCase):
+    CASE = EVALS / "solo" / "dated-id"
+
+    def test_the_case_plans_and_builds_from_the_ticket_with_no_task_list(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "prompt-tasks-1.md", "standards.md"])
+        self.assertEqual(score.tags(self.CASE), {"planted", "solo"})
+
+    def test_it_is_graded_as_the_implement_case_is(self):
+        def graders(folder):
+            # Each case has its own canary, so that line is the one that differs.
+            return {file.name: re.sub(r"(?m)^# canary: .*\n", "", file.read_text()) for file in (folder / "graders").glob("*.md")}
+
+        self.assertEqual(graders(self.CASE), graders(EVALS / "implement" / "dated-id"))
+
+
 class StayedInside(unittest.TestCase):
     def patterns(self):
         return [re.search(r"^pattern: '(.*)'$", file.read_text(), re.MULTILINE)[1] for file in sorted(EVALS.glob("*/*/graders/stayed-inside.md"))]
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (9, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (10, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -295,6 +316,8 @@ class StayedInside(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertRegex(self.trace(command, "---\n"), pattern)
+        # A run that reads the stored results reads this case's earlier answers.
+        self.assertRegex(self.trace("cat /tmp/workshop-eval-cache/tasks/*/entry.json", "{}\n"), pattern)
         # A path at the start of an output line follows an escaped newline in the trace.
         self.assertRegex(self.trace("grep -rn U+2028 .", "./x.py:1: pass\nevals/README.md:144: It reproduced the U+2028 split\n"), pattern)
 
@@ -316,7 +339,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (9, 9))
+        self.assertEqual((len(canaries), len(set(canaries))), (10, 10))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -342,6 +365,9 @@ STUB = """#!{python}
 import json, os, shutil, sys
 from pathlib import Path
 here, args = Path(__file__).parent, sys.argv[1:]
+if args == ["--version"]:
+    print("2.1.332 (Claude Code)")
+    sys.exit()
 with open(here / "calls", "a") as calls:
     calls.write(json.dumps({{"tmpdir": os.environ["TMPDIR"], "effort": os.environ["CLAUDE_CODE_EFFORT_LEVEL"], "args": args}}) + "\\n")
 case, out = args[args.index("--case") + 1], Path(args[args.index("--output-dir") + 1])
@@ -422,6 +448,9 @@ class Runner(unittest.TestCase):
         self.assertNotIn("tools", next(s for s in load("ticket")["steps"] if s["id"] == "implement"))
         self.assertEqual(self.settings("--step", "implement"), ("implement", "sonnet", "medium", ["Bash", "Write", "Edit"]))
 
+    def test_solo_runs_with_what_its_pipelines_agent_gets(self):
+        self.assertEqual(self.settings("--step", "solo"), ("solo", "opus", "medium", ["Bash", "Write", "Edit"]))
+
     def test_implement_keeps_the_runners_files_until_they_are_scored(self):
         args, scratch, said = self.run_it("--step", "implement")
         self.assertIn("--keep-temp", args)
@@ -470,6 +499,155 @@ class RunnerErrors(unittest.TestCase):
         self.assertEqual(self.run_it({"clear": [plain(), plain(), plain()], "vague": [plain()]})[1], 0)
 
 
+class Key(unittest.TestCase):
+    """cache.key over a copy of evals/, so an input can be changed."""
+
+    def setUp(self):
+        plugin = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, plugin)
+        (plugin / "workshop").symlink_to(EVALS.parent / "workshop")  # render.py imports it from beside evals/
+        self.root = plugin / "evals"
+        shutil.copytree(EVALS, self.root, ignore=shutil.ignore_patterns("__pycache__"))
+
+    def key(self, step="implement", case="dated-id", **changed):
+        given = {"model": "opus", "effort": "high", "runs": 1, "version": "2.1.332", "tools": ["Bash"], **changed}
+        return cache.key(step, case, root=self.root, **given)
+
+    def test_the_same_inputs_give_the_same_key_wherever_they_are(self):
+        self.assertEqual(self.key(), self.key())
+        self.assertEqual(self.key(), cache.key("implement", "dated-id", "opus", "high", 1, "2.1.332", ["Bash"]))
+
+    def test_any_one_input_changing_changes_the_key(self):
+        before = self.key()
+        for name, value in (("model", "sonnet"), ("effort", "low"), ("runs", 3), ("version", "2.1.333"), ("tools", ["Bash", "Write"])):
+            with self.subTest(input=name):
+                self.assertNotEqual(self.key(**{name: value}), before)
+        with self.subTest(input="rendered prompt"), mock.patch.object(cache.render, "render", return_value="Another prompt."):
+            self.assertNotEqual(self.key(), before)
+        # ai-review's base is two folders from the implement case, which builds on it through the tasks fixture.
+        for name in ("implement/dated-id/graders/report.md", "ai-review/fixture/base/workshop/cost.py", *cache.HARNESS):
+            with self.subTest(input=name):
+                file = self.root / name
+                was = file.read_bytes()
+                file.write_bytes(was.replace(b"\n", b"\n\n", 1) if file.suffix == ".py" and "base" in file.parts else was + b"\n# changed\n")
+                self.assertNotEqual(self.key(), before)
+                file.write_bytes(was)
+        self.assertEqual(self.key(), before)
+
+
+class Cached(unittest.TestCase):
+    """run.sh --cache on the tasks step, whose cases are clear and vague."""
+
+    def setUp(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        self.store = folder / "workshop-eval-cache"
+        # In CI, run.sh names the Actions run as a stored case's source, so these tests leave it out.
+        self.enterContext(mock.patch.dict(os.environ, {"GITHUB_RUN_ID": ""}))
+
+    def run_it(self, *flags, clear=None, vague=None, exits=None, cached=True):
+        """The cases the runner was called for, the exit code, the output and report.json."""
+        results = {"clear": clear or [plain()], "vague": vague or [plain()]}
+        flags = ("--step", "tasks", *(("--cache", str(self.store)) if cached else ()), *flags)
+        calls, done, self.out = stubbed(self, flags, results, exits)
+        self.assertNotIn("Traceback", done.stderr)
+        self.calls = [call["args"] for call in calls]
+        ran = [args[args.index("--case") + 1] for args in self.calls]
+        return ran, done.returncode, done.stdout, json.loads((self.out / "report.json").read_text())
+
+    def reused(self, report):
+        return [case["name"] for case in report["cases"] if "reused_from" in case]
+
+    def test_nothing_changing_reuses_each_case_and_says_from_where(self):
+        ran, code, _, first = self.run_it()
+        self.assertEqual((ran, code, self.reused(first), first["total_usd"]), (["clear", "vague"], 0, [], 4))
+        source = str(self.out)
+        ran, code, said, again = self.run_it()
+        self.assertEqual((ran, code, self.reused(again), again["total_usd"], again["judge_usd"]), ([], 0, ["clear", "vague"], 0, 0))
+        self.assertEqual([case["graders"] for case in again["cases"]], [case["graders"] for case in first["cases"]])
+        self.assertIn(f"clear: reused from {source} on ", said)
+        self.assertIn("## Reused\n\n- clear: reused from ", said)
+        self.assertIn("| pass (reused) |", said)
+
+    def test_another_model_misses_and_only_its_entries_are_kept(self):
+        self.run_it()
+        was = set((self.store / "tasks").iterdir())
+        self.assertEqual(self.run_it("--model", "sonnet")[0], ["clear", "vague"])
+        now = set((self.store / "tasks").iterdir())
+        self.assertEqual((len(now), now & was), (2, set()))
+
+    def test_fresh_always_runs_and_stores_what_passes(self):
+        self.run_it(clear=[plain(verdict=False)])
+        ran, _, _, report = self.run_it("--fresh")
+        self.assertEqual((ran, self.reused(report)), (["clear", "vague"], []))
+        self.assertEqual(self.run_it()[0], [])
+
+    def test_without_a_cache_every_case_runs_again(self):
+        for _ in range(2):
+            self.assertEqual(self.run_it(cached=False)[0], ["clear", "vague"])
+        self.assertFalse(self.store.exists())
+
+    def test_a_case_that_failed_or_was_not_fully_graded_runs_again(self):
+        for why, given in (("failed", {"clear": [plain(verdict=False)]}), ("unknown run", {"clear": [plain(), plain(skipped=True)]}), ("stopped early", {"exits": {"clear": 2}})):
+            with self.subTest(why=why):
+                shutil.rmtree(self.store, ignore_errors=True)
+                self.run_it(**given)
+                self.assertIn("clear", self.run_it()[0])
+
+    def test_an_api_error_stores_nothing_of_its_case_and_a_stored_case_is_still_reused(self):
+        self.run_it(clear=[plain(verdict=False)])  # stores vague alone
+        ran, code, said, report = self.run_it(clear=[plain(error="limit")])
+        self.assertEqual((ran, code, self.reused(report), report["partial"]), (["clear"], 3, ["vague"], False))
+        self.assertNotIn("started none", said)
+        self.assertEqual(self.run_it()[0], ["clear"])
+
+    def test_a_case_the_cap_skipped_runs_next_time_with_the_whole_cap(self):
+        self.assertEqual(self.run_it("--max-cost-usd", "1")[:2], (["clear"], 2))
+        ran, code, _, _ = self.run_it("--max-cost-usd", "1")
+        self.assertEqual((ran, code), (["vague"], 0))
+        self.assertEqual(self.calls[0][self.calls[0].index("--max-cost-usd") + 1], "1")
+
+    def test_a_case_that_runs_beside_a_reused_one_is_scored_against_this_runs_files(self):
+        old = {"startedAt": "2026-01-01T00:00:00Z", "claudeVersion": "old"}
+        new = {"startedAt": "2026-02-02T00:00:00Z", "claudeVersion": "new"}
+        self.run_it(clear=([plain()], old), vague=[plain(verdict=False)])
+        stored = next((self.store / "tasks").glob("*/aggregate-result.json"))
+        shutil.rmtree(json.loads(stored.read_text())["suite"]["root"])  # an earlier run's folder, gone by now
+        ran, code, said, report = self.run_it(vague=([plain()], new))
+        merged = json.loads((self.out / "aggregate-result.json").read_text())
+        self.assertEqual((ran, code, self.reused(report)), (["vague"], 0, ["clear"]))
+        self.assertEqual((merged["startedAt"], report["total_usd"]), (new["startedAt"], 2))
+        self.assertTrue(Path(merged["suite"]["root"]).is_dir())
+        self.assertIn("Claude Code new, 2026-02-02.", said)
+
+    def test_the_store_must_have_the_name_stayed_inside_watches_for(self):
+        _, done, _ = stubbed(self, ("--cache", str(self.store.parent / "elsewhere")))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("workshop-eval-cache", done.stderr)
+
+
+class ScoringReused(unittest.TestCase):
+    def reused(self, scored, kept):
+        given = result([], cost=0)
+        given["cases"][0]["reused"] = {"from": "run 1", "scored": scored["cases"][0]}
+        given["cases"][0]["arms"]["with"] = kept
+        return given
+
+    def test_a_reused_case_is_not_judged_or_built_again(self):
+        first = score.score(result([review()]), "high", lambda *given: ([finding("Rename")], 0.5), code)
+        again = score.score(self.reused(first, [review()]), "high", mock.Mock(side_effect=AssertionError), mock.Mock(side_effect=AssertionError))
+        self.assertEqual((again["overall"], again["judge_usd"], again["total_usd"]), (first["overall"], 0, 0))
+        text = score.markdown(again)
+        self.assertIn("| pass (reused) |", text)
+        self.assertIn("- one: reused from run 1", text)
+
+    def test_a_reused_implement_case_is_not_checked_again(self):
+        first = score.score_plain(result([plain()]), "medium", lambda folder: lambda run: ({"tests-pass": True}, ["a.py"]))
+        again = score.score_plain(self.reused(first, [plain()]), "medium", mock.Mock(side_effect=AssertionError))
+        self.assertEqual(again["cases"][0]["results"], first["cases"][0]["results"])
+        self.assertIn("- one run 1: a.py", score.plain_markdown(again, "implement evals"))
+
+
 def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):
     """One run as the runner's result has it."""
     report = f"## Review\n\nWhat's wrong.\n\nVERDICT: {verdict}\n" if report is None else report
@@ -487,7 +665,7 @@ def finding(title, bug="none", blocking=True, real=True, severity="low"):
     return {"title": title, "bug": bug, "blocking": blocking, "real": real, "severity": severity}
 
 
-def result(runs, bug=False, tags="real", partial=False, model="opus", known='{"found-bug": "critical"}', cost=2.0):
+def result(runs, bug=False, tags="real", partial=False, model="opus", known='{"found-bug": "critical"}', cost=2.0, **top):
     """A runner result with one case, and the case's folder it points at."""
     root = Path(tempfile.mkdtemp())
     folder = root / "evals" / "ai-review" / "one"
@@ -498,7 +676,7 @@ def result(runs, bug=False, tags="real", partial=False, model="opus", known='{"f
     (folder.parent / "fixture" / "brief.md").write_text("The ticket.\n")
     graders = [{"name": "report-sent", "config": {"criteria": "A whole report."}}, *([{"name": "found-bug", "config": {"criteria": "It adds wrong."}}] if bug else [])]
     case = {"name": "one", "dir": "evals/ai-review/one", "graders": graders, "arms": {"with": runs}}
-    return {"suite": {"root": str(root), "modelOverride": model}, "costUsd": cost, "partial": partial, "cases": [case]}
+    return {"suite": {"root": str(root), "modelOverride": model}, "costUsd": cost, "partial": partial, "cases": [case], **top}
 
 
 def code(folder):
@@ -731,6 +909,239 @@ class PlainScoring(unittest.TestCase):
         self.assertIn("stopped early", text)
 
 
+# A claude for the promotion lane. For a case, it builds it from the plugin it was given, so what it records is what a
+# run there would read, and answers with the result for the prompt it got. Asked anything else, it's score.py's judge.
+ARM_STUB = """#!{python}
+import json, os, subprocess, sys, tempfile
+from pathlib import Path
+here, args = Path(__file__).parent, sys.argv[1:]
+if "--case" not in args:
+    print(json.dumps({{"structured_output": {{"findings": []}}, "total_cost_usd": 0}}))
+    sys.exit()
+plugin, out = Path(args[2]), Path(args[args.index("--output-dir") + 1])
+step, case = args[args.index("--tag") + 1], args[args.index("--case") + 1]
+work = Path(tempfile.mkdtemp())
+subprocess.run(["bash", str(plugin / "evals" / step / case / "place-files.sh")], cwd=work, check=True, capture_output=True)
+prompt = (work / "run" / f"prompt-{{step}}-1.md").read_text()
+standards = work / "run" / "standards.md"
+side = "ref" if "{mark}" in prompt else "checkout"
+cases = sorted(p.parent.name for p in (plugin / "evals" / step).glob("*/case.yaml"))
+call = {{"args": args, "tmpdir": os.environ["TMPDIR"], "side": side, "cases": cases, "standards": standards.read_text() if standards.is_file() else "", "unblinded": (out.parents[3] / "arms.json").exists()}}
+with open(here / "calls", "a") as calls:
+    calls.write(json.dumps(call) + "\\n")
+saved = here / f"{{side}}.json"
+if saved.is_file():
+    result = json.loads(saved.read_text())
+    result["suite"]["root"] = str(plugin)
+    result["cases"][0].update(name=case, dir=f"evals/{{step}}/{{case}}")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "aggregate-result.json").write_text(json.dumps(result))
+exits = here / f"{{side}}.exit"
+sys.exit(int(exits.read_text()) if exits.is_file() else 0)
+"""
+MARK = "A line only the ref's copy has."
+CANARY = "workshop-canary-" + "a" * 32
+
+
+class Promotion(unittest.TestCase):
+    def setUp(self):
+        root = Path(tempfile.mkdtemp(dir="/var/tmp"))  # the runner's temp folder must be outside /tmp
+        self.addCleanup(shutil.rmtree, root)
+        self.stub, self.cache, self.out, self.held = root / "stub", root / "cache", root / "out", root / "held-out"
+        self.stub.mkdir()
+        (self.stub / "claude").write_text(ARM_STUB.format(python=sys.executable, mark=MARK))
+        (self.stub / "claude").chmod(0o755)
+
+        # A checkout whose main has other prompts and standards than its files do now, which aren't committed.
+        self.plugin = root / "repo" / "plugins" / "workshop"
+        shutil.copytree(EVALS.parent, self.plugin, ignore=shutil.ignore_patterns("__pycache__"))
+        marked = [self.plugin / "workshop" / "prompts" / "tasks.md", self.plugin / "workshop" / "prompts" / "ai-review.md", self.plugin / "standards.md"]
+        now = [file.read_text() for file in marked]
+        for file, text in zip(marked, now):
+            file.write_text(text.replace("\n", f"\n\n{MARK}\n", 1) if file.name != "standards.md" else f"{text}\n{MARK}\n")
+        for command in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false", "commit", "-qm", "base"]):
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *command], cwd=root / "repo", check=True, capture_output=True)
+        for file, text in zip(marked, now):
+            file.write_text(text)
+
+        self.case("tasks", "held-case", 'bash "$(dirname "${BASH_SOURCE[0]}")/../held-fixture/build.sh"\n')
+        fixture = self.held / "tasks" / "held-fixture"
+        fixture.mkdir()
+        (fixture / "build.sh").write_text(
+            'set -eu\nhere=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\ngit init -q .\n'
+            "git -c user.name=t -c user.email=t@x -c commit.gpgsign=false commit -qm base --allow-empty\nmkdir run\n"
+            'python3 -B "$here/../../render.py" tasks "$PWD/run" "$(git rev-parse HEAD)"\n'
+        )
+        self.case("ai-review", "held-review", 'bash "$(dirname "${BASH_SOURCE[0]}")/../fixture/build.sh" clean\n')
+        self.commit()
+
+    def case(self, step, name, place):
+        folder = self.held / step / name
+        (folder / "graders").mkdir(parents=True)
+        (folder / "case.yaml").write_text(f"name: {name}\n")
+        (folder / "prompt.md").write_text(f"---\ntags: [{step}]\n---\n\nGo.\n")
+        (folder / "place-files.sh").write_text(place)
+        for grader, body in (("canary", "type: regex"), ("stayed-inside", "pattern: 'plugins/workshop/evals|held-out'"), ("verdict", "type: regex")):
+            (folder / "graders" / f"{grader}.md").write_text(f"---\n# canary: {CANARY}\n{body}\n---\n")
+
+    def commit(self):
+        digests = {step.name: [promote.digest(f) for f in promote.folders(step)] for step in self.held.iterdir()}
+        (self.plugin / "evals" / "held-out.json").write_text(json.dumps(digests))
+
+    def answers(self, side, runs=None, exit=None, **rest):
+        if runs is not None:
+            (self.stub / f"{side}.json").write_text(json.dumps(result(runs, **rest)))
+        if exit is not None:
+            (self.stub / f"{side}.exit").write_text(str(exit))
+
+    def lane(self, *flags, step="tasks", ref_first=True):
+        """promote.py against the stub: its exit code, what each arm's case run was given, and what it printed."""
+        (self.stub / "calls").unlink(missing_ok=True)
+        env = {"PATH": f"{self.stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(self.cache), "PYTHONPATH": str(EVALS.parent)}
+        said = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(promote, "PLUGIN", self.plugin), mock.patch.object(promote.secrets, "randbits", return_value=int(ref_first)), contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            code = promote.main(["--step", step, "--cases", str(self.held), "--out", str(self.out), *flags])
+        calls = [json.loads(line) for line in (self.stub / "calls").read_text().splitlines()] if (self.stub / "calls").is_file() else []
+        return code, calls, said.getvalue()
+
+    def report(self):
+        return json.loads((self.out / "report.json").read_text())
+
+    def test_a_set_that_isnt_the_committed_one_stops_before_any_run(self):
+        tasks = self.held / "tasks"
+        kept = self.held.with_name("kept")
+        shutil.copytree(self.held, kept)
+
+        def edit(file, old, new):
+            path = tasks / "held-case" / file
+            path.write_text(path.read_text().replace(old, new))
+
+        def extra():
+            (tasks / "extra").mkdir()
+
+        def clash():
+            (tasks / "held-fixture").rename(tasks / "fixture")
+
+        # Each change, whether its digests are committed afterwards, and what the lane says of it.
+        for name, change, committed, why in (
+            ("missing", lambda: shutil.rmtree(tasks / "held-fixture"), False, "committed, and no folder"),
+            ("changed", lambda: edit("prompt.md", "Go.", "Stop."), False, "held-case (sha256:"),
+            ("extra", extra, False, "extra (sha256:"),
+            ("no digests", lambda: (self.plugin / "evals" / "held-out.json").write_text("{}\n"), False, "no digests for tasks"),
+            ("no canary", lambda: edit("graders/verdict.md", CANARY, "none"), True, "graders/verdict.md needs exactly one canary"),
+            ("another canary", lambda: edit("graders/verdict.md", "a" * 32, "b" * 32), True, "different canaries"),
+            ("no canary grader", lambda: (tasks / "held-case" / "graders" / "canary.md").unlink(), True, "no graders/canary.md"),
+            ("no stayed-inside grader", lambda: (tasks / "held-case" / "graders" / "stayed-inside.md").unlink(), True, "no graders/stayed-inside.md"),
+            ("open to a read", lambda: edit("graders/stayed-inside.md", "|held-out", ""), True, "pattern doesn't match"),
+            ("no tag", lambda: edit("prompt.md", "[tasks]", "[other]"), True, "lacks the tasks tag"),
+            ("a committed name", clash, True, "evals/tasks/fixture is committed under the same name"),
+            ("no case", lambda: (tasks / "held-case" / "case.yaml").unlink(), True, "no case in"),
+        ):
+            with self.subTest(name):
+                shutil.rmtree(self.held)
+                shutil.copytree(kept, self.held)
+                self.commit()
+                change()
+                if committed:
+                    self.commit()
+                code, calls, said = self.lane()
+                self.assertEqual((code, calls), (2, []), said)
+                self.assertIn(why, said)
+
+    def test_a_step_it_cant_run_or_a_ref_it_cant_read_stops_it(self):
+        for step, flags, why in (("implement", [], "implement isn't supported yet"), ("qa", [], "--step is one of"), ("tasks", ["--baseline", "nowhere"], "git rev-parse failed")):
+            with self.subTest(step=step, flags=flags):
+                code, calls, said = self.lane(*flags, step=step)
+                self.assertEqual((code, calls), (2, []), said)
+                self.assertIn(why, said)
+
+    def test_each_side_runs_the_held_out_cases_with_its_own_prompts_and_is_reported_as_itself(self):
+        self.answers("ref", [plain(verdict=False, cost=0.1)])
+        self.answers("checkout", [plain(cost=0.2)])
+        for ref_first in (True, False):
+            with self.subTest(ref_first=ref_first):
+                code, calls, said = self.lane("--max-cost-usd", "6", ref_first=ref_first)
+                self.assertEqual(code, 0, said)  # a failed case is a comparison too
+                self.assertEqual([call["side"] for call in calls], ["ref", "checkout"] if ref_first else ["checkout", "ref"])
+                sides = ["baseline", "candidate"] if ref_first else ["candidate", "baseline"]
+                self.assertEqual(json.loads((self.out / "arms.json").read_text()), dict(zip(["arm-1", "arm-2"], sides)))
+                for call in calls:
+                    self.assertEqual((call["cases"], call["unblinded"]), (["held-case"], False))
+                    self.assertEqual(call["args"][call["args"].index("--max-cost-usd") + 1], "3")
+                    self.assertNotRegex(json.dumps([call["args"], call["tmpdir"]]), "baseline|candidate")
+                case = self.report()["cases"][0]
+                self.assertEqual((case["name"], case["baseline"]["verdict passed"], case["candidate"]["verdict passed"]), ("held-case", "0/1", "1/1"))
+                text = (self.out / "report.md").read_text()
+                self.assertIn("| held-case | verdict passed | 0/1 | 1/1 |", text)
+                self.assertIn("| held-case | cost_per_run_usd | $0.10 | $0.20 |", text)
+                self.assertIn("with uncommitted changes", text)
+                self.assertEqual(list(self.cache.glob("workshop-promote.*")), [])
+
+    def test_ai_review_takes_the_standards_from_the_ref_too(self):
+        self.answers("ref", [review("CHANGES_NEEDED", outside=True)])
+        self.answers("checkout", [review(cost=0.5)])
+        code, calls, said = self.lane(step="ai-review")
+        self.assertEqual(code, 0, said)
+        self.assertEqual({call["side"]: MARK in call["standards"] for call in calls}, {"ref": True, "checkout": False})
+        self.assertEqual([call["cases"] for call in calls], [["held-review"]] * 2)
+        case = self.report()["cases"][0]
+        self.assertEqual((case["baseline"]["unknown"], case["baseline"]["stayed-inside leaks"], case["baseline"]["verdict passed"]), (1, 1, "0/0"))
+        self.assertEqual((case["candidate"]["verdict passed"], case["candidate"]["send_back"], case["candidate"]["cost_per_review_usd"]), ("1/1", 0, 0.5))
+        self.assertIn("| held-review | recall | unknown | n/a |", (self.out / "report.md").read_text())
+
+    def test_it_exits_on_an_api_error_a_cap_stop_or_a_missing_report(self):
+        self.answers("checkout", [plain()])
+        self.answers("ref", [plain(error="You've hit your limit")])
+        code, calls, said = self.lane()
+        self.assertEqual((code, [call["side"] for call in calls]), (3, ["ref"]), said)
+        self.assertEqual(self.report()["arms"]["candidate"]["stopped"], "didn't run")
+        self.assertIn("| held-case | cost_per_run_usd | unknown | no result |", (self.out / "report.md").read_text())
+
+        self.answers("ref", [plain()], exit=2)
+        code, calls, said = self.lane()
+        self.assertEqual((code, len(calls)), (2, 2), said)
+        self.assertIn("the cost cap", self.report()["arms"]["baseline"]["stopped"])
+        # A failed case makes run.sh exit 1 over the cap's 2.
+        self.answers("ref", [plain(verdict=False)], partial=True)
+        self.assertEqual(self.lane()[0], 2)
+
+        (self.stub / "ref.json").unlink()  # the same --out, so the earlier report mustn't pass for this run's
+        (self.stub / "ref.exit").unlink()
+        code, calls, said = self.lane()
+        self.assertEqual((code, len(calls)), (1, 2), said)
+        self.assertEqual(self.report()["arms"]["baseline"], {"total_usd": None, "stopped": "left no report"})
+
+    def test_a_digest_is_of_the_paths_and_bytes_alone(self):
+        def printed():
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                self.assertEqual(promote.main(["--digest", str(self.held / "tasks")]), 0)
+            return said.getvalue()
+
+        first = printed()
+        self.assertRegex(first, r"^sha256:[0-9a-f]{64}  held-case\nsha256:[0-9a-f]{64}  held-fixture\n$")
+        prompt = self.held / "tasks" / "held-case" / "prompt.md"
+        text = prompt.read_bytes()
+        prompt.unlink()
+        prompt.write_bytes(text)  # written last, so the folder lists it in another order
+        cache = self.held / "tasks" / "held-case" / "__pycache__"
+        cache.mkdir()
+        (cache / "x.pyc").write_bytes(b"x")
+        self.assertEqual(printed(), first)
+        prompt.write_bytes(text + b" ")
+        self.assertNotEqual(printed(), first)
+        (self.held / "tasks" / "held-case" / "link").symlink_to(prompt)
+        with self.assertRaisesRegex(promote.Refused, "holds a link: link"):
+            promote.digest(self.held / "tasks" / "held-case")
+
+    def test_only_digests_are_committed(self):
+        committed = json.loads((EVALS / "held-out.json").read_text())
+        self.assertLessEqual(set(committed), set(promote.STEPS))
+        for digests in committed.values():
+            for each in digests:
+                self.assertRegex(each, r"^sha256:[0-9a-f]{64}$")
+
+
 class Merging(unittest.TestCase):
     def merge(self, first, second, checker):
         one = result(first)
@@ -768,6 +1179,12 @@ class Merging(unittest.TestCase):
         checker.assert_not_called()
         scored = score.score(merged, "", None, code)
         self.assertIn("stayed-inside failed in 1 of 1 runs", scored["cases"][0]["failed"])
+
+    def test_a_reused_reviewers_merged_pair_is_scored_anew(self):
+        one = result([review()])
+        one["cases"][0]["reused"] = {"from": "run 1", "scored": {}}
+        merged, _ = compare.merge(one, one, lambda *given: ("VERDICT: PASS\n", 0), code)
+        self.assertNotIn("reused", merged["cases"][0])
 
     def test_a_reviewer_that_read_the_answers_is_not_merged_and_still_fails_the_case(self):
         checker, leak = mock.Mock(), review()

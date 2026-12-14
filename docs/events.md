@@ -338,7 +338,7 @@ The ticket couldn't be moved to match its run. Since 2026-10-31.
 
 ## `not_asked`
 
-A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved stops the run instead. Since 2026-12-01.
+A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved that your guidance had the agent change stops the run instead, and one it added is skipped and listed as left alone. Since 2026-12-01.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

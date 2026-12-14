@@ -393,6 +393,13 @@ class PrText(Case):
         self.assertEqual(run.status, "done")
         self.assertIn(self.DEPARTURES.strip(), self.tools.created_with[1])
 
+    def test_a_departure_from_the_plan_reaches_the_pr(self):
+        said = "## Departures\n\n- The plan said to keep a second list.\n  I filtered the first one instead:\n  - a second list can drift from it.\n"
+        self.built = f"{self.BUILT}\n{said}"
+        run = self.written(f"{self.TEXT}\n\n## Testing\n\n{self.TABLE}\n\n## How to revert\n\nRevert the squash commit.\n\n{said}")
+        self.assertEqual(run.status, "done")
+        self.assertIn(said.strip(), self.tools.created_with[1])
+
     def test_a_missing_row_and_how_to_revert_go_back(self):
         self.built = self.BUILT
         run = self.written(self.TEXT)
