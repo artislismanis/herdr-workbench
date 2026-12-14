@@ -182,6 +182,7 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `sweep-learn` | The same, from the rounds that failed on the repo, which workshop gathers for it. It proposes guards and standing decisions |
 | `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L |
 | `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M |
+| `prepare-draft` | `draft-plan`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
 
 `ticket_stage` names the stage the ticket itself stands for. It has no steps yet, so it leads the Workflow panel with the ticket, and it counts in the strip. Any step can set `stage`, and the Workflow panel groups by it. It's a free name, so use your own, and leave it out for a flat list. The shipped pipelines use Build, Test and Deploy, from [the AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
 
@@ -241,7 +242,7 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `sub
 | `ai-review` | `opus` | `high` | | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
 | `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
-| `grill-plan` | `sonnet` | `medium` | | fresh |
+| `grill-plan`, `draft-plan` | `sonnet` | `medium` | | fresh |
 | `reply` | `opus` | `medium` | | shared |
 | `fix-ci`, `fix-conflict` | `sonnet` | `medium` | `opus` | shared |
 
@@ -584,7 +585,7 @@ Each `tick` and `workshop refresh` saves open tickets to `~/.local/state/worksho
 | Size | What happens | Flag |
 |---|---|---|
 | S | No talk and no agent. The ticket goes straight to `designed` and to the end of the queue, and delivery's `tasks` step is its plan | `--small` |
-| M | One talk over requirements and design together, on Sonnet. Your yes writes it under `Design`, adds `designed` and settles the queue | `--medium` |
+| M | One talk over requirements and design together, on Sonnet. Your yes writes it under `Design`, adds `designed` and settles the queue. A repo can swap the talk for [a draft you mark up](#a-draft-instead-of-the-talk) | `--medium` |
 | L | The two talks below | `--large` |
 
 The suggested size is the first option, so Enter takes it. It comes from the ticket's size label, `size-s`, `size-m` or `size-l`, or else from one Haiku read of the ticket with no tools, which `workshop size <key or idea>` makes for the board. If that read fails, M is first. `workshop prepare <key>` takes a flag, and without one uses the label, else L. The size you choose becomes the ticket's label, so you can also set one by hand beforehand. A ticket past new or queued isn't asked, and a flag on one is refused. A folder of intent files has no labels, so its size isn't remembered.
@@ -598,6 +599,10 @@ For a ticket sized L:
 5. The design talk ends by asking if it's ready for the queue, and if others are queued, where it goes among them. Your answer adds the delivery label and sets its place. On Jira it also assigns an unassigned ticket to you, as delivery only picks up yours; one assigned to someone else stays theirs. No is fine: it stays `designed`, for you to read. `p` on a designed or queued ticket has a short talk about just that, to queue it, move it or take it back out to `designed`. The order is kept in `queue.json`, shown first to last on the Backlog, and with no place a ticket goes last, oldest first. Starting Prepare takes you straight to the agent.
 
 Nothing but the size label, written as you choose the size, reaches the ticket before your yes. Choosing S is that yes, so it also moves the ticket, labels it and queues it. Each go puts its section at the top of the ticket body, above a `## Original ticket` heading that keeps your text, and posts a `Signed off` comment. Delivery treats comments older than that as background. Running it again replaces those sections. A ticket with `planned` starts at the design, and one with `designed` starts over. Adding the delivery label by hand queues a ticket too. On Jira, workshop writes them in Jira's own markup, and turns sections written before as Markdown into it on the next go. Each report opens with a `### Summary`, a short map for a person. The ticket shows that summary, and the whole report goes on it as an attachment on Jira, or folded under the summary on GitHub. Delivery reads the attachment in full. With `[jira] estimate` naming a select field, such as `T-Shirt Size`, the design talk also agrees one of its choices, leaning pessimistic, and workshop sets it on your yes, before the write. S has no talk, so where the field is empty, workshop sets the first choice named S or Small before the move. A board with no such choice stops with the field and its choices, for you to fill it and run `workshop prepare` again. One ticket builds one PR, so the design talk also agrees how the work splits. Where it needs more than one PR, your yes leaves the first on this ticket and files a ticket for each of the rest, in build order, each blocked by the one before. A PR that needs none of the code before it is marked `alone`, and its ticket has no blocker, so it starts at once. Each new ticket takes this one's labels, parent and assignee, its own size and, on Jira, the same attachments. Delivery starts one only once the ticket before it has merged, or once its PR is open where the repo sets `stack = true`. Queueing this ticket queues them all. `prepare_pipeline` on a repo names a different pipeline, and `medium_pipeline` one for M. A repo with its own `prepare_pipeline` still gets workshop's M talk unless it sets `medium_pipeline`. What this says of the design talk holds for the M talk too. A gate's `ask` is the question it puts to you, shown with the report on the board. `go` names its first option, and `change` the line for your own words. A step's `interactive = true` needs a `verdict`, which is how the engine knows you've agreed, and `section` and `label`, on that step or on a gate, set what it writes.
+
+### A draft instead of the talk
+
+`medium_pipeline = "prepare-draft"` on a repo prepares its M tickets without the questions one at a time. A fresh agent reads the ticket and the code, drafts the requirements and the design, and writes each open question where it matters, with its recommended answer. The draft is at most 12,000 characters and opens with a summary that says what was left out. It opens in the [annotate pane](https://github.com/plannotator/herdr-annotate) beside the agent. Mark it up in one sitting and send your notes from there. The agent revises it once, and again only if you ask. Your go in the agent's pane does what a talk's yes does: it writes the `Design` section, adds `designed` and settles the queue. Until then the draft and your notes stay in the run's folder, and the ticket is untouched. Where the pane can't open, the agent gives you the draft's path and takes your notes where it is. `prepare_pipeline = "prepare-draft"` does the same for L, with no separate requirements sign-off. `workshop stats` shows what drafted and talked tickets cost apart.
 
 ## PRs
 
@@ -643,7 +648,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
 | Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
 | Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
-| Prepare cost by size | For each size, how many tickets, what preparing one cost on average, the size read included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |
+| Prepare cost by size | For each size, drafted tickets apart from talked ones, how many tickets, what preparing one cost on average, the size read included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |
 | Cost split by step | Rounds per ticket × tokens per round (in and out) × price per million tokens, so a change in spend shows as more rework, more context or a dearer price. The price also moves with how much is read from the cache |
 | Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
 | Setup tokens by step | The first turn's input of a new agent, before it has done anything, as an average before and after the trimmed launch, such as `12,310 after (4)` |
