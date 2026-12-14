@@ -407,6 +407,9 @@ class FakeTools:
     def against_base(self, url, head):
         return {"behind": self.stale, "base": "base1", "branch": "main", "mergeable": self.mergeable}
 
+    def stale_below(self, url):
+        return None
+
     def update_branch(self, url, expected):
         self.updated = [*getattr(self, "updated", []), (url, expected)]
 

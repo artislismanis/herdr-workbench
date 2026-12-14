@@ -717,9 +717,27 @@ class Tools:
     def against_base(self, url: str, head: str) -> dict[str, Any]:
         """How far head is behind its base branch, and the base's head. GitHub's mergeStateStatus says BEHIND only where branch protection asks for it, so the two are compared."""
         pr = run_json("gh", "pr", "view", url, "--json", "baseRefName,mergeable")
-        owner, repo = url.rstrip("/").split("/")[-4:-2]
-        found = run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(pr['baseRefName'])}...{head}")
+        found = self._compare(url, pr["baseRefName"], head)
         return {"behind": found["behind_by"], "base": found["base_commit"]["sha"], "branch": pr["baseRefName"], "mergeable": pr.get("mergeable") or "UNKNOWN"}
+
+    def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        return run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(base)}...{head}")
+
+    def stale_below(self, url: str) -> dict[str, Any] | None:
+        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        # A PR's own record has no stack field, so its stack is found in the repo's list, whose layers are only numbers and states.
+        stacks = [stack for page in run_json("gh", "api", f"repos/{owner}/{repo}/stacks", "--paginate", "--slurp") for stack in page]
+        stack = next((stack for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), None)
+        if stack is None or stack["pull_requests"][0]["number"] == int(number):
+            return None
+        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
+            if layer["number"] == int(number):
+                break
+            if layer["state"] == "open" and (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):
+                return {"url": layer["html_url"], "branch": layer["base"]["ref"], "behind": behind}
+        return None
 
     def update_branch(self, url: str, expected: str) -> None:
         """Has GitHub merge the base into the PR's branch, which it does a moment later. It refuses if the PR's head isn't expected."""
