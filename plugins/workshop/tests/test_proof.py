@@ -132,7 +132,7 @@ class Weakenings(unittest.TestCase):
     def test_a_regex_after_a_reserved_word_hides_nothing(self):
         words = ("typeof", "void", "delete", "in", "instanceof", "new", "throw", "case", "do", "else", "default", "of", "yield", "await")
         self.blocks("skip", *(word + " /'/; it.skip('x')" for word in words), path="web/a.test.ts")
-        self.passes("web/a.test.ts", "of / 2 + 'it.skip(' / 3", "await / 2 + 'it.skip(' / 3", "yield / 2 + 'it.skip(' / 3", "a.in / 2 + 'it.skip(' / 3", "margin / 2 + 'it.skip(' / 3")
+        self.passes("web/a.test.ts", "of / 2 + 'it.skip(' / 3", "proof/2 + 'it.skip(' / 3", "await / 2 + 'it.skip(' / 3", "yield / 2 + 'it.skip(' / 3", "a.in / 2 + 'it.skip(' / 3", "margin / 2 + 'it.skip(' / 3")
 
     def test_a_regex_after_an_if_or_for_head_hides_nothing(self):
         heads = ("if (x)", "for (;;)", "while (f(a))", "with (o)", "for await (x of y)", "if (/[)]/.test(s))")
