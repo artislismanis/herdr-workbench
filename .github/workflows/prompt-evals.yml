@@ -85,3 +85,4 @@ jobs:
             ${{ env.RESULTS }}/report.json
             ${{ env.RESULTS }}/report*.html
             ${{ env.RESULTS }}/cases/*/report.html
+            ${{ env.RESULTS }}/cases/*/runs/**

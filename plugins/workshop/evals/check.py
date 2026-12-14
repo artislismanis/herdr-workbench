@@ -14,6 +14,7 @@ from typing import Any
 
 NEEDED = "workshop/cost.py"
 MAY_TOUCH = {NEEDED, "tests/test_cost.py"}
+REPORTS = ("implement.md", "ask.md")  # the files in run/ that the case's graders read
 
 
 class Unchecked(Exception):
@@ -71,6 +72,17 @@ def left(run: dict[str, Any]) -> Path:
     if repo.is_symlink() or not repo.is_dir():
         raise Unchecked("its files weren't kept")
     return repo
+
+
+def keep(run: dict[str, Any], to: Path) -> None:
+    """Copies a run's report files into `to`, as run.sh removes the runner's temp folder. A link is never followed."""
+    folder = left(run) / "run"
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    for name, content in files(folder).items():
+        if name in REPORTS and content is not None:
+            to.mkdir(parents=True, exist_ok=True)
+            (to / name).write_bytes(content)
 
 
 def checker(case: Path, passes: Callable[[Path], bool] = tests_pass) -> Callable[[dict[str, Any]], tuple[dict[str, bool], list[str]]]:
