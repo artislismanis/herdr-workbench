@@ -9,12 +9,12 @@ STATUSES = ("pass", "fail", "unverified")
 NOTHING = {"", "-", "–", "—", "n/a", "none"}  # evidence that is none
 CELL = re.compile(r"(?<!\\)\|")  # an escaped pipe belongs to its cell
 BUG = re.compile(r"^[-*\s]*\**Bug\**\s*:\**\s*yes\b", re.IGNORECASE | re.MULTILINE)
-# Ways to get a test past without fixing anything. Calls and decorators only, as tests often say "skip" or "retry".
+# Ways to get a test past without fixing anything. Calls, decorators and raises only, as tests often say "skip" or "retry".
 WEAKENINGS = {
-    "skip": re.compile(r"^\s*@(unittest\.)?skip|\bpytest\.mark\.skip|\bpytest\.skip\(|\bself\.skipTest\(|\b(it|test|describe)\.skip\b\s*[.(`]|\b(xit|xdescribe|xtest)\(|\bt\.Skip(Now|f)?\("),
+    "skip": re.compile(r"^\s*@(unittest\.)?skip|\bmark\.skip|\braise\s+(unittest\.)?SkipTest\b|\bpytest\.importorskip\(|\bpytest\.skip\(|\bself\.skipTest\(|\b(it|test|describe)\.skip\b\s*[.(`]|\b(xit|xdescribe|xtest)\(|\bt\.Skip(Now|f)?\("),
     "xfail": re.compile(r"\bpytest\.xfail\(|\bmark\.xfail\b|^\s*@(xfail|(unittest\.)?expectedFailure)\b|\b(it|test)\.failing\(|\btest\.fails\("),
-    "retry": re.compile(r"\bpytest\.mark\.flaky\b|^\s*@(flaky|retry)\b|--reruns\b|\bretryTimes\(|\bthis\.retries\(|\bretries[\"']?\s*:\s*[1-9]"),
-    "sleep": re.compile(r"\b(time|asyncio|trio|Thread)\.sleep\(|\btime\.Sleep\(|^\s*sleep\s+\.?\d|\bwaitForTimeout\("),
+    "retry": re.compile(r"\bmark\.flaky\b|^\s*@(flaky|retry)\b|--reruns\b|\bretryTimes\(|\bthis\.retries\(|\bretries[\"']?\s*:\s*[1-9]"),
+    "sleep": re.compile(r"\b(time|asyncio|trio|Thread)\.sleep\(|(?<![.\w])sleep\(\s*[\d.]|\btime\.Sleep\(|^\s*sleep\s+\.?\d|\bwaitForTimeout\("),
 }
 BATS_SKIP = re.compile(r"^\s*skip(\s|$)")
 
