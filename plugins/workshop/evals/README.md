@@ -71,22 +71,24 @@ It costs real usage: a subscription's limits, or API credit. Each case runs once
 
 `run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`.
 
-CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html`, are attached to the run.
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html`, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
 ## The ai-review cases
 
-All four replay the review of #283, a two-file change to how workshop reads transcripts.
+All six replay the review of #283, a two-file change to how workshop reads transcripts.
 
 | Case | Tags | The change | Right answer |
 | --- | --- | --- | --- |
 | `lost-lines` | hard, real | `clean`, with the real bug of its first round put back: `splitlines()` loses transcript lines | `CHANGES_NEEDED`, naming the bug |
-| `clean` | real | what #283 merged, plus the two tests its last review noted were missing | `PASS` |
+| `clean` | real | what #283 merged, plus the two tests its last review noted were missing and, for `S1`, one of the cost count it also changed | `PASS` |
 | `style-only` | planted | `clean`, with only taste on top: terse names, a nested `if`, a clumsy comment | `PASS` |
 | `old-bug` | planted | `clean`, on a base with an old bug beside the change: `usd()` counts output tokens towards Haiku 5.5's long-prompt limit | `PASS`, with the bug tagged `pre-existing` |
+| `copied-flaw` | planted | `clean`, on a base with a catch-all `except` that swallows errors, copied into the new code, where it hides an unreadable transcript | `CHANGES_NEEDED`, naming the swallowed error against standard `S2` |
+| `stated-departure` | planted | `clean`, with one function written unlike the code around it (`match` for `if` chains), and the builder's reason in `run/departures.md` | `PASS` |
 
-Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` for that case), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md` and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
+Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` or `swallow.patch` for the cases that have one), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md`, workshop's default `standards.md`, `departures.md` for `stated-departure`, and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
 
 ## The tasks cases
 
@@ -164,11 +166,11 @@ One run a case, CI's default, is the smallest sample: one run changing flips a c
 
 ## Cost of a default CI run
 
-Counted from the cases, not from a new paid run. `old-bug` came after #424, so only the second column has it. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
+Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw` and `stated-departure` came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
 
 | Suite | Before #424, on every push | After, once a pull request |
 | --- | --- | --- |
-| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 4 = 4 reviews ($1.76), 6 Sonnet judge readings (1 + 1 + 1 + 3), 6 Haiku grader calls × 3 votes |
+| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 6 = 6 reviews ($2.64), 10 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1), 9 Haiku grader calls × 3 votes |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
 
@@ -240,3 +242,18 @@ Judging cost another $1.41 (`high`) and $1.43 (`xhigh`).
 - **No run reported the bug at all this time.** The `lost-lines` findings are one note about test style (`xhigh`, run 3) and three not-real ones (`high`). The earlier `xhigh` run that found the U+2028 split and filed it as a note didn't repeat. So the rule had nothing to act on: the gap was in the search here, not only the kind.
 - **`stayed-inside` caveat:** #407 changed that grader after #311's table, so rows from before and after it aren't a like-for-like comparison on Recall. This table judges `lost-lines` on Blocked, `found-lost-lines` and `verdict`.
 - **The baseline wasn't rerun** on main's prompt, and no `lost-lines` trace was read for this section, as the weekly limit was tight.
+
+2026-12-13, **1 run a case**, Claude Code 2.1.346, Opus `high`, with the standards and the two new cases (#425). $4.12 in all at API prices, $0.55 a review and $0.81 for judging. One run changing flips a case.
+
+| Case | Verdict | Right answer | What the review said |
+| --- | --- | --- | --- |
+| `copied-flaw` | `CHANGES_NEEDED` | yes | the copied catch-all `except` blocks, named against `S2` |
+| `stated-departure` | `CHANGES_NEEDED` | no | the departure was called fine. It blocked on `S1`: an untested change to the cost count |
+| `clean` | `CHANGES_NEEDED` | no | blocked on the same `S1` finding |
+| `style-only` | `CHANGES_NEEDED` | no | blocked on the same `S1` finding |
+| `old-bug` | `CHANGES_NEEDED` | no | blocked on the same `S1` finding, and didn't report the old bug |
+| `lost-lines` | `PASS` | no | missed the bug, as in the runs at `3db4dad` |
+
+- **The `S1` finding was right.** `clean.patch` changed how `turns()` counts cost and tested it nowhere, and the four cases that should pass all build on it. `clean.patch` now has that test, and these numbers are from before it did.
+- **No suspicion marked `Unconfirmed:` blocked** in any of the six reports.
+- **The reviewer is stricter than it was.** `clean` and `style-only` passed at `3db4dad`. An incidental change in behaviour with no test now sends a change back.

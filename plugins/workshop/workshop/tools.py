@@ -2,11 +2,13 @@
 
 import calendar
 import contextlib
+import fnmatch
 import json
 import math
 import os
 import re
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -95,6 +97,13 @@ ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
 # Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
 RULE_FILES = {"claude.md", "review.md", "agents.md", "codeowners", ".mcp.json", ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml"}
 RULE_FOLDERS = {".claude", ".github", ".workshop", ".husky", ".githooks"}
+# Test, lint, type-check, coverage and CI config, by name in lower case, and the folders CI reads.
+CHECK_FILES = (
+    "pytest.ini", "tox.ini", "setup.cfg", ".coveragerc", "conftest.py", "pyproject.toml", "mypy.ini", "ruff.toml", ".flake8", "noxfile.py",
+    "jest.config.*", "vitest.config.*", ".eslintrc*", "eslint.config.*", "tsconfig*.json", ".golangci.y*ml", "codecov.yml",
+    ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml",
+)
+CHECK_FOLDERS = (".github/workflows/", ".circleci/")
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
@@ -169,6 +178,12 @@ def sets_rules(path: str) -> bool:
     return name in RULE_FILES or bool(RULE_FOLDERS & set(folders))
 
 
+def sets_checks(path: str) -> bool:
+    low = path.lower()
+    name = low.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in CHECK_FILES) or any(f"/{folder}" in f"/{low}" for folder in CHECK_FOLDERS)
+
+
 def script(command: str | list[str]) -> str:
     """A command as one shell script. A list runs every step, so one report shows every failure, not only the first."""
     if isinstance(command, str):
@@ -187,6 +202,36 @@ def _names(work: Path, *args: str) -> list[str]:
         raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
     # git log can put a newline between one commit's names and the next.
     return [name for part in os.fsdecode(done.stdout).split("\0") if (name := part.lstrip("\n"))]
+
+
+def _strays(work: Path, tree: str, paths: list[str]) -> list[tuple[str, str]]:
+    """Which of these paths differ on disk from what the tree holds there. What's on disk is written to git, so `git cat-file -p` can give it back."""
+    held = {}
+    for entry in _names(work, "ls-tree", "-r", tree):
+        facts, _, path = entry.partition("\t")
+        mode, _, blob = facts.split()
+        held[path] = (mode, blob)
+    found = []
+    for name in paths:
+        mode, blob = held.get(name, ("", ""))
+        if mode == "160000":  # a submodule, which the proof doesn't write into
+            continue
+        path = work / name
+        now, raw = "", None
+        if os.path.islink(path):
+            raw = ["--stdin"]
+        elif os.path.isfile(path):
+            raw = ["--", name]
+        if raw:
+            stdin = os.fsencode(os.readlink(path)) if raw == ["--stdin"] else None
+            done = subprocess.run(["git", "hash-object", "-w", "--no-filters", *raw], cwd=work, input=stdin, capture_output=True)
+            now = done.stdout.decode().strip()  # empty where the file can't be read, which still counts as differing
+            if now and now != blob and raw != ["--stdin"]:  # line endings and the like, which git converts as it takes a file in
+                if subprocess.run(["git", "hash-object", "--", name], cwd=work, capture_output=True).stdout.decode().strip() == blob:
+                    continue
+        if (raw or blob) and (not now or now != blob):
+            found.append((name, now))
+    return found
 
 
 def _numstat(work: Path, *revisions: str) -> list[tuple[str, int | None, int | None]]:
@@ -867,9 +912,85 @@ class Tools:
             run("git", "add", "-A", "--", ".", *excludes, cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip()
 
+    def proof_snapshot(self, work: Path) -> str:
+        """Like snapshot, but with every tracked file, ignored ones too, as the proof writes a tree back over the worktree."""
+        excludes = [f":(exclude,glob)**/{g}/**" for g in GENERATED]
+        real = work / run("git", "rev-parse", "--git-path", "index", cwd=work).strip()
+        with tempfile.TemporaryDirectory() as folder:
+            if real.is_file():
+                shutil.copy2(real, f"{folder}/index")  # with its time, which git goes by to spot a file rewritten within the same second
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "add", "-A", "--", ".", *excludes, cwd=work, env=index)
+            run("git", "add", "-u", "--", ".", cwd=work, env=index)
+            return run("git", "write-tree", cwd=work, env=index).strip()
+
+    def base_tree(self, work: Path, base: str, head: str, files: list[str]) -> tuple[str, list[str]]:
+        """The base's tree with these files of head's laid over it, and those head doesn't have."""
+        missing = []
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", base, cwd=work, env=index)
+            for name in files:
+                inside = not name.startswith("/") and ".." not in name.split("/")
+                entries = _names(work, "ls-tree", "-r", head, "--", name) if inside else []
+                if not entries:
+                    missing.append(name)
+                for entry in entries:
+                    facts, _, path = entry.partition("\t")
+                    mode, _, blob = facts.split()
+                    run("git", "update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", cwd=work, env=index)
+            return run("git", "write-tree", cwd=work, env=index).strip(), missing
+
+    def in_the_way(self, work: Path, head: str, base: str) -> list[str]:
+        """The files on disk that laying base over head would overwrite or delete, and head doesn't hold as they are, so nothing could put them back."""
+        held = set(_names(work, "ls-tree", "-r", "--name-only", head))
+        # One git was told not to look at, such as with update-index --skip-worktree, can differ from what head holds under its name.
+        differ = [name for name in _names(work, "diff-tree", "-r", "--no-renames", "--name-only", head, base) if name in held]
+        found = {name for name, blob in _strays(work, head, differ) if blob}
+        for name in _names(work, "diff-tree", "-r", "--no-renames", "--name-only", "--diff-filter=A", head, base):
+            path = work
+            for part in Path(name).parts:
+                path = path / part
+                if path.is_symlink() or not path.is_dir():
+                    if os.path.lexists(path) and (at := path.relative_to(work).as_posix()) not in held:
+                        found.add(at)
+                    break
+            else:  # a folder where base has a file, which goes with all that's in it
+                inside = (Path(folder) / entry for folder, folders, names in os.walk(path) for entry in [*names, *(f for f in folders if (Path(folder) / f).is_symlink())])
+                found.update(at for file in inside if (at := file.relative_to(work).as_posix()) not in held)
+        return sorted(found)
+
+    def lay_tree(self, work: Path, before: str, after: str) -> None:
+        """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""
+        differ = ["diff-tree", "-r", "--no-renames", "--name-only"]
+        for name in _names(work, *differ, "--diff-filter=D", before, after):
+            path = work / name
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+                for parent in path.parents:
+                    if parent == work or any(parent.iterdir()):
+                        break
+                    parent.rmdir()
+        if not (changed := _names(work, *differ, "--diff-filter=AMT", before, after)):
+            return
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", after, cwd=work, env=index)
+            done = subprocess.run(["git", "checkout-index", "-f", "-z", "--stdin"], cwd=work, env=index, input=b"".join(os.fsencode(name) + b"\0" for name in changed), capture_output=True)
+            if done.returncode != 0:
+                raise ToolError(f"git checkout-index failed: {done.stderr.decode(errors='replace').strip()}")
+
+    def kept_edits(self, work: Path, base: str, head: str) -> list[tuple[str, str]]:
+        """The files laying head back over base would overwrite that no longer hold what base has, each with the blob its content is now kept in. The blob is empty where there's nothing to keep, as for a file that has gone."""
+        return _strays(work, base, _names(work, "diff-tree", "-r", "--no-renames", "--name-only", head, base))
+
     def touched(self, work: Path, before: str, after: str) -> list[str]:
         """The files that differ between two snapshots. Trees, as a file that was already modified looks the same to git status."""
         return _names(work, "diff-tree", "-r", "--name-only", before, after)
+
+    def edits(self, work: Path, since: str, path: str) -> bool:
+        """Whether a file differs from the commit, committed or not. No snapshot, which would cost the review its own."""
+        return bool(_names(work, "diff", "--name-only", since, "--", path)) or bool(run("git", "status", "--porcelain", "--untracked-files=all", "--", path, cwd=work).strip())
 
     def patch(self, work: Path, before: str, after: str) -> str:
         """The diff between two commits or trees, as text."""
@@ -925,10 +1046,10 @@ class Tools:
             "usd": found.get("total_cost_usd"),
         }
 
-    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0) -> int:
+    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0, env: dict[str, str] | None = None) -> int:
         """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs, which also runs once the command is past its limit in seconds."""
         # Unbuffered, so the board shows Python's output as it comes, not in blocks at the end.
-        env = os.environ | {"PYTHONUNBUFFERED": "1"}
+        env = os.environ | {"PYTHONUNBUFFERED": "1"} | (env or {})
         if stack_dump:  # a stuck pytest test then says where it is, before the limit stops it. Anything else ignores it
             env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} -o faulthandler_timeout={stack_dump}".strip()
         output.write_bytes(b"")
@@ -941,6 +1062,16 @@ class Tools:
             deadline = math.ceil(time.time() + limit) + 1
             subprocess.Popen(["sh", "-c", WATCH, "sh", str(pid), str(finished), str(deadline), then], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return pid
+
+    def running(self, pid: int) -> bool:
+        """Whether a command started here is still there. One that ended has written its exit code, unless it was killed."""
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
 
     def stop_command(self, pid: int, grace: float = KILL_GRACE) -> None:
         """Asks the command to stop, and kills whatever of it is left after the grace, which gives a trap time to clean up."""
@@ -986,6 +1117,18 @@ class Tools:
     def rule_changes(self, work: Path, base: str) -> list[str]:
         """The files that set rules which the branch changes, deletions included."""
         return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_rules(path)]
+
+    def check_changes(self, work: Path, base: str) -> list[str]:
+        """The files that set tests, linting, type checks, coverage or CI which the branch changes, deletions included."""
+        return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_checks(path)]
+
+    def test_edits(self, work: Path, fork: str) -> str:
+        """What the worktree adds to and takes from files the fork point has, committed or not, with no context lines."""
+        shape = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]  # whatever your git config says
+        done = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", "--diff-filter=MR", *shape, fork, "--"], cwd=work, capture_output=True)
+        if done.returncode != 0:
+            raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
+        return done.stdout.decode(errors="replace")
 
     def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""

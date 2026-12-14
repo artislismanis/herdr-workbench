@@ -402,6 +402,14 @@ class Gathering(unittest.TestCase):
         self.assertEqual([path.name for path in (self.files / "rounds").iterdir()], ["12"])
         self.assertEqual((self.files / "sweep.md").read_text(), "Mine.")
 
+    def test_a_rule_in_the_standards_file_counts_as_in_place(self):
+        repo = Path(tempfile.mkdtemp())
+        (repo / ".workshop").mkdir()
+        (repo / ".workshop" / "standards.md").write_text("- `T1` No catch-all except.\n")
+        run = Run(repo="r", key="sweep-learn-1", repo_path=str(repo), base="main", pipeline={}, branch="b")
+        self.assertTrue(learn._in_place(run, "`T1` No catch-all except."))
+        self.assertFalse(learn._in_place(run, "`T2` Something else."))
+
     def test_it_says_whats_already_in_place(self):
         workflow = self.mine / "workflow.md"
         (self.mine / "prompts").mkdir(parents=True)

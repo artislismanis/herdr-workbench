@@ -1,16 +1,33 @@
 import isolation  # noqa: F401
+import shutil
 import unittest
 
-from fakes import Case, to_draft
-from workshop.engine_base import CI_SETTLE
-from workshop.pipeline import prompt_text
+from fakes import Case, Ticket, to_draft
+from workshop.engine_base import CI_SETTLE, Park
+from workshop.pipeline import load, prompt_text
+
+WEAKENED = {
+    "skip": "@unittest.skip('later')",
+    "xfail": "@unittest.expectedFailure",
+    "retry": "@flaky",
+    "sleep": "time.sleep(1)",
+}
+
+
+def edited(*lines):
+    """A `-U0` diff that adds these lines to an existing test file."""
+    return "\n".join(["diff --git a/tests/test_a.py b/tests/test_a.py", "--- a/tests/test_a.py", "+++ b/tests/test_a.py", "@@ -1,0 +2 @@", *(f"+{line}" for line in lines), ""])
+
 
 PASSING = "| Keeps the lines | pass | `test_keeps` |\n| Says so | unverified | — |"
 REVIEW = "## Findings\n\n## Needs you\n\nVERDICT: PASS\n"
 
 
-def built(rows=PASSING):
-    return f"## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n{rows}\n\n## How to revert\n\nRevert the squash commit.\n"
+TEST = "\n\n## Regression test\n\nTest: tests/test_a.py::test_keeps\nFiles: tests/test_a.py"
+
+
+def built(rows=PASSING, regression=""):
+    return f"## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n{rows}{regression}\n\n## How to revert\n\nRevert the squash commit.\n"
 
 
 class Table(Case):
@@ -89,6 +106,20 @@ class Table(Case):
         self.assertIn(str(self.kept() / "disputed.md"), sent)
         self.assertNotIn("implement.md", sent)
 
+    def test_the_reviewer_gets_the_departures_without_the_verdicts(self):
+        said = "\n## Departures\n\n- S3: a second parser, because the first can't stream.\n"
+        run = self.to_proof(built() + said)
+        self.assertEqual(self.file("departures.md"), said.lstrip())
+        self.assertNotIn("implement.md", self.tools.prompts[-1][1])
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        (self.kept() / "departures.md").write_text("Stale.")
+        run = self.finish_agent(run, run.step_agent, "implement", built() + said.replace("S3", "S2"))
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertIn("- S2:", self.file("departures.md"))
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish_agent(run, run.step_agent, "implement", built())
+        self.assertFalse((self.kept() / "departures.md").exists())
+
     def test_a_ci_fix_round_is_told_to_keep_the_table(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", "ci"), self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
@@ -115,6 +146,415 @@ class Table(Case):
         run = self.finish_agent(run, run.step_agent, "implement", "Done.")
         self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
+
+
+class Weakened(Case):
+    def to_proof(self, *kept, bug="no"):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", *kept), self.source, commands={"test": 'pytest "$TEST"'})
+        run = self.finish_agent(run, "ws-de-1", "tasks", f"Bug: {bug}\nVERDICT: READY\n")
+        return self.finish_agent(run, run.step_agent, "implement", built(regression=TEST))
+
+    def assert_sent_back(self, run, line):
+        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])  # fix-proof.md
+        self.assertIn(f"`{line}`", (self.kept() / "proof.md").read_text(encoding="utf-8"))
+
+    def test_each_weakening_sends_the_work_back(self):
+        for kind, line in WEAKENED.items():
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.tools.test_diff = edited(line)
+                self.assert_sent_back(self.to_proof(), line)
+                self.assertIn(f"tests/test_a.py: {kind} added to an existing test", (self.kept() / "proof.md").read_text(encoding="utf-8"))
+
+    def test_each_weakening_blocks_a_bug_before_any_test_runs(self):
+        for kind, line in WEAKENED.items():
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.tools.test_diff = edited(line)
+                self.assert_sent_back(self.to_proof(bug="yes"), line)
+                self.assertEqual((self.tools.commands, self.tools.laid), ([], []))
+
+    def test_a_passed_line_stays_passed_after_a_ci_fix_and_a_new_one_doesnt(self):
+        line = WEAKENED["sleep"]
+        self.tools.test_diff = edited(line)
+        run = self.to_proof("ci")
+        run = self.finish_agent(run, run.step_agent, "implement", built())
+        run = self.finish_agent(run, run.step_agent, "implement", built())
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        run = self.engine.accept(run)
+        self.assertEqual(run.current["id"], "ai-review")
+
+        def ci_fix(run):
+            run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+            self.tools.ci = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
+            self.now += CI_SETTLE + 1
+            run = self.engine.advance(run)
+            self.assertEqual(run.current["id"], "implement")
+            return self.finish_agent(run, run.step_agent, "implement", built() + "\nVERDICT: RERUN\n")
+
+        run = ci_fix(run)
+        self.assertNotIn(run.current["id"], ("implement", "proof"))
+        self.assertEqual([e["state"] for e in self.engine.store.events(run) if e["type"] == "step" and e["step"] == "proof"][-1], "done")
+        self.assertEqual(len([e for e in self.engine.store.events(run) if e["type"] == "proof"]), 4)
+        for new in (WEAKENED["skip"], line):  # a second copy of the passed line is new too
+            with self.subTest(new=new):
+                self.setUp()
+                self.tools.test_diff = edited(line)
+                run = self.to_proof("ci")
+                run = self.finish_agent(run, run.step_agent, "implement", built())
+                run = self.finish_agent(run, run.step_agent, "implement", built())
+                run = self.engine.accept(run)
+                self.tools.test_diff = edited(line, new)
+                run = ci_fix(run)
+                self.assertEqual((run.current["id"], run.status), ("proof", "parked"))  # the pass came after both rounds, so it's yours again
+                self.assertEqual(run.flagged_tests, [f"tests/test_a.py: {new}"])
+
+
+class Proving(Case):
+    def setUp(self):
+        super().setUp()
+        self.marked = False  # the tracker calls it a bug
+        self.source.get = lambda key: Ticket(key, "Title", "Body", bug=self.marked)
+        self.commands = {"test": 'pytest "$TEST"'}
+
+    def to_proof(self, report=None, bug="yes"):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source, commands=self.commands)
+        run = self.finish_agent(run, "ws-de-1", "tasks", f"Bug: {bug}\nVERDICT: READY\n")
+        return self.finish_agent(run, run.step_agent, "implement", built(regression=TEST) if report is None else report)
+
+    def restart(self, **kwargs):
+        return self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source, restart=True, commands=self.commands, **kwargs)
+
+    def ran(self, run, side, code, output="ran"):
+        """The test command ends, and the next look takes it in."""
+        (self.kept() / f"proof-{side}.log").write_text(f"{output}\n", encoding="utf-8")
+        (self.kept() / f"proof-{side}.exit").write_text(f"{code}\n", encoding="utf-8")
+        return self.engine.advance(run)
+
+    def proved(self, base, head):
+        return self.ran(self.ran(self.to_proof(), "base", base), "head", head)
+
+    def past_the_limit(self, run):
+        self.now += 45 * 60 + 1
+        return self.engine.advance(run)
+
+    def events(self, run, kind):
+        return [e for e in self.engine.store.events(run) if e["type"] == kind]
+
+    def file(self, name):
+        return (self.kept() / name).read_text(encoding="utf-8")
+
+    def sent_back(self, run):
+        """What the proof said, having sent the work back to the builder."""
+        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])
+        return self.file("proof.md")
+
+
+class Bugs(Proving):
+    def test_a_bug_without_a_regression_test_blocks_whoever_says_its_a_bug(self):
+        for marked, said in ((True, "no"), (False, "yes")):
+            with self.subTest(marked=marked, said=said):
+                self.setUp()
+                self.marked = marked
+                self.assertIn("no `## Regression test`", self.sent_back(self.to_proof(built(), bug=said)))
+                self.assertEqual("The tracker marks this ticket a bug." in self.file("brief.md"), marked)
+
+    def test_work_that_isnt_a_bug_runs_no_test(self):
+        run = self.to_proof(bug="no")
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertEqual((self.tools.commands, self.tools.laid), ([], []))
+
+    def test_the_task_list_rewritten_after_the_tasks_step_still_needs_the_proof(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source, commands=self.commands)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "Bug: yes\nVERDICT: READY\n")
+        (self.kept() / "tasks.md").write_text("Bug: no\nVERDICT: READY\n", encoding="utf-8")
+        run = self.finish_agent(run, run.step_agent, "implement", built())
+        self.assertIn("no `## Regression test`", self.sent_back(run))
+
+    def test_a_tasks_step_passed_by_hand_still_says_its_a_bug(self):
+        run = self.start()
+        (self.kept() / "tasks.md").write_text("Bug: yes\n", encoding="utf-8")
+        self.tools.statuses["ws-de-1"] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "parked")
+        self.assertTrue(self.engine.accept(run).bug)
+
+    def test_a_redo_from_after_the_tasks_still_needs_the_proof(self):
+        self.to_proof()
+        run = self.restart(at=1)
+        self.assertEqual((run.bug, run.current["id"]), (True, "implement"))
+        run = self.finish_agent(run, run.step_agent or run.agent, "implement", built())
+        self.assertIn("no `## Regression test`", self.sent_back(run))
+
+    def test_a_listed_file_that_isnt_there_blocks(self):
+        self.tools.missing = ["tests/test_a.py"]
+        self.assertIn("lists tests/test_a.py", self.sent_back(self.to_proof()))
+        self.assertEqual(self.tools.laid, [])
+
+    def test_a_file_of_yours_where_the_base_has_one_stops_the_run_before_anything_is_laid(self):
+        self.tools.blocked = ["config.json"]
+        run = self.to_proof()
+        self.assertEqual((run.status, run.proof_laid, self.tools.laid, self.tools.commands), ("parked", False, [], []))
+        self.assertIn("config.json", run.reason)
+        self.tools.blocked = []
+        self.assertEqual(self.engine.retry(run).phase, "proof-base")
+
+    def test_red_at_the_base_and_green_with_the_change_passes(self):
+        run = self.to_proof()
+        self.assertEqual((run.phase, self.tools.laid, self.tools.commands), ("proof-base", ["base-tree"], ['pytest "$TEST"']))
+        self.assertEqual(self.tools.envs[-1]["TEST"], "tests/test_a.py::test_keeps")
+        run = self.ran(run, "base", 1, "AssertionError: lost a line")
+        self.assertEqual((run.phase, self.tools.laid, run.proof_laid), ("proof-head", ["base-tree", "head-tree"], False))
+        run = self.ran(run, "head", 0)
+        self.assertEqual(run.current["id"], "ai-review")
+        proof = self.file("proof.md")
+        for words in ("Result: red at the base, green with the change.", "AssertionError: lost a line", "exit code 1", "exit code 0", "VERDICT: PASS"):
+            self.assertIn(words, proof)
+        evidence = self.file("evidence.md")
+        self.assertIn("| Keeps the lines | `test_keeps` |", evidence)
+        self.assertIn("AssertionError: lost a line", evidence)
+        self.assertNotRegex(evidence, r"\|\s*(pass|fail|unverified)\s*\|")
+        self.assertNotIn("Status", evidence)
+        logged = self.events(run, "proof")[0]
+        self.assertEqual((logged["bug"], logged["base"], logged["head"], logged["skipped"]), (True, "1", "0", False))
+        self.assertIn("evidence.md", self.tools.prompts[-1][1])
+
+    def test_a_report_rewritten_during_the_base_run_cant_swap_the_test(self):
+        run = self.to_proof()
+        other = "\n\n## Regression test\n\nTest: tests/test_b.py::other\nFiles: tests/test_b.py"
+        (self.kept() / "implement.md").write_text(built(regression=other), encoding="utf-8")
+        self.ran(self.ran(run, "base", 1), "head", 0)
+        self.assertEqual([env["TEST"] for env in self.tools.envs], ["tests/test_a.py::test_keeps"] * 2)
+        proof = self.file("proof.md")
+        self.assertIn("TEST=tests/test_a.py::test_keeps", proof)
+        self.assertNotIn("test_b", proof)
+
+    def test_green_at_the_base_blocks(self):
+        self.assertIn("proves nothing", self.sent_back(self.proved(0, 0)))
+
+    def test_red_with_the_change_blocks(self):
+        self.assertIn("fails, with exit code 2", self.sent_back(self.proved(1, 2)))
+
+    def test_a_base_run_past_its_limit_is_red_and_marked_so(self):
+        run = self.past_the_limit(self.to_proof())
+        self.assertEqual((run.phase, self.tools.stopped), ("proof-head", [4242]))
+        run = self.ran(run, "head", 0)
+        self.assertIn("ran past its time limit at the base", self.file("proof.md"))
+        self.assertEqual(self.events(run, "proof")[0]["base"], "timeout")
+
+    def test_a_base_run_that_was_killed_isnt_counted_red(self):
+        run = self.to_proof()
+        self.tools.dead = {4242}
+        run = self.past_the_limit(run)
+        self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1], self.tools.stopped), ("parked", False, "head-tree", []))
+        self.assertIn("ended without a readable exit code", run.reason)
+        self.tools.dead = set()
+        self.assertEqual(self.engine.retry(run).phase, "proof-base")
+
+    def test_an_exit_file_with_no_code_in_it_is_never_a_result(self):
+        for side in ("base", "head"):
+            for said in ("", "\0\0"):
+                with self.subTest(side=side, said=said):
+                    self.setUp()
+                    run = self.to_proof()
+                    if side == "head":
+                        run = self.ran(run, "base", 1)
+                    (self.kept() / f"proof-{side}.exit").write_text(said, encoding="utf-8")
+                    run = self.engine.advance(run)  # the command is still there, so it may be mid-write
+                    self.assertEqual((run.status, run.phase), ("running", f"proof-{side}"))
+                    self.tools.dead = {4242}
+                    run = self.engine.advance(run)
+                    self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1]), ("parked", False, "head-tree"))
+                    self.assertIn("without a readable exit code", run.reason)
+
+    def test_an_exit_file_still_empty_past_the_limit_isnt_a_timeout(self):
+        run = self.to_proof()
+        (self.kept() / "proof-base.exit").write_text("", encoding="utf-8")
+        run = self.past_the_limit(run)
+        self.assertEqual((run.status, self.tools.stopped, len(self.tools.commands)), ("parked", [4242], 1))
+
+    def test_a_base_result_emptied_during_the_head_run_parks(self):
+        run = self.ran(self.to_proof(), "base", 0)
+        (self.kept() / "proof-base.exit").write_text("", encoding="utf-8")
+        run = self.ran(run, "head", 0)
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertIn("base run no longer has a readable exit code", run.reason)
+
+    def test_the_repos_qa_minutes_limit_each_run(self):
+        self.engine.qa_minutes_for = lambda run: 90
+        self.to_proof()
+        self.assertEqual(self.tools.limits[-1][0], 90 * 60)
+
+    def test_without_a_test_command_the_proof_is_unverified_and_the_run_goes_on(self):
+        def no_git(*args):
+            raise AssertionError("no git work without a test command")
+
+        self.commands, self.tools.proof_snapshot = {}, no_git  # the base and its trees are only made from a snapshot
+        run = self.to_proof(built())  # no regression test is asked for either
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertEqual((self.tools.commands, self.tools.laid), ([], []))
+        self.assertIn("Result: unverified", self.file("proof.md"))
+        self.assertIn("Result: unverified", self.file("evidence.md"))  # the reviewer is told no test ran
+        self.assertTrue(self.events(run, "proof")[0]["skipped"])
+        self.assertIn("UNVERIFIED", [e.get("verdict") for e in self.events(run, "step")])
+        run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+        review = self.file("ai-review.md")
+        self.assertIn("- Unverified: Says so", review)
+        self.assertIn("proof didn't run", review)
+        handover = self.engine.handover(run)
+        self.assertIn("- Unverified: Says so", handover)
+        self.assertIn("- Unverified: the bug's red-to-green proof didn't run", handover)
+
+    def test_a_bad_table_is_still_sent_back_without_a_test_command(self):
+        self.commands = {}
+        run = self.to_proof("Done.")
+        self.assertIn("has no table", self.sent_back(run))
+        self.assertIn("FAILED", [e.get("verdict") for e in self.events(run, "step")])
+
+    def test_the_shipped_proof_step_sends_a_failure_to_the_builder(self):
+        self.assertEqual(next(s for s in load("ticket")["steps"] if s["id"] == "proof")["then"]["FAILED"]["goto"], "implement")
+
+
+class Interrupted(Proving):
+    """The base's files never outlive the base run, whatever stops it."""
+
+    def unrestored(self):
+        """A run parked with the base's files still laid, as putting them back failed."""
+        run = self.to_proof()
+        self.tools.lay_fails = True
+        run = self.ran(run, "base", 1)
+        self.tools.lay_fails = False
+        return run
+
+    def test_a_look_while_the_base_run_goes_on_leaves_it_be(self):
+        run = self.to_proof()
+        run = self.fresh_engine().advance(run)
+        self.assertEqual((run.phase, run.proof_laid, self.tools.laid), ("proof-base", True, ["base-tree"]))
+
+    def test_the_tests_pid_is_saved_as_soon_as_it_starts(self):
+        logged = self.engine.store.event
+
+        def dies(run, kind, **fields):
+            if run.phase == "proof-base":
+                raise KeyboardInterrupt  # the tick is killed just after the test began
+            logged(run, kind, **fields)
+
+        self.engine.store.event = dies
+        with self.assertRaises(KeyboardInterrupt):
+            self.to_proof()
+        run = self.engine.store.load("repo", "DE-1")
+        self.assertEqual((run.phase, run.command_pid, run.proof_laid), ("proof-base", 4242, True))
+
+    def test_a_tick_that_died_before_the_test_began_puts_the_files_back_first(self):
+        run = self.to_proof()
+        run.phase, run.command_pid = "", 0
+        run = self.fresh_engine().advance(run)
+        self.assertEqual(self.tools.laid, ["base-tree", "head-tree", "base-tree"])
+        self.assertEqual(run.phase, "proof-base")
+
+    def test_a_run_that_changes_files_parks_with_both_trees(self):
+        run = self.to_proof()
+        self.tools.proof_trees, self.tools.touched_files = ["other-tree"], ["coverage.xml"]
+        run = self.ran(run, "base", 1)
+        self.assertEqual((run.status, run.proof_laid), ("parked", False))
+        for words in ("coverage.xml", "head-tree", "other-tree", "git show head-tree:<path>", "would land in the PR"):
+            self.assertIn(words, run.reason)
+
+    def test_an_edit_made_while_the_base_was_laid_parks_and_names_where_its_kept(self):
+        for dead in (set(), {4242}):
+            with self.subTest(dead=dead):
+                self.setUp()
+                run = self.to_proof()
+                self.tools.edited_under, self.tools.dead = [("add.py", "1a2b3c"), ("gone.txt", "")], dead
+                run = self.past_the_limit(run) if dead else self.ran(run, "base", 1)
+                self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1], len(self.tools.commands)), ("parked", False, "head-tree", 1))
+                for words in ("add.py (blob 1a2b3c)", "gone.txt (gone)", "git cat-file -p <blob> > <path>"):
+                    self.assertIn(words, run.reason)
+
+    def test_a_stop_during_the_base_run_puts_the_files_back_and_a_pass_moves_on_with_them(self):
+        def fails(pid):
+            raise OSError("not allowed")
+
+        run = self.to_proof()
+        self.tools.stop_command = fails  # past its limit, and it can't be stopped
+        run = self.past_the_limit(run)
+        self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1]), ("parked", True, "base-tree"))
+        del self.tools.stop_command
+        run = self.engine.accept(run)
+        self.assertEqual((run.current["id"], run.proof_laid, self.tools.laid[-1], self.tools.stopped), ("ai-review", False, "head-tree", [4242]))
+
+    def test_an_error_mid_proof_puts_the_files_back_before_parking(self):
+        def fails(*args, **kwargs):
+            raise OSError("no sh")
+
+        self.tools.start_command = fails
+        run = self.to_proof()
+        self.assertEqual((run.status, run.proof_laid, self.tools.laid), ("parked", False, ["base-tree", "head-tree"]))
+
+    def test_files_that_cant_be_put_back_are_never_read_or_committed(self):
+        run = self.to_proof()
+        self.tools.lay_fails = True
+        run = self.ran(run, "base", 1)
+        self.assertEqual((run.status, run.proof_laid), ("parked", True))
+        self.assertIn("git checkout head-tree -- .", run.reason)
+        with self.assertRaises(Park):
+            self.engine._commit(run, self.tools.work, "DE-1")
+        run = self.engine.accept(run)
+        self.assertEqual((run.status, self.tools.commits), ("parked", []))
+        self.assertIn("Putting the change's files back", run.reason)
+        self.tools.lay_fails = False
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1]), ("running", False, "head-tree"))
+
+    def test_dropping_a_run_puts_the_files_back(self):
+        self.engine.drop(self.unrestored())
+        self.assertEqual(self.tools.laid[-1], "head-tree")
+
+    def test_a_restart_puts_the_files_back(self):
+        self.unrestored()
+        self.assertFalse(self.restart().proof_laid)
+        self.assertEqual(self.tools.laid, ["base-tree", "head-tree"])
+
+    def test_a_fix_whose_pr_ended_puts_the_files_back(self):
+        run = self.unrestored()
+        run.fixing, run.pr = True, "https://example.test/pr/1"
+        self.engine.save(run)
+        self.engine._end_fixes(run.pr, "merged")
+        self.assertEqual(self.tools.laid[-1], "head-tree")
+
+    def test_a_stacked_branch_isnt_moved_while_a_test_runs(self):
+        run = self.ran(self.to_proof(), "base", 1)
+        run.below = "DE-0"
+        self.engine.store.exists = lambda repo, key: self.fail("it went on to move the branch")
+        self.assertEqual(run.phase, "proof-head")
+        self.engine.restack(run)
+
+    def test_a_worktree_that_went_stops_the_test_and_needs_no_restore(self):
+        def fails(*args, **kwargs):
+            raise OSError("disk full")
+
+        run = self.to_proof()
+        shutil.rmtree(run.worktree)
+        self.tools.worktree = fails
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.worktree, run.proof_laid, self.tools.stopped), ("parked", "", False, [4242]))
+        self.engine.drop(run)
+        self.assertEqual(self.tools.laid, ["base-tree"])
+
+    def test_an_empty_worktree_is_never_restored_into(self):
+        for stop in ("drop", "restart"):
+            with self.subTest(stop=stop):
+                self.setUp()
+                run = self.unrestored()
+                run.worktree = ""
+                self.engine.save(run)
+                if stop == "drop":
+                    self.engine.drop(run)
+                else:
+                    self.restart()
+                self.assertEqual(self.tools.laid, ["base-tree"])
 
 
 if __name__ == "__main__":

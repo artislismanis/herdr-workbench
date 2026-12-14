@@ -7,7 +7,7 @@ Pick the cheapest guard that enforces it, the first of these that can:
 - `lint`: a lint rule,
 - `test`: a test,
 - `qa`: a command in the repo's `qa`,
-- `standard`: a rule in the repo's standards file, with a check,
+- `standard`: a rule in the repo's standards file, `.workshop/standards.md`, with a check,
 - `prompt`: only where nothing deterministic fits, a line in the repo's `CLAUDE.md` (what every agent building here should know), its `REVIEW.md` (for its reviewers), the verify skill, `.claude/skills/verify/SKILL.md` (how to start and exercise the app), or a prompt in `.workshop/prompts/` (when a workshop step's method is what misses it).
 
 Besides guards, you may propose:
@@ -33,6 +33,7 @@ What follows adds to the proposal rules below, and wins where they differ:
 - A guard is a `create` item, at most one a key, with four more fields: `"key"`, the correction's key as `rounds.md` has it; `"guard"`, one of `lint`, `test`, `qa`, `standard` or `prompt`; `"test"`, the test that fails on the mistake today; and `"check"`, what makes the mistake impossible or loud. A `prompt` guard also needs `"because"`, saying why nothing deterministic fits. Its body says what to change and where, with the exact text for a prompt line. Workshop adds the done-when and where it was seen, and drops an item without asking if its key isn't proposable.
 - A standing decision, and a deletion, has `"runs": ["12", "15"]`, the keys from `rounds.json` that show it. Workshop drops it without asking if a key isn't there, if they're all one PR or if none of them has anything new.
 - A deletion by ticket is a `create` item with `"removes"`, the rule word for word as it's written, and needs none of a guard's fields. A rule nothing has matched needs no `runs`, whether a ticket or a decision with `remove` deletes it. Check with `git blame` that it's over 90 days old. A standing decision outside the repo has no history, so check that no line the lead agent answered from is it.
+- A `standard` guard's body gives the exact line for `.workshop/standards.md`, in its form: an ID not yet used, the rule, then `When:`, `Why:` and `Check:`, the last one something a reviewer can apply to a diff. The standards in force are in `{standards}`, and its first line says where from. Where the repo has no file yet, the new one replaces those, so the body carries them over too. If they're from yours for this repo, which wins over the repo's, a ticket would change nothing: say so in your report instead.
 - A prompt file replaces workshop's whole method for that step, so give the full method. If `rounds.md` says the prompt is already replaced in `yours for this repo`, which wins over the repo's, a ticket would change nothing: say so in your report instead.
 - Count a bot's comment only where the code was changed because of it.
 - A team may read the tickets. Name no people, quote no rejection notes, and quote nothing from the person's own files, such as their standing decisions or prompts outside the repo.
