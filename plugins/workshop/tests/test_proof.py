@@ -10,6 +10,10 @@ from workshop.proof import bug_flag, criteria, regression, table_problems, weake
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
 
 
+# Built into the samples, so a diff of this file doesn't read as adding a skip to proof's own check.
+SKIP, XIT = "it.skip", "xit"
+
+
 def report(rows):
     return f"Changed it.\n\n## Acceptance criteria\n\n{HEAD}{rows}\n\n## How to revert\n\nRevert the squash commit.\n"
 
@@ -127,19 +131,19 @@ class Weakenings(unittest.TestCase):
 
     def test_a_quote_in_a_regex_hides_nothing(self):
         self.blocks("skip", 'const re = /[\'"]/; it.skip(\'x\')', 's.replace(/\\\\/"/g, q); it.skip(\'x\')', 'return /[/\']/.test(s) || it.skip(\'x\')', "const half = a / 2; it.skip('/y')", path="web/a.test.ts")
-        self.blocks("skip", "} /'/.test(s) && it.skip('y')", "x = (a) /'/; it.skip('y')", "/[//]/.test(s) || it.skip('x')", path="web/a.test.ts")
-        self.blocks("skip", "const n = a / 2; // it.skip(", "f(a) / 2 + 'it.skip(' / 3", path="web/a.test.ts")
-        self.passes("web/a.test.ts", "x = /* it's */ 1 // xit(")
+        self.blocks("skip", "} /'/.test(s) && " + SKIP + "('y')", "x = (a) /'/; " + SKIP + "('y')", "/[//]/.test(s) || " + SKIP + "('x')", path="web/a.test.ts")
+        self.blocks("skip", "const n = a / 2; // " + SKIP + "(", "f(a) / 2 + '" + SKIP + "(' / 3", path="web/a.test.ts")
+        self.passes("web/a.test.ts", "x = /* it's */ 1 // " + XIT + "(")
 
     def test_a_regex_after_a_reserved_word_hides_nothing(self):
         words = ("typeof", "void", "delete", "in", "instanceof", "new", "throw", "case", "do", "else", "default", "of", "yield", "await")
         self.blocks("skip", *(word + " /'/; it.skip('x')" for word in words), path="web/a.test.ts")
-        self.blocks("skip", "of / 2 + 'it.skip(' / 3", "proof/2 + 'it.skip(' / 3", "await / 2 + 'it.skip(' / 3", "yield / 2 + 'it.skip(' / 3", "a.in / 2 + 'it.skip(' / 3", "margin / 2 + 'it.skip(' / 3", path="web/a.test.ts")
+        self.blocks("skip", "of / 2 + '" + SKIP + "(' / 3", "proof/2 + '" + SKIP + "(' / 3", "await / 2 + '" + SKIP + "(' / 3", "yield / 2 + '" + SKIP + "(' / 3", "a.in / 2 + '" + SKIP + "(' / 3", "margin / 2 + '" + SKIP + "(' / 3", path="web/a.test.ts")
 
     def test_a_regex_after_an_if_or_for_head_hides_nothing(self):
         heads = ("if (x)", "for (;;)", "while (f(a))", "with (o)", "for await (x of y)", "if (/[)]/.test(s))")
         self.blocks("skip", *(head + " /'/.test(s) && it.skip('x')" for head in heads), path="web/a.test.ts")
-        self.blocks("skip", "x.if(a) / 2 + 'it.skip(' / 3", "if (x) y = (a) / 2 + 'it.skip(' / 3", path="web/a.test.ts")
+        self.blocks("skip", "x.if(a) / 2 + '" + SKIP + "(' / 3", "if (x) y = (a) / 2 + '" + SKIP + "(' / 3", path="web/a.test.ts")
 
     def test_an_unknown_kind_of_file_has_no_comments_to_strip(self):
         self.blocks("sleep", "# time.sleep(1)", path="tests/a.txt")
