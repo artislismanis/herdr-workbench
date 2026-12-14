@@ -1,5 +1,5 @@
 """Writes the prompt a step's first round gets, from the checkout's prompts, as Engine._prompt_agent does.
-Usage: render.py <step> <run folder> <base commit> [run branch]"""
+Usage: render.py <step> <run folder> <base commit> [run branch] [pipeline]"""
 
 import os
 import sys
@@ -13,13 +13,13 @@ from workshop.pipeline import contract_text, load, prompt_text, standards, write
 from workshop.store import Run  # noqa: E402
 
 
-def render(name: str, run: Path, since: str, branch: str = "main") -> str:
+def render(name: str, run: Path, since: str, branch: str = "main", pipeline: str = "ticket") -> str:
     with tempfile.TemporaryDirectory() as empty:
         # Your own pipelines, prompts and workflow.md would otherwise be what gets tested.
         kept = dict(os.environ)
         os.environ.update({variable: empty for variable in ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS")})
         try:
-            step = next(step for step in load("ticket")["steps"] if step["id"] == name)
+            step = next(step for step in load(pipeline)["steps"] if step["id"] == name)
             text = prompt_text(step["prompt"]) + contract_text("decision.md" if step.get("read_only") else "asking.md")
         finally:
             os.environ.clear()
@@ -31,9 +31,9 @@ def render(name: str, run: Path, since: str, branch: str = "main") -> str:
 
 
 if __name__ == "__main__":
-    name, folder, since, *branch = sys.argv[1:]
+    name, folder, since, *rest = sys.argv[1:]
     run = Path(folder)
-    text = render(name, run, since, *branch)
+    text = render(name, run, since, *rest)
     if str(run / "standards.md") in text:  # workshop's default, as the eval's repo has none of its own
         write_standards(run / "standards.md", *standards("", None, "", lambda *_: None))
     (run / f"prompt-{name}-1.md").write_text(text, encoding="utf-8")
