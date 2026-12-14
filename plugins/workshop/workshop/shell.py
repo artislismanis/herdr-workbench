@@ -26,7 +26,10 @@ class Offline(ToolError):
 
 
 def jira_host(jira: dict[str, Any]) -> str:
-    return urlparse(jira.get("base_url", "")).hostname or ""
+    try:
+        return urlparse(jira.get("base_url", "")).hostname or ""
+    except ValueError:  # such as an unclosed [. There's no host to check, and the Jira source reports the URL
+        return ""
 
 
 def hosts(cfg: dict[str, Any]) -> list[str]:
@@ -40,7 +43,7 @@ def unresolved(hosts: list[str]) -> list[str]:
     for host in hosts:
         try:
             socket.getaddrinfo(host, 443)
-        except OSError:  # socket.gaierror is one
+        except (OSError, ValueError):  # socket.gaierror, and UnicodeError for a name such as x..test
             missing.append(host)
     return missing
 

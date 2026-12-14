@@ -1006,6 +1006,16 @@ class NameResolution(unittest.TestCase):
         for name in ("github source", "jira source"):
             self.assertEqual((found[name].skipped, found[name].note.startswith("0 ready")), (False, True))
 
+    def test_a_malformed_host_counts_as_unresolved(self):
+        from workshop.shell import unresolved
+
+        self.assertEqual(unresolved(["x..test"]), ["x..test"])  # the real getaddrinfo, which raises before any lookup
+
+    def test_a_url_with_no_readable_host_leaves_nothing_to_check(self):
+        from workshop.shell import hosts
+
+        self.assertEqual(hosts({"jira": {"base_url": "https://[acme"}}), ["api.github.com"])
+
     def test_only_github_failing_fails_once_and_skips_its_sources(self):
         found = self.found("api.github.com")
         self.assertIn("name resolution", found)
