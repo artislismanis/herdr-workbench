@@ -1,6 +1,8 @@
 """What the builder's report, the task list and the diff of its tests say about proof. Parsing only: no files, no git."""
 
 import re
+from collections.abc import Iterator
+from pathlib import Path
 
 from .review import section
 from .shadow import is_test
@@ -13,10 +15,15 @@ BUG = re.compile(r"^[-*\s]*\**Bug\**\s*:\**\s*yes\b", re.IGNORECASE | re.MULTILI
 WEAKENINGS = {
     "skip": re.compile(r"^\s*@(unittest\.)?skip|\bmark\.skip|\braise\s+(unittest\.)?SkipTest\b|\bpytest\.importorskip\(|\bpytest\.skip\(|\bself\.skipTest\(|\b(it|test|describe)\.skip\b\s*[.(`]|\b(xit|xdescribe|xtest)\(|\bt\.Skip(Now|f)?\("),
     "xfail": re.compile(r"\bpytest\.xfail\(|\bmark\.xfail\b|^\s*@(xfail|(unittest\.)?expectedFailure)\b|\b(it|test)\.failing\(|\btest\.fails\("),
-    "retry": re.compile(r"\bmark\.flaky\b|^\s*@(flaky|retry)\b|--reruns\b|\bretryTimes\(|\bthis\.retries\(|\bretries[\"']?\s*:\s*[1-9]"),
+    "retry": re.compile(r"\bmark\.flaky\b|^\s*@(flaky|retry)\b|\bretryTimes\(|\bthis\.retries\(|\bretries\s*:\s*[1-9]"),
     "sleep": re.compile(r"\b(time|asyncio|trio|Thread)\.sleep\(|(?<![.\w])sleep\(\s*[\d.]|\btime\.Sleep\(|^\s*sleep\s+\.?\d|\bwaitForTimeout\("),
 }
 BATS_SKIP = re.compile(r"^\s*skip(\s|$)")
+RETRY_VALUES = re.compile(r"""--reruns\b|["']retries["']\s*:\s*[1-9]""")  # config values, which live in strings
+HASH_COMMENTS = {".py", ".sh", ".bash", ".bats", ".rb", ".yml", ".yaml", ".toml", ".cfg", ".ini"}
+SHELL_LIKE = {".sh", ".bash", ".bats", ".yml", ".yaml"}  # where a # inside a word, as in $#, is no comment
+SLASH_COMMENTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".java", ".kt", ".rs", ".swift", ".c", ".cc", ".cpp", ".cs", ".scala", ".dart", ".php"}
+QUOTES = "'\"`"
 
 
 def criteria(text: str) -> list[dict[str, str]] | None:
@@ -53,9 +60,34 @@ def bug_flag(tasks: str) -> bool:
     return bool(BUG.search(tasks))
 
 
-def weakenings(diff: str) -> list[tuple[str, str]]:
-    """Each skip, xfail, retry or sleep that a `-U0` diff adds to a test file: `path: line`, which a pass is remembered by, and the problem for the builder."""
-    found, path, header = [], "", True
+def _code(line: str, path: str) -> tuple[str, str]:
+    """An added line without its comments: once with what its strings hold blanked, once with it kept."""
+    suffix = Path(path).suffix.lower()
+    slashes = suffix in SLASH_COMMENTS
+    if slashes and line.startswith("*"):  # inside a block comment, up to where it closes
+        line = line.partition("*/")[2].strip()
+    blanked, kept, at = "", "", 0
+    while at < len(line):
+        rest = line[at:]
+        if rest[0] in QUOTES:
+            string = re.match(rf"{rest[0]}(?:\\.|[^\\{rest[0]}])*{rest[0]}", rest)
+            if not string:  # one that never closes leaves the rest as code, so it still counts
+                return blanked + rest, kept + rest
+            blanked, kept, at = blanked + rest[0] * 2, kept + string[0], at + len(string[0])
+        elif slashes and rest.startswith("/*") and "*/" in rest[2:]:
+            blanked, kept, at = blanked + " ", kept + " ", at + rest.index("*/", 2) + 2
+        elif slashes and rest.startswith("//"):
+            break
+        elif suffix in HASH_COMMENTS and rest[0] == "#" and (suffix not in SHELL_LIKE or not at or line[at - 1].isspace()):
+            break
+        else:
+            blanked, kept, at = blanked + rest[0], kept + rest[0], at + 1
+    return blanked.strip(), kept.strip()
+
+
+def weakened(diff: str) -> Iterator[tuple[str, str, str]]:
+    """The path, kind and line of each skip, xfail, retry or sleep that a `-U0` diff adds to a test file. Comments and what strings hold don't count."""
+    path, header = "", True
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
             path, header = "", True
@@ -65,12 +97,19 @@ def weakenings(diff: str) -> list[tuple[str, str]]:
             header = False
         elif not header and line.startswith("+") and is_test(path):
             added = line[1:].strip()
-            kind = next((kind for kind, pattern in WEAKENINGS.items() if pattern.search(added)), "")
-            if not kind and path.endswith(".bats") and BATS_SKIP.match(added):
+            code, with_strings = _code(added, path)
+            kind = next((kind for kind, pattern in WEAKENINGS.items() if pattern.search(code)), "")
+            if not kind and RETRY_VALUES.search(with_strings):
+                kind = "retry"
+            if not kind and path.endswith(".bats") and BATS_SKIP.match(code):
                 kind = "skip"
             if kind:
-                found.append((f"{path}: {added}", f"{path}: {kind} added to an existing test: `{added}`"))
-    return found
+                yield path, kind, added
+
+
+def weakenings(diff: str) -> list[tuple[str, str]]:
+    """Each weakened line as `path: line`, which a pass is remembered by, and the problem for the builder."""
+    return [(f"{path}: {added}", f"{path}: {kind} added to an existing test: `{added}`") for path, kind, added in weakened(diff)]
 
 
 def table_problems(rows: list[dict[str, str]] | None) -> list[str]:

@@ -103,6 +103,36 @@ class Weakenings(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(weakenings(diff("tests/test_a.py", f"+    {line}")), [])
 
+    def passes(self, path, *lines):
+        for line in lines:
+            with self.subTest(path=path, line=line):
+                self.assertEqual(weakenings(diff(path, f"+{line}")), [])
+
+    def test_a_pattern_in_a_string_doesnt_count(self):
+        self.passes("tests/test_a.py", 'x = "time.sleep(1)"', "x = 'it\\'s time.sleep(1)'", 'said = """pytest.skip(\'no\')"""')
+        self.passes("web/a.test.ts", "const x = `xit(${name})`;")
+
+    def test_a_pattern_in_a_comment_doesnt_count(self):
+        self.passes("tests/test_a.py", "# @pytest.mark.skip", "x = 1  # then time.sleep(1)", "# don't time.sleep(1)")
+        self.passes("web/a.test.ts", "// it.skip(", "/* xit( */", "* it.skip('adds')", "f() /* xit( */ // test.skip(")
+        self.passes("tests/a.bats", "true  # skip this")
+
+    def test_a_comment_marker_in_a_string_or_a_word_hides_nothing(self):
+        self.blocks("sleep", "'#'; time.sleep(1)", 'url = "http://x"; time.sleep(1)')
+        self.blocks("sleep", 'f("//"); await sleep(1)', "/* why */ await sleep(1)", "* done */ await sleep(1)", path="web/a.test.ts")
+        self.blocks("sleep", "echo $#; time.sleep(1)", path="tests/a.sh")
+
+    def test_an_unknown_kind_of_file_has_no_comments_to_strip(self):
+        self.blocks("sleep", "# time.sleep(1)", path="tests/a.txt")
+
+    def test_a_quote_that_never_closes_leaves_the_line_counting(self):
+        self.blocks("sleep", 'x = """ + time.sleep(1)')
+
+    def test_a_retry_set_in_a_string_still_counts(self):
+        self.blocks("retry", "ARGS = ['--reruns', '2']", "OPTIONS = {'retries': 2}")
+        self.blocks("retry", '{ "retries": 2 }', path="tests/a.json")
+        self.passes("tests/test_a.py", "# --reruns 2", 'x = "retries: 2"')
+
     def test_each_file_of_a_diff_is_read_under_its_own_name(self):
         two = diff("tests/test a.py\t", "+time.sleep(1)") + diff("app.py", "+time.sleep(2)")
         self.assertEqual([added for added, _ in weakenings(two)], ["tests/test a.py: time.sleep(1)"])
