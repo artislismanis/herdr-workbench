@@ -65,7 +65,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         raise ToolError(f"{url} has {threads} open thread{'s' * (threads > 1)}. Resolve them first.")
     if stale := engine.tools.stale_below(url):  # before any update, as GitHub would merge it along with this one
         lower, count = stale["url"], stale["behind"]
-        way = f"M on it, or workshop merge {lower}, brings it up to date and merges it alone once its checks pass. Then M here merges the rest."
+        way = f"M on it, or workshop merge {lower}, brings it up to date, then merges it and any below it once its checks pass. Then M here merges the rest."
         raise ToolError(f"{url} isn't merged: {lower}, below it in the stack, is {count} commit{'s' * (count > 1)} behind {stale['branch']}. {way}")
     gap = engine.tools.against_base(url, head)
     if gap["behind"]:

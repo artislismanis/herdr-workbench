@@ -36,6 +36,10 @@
             "times": 1
           },
           {
+            "call": "api repos/acme/widgets/pulls/1",
+            "times": 1
+          },
+          {
             "call": "pr merge https://github.com/acme/widgets/pull/1 --squash --match-head-commit 1111111111111111111111111111111111111111",
             "times": 1
           },

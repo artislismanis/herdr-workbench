@@ -2,6 +2,16 @@
   "calls": [
     {
       "argv": [
+        "api",
+        "repos/acme/widgets/pulls/1"
+      ],
+      "stdout": {
+        "stack": null
+      },
+      "code": 0
+    },
+    {
+      "argv": [
         "pr",
         "view",
         "https://github.com/acme/widgets/pull/1",

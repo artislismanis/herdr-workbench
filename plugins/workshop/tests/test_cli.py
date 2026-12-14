@@ -422,7 +422,7 @@ class StackLayers(unittest.TestCase):
         self.assertNotIn("compare/main...sha1", asked)
 
     def test_an_answer_that_says_nothing_of_stacks_is_not_taken_for_none(self):
-        with mock.patch("workshop.tools.run_json", return_value={"number": 3}), self.assertRaises(KeyError):
+        with mock.patch("workshop.tools.run_json", return_value={"number": 3}), self.assertRaisesRegex(ToolError, "didn't say whether .* is in a stack"):
             from workshop.tools import Tools
             Tools.__new__(Tools).stale_below(self.URL)
 
@@ -469,7 +469,7 @@ class StaleLayer(unittest.TestCase):
         self.behind = 2
         with self.assertRaises(ToolError) as refused:
             self.merge()
-        self.assertEqual(str(refused.exception), f"{self.TOP} isn't merged: {self.BOTTOM}, below it in the stack, is 2 commits behind main. M on it, or workshop merge {self.BOTTOM}, brings it up to date and merges it alone once its checks pass. Then M here merges the rest.")
+        self.assertEqual(str(refused.exception), f"{self.TOP} isn't merged: {self.BOTTOM}, below it in the stack, is 2 commits behind main. M on it, or workshop merge {self.BOTTOM}, brings it up to date, then merges it and any below it once its checks pass. Then M here merges the rest.")
         self.untouched()
 
     def test_it_stops_before_the_prs_own_branch_is_updated(self):

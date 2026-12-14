@@ -683,7 +683,10 @@ class Tools:
     def stale_below(self, url: str) -> dict[str, Any] | None:
         """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read."""
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
-        stack = run_json("gh", "api", f"repos/{owner}/{repo}/pulls/{number}")["stack"]
+        pr = run_json("gh", "api", f"repos/{owner}/{repo}/pulls/{number}")
+        if "stack" not in pr:
+            raise ToolError(f"GitHub didn't say whether {url} is in a stack, so the PRs below it can't be checked.")
+        stack = pr["stack"]
         if not stack or stack["position"] == 1:
             return None
         for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
