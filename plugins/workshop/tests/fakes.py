@@ -165,6 +165,7 @@ class FakeTools:
         self.check_files, self.test_diff = [], ""
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.busy = 0  # how many starts herdr refuses because the pane isn't a free shell yet
         self.reruns = []
         self.efforts, self.ttls, self.kept, self.launches = {}, {}, [], {}
         self.kept_launches = []
@@ -460,6 +461,9 @@ class FakeTools:
         self.local = '{"by": "workshop"}'
         if wrote:
             wrote(self.local)
+        if self.busy:
+            self.busy -= 1
+            raise ToolError('herdr agent failed: {"error":{"code":"agent_pane_busy","message":"agent target pane p1 is not an available shell"},"id":"cli:agent:start"}')
         if self.start_fails:
             raise ToolError("herdr agent failed: agent_pane_not_found")
         self.started.append(name)

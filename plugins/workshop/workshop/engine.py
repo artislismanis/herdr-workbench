@@ -43,6 +43,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.prompt_minutes = prompt_minutes  # how long an agent may sit at a prompt in its pane before the run stops for you
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
+        self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
 
     def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False) -> Run:
         if self.store.exists(repo, key) and not restart:

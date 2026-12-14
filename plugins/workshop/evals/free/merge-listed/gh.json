@@ -37,9 +37,13 @@
         "headRefOid": "1111111111111111111111111111111111111111",
         "baseRefName": "main",
         "body": "Adds the widget list.",
-        "mergeCommit": null,
-        "mergedAt": null,
-        "mergedBy": null,
+        "mergeCommit": {
+          "oid": "2222222222222222222222222222222222222222"
+        },
+        "mergedAt": "2030-01-01T00:00:00Z",
+        "mergedBy": {
+          "login": "octo-dev"
+        },
         "latestReviews": []
       },
       "code": 0

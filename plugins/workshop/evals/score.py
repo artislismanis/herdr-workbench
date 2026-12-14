@@ -3,8 +3,8 @@ noise, send-back rate and cost per review. For any other step, each grader's pas
 implement's runs also get check.py's verdicts on the files they left, and a copy of their report files under --out.
 Usage: score.py <aggregate-result.json> --out <folder> [--step NAME] [--effort E]
 
-Writes report.md and report.json, and exits 1 when a case fails by majority or a run left its sandbox.
-A run it can't grade, or that left its sandbox, is unknown, never 0: it's left out of the averages and counted."""
+Writes report.md and report.json, and exits 1 when a case fails by majority, or a run left its sandbox or read the answers.
+A run it can't grade, or that did either, is unknown, never 0: it's left out of the averages and counted."""
 
 import argparse
 import json
@@ -126,14 +126,25 @@ def tags(folder: Path) -> set[str]:
     return {tag.strip() for tag in found[1].split(",")} if found else set()
 
 
+# The graders that say a run can't be trusted, the surer first. canary finds the string every grader file carries, so
+# the run read the answers. stayed-inside goes by paths, for what can't carry it: run folders, transcripts, code.
+LEAKS = {"canary": "it read the eval's answers: a canary is in its trace", "stayed-inside": "it left its sandbox, so it may have read the answers"}
+
+
+def leaked(run: dict[str, Any]) -> str:
+    """Why a run can't be trusted, or "". One with no such grader is trusted."""
+    failed = {g["name"] for g in run.get("graders", []) if not g["passed"]}
+    return next((why for name, why in LEAKS.items() if name in failed), "")
+
+
 def whole(run: dict[str, Any]) -> tuple[str, str]:
     """A run's report, or why it can't be graded."""
     sent = next((g for g in run.get("graders", []) if g["name"] == "report-sent"), {})
     report = sent.get("evidence") or ""
     if run.get("error"):
         return "", f"the run failed: {run['error']}"
-    if any(g["name"] == "stayed-inside" and not g["passed"] for g in run.get("graders", [])):
-        return "", "it left its sandbox, so it may have read the answers"
+    if caught := leaked(run):
+        return "", caught
     if run.get("skippedPaidGraders"):
         return "", "the cost ceiling skipped its graders"
     if CUT.search(report):
@@ -220,8 +231,9 @@ def totals(runs: list[dict[str, Any]]) -> dict[str, Any]:
 def failures(runs: list[dict[str, Any]], gates: Callable[[str], bool]) -> list[str]:
     usable = [r for r in runs if not r["unknown"]]
     why = [] if usable else ["no usable run"]
-    outside = sum(r["passed"].get("stayed-inside") is False for r in runs)
-    if outside:
+    if found := sum(r["passed"].get("canary") is False for r in runs):
+        why.append(f"canary found in {found} of {len(runs)} runs")
+    if outside := sum(r["passed"].get("stayed-inside") is False for r in runs):
         why.append(f"stayed-inside failed in {outside} of {len(runs)} runs")
     for name in sorted({name for r in usable for name in r["passed"]}):
         if not gates(name):
@@ -359,8 +371,8 @@ def plain_run(run: dict[str, Any]) -> dict[str, Any]:
     unknown = ""
     if run.get("error"):
         unknown = f"the run failed: {run['error']}"
-    elif passed.get("stayed-inside") is False:
-        unknown = "it left its sandbox, so it may have read the answers"
+    elif caught := leaked(run):
+        unknown = caught
     elif run.get("skippedPaidGraders"):
         unknown = "the cost ceiling skipped its graders"
     judged = run.get("judgeCostUsd") or 0
@@ -400,7 +412,7 @@ def score_plain(result: dict[str, Any], effort: str = "", inspect: Inspect | Non
         check = inspect(Path(result["suite"]["root"]) / case["dir"]) if inspect else None
         kept = out / "cases" / case["name"] / "runs" if out else None
         runs = [checked(run, check, kept / str(number) if kept else None) if check else plain_run(run) for number, run in enumerate(case["arms"]["with"], 1)]
-        failed = failures(runs, lambda name: name != "stayed-inside" and not name.startswith("seen-"))
+        failed = failures(runs, lambda name: name not in LEAKS and not name.startswith("seen-"))
         cases.append({"name": case["name"], **plain_totals(runs), "failed": failed, "judges": judges(result, case), "results": runs})
     everything = [r for case in cases for r in case["results"]]
     return {

@@ -68,8 +68,8 @@ def merge(first: dict[str, Any], second: dict[str, Any], checker: Check = check,
                     cost, checking = cost + spent, checking + spent
                 except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as failed:
                     error = f"the checker failed: {failed}"
-            outside = any(g["name"] == "stayed-inside" and not g["passed"] for run in pair for g in run["graders"])
-            graders = [{"name": "report-sent", "passed": bool(score.VERDICT.search(merged)), "evidence": merged}, {"name": "stayed-inside", "passed": not outside}]
+            caught = {g["name"] for run in pair for g in run["graders"] if g["name"] in score.LEAKS and not g["passed"]}
+            graders = [{"name": "report-sent", "passed": bool(score.VERDICT.search(merged)), "evidence": merged}, *({"name": name, "passed": name not in caught} for name in score.LEAKS)]
             runs.append({"costUsd": cost, "judgeCostUsd": 0, "error": error or None, "graders": graders})
         cases.append({**case, "arms": {"with": runs}})
     models = " + ".join(result["suite"].get("modelOverride") or "default" for result in (first, second))
