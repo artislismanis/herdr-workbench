@@ -178,6 +178,7 @@ class FakeTools:
         self.kept_launches = []
         self.replies, self.asked = [], []  # what claude answers, in turn, and each call it got
         self.reads, self.batched = Counter(), []
+        self.unresolved_hosts = []
 
 
     def claude(self, prompt, model, tools, **how):
@@ -193,6 +194,9 @@ class FakeTools:
 
     def refused(self, work, since):
         return list(self.denied)
+    def unresolved(self, hosts):
+        return [host for host in hosts if host in self.unresolved_hosts]
+
     def mark(self, pane, label):
         self.marked[pane] = label
 
@@ -398,6 +402,17 @@ class FakeTools:
     def checks(self, url):
         return self.ci_head or self.heads[0], list(self.ci)
 
+    stale = 0  # how many commits each PR is behind its base
+
+    def against_base(self, url, head):
+        return {"behind": self.stale, "base": "base1", "branch": "main", "mergeable": self.mergeable}
+
+    def update_branch(self, url, expected):
+        self.updated = [*getattr(self, "updated", []), (url, expected)]
+
+    def parents(self, url, sha):
+        return []
+
     mergeable = "MERGEABLE"
     reviews_said, comments_said, threads_said = (), (), ()
 
@@ -423,6 +438,11 @@ class FakeTools:
 
     def cut_off(self, work, since):
         return self.resets
+
+    api_failed = ("", False)  # the API error the last turn ended on, and whether its cause passes
+
+    def api_error(self, work, since):
+        return self.api_failed
 
     def spent(self, work, since, until):
         return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}

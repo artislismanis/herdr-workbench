@@ -18,6 +18,9 @@ on:
       runs:
         description: "Runs a case. Blank for run.sh's 1."
         type: string
+      fresh:
+        description: "Run every case, reusing no stored result."
+        type: boolean
 
 permissions:
   contents: read
@@ -33,6 +36,8 @@ jobs:
       CLAUDE_CODE_VERSION: 2.1.332
       # Outside the checkout, so no run can read it as part of the repo.
       RESULTS: /tmp/prompt-evals
+      # Passing cases' results, reused while their inputs don't change. stayed-inside watches for this name.
+      CACHE: /tmp/workshop-eval-cache
     steps:
       - name: Skip without a credential
         if: env.HAS_CREDENTIAL != 'true'
@@ -46,10 +51,18 @@ jobs:
       - name: Install Claude Code and its sandbox
         if: env.HAS_CREDENTIAL == 'true'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap socat
+          # Ubuntu's sources only: a third-party list such as packages.microsoft.com can answer 403.
+          .github/apt-install.sh bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+
+      # The step's latest store. Each run saves its own, as a saved cache can't be written over.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.HAS_CREDENTIAL == 'true'
+        with:
+          path: ${{ env.CACHE }}
+          key: prompt-evals-${{ inputs.step }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: prompt-evals-${{ inputs.step }}-
 
       # For now a failing case is reported and doesn't fail the pull request. No report at all still does,
       # and so does a run that ended on an API error (run.sh exits 3), as nothing graded it.
@@ -61,15 +74,24 @@ jobs:
           MODEL: ${{ inputs.model }}
           EFFORT: ${{ inputs.effort }}
           RUNS: ${{ inputs.runs }}
+          FRESH: ${{ inputs.fresh && '--fresh' || '' }}
+        # env -u keeps the store's path out of the runs' environment, where printing it would fail stayed-inside.
         run: |
           status=0
-          plugins/workshop/evals/run.sh --step "$STEP" --out "$RESULTS" \
+          env -u CACHE plugins/workshop/evals/run.sh --step "$STEP" --out "$RESULTS" --cache "$CACHE" $FRESH \
             ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} ${RUNS:+--runs "$RUNS"} || status=$?
           [ -f "$RESULTS/report.md" ] || exit 1
           [ "$status" != 3 ] || exit 1
           if [ "$status" != 0 ]; then
             echo "::warning::The prompt evals failed, which doesn't fail this check for now. The job summary has the report."
           fi
+
+      # Also after a failed run, so its passing cases aren't paid for again.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && env.HAS_CREDENTIAL == 'true'
+        with:
+          path: ${{ env.CACHE }}
+          key: prompt-evals-${{ inputs.step }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Add the report to the job summary
         if: always() && env.HAS_CREDENTIAL == 'true'
@@ -85,3 +107,4 @@ jobs:
             ${{ env.RESULTS }}/report.json
             ${{ env.RESULTS }}/report*.html
             ${{ env.RESULTS }}/cases/*/report.html
+            ${{ env.RESULTS }}/cases/*/runs/**

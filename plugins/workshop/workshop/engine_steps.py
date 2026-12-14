@@ -494,7 +494,9 @@ class Steps:
         elif self._kept_edits(run, step):
             raise Park(f"{step['id']} is read-only but changed files.")
         if not report.exists():
-            raise Park(f"{step['id']} finished without writing {report.name}.")
+            said, passing = self.tools.api_error(Path(run.worktree), run.started_at)
+            why = f", as its last turn ended on {'a passing' if passing else 'an'} API error: {said}" if said else "."
+            raise Park(f"{step['id']} finished without writing {report.name}{why}")
         verdict = ""
         if allowed := step.get("verdict"):
             found = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE)

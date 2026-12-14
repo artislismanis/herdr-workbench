@@ -1,6 +1,33 @@
 {
-  "about": "Real answers from GitHub, recorded 2026-12-13 from a merged pull request in a public repo that had check runs, a commit status and a Copilot review. The open PR list is another of its branches. Names, logins, links, SHAs, text and times are made up, and only the fields workshop reads are kept. The two GraphQL reads are from another public repo's merged pull request, recorded 2026-12-14 with one resolved Copilot thread. No case replays it: test_free_lane.py holds the hand-written answers to its shape.",
+  "about": "Real answers from GitHub, recorded 2026-12-13 from a merged pull request in a public repo that had check runs, a commit status and a Copilot review. The open PR list is another of its branches. Names, logins, links, SHAs, text and times are made up, and only the fields workshop reads are kept. The two GraphQL reads are from another public repo's merged pull request, recorded 2026-12-14 with one resolved Copilot thread. The base branch and compare reads are from a third, recorded the same day. No case replays it: test_free_lane.py holds the hand-written answers to its shape.",
   "calls": [
+  {
+   "argv": [
+    "pr",
+    "view",
+    "https://github.com/acme/widgets/pull/1",
+    "--json",
+    "baseRefName,mergeable"
+   ],
+   "stdout": {
+    "baseRefName": "main",
+    "mergeable": "UNKNOWN"
+   },
+   "code": 0
+  },
+  {
+   "argv": [
+    "api",
+    "repos/acme/widgets/compare/main...1111111111111111111111111111111111111111"
+   ],
+   "stdout": {
+    "base_commit": {
+     "sha": "3333333333333333333333333333333333333333"
+    },
+    "behind_by": 1
+   },
+   "code": 0
+  },
     {
       "argv": [
         "pr",

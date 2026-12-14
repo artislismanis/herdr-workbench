@@ -250,6 +250,68 @@ class CutOffByNotice(CutOff):
         self.assertEqual(self.found(told(2, "Usage limit reached · set to continue automatically at 4:00pm")), 0)  # 6h58m on, as a weekly limit's would be
 
 
+def failed(minute, error="server_error", text="API Error: Connection lost mid-response. The response above may be incomplete.", **more):
+    """The line Claude Code writes when the API fails a turn, as 2.1.346 does."""
+    at = datetime(2026, 10, 31, 9, minute, tzinfo=UTC).isoformat().replace("+00:00", "Z")
+    message = {"id": f"e{minute}", "model": "<synthetic>", "content": [{"type": "text", "text": text}]}
+    return json.dumps({"type": "assistant", "timestamp": at, "message": message, "error": error, "isApiErrorMessage": True} | more)
+
+
+class ApiError(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def found(self, *lines, since=START, name="a.jsonl"):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines), encoding="utf-8")
+        with unittest.mock.patch("workshop.cost.transcripts", lambda work: self.folder):
+            return cost.api_error(Path("/w"), since)
+
+    def test_a_passing_cause(self):
+        for text, more in (
+            ("API Error: Connection lost mid-response. The response above may be incomplete.", {"apiError": "connection_failed"}),
+            ("Request timed out.", {"apiError": "request_timeout"}),
+            ("API Error: 500 Internal server error", {"apiErrorStatus": 500}),
+            ("API Error: 503 Service unavailable", {"apiErrorStatus": 503}),
+            ("API Error: Repeated 529 Overloaded errors", {"apiErrorStatus": 529}),
+            ("API Error: 408 Request timeout", {"error": "unknown", "apiErrorStatus": 408}),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.found(entry("m1", 1, {}), failed(2, text=text, **more)), (text, True))
+
+    def test_any_other_cause(self):
+        for error, more in (
+            ("rate_limit", {"apiError": "usage_limit_reached", "apiErrorStatus": 429}),
+            ("rate_limit", {"apiErrorStatus": 429}),
+            ("authentication_failed", {"apiErrorStatus": 401}),
+            ("unknown", {"apiErrorStatus": 400}),
+            ("unknown", {"apiError": "unexpected_response"}),
+        ):
+            with self.subTest(error, **more):
+                self.assertEqual(self.found(failed(2, error, "No.", **more)), ("No.", False))
+
+    def test_a_reply_that_quotes_one_gives_nothing(self):
+        said = {"type": "assistant", "timestamp": "2026-10-31T09:02:00Z", "message": {"content": [{"type": "text", "text": "API Error: Connection lost"}]}}
+        self.assertEqual(self.found(json.dumps(said)), ("", False))
+
+    def test_a_reply_after_it_cancels_it(self):
+        self.assertEqual(self.found(failed(2), entry("m2", 3, {})), ("", False))
+
+    def test_the_last_reply_counts_across_sessions(self):
+        self.found(entry("m2", 3, {}), name="b.jsonl")
+        self.assertEqual(self.found(failed(2)), ("", False))
+
+    def test_one_from_before_then_doesnt_count(self):
+        self.assertEqual(self.found(failed(2), since=START + 600), ("", False))
+
+    def test_a_subagents_doesnt_count(self):
+        (self.folder / "s").mkdir()
+        self.assertEqual(self.found(failed(2), name="s/subagents/agent-a.jsonl"), ("", False))
+
+
 class Background(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

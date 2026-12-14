@@ -2,7 +2,7 @@
 
 Config and glue for a terminal workbench built on [herdr](https://github.com/herdrdev/herdr), [worktrunk](https://github.com/max-sixty/worktrunk) and [hunk](https://github.com/modem-dev/hunk). It installs into `$HOME` and expects the tools themselves to be installed already, as pinned binaries in `~/.local/bin` ([wsl-starter-script](https://github.com/artislismanis/wsl-starter-script) does that, then runs this repo's installer at a pinned commit).
 
-How work moves through it, and what you do at each point: [docs/workflow.md](docs/workflow.md).
+Its workshop plugin for herdr takes tickets from the backlog to draft PRs that agents have built, checked and reviewed, and stops for you at each decision. [docs/workflow.md](docs/workflow.md) shows the path a ticket takes and the gates on the way, and the [workshop README](plugins/workshop/README.md) is the reference.
 
 ## What it installs
 

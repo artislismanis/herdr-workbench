@@ -151,7 +151,7 @@ def read(argv: list) -> tuple:
         return (*argv[:2], argv[argv.index("--json") + 1])
     if argv[1] == "graphql":
         return ("graphql", argv[-1])
-    return (argv[0], re.sub(r"/\d+(?=/|$)", "/N", argv[1]))
+    return (argv[0], re.sub(r"(?<=/compare/).+", "BASE...HEAD", re.sub(r"/\d+(?=/|$)", "/N", argv[1])))
 
 
 def unlike(hand, real: list, path: str = "") -> list:

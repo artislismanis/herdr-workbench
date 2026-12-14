@@ -22,6 +22,12 @@ class Validate(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError, text):
             validate(raw)
 
+    def test_skips_lists_step_names(self):
+        raw = {"name": "x", "steps": [agent()]}
+        self.assertEqual(validate(raw | {"skips": ["proof"]})["skips"], ["proof"])
+        for skips in ("proof", [1], ["Proof"]):
+            self.rejects(raw | {"skips": skips}, "skips lists step names")
+
     def test_every_shipped_pipeline_loads_with_its_prompts(self):
         empty = tempfile.mkdtemp()
         names = sorted(f.stem for f in SHIPPED.glob("*.toml"))
@@ -117,6 +123,13 @@ class Validate(unittest.TestCase):
             "fix-ci": ("sonnet", "medium", "opus", False),
             "fix-conflict": ("sonnet", "medium", "opus", False),
         })
+
+    def test_the_solo_pipeline_is_ticket_with_one_opus_agent_planning_and_building(self):
+        solo, ticket = load("ticket-solo"), load("ticket")
+        self.assertEqual([s["id"] for s in solo["steps"]], [s["id"] for s in ticket["steps"]])
+        shared = [(s["id"], s["model"], s.get("read_only", False)) for s in solo["steps"] if s["kind"] == "agent" and not s.get("fresh")]
+        self.assertEqual(shared, [("tasks", "opus", False), ("implement", "opus", False)])
+        self.assertEqual(solo["steps"][2:], ticket["steps"][2:])
 
     def test_the_fix_conflict_pipeline_sends_failures_back_with_its_own_prompt(self):
         steps = load("fix-conflict")["steps"]
@@ -295,9 +308,9 @@ class Prompts(unittest.TestCase):
 
     def test_a_method_of_your_own_keeps_the_standards_and_the_rules_about_them(self):
         for name, words in (
-            ("implement.md", ("`{standards}`", "`## Departures`")),
-            ("ai-review.md", ("`{standards}`", "`{run}/departures.md`", "never softens a correctness, security, edge-case or test finding", "Unconfirmed:")),
-            ("ai-re-review.md", ("`{standards}`", "`{run}/departures.md`", "A fault you've reproduced, or one that loses or corrupts data, is `blocking`", "Unconfirmed:")),
+            ("implement.md", ("`{standards}`", "`## Departures`", "say what it said, what you did instead and why", "don't build it, and ask in `{run}/ask.md`")),
+            ("ai-review.md", ("`{standards}`", "`{run}/tasks.md`, if it exists", "not against the plan's steps or approach", "A change that alters an `**Invariant:**`", "`{run}/departures.md`", "never softens a correctness, security, edge-case or test finding", "Unconfirmed:")),
+            ("ai-re-review.md", ("`{standards}`", "`{run}/tasks.md`, if it exists", "not against the plan's steps or approach", "A change that alters an `**Invariant:**`", "`{run}/departures.md`", "A fault you've reproduced, or one that loses or corrupts data, is `blocking`", "Unconfirmed:")),
             ("pr-text.md", ("`## Departures`",)),
             ("sweep-learn.md", ("`{standards}`", "`.workshop/standards.md`", "`Check:`")),
         ):
@@ -317,6 +330,34 @@ class Prompts(unittest.TestCase):
     def test_the_task_list_says_whether_its_a_bug(self):
         (self.mine / "tasks.md").write_text("Plan it.\n")
         self.assertIn("`Bug: yes` or `Bug: no`", prompt_text("tasks.md"))
+
+    def test_a_planning_method_of_your_own_keeps_the_labels_a_review_reads(self):
+        (self.mine / "tasks.md").write_text("Plan it.\n")
+        for words in ("`**Non-goal:**`", "`**Invariant:**`", "`**Limit:**`", "`(high confidence)`", "`(needs review)`"):
+            self.assertIn(words, prompt_text("tasks.md"), words)
+
+    def test_a_by_hand_step_outlives_a_non_goal_even_with_a_method_of_your_own(self):
+        for name, words in (
+            ("tasks.md", ("list it under a `## Release steps` heading", "even when a code change for it is a `**Non-goal:**`")),
+            ("implement.md", ("A `**Non-goal:**` rules out a code change, never a by-hand step.",)),
+        ):
+            (self.mine / name).write_text("Do it our way.\n")
+            text = prompt_text(name)
+            for word in words:
+                self.assertIn(word, text, name)
+
+    def test_the_plan_gives_outcomes_and_no_file_by_file_steps(self):
+        text = prompt_text("tasks.md")
+        for words in ("what done looks like", "the risks and unknowns", "steps only where order matters", "No file-by-file instructions"):
+            self.assertIn(words, text, words)
+
+    def test_the_talks_write_intent_even_with_a_method_of_your_own(self):
+        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md"):
+            (self.mine / name).write_text("Grill them our way.\n")
+            text = prompt_text(name)
+            for words in ("Write what's wanted, not code", "`**Invariant:**`", "`(needs review)`", "don't guess a `file:line`"):
+                self.assertIn(words, text, name)
+            self.assertNotIn("what changes where", text, name)
 
     def test_prompts_of_your_own_keep_the_sections_workshop_reads(self):
         for name, words in (("implement.md", ("| Criterion | Status | Evidence |", "## Regression test", "## How to revert")), ("pr-text.md", ("`## Testing`", "## How to revert"))):

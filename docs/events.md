@@ -11,8 +11,8 @@ Every line has:
 |---|---|
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
-| `repo` | the repo's name in your config, or `chat` for a chat call |
-| `key` | the run's key, a chat call's name, `watch` for the PR watch's own totals, or `merge` for a merge of a PR with no run |
+| `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
+| `key` | the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
 
 ## `after_merge`
 
@@ -294,6 +294,15 @@ A sweep's proposal named a ticket that has a run or isn't open to it, or was a s
 | `ticket` | always |  | the ticket's key, empty for a standing decision |
 | `why` | always | 2026-11-29 | its reason |
 
+## `merge_held`
+
+A merge that waited for an updated branch's checks was given up, and you were told. Since 2026-12-14.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the PR's URL |
+| `why` | always |  | why it wasn't merged |
+
 ## `merge_order`
 
 You set or cleared the order a run's PR waits for before workshop merges it. Since 2026-12-03.
@@ -311,6 +320,16 @@ A PR's head had moved past the commit you were shown, so it wasn't merged. Since
 | `pr` | always |  | the PR's URL |
 | `approved` | always |  | the commit you approved |
 | `head` | always |  | its head when refused |
+
+## `merge_updated`
+
+A PR was behind its base, so its branch was brought up to date and its merge waits for the checks. Since 2026-12-14.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the PR's URL |
+| `approved` | always |  | the commit you approved |
+| `base` | always |  | the base's commit merged in |
 
 ## `merged`
 
@@ -338,7 +357,7 @@ The ticket couldn't be moved to match its run. Since 2026-10-31.
 
 ## `not_asked`
 
-A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved stops the run instead. Since 2026-12-01.
+A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved that your guidance had the agent change stops the run instead, and one it added is skipped and listed as left alone. Since 2026-12-01.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -718,6 +737,14 @@ A run parked on a prompt in its agent's pane went on by itself, as the agent had
 |---|---|---|---|
 | `step` | always |  | the step's id |
 | `reason` | always |  | why it had parked |
+
+## `unresolved`
+
+A tick found a host that doesn't resolve, so it did nothing, or found that names resolve again. Logged when that changes, not every tick. Since 2026-12-14.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | which hosts and nameservers, empty once names resolve again |
 
 ## `waiting`
 
