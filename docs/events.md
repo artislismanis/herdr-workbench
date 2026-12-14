@@ -11,8 +11,8 @@ Every line has:
 |---|---|
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
-| `repo` | the repo's name in your config, or `chat` for a chat call |
-| `key` | the run's key, a chat call's name, `watch` for the PR watch's own totals, or `merge` for a merge of a PR with no run |
+| `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
+| `key` | the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
 
 ## `after_merge`
 
@@ -357,7 +357,7 @@ The ticket couldn't be moved to match its run. Since 2026-10-31.
 
 ## `not_asked`
 
-A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved stops the run instead. Since 2026-12-01.
+A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved that your guidance had the agent change stops the run instead, and one it added is skipped and listed as left alone. Since 2026-12-01.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -737,6 +737,14 @@ A run parked on a prompt in its agent's pane went on by itself, as the agent had
 |---|---|---|---|
 | `step` | always |  | the step's id |
 | `reason` | always |  | why it had parked |
+
+## `unresolved`
+
+A tick found a host that doesn't resolve, so it did nothing, or found that names resolve again. Logged when that changes, not every tick. Since 2026-12-14.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | which hosts and nameservers, empty once names resolve again |
 
 ## `waiting`
 

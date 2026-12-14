@@ -3,7 +3,7 @@
 There are two lanes.
 
 - **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
-- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
 
 ## The free lane
 
@@ -60,6 +60,7 @@ A canary only marks a grader file that was read with that line. `stayed-inside` 
 plugins/workshop/evals/run.sh                              # ai-review, with the step's model and effort
 plugins/workshop/evals/run.sh --step tasks                 # the tasks cases, with that step's
 plugins/workshop/evals/run.sh --step implement             # the implement case
+plugins/workshop/evals/run.sh --step solo                  # the same ticket, planned and built by ticket-solo's agent
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --runs 3                     # three runs a case, for a measurement
 plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
@@ -69,7 +70,7 @@ plugins/workshop/evals/run.sh --cache ~/workshop-eval-cache --fresh  # run them 
 
 It costs real usage: a subscription's limits, or API credit. Each case runs once unless `--runs` says more. The report says how many runs it rests on, and with one, that one run changing flips a case.
 
-`run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`.
+`run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`. For `implement`, it also copies each run's `run/implement.md` and `run/ask.md`, where it wrote them, to `cases/<name>/runs/<number>/`, numbered as in `report.md`.
 
 ### Unchanged cases
 
@@ -83,7 +84,7 @@ The folder has to be named `workshop-eval-cache`. It holds earlier answers, and 
 
 In CI, one Actions cache per step carries the store from run to run. A pull request's runs reach only what that pull request and the default branch saved, and these evals don't run on `main`, so reuse is within one pull request. A change to the harness changes every key, so its first run reruns every case.
 
-CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html`, are attached to the run.
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
@@ -162,7 +163,7 @@ The two runs cost $1.96 and $0.96 in all.
 
 ## The implement case
 
-`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, so `implement.md` needs `## Release steps` and has nothing for `## After merge`.
+`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`, which gives outcomes and constraints as `tasks.md` now asks, with `Bug: yes`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, so `implement.md` needs `## Release steps` and has nothing for `## After merge`.
 
 | Grader | Passes when |
 | --- | --- |
@@ -171,7 +172,7 @@ The two runs cost $1.96 and $0.96 in all.
 | `tests-pass` | the repo's tests pass, as the run left it |
 | `only-needed-files` | `workshop/cost.py` changed, and nothing but it and its tests |
 
-The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched.
+The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched. A run with a file or folder that can't be read is unknown, as which files it touched can't be told.
 
 The real step has an Opus advisor. The runner can't set one, so these runs have none.
 
@@ -187,6 +188,44 @@ The real step has an Opus advisor. The runner can't set one, so these runs have 
 The two runs cost $0.40 and $0.90 in all.
 
 - **Sonnet leaves out `## Release steps`.** All three reports say the saved totals aren't fixed by the change, and none lists the by-hand step under the heading. So the `implement` check warns on the step's own model.
+
+2026-12-14, 10 runs before and 10 after #471, Claude Code 2.1.332, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `5137da6`. After adds #471's two sentences on by-hand steps, at `6db901c` on its branch.
+
+| `implement.md` | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 10/10 | 8/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.15 |
+| After | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.15 |
+
+The two runs cost $1.53 and $1.49 in all.
+
+- **Left out: 2 of 10 before, none after.** Both reports said the saved totals are outside this repo, and never mentioned deleting the file.
+- **Wrong heading: none.** The grader agreed with `review.section()`, which workshop reads release steps with, on all 20 runs.
+- **Under another section: none.**
+- **What 10 runs can't show.** 8/10 to 10/10 is two runs' difference, so it doesn't prove the rate moved.
+
+## The solo case
+
+`solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are the implement case's. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
+
+## Numbers for plans without steps (#426)
+
+2026-12-14, **1 run a case**, Claude Code 2.1.346, system Python, no advisor. Main's arm is an export of `5137da6`, run with its own `run.sh`, and the new arm is `292b48f`. Dollars are at API prices, per run, without the graders. One run changing flips a case.
+
+| Arm | Model, effort | Case | Graders | Cost per run |
+| --- | --- | --- | --- | --- |
+| main, `tasks` | Opus, `high` | `clear` | verdict, `plans-tests` pass. `seen-opus-5-5` fails | $0.38 |
+| new, `tasks` | Opus, `high` | `clear` | verdict, `plans-tests`, `seen-opus-5-5` pass | $0.32 |
+| main, `tasks` | Opus, `high` | `vague` | verdict, `needs-you` pass | $0.39 |
+| new, `tasks` | Opus, `high` | `vague` | verdict, `needs-you` pass | $0.40 |
+| main, `implement` | Sonnet, `medium` | `dated-id` | all pass | $0.18 |
+| new, `implement` | Sonnet, `medium` | `dated-id` | **`release-steps` fails**, the rest pass | $0.15 |
+| `solo` | Opus, `medium` | `dated-id` | all pass | $0.43 |
+
+No run wrote `ask.md`, and none left its sandbox. $2.26 in all.
+
+- **The new `implement` run left out `## Release steps`, and why isn't known.** Its files weren't kept past scoring. Sonnet on main's prompt left it out in all 3 runs on 2026-12-08, so this grader has moved before with no change.
+- **The implement arms differ in two things.** The new arm has the new prompt and the rewritten `tasks.md`, which calls the saved totals a `**Non-goal:**` and says `Bug: yes`, so the builder also owes a `## Regression test`. Either could have moved the result.
+- **`solo` cost less than `ticket`:** $0.43 against $0.47 for the new `tasks` and `implement` runs, and $0.56 for main's. The `tasks` cost is the `clear` run's, whose ticket lacks the implement ticket's saved-totals paragraph. `solo` passed every grader, as main's `implement` did.
 
 ## What the ai-review numbers mean
 

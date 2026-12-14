@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from . import cost, prs
 from .pipeline import SUBAGENT_MODEL
-from .shell import ToolError, run, run_json, write_private
+from .shell import ToolError, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 
 BOARD = "workshop"  # the board's workspace
@@ -433,6 +433,9 @@ class Tools:
             found.append((_approved({"author": pr["author"], "reviews": pr["approvals"]}), "approvers", url))
         return found
 
+    def unresolved(self, hosts: list[str]) -> list[str]:
+        return unresolved(hosts)
+
     def identity_ok(self, repo: Path) -> bool:
         settings = ("user.name", "user.email")
         return all(subprocess.run(["git", "config", s], cwd=repo, capture_output=True).returncode == 0 for s in settings)
@@ -563,6 +566,9 @@ class Tools:
 
     def cut_off(self, work: Path, since: float) -> float:
         return cost.cut_off(work, since)
+
+    def api_error(self, work: Path, since: float) -> tuple[str, bool]:
+        return cost.api_error(work, since)
 
     def spent(self, work: Path, since: float, until: float) -> dict[str, Any]:
         return cost.spent(work, since, until)

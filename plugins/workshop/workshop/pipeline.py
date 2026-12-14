@@ -133,11 +133,14 @@ def _check_rule(where: str, rule: Any, ids: set[str]) -> None:
 
 
 def validate(raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, dict) or not {"name", "steps"} <= set(raw) <= {"name", "ticket_stage", "steps"}:
-        raise PipelineError("a pipeline has name, steps and optionally ticket_stage")
+    if not isinstance(raw, dict) or not {"name", "steps"} <= set(raw) <= {"name", "ticket_stage", "steps", "skips"}:
+        raise PipelineError("a pipeline has name, steps and optionally ticket_stage and skips")
     steps = raw["steps"]
     if not isinstance(steps, list) or not steps:
         raise PipelineError(f"{raw['name']}: steps must be a non-empty list")
+    skips = raw.get("skips", [])
+    if not isinstance(skips, list) or not all(isinstance(s, str) and re.fullmatch(r"[a-z][a-z0-9-]*", s) for s in skips):
+        raise PipelineError(f'{raw["name"]}: skips lists step names, like ["proof"]')
     ids = [s.get("id") for s in steps if isinstance(s, dict)]
     if len(ids) != len(steps) or None in ids or len(set(ids)) != len(ids):
         raise PipelineError(f"{raw['name']}: every step needs a unique id")
@@ -245,6 +248,12 @@ def expand(raw: dict[str, Any], name: str) -> dict[str, Any]:
     return {k: v for k, v in raw.items() if k != "step"} | {"name": raw.get("name", name), "steps": steps}
 
 
+def shipped_steps(name: str) -> list[str] | None:
+    """The step names of workshop's own pipeline of this name, or None when it ships none."""
+    file = SHIPPED / f"{name}.toml"
+    return tomllib.loads(file.read_text(encoding="utf-8"))["steps"] if file.is_file() else None
+
+
 def pipeline_source(name: str, path: Path | None = None, repo: str = "") -> str:
     """Where a pipeline comes from: one of folders, or workshop."""
     return next((where for where, folder in folders("pipelines", path, repo) if (folder / f"{name}.toml").is_file()), "workshop")
@@ -257,4 +266,8 @@ def load(name: str, path: Path | None = None, repo: str = "") -> dict[str, Any]:
     file = (dict(folders("pipelines", path, repo))[where] if where != "workshop" else SHIPPED) / f"{name}.toml"
     if not file.exists():
         raise PipelineError(f"no pipeline called {name}")
-    return validate(expand(tomllib.loads(file.read_text(encoding="utf-8")), name))
+    try:
+        raw = tomllib.loads(file.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as bad:
+        raise PipelineError(f"{file}: {bad}") from bad  # their messages don't name the file
+    return validate(expand(raw, name))
