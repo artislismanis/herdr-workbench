@@ -336,6 +336,16 @@ class Prompts(unittest.TestCase):
         for words in ("`**Non-goal:**`", "`**Invariant:**`", "`**Limit:**`", "`(high confidence)`", "`(needs review)`"):
             self.assertIn(words, prompt_text("tasks.md"), words)
 
+    def test_a_by_hand_step_outlives_a_non_goal_even_with_a_method_of_your_own(self):
+        for name, words in (
+            ("tasks.md", ("list it under a `## Release steps` heading", "even when a code change for it is a `**Non-goal:**`")),
+            ("implement.md", ("A `**Non-goal:**` rules out a code change, never a by-hand step.",)),
+        ):
+            (self.mine / name).write_text("Do it our way.\n")
+            text = prompt_text(name)
+            for word in words:
+                self.assertIn(word, text, name)
+
     def test_the_plan_gives_outcomes_and_no_file_by_file_steps(self):
         text = prompt_text("tasks.md")
         for words in ("what done looks like", "the risks and unknowns", "steps only where order matters", "No file-by-file instructions"):

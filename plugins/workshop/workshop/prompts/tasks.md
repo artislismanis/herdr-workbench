@@ -18,6 +18,8 @@ The task list has a line of its own that is exactly `Bug: yes` or `Bug: no`. It'
 
 Label each constraint that is one of these: `**Non-goal:**`, `**Invariant:**` for a behaviour or interface that must not change, and `**Limit:**` for performance, size or compatibility. The reviewer reports a change that alters an invariant.
 
+If the ticket names something that must be done by hand when this ships, such as a data refresh, list it under a `## Release steps` heading. It goes there even when a code change for it is a `**Non-goal:**`.
+
 End anything you inferred, rather than read in the ticket or a person's answer, with `(high confidence)`, `(medium confidence)` or `(needs review)`. Unmarked means a person said it. Don't point at a `file:line` you guessed, or give a root cause you haven't confirmed as fact.
 
 Do not edit any file except your report. Write the task list to `{run}/tasks.md`.
