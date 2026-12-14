@@ -74,7 +74,7 @@ class Weakenings(unittest.TestCase):
         self.blocks("skip", "    @unittest.skip('later')", "@unittest.skipIf(True, '')", "@skipUnless(posix, '')", "        self.skipTest('no git')", "    pytest.skip('no')", "@pytest.mark.skipif(True, reason='')")
         self.blocks("skip", "it.skip('adds', () => {})", "describe.skip.each(rows)('adds', f)", "xit('adds')", "xdescribe('adds')", "xtest('adds')", path="web/a.spec.ts")
         self.blocks("skip", "\tt.Skip(\"flaky\")", "\tt.Skipf(\"%s\", why)", "\tt.SkipNow()", path="a_test.go")
-        self.blocks("skip", '  skip "needs jq"', "skip", path="tests/a.bats")
+        self.blocks("skip", '  skip "needs jq"', "skip", "  skip needs jq", path="tests/a.bats")
 
     def test_an_xfail_is_blocked(self):
         self.blocks("xfail", "@pytest.mark.xfail", "    pytest.xfail('bug')", "    @unittest.expectedFailure", "@expectedFailure")
@@ -98,7 +98,7 @@ class Weakenings(unittest.TestCase):
         self.assertEqual(weakenings(diff("tests/xit(1).py", "+    pass")), [])
 
     def test_look_alikes_arent_flagged(self):
-        for line in ("self.reruns = []", 'self.assertEqual(state, "SKIPPED")', "engine.retry(run)", "def test_a_skip_and_a_retry(self):", "def f(retries: int = 0):", "retries: 0", "skip = True", "self.sleep(1)", 'self.assertIn("xfail", said)', "exit(1)"):
+        for line in ("self.reruns = []", 'self.assertEqual(state, "SKIPPED")', "engine.retry(run)", "def test_a_skip_and_a_retry(self):", "def f(retries: int = 0):", "retries: 0", "skip = True", "skip=1", "self.sleep(1)", 'self.assertIn("xfail", said)', "exit(1)"):
             with self.subTest(line=line):
                 self.assertEqual(weakenings(diff("tests/test_a.py", f"+    {line}")), [])
 

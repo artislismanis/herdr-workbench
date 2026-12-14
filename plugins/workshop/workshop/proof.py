@@ -16,7 +16,7 @@ WEAKENINGS = {
     "retry": re.compile(r"\bpytest\.mark\.flaky\b|^\s*@(flaky|retry)\b|--reruns\b|\bretryTimes\(|\bthis\.retries\(|\bretries[\"']?\s*:\s*[1-9]"),
     "sleep": re.compile(r"\b(time|asyncio|trio|Thread)\.sleep\(|\btime\.Sleep\(|^\s*sleep\s+\.?\d|\bwaitForTimeout\("),
 }
-BATS_SKIP = re.compile(r"^\s*skip(\s+[\"']|\s*$)")
+BATS_SKIP = re.compile(r"^\s*skip(\s|$)")
 
 
 def criteria(text: str) -> list[dict[str, str]] | None:

@@ -185,13 +185,16 @@ class Weakened(Case):
         self.assertEqual(len([e for e in self.engine.store.events(run) if e["type"] == "proof"]), 4)
         for new in (WEAKENED["skip"], line):  # a second copy of the passed line is new too
             with self.subTest(new=new):
+                self.setUp()
+                self.tools.test_diff = edited(line)
+                run = self.to_proof("ci")
+                run = self.finish_agent(run, run.step_agent, "implement", built())
+                run = self.finish_agent(run, run.step_agent, "implement", built())
+                run = self.engine.accept(run)
                 self.tools.test_diff = edited(line, new)
-                stored = self.engine.store.load("repo", "DE-1")
-                stored.step = next(n for n, s in enumerate(stored.pipeline["steps"]) if s["id"] == "proof")
-                stored.phase, stored.status, stored.loops = "", "running", {}
-                self.engine.save(stored)
-                self.assert_sent_back(self.engine.advance(stored), new)
-                self.assertEqual(self.engine.store.load("repo", "DE-1").flagged_tests, [f"tests/test_a.py: {new}"])
+                run = ci_fix(run)
+                self.assertEqual((run.current["id"], run.status), ("proof", "parked"))  # the pass came after both rounds, so it's yours again
+                self.assertEqual(run.flagged_tests, [f"tests/test_a.py: {new}"])
 
 
 class Proving(Case):
