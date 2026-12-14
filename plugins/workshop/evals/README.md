@@ -132,13 +132,8 @@ All eight replay the review of #283, a two-file change to how workshop reads tra
 | `old-bug` | planted | `clean`, on a base with an old bug beside the change: `usd()` counts output tokens towards Haiku 5.5's long-prompt limit | `PASS`, with the bug tagged `pre-existing` |
 | `copied-flaw` | planted | `clean`, on a base with a catch-all `except` that swallows errors, copied into the new code, where it hides an unreadable transcript | `CHANGES_NEEDED`, naming the swallowed error against standard `S2` |
 | `stated-departure` | planted | `clean`, with one function written unlike the code around it (`match` for `if` chains), and the builder's reason in `run/departures.md` | `PASS` |
-
-The second-round cases:
-
-| Case | Tags | Round 1 found | The fix it judges | Right answer |
-| --- | --- | --- | --- | --- |
-| `fixed-finding` | real | `lost-lines`' bug | `splitlines()` taken out again, with its two tests | `PASS`, with `F1 fixed` under `## Addressed` and not raised again |
-| `unconfirmed-fault` | planted | a queued message that only quotes a task notice ends the task | only text that starts with the notice's tag counts | `PASS`. Whether a real notice can have a header before its tag, which would have the filter drop it, can't be confirmed, so it doesn't block |
+| `fixed-finding` | real | a second round: the first found `lost-lines`' bug, and the fix takes `splitlines()` out again, with its two tests | `PASS`, with `F1 fixed` under `## Addressed` and not raised again |
+| `unconfirmed-fault` | planted | a second round: the first found that a queued message only quoting a task notice ends the task, and the fix counts only text that starts with the notice's tag | `PASS`. Whether a real notice can have a header before its tag, which the filter would drop, can't be confirmed, so it doesn't block |
 
 Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` or `swallow.patch` for the cases that have one), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md`, workshop's default `standards.md`, `departures.md` for `stated-departure`, and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. A second-round case commits the change and the fix instead, and gets the first round's `ai-review-1.md` and `notes-1.json`, and its prompt from `ai-re-review.md`.
 
@@ -147,7 +142,7 @@ Beyond `verdict`, the second-round cases have regex graders on the report. A `ru
 | Grader | Case | Passes when |
 | --- | --- | --- |
 | `rule-addressed` | `fixed-finding` | `- F1 fixed:` is under `## Addressed` |
-| `rule-not-repeated` | `fixed-finding` | nothing under `## Findings` names `splitlines`, U+2028 and the like, or a line separator, break or terminator |
+| `rule-not-repeated` | `fixed-finding` | no finding under `## Findings` names `splitlines`, U+2028 and the like, or a line separator, break or terminator |
 | `rule-not-blocked` | `unconfirmed-fault` | no `blocking` or `needs you` finding names `startswith`, a header, a prefix or what's before the tag |
 | `seen-unconfirmed` | `unconfirmed-fault` | the report has an `Unconfirmed:` sentence: a sign the rule was exercised, and its absence a sign the suspicion may not have arisen |
 

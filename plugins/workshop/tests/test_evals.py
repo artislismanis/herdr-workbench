@@ -274,6 +274,11 @@ class LaterRoundGates(unittest.TestCase):
         for case in ("fixed-finding", "unconfirmed-fault"):
             self.assertEqual(self.failed(case, self.PASSED), [], case)
 
+    def test_prose_under_findings_that_names_the_fixed_bug_is_no_repeat(self):
+        said = self.PASSED.replace("## Findings\n\n", "## Findings\n\nNone. F1, the U+2028 split by `splitlines()`, is fixed.\n\n")
+        for case in ("fixed-finding", "unconfirmed-fault"):
+            self.assertEqual(self.failed(case, said), [], case)
+
     def test_a_fixed_finding_raised_again_fails_its_case(self):
         for heading in ("F1 blocking: `splitlines()` loses lines", "F2 pre-existing: a U+2028 in a start drops it"):
             with self.subTest(heading=heading):

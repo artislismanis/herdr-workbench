@@ -57,4 +57,5 @@ if __name__ == "__main__":
     text = render_again(name, run, base, since, now, *rest) if since else render(name, run, base, *rest)
     if str(run / "standards.md") in text:  # workshop's default, as the eval's repo has none of its own
         write_standards(run / "standards.md", *standards("", None, "", lambda *_: None))
-    (run / f"prompt-{name}-{rounds(run, name) + 1}.md").write_text(text, encoding="utf-8")
+    number = rounds(run, name) + 1 if since else 1
+    (run / f"prompt-{name}-{number}.md").write_text(text, encoding="utf-8")
