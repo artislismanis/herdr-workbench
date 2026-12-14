@@ -662,11 +662,26 @@ class Learning(unittest.TestCase):
         self.assertNotIn("Fifth line.", path.read_text())
         self.assert_approved_three_done(run, path)
 
+    def test_a_skipped_added_item_is_listed_once_though_filing_fails_and_is_retried(self):
+        run, four, path = self.four_answered()
+        run = self.agent_writes(run, [*four[:3], {**four[3], "line": "Name it."}, {**self.DECISION, "line": "Fifth line."}])
+        self.ticket.create.side_effect = ToolError("gh down")
+        with mock.patch("workshop.learn.unbacked", lambda *_: {4: "a rule changed"}):
+            run = self.engine.approve(run)
+        self.assertEqual(run.status, "parked", run.reason)
+        self.ticket.create.side_effect = None
+        self.ticket.create.reset_mock()
+        run = self.engine.retry(run)
+        self.assertEqual(len([left for left in run.left_alone if "Fifth line." in left]), 1, run.left_alone)
+        self.assertEqual(len(self.logged("not_asked")), 1)
+        self.assert_approved_three_done(run, path)
+
     def test_a_changed_approved_item_still_stops_while_an_added_one_would_be_skipped(self):
         run, four, path = self.four_answered()
         rewritten = {**self.OTHER, "body": "Add this line to AGENTS.md."}
         fifth = {**self.DECISION, "line": "Fifth line."}
         run = self.agent_writes(run, [four[0], rewritten, four[2], {**four[3], "line": "Name it."}, fifth])
+        self.assertTrue(run.reason.startswith("5 of 5:"), run.reason)
         with mock.patch("workshop.learn.unbacked", lambda *_: {1: "it changed", 4: "a rule changed"}):
             run = self.engine.approve(run)
         self.assertEqual(run.status, "parked")
