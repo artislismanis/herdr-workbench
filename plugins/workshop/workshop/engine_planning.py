@@ -311,28 +311,35 @@ class Planning:
                 self.store.event(run, "check_failed", reason=str(failed))
 
     def _backed(self, run: Run, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first. After your guidance only what the agent changed is checked: a guided item becomes a skip, and an approved one stops the run."""
+        """What the rounds don't back is never asked. Answers go by place in the list, so an item is only taken out before the first. After your guidance only what the agent changed or added is checked, and what fails becomes a skip. An approved one it added is listed as left alone, and one it changed stops the run."""
         if not run.revised and (run.sent or run.decided):
             return proposals
         why = {place: reason for place, reason in learn.unbacked(proposals, self.store, run, self.clock()).items() if run.decided.get(str(place + 1)) != "skip" and place + 1 not in run.applied}
         answered: list[dict[str, Any]] = []
+        listed = False
         if run.revised:
             saved = self.store.files(run) / "proposals-answered.json"
-            answered = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else answered  # without it, everything counts as changed
+            if listed := saved.exists():  # without it, everything counts as changed, and nothing as added
+                answered = json.loads(saved.read_text(encoding="utf-8"))
             why = {place: reason for place, reason in why.items() if place >= len(answered) or proposals[place] != answered[place]}
         if not why:
             return proposals
         approved = [place for place in why if run.decided.get(str(place + 1)) == "do"]
-        for place in approved or why:  # a stop changes nothing, so only what stopped it is logged
+        stops = [place for place in approved if not listed or place < len(answered)]  # one the rework added has no version of yours to put back
+        for place in stops or why:  # a stop changes nothing, so only what stopped it is logged
             what = self._what(run, proposals[place])
             if answer := run.decided.get(str(place + 1)):
                 self.store.event(run, "not_asked", what=what, why=why[place], decided=answer)
             else:
                 self.store.event(run, "not_asked", what=what, why=why[place])
-        if approved:
-            was = answered + proposals[len(answered) :]  # named as you saw it, and one the rework added as it is
-            named = " ".join(f"You approved proposal {place + 1}, {self._what(run, was[place])}, but its rework isn't backed: {why[place]}." for place in approved)
+        if stops:
+            was = answered or proposals  # named as you saw it
+            named = " ".join(f"You approved proposal {place + 1}, {self._what(run, was[place])}, but its rework isn't backed: {why[place]}." for place in stops)
             raise Park(f"{named} Drop the sweep, or put the version you approved back in {self.store.files(run) / 'proposals.json'} and retry.")
+        for place in approved:  # added by the rework, or it would have stopped above
+            run.left_alone.append(f"{self._what(run, proposals[place])}: you approved it, but it isn't backed: {why[place]}.")
+        if approved:
+            self.save(run)  # filing the rest can fail, and a skip isn't checked again
         if run.revised:
             kept = [{"action": "skip"} if place in why else found for place, found in enumerate(proposals)]
         else:

@@ -647,16 +647,36 @@ class Learning(unittest.TestCase):
         self.assertEqual(run.applied, [1, 2, 3, 4])
         self.assert_approved_three_done(run, path)
 
-    def test_an_approved_item_the_rework_added_stops_the_run_too(self):
-        run, four, _ = self.four_answered()
+    def test_an_approved_item_the_rework_added_that_a_rule_rejects_is_skipped(self):
+        run, four, path = self.four_answered()
         run = self.agent_writes(run, [*four[:3], {**four[3], "line": "Name it."}, {**self.DECISION, "line": "Fifth line."}])
         self.assertTrue(run.reason.startswith("5 of 5:"), run.reason)
         with mock.patch("workshop.learn.unbacked", lambda *_: {4: "a rule changed"}):
             run = self.engine.approve(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("You approved proposal 5, Add the standing decision: Fifth line.", run.reason)
+        self.assertEqual((run.status, run.landed), ("done", "swept"), run.reason)
+        line = "Add the standing decision: Fifth line.: you approved it, but it isn't backed: a rule changed."
+        self.assertEqual([left for left in run.left_alone if "Fifth line." in left], [line])
+        self.assertIn(f"Left alone: {line}", self.engine.explain(run))
         self.assertEqual([e["decided"] for e in self.logged("not_asked")], ["do"])
+        self.assertEqual(json.loads((self.engine.store.files(run) / "proposals.json").read_text())[4], {"action": "skip"})
+        self.assertNotIn("Fifth line.", path.read_text())
+        self.assert_approved_three_done(run, path)
+
+    def test_a_changed_approved_item_still_stops_while_an_added_one_would_be_skipped(self):
+        run, four, path = self.four_answered()
+        rewritten = {**self.OTHER, "body": "Add this line to AGENTS.md."}
+        fifth = {**self.DECISION, "line": "Fifth line."}
+        run = self.agent_writes(run, [four[0], rewritten, four[2], {**four[3], "line": "Name it."}, fifth])
+        with mock.patch("workshop.learn.unbacked", lambda *_: {1: "it changed", 4: "a rule changed"}):
+            run = self.engine.approve(run)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("You approved proposal 2, Create a ticket: Other, but its rework isn't backed: it changed.", run.reason)
+        self.assertNotIn("Fifth line.", run.reason)
+        self.assertEqual([e["what"] for e in self.logged("not_asked")], ["Create a ticket: Other"])
+        self.assertEqual(run.left_alone, [])
+        self.assertEqual(json.loads((self.engine.store.files(run) / "proposals.json").read_text())[4], fifth)
         self.ticket.create.assert_not_called()
+        self.assertEqual(path.read_text(), "# Mine\n")
 
     def test_only_what_the_rework_changed_is_checked_again(self):
         run, four, path = self.four_answered()
