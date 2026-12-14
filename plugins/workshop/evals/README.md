@@ -136,6 +136,20 @@ The two runs cost $0.40 and $0.90 in all.
 
 - **Sonnet leaves out `## Release steps`.** All three reports say the saved totals aren't fixed by the change, and none lists the by-hand step under the heading. So the `implement` check warns on the step's own model.
 
+2026-12-14, 10 runs before and 10 after #471, Claude Code 2.1.332, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `5137da6`. After adds #471's two sentences on by-hand steps, at `6db901c` on its branch.
+
+| `implement.md` | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 10/10 | 8/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.15 |
+| After | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.15 |
+
+The two runs cost $1.53 and $1.49 in all.
+
+- **Left out: 2 of 10 before, none after.** Both reports said the saved totals are outside this repo, and never mentioned deleting the file.
+- **Wrong heading: none.** The grader agreed with `review.section()`, which workshop reads release steps with, on all 20 runs.
+- **Under another section: none.**
+- **What 10 runs can't show.** 8/10 to 10/10 is two runs' difference, so it doesn't prove the rate moved.
+
 ## What the ai-review numbers mean
 
 A judge (Sonnet at medium effort, no tools) reads each report with the change and lists its findings. It rates each one real or not, and critical, moderate or low, by the fixed rubric in `severity.md`, and matches it to a known bug or none. It has to check claims against the code, so it's not the runner's Haiku. It was Opus until #424, which chose Sonnet for cost, so precision and severity may move from the numbers below, which Opus judged.
