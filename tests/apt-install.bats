@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# .github/apt-install.sh against the real apt-get, as you and offline: a file:
-# repo stands in for Ubuntu's, and a local server answers 403 as a third party.
+# .github/apt-install.sh, and the workflows' apt lines, against the real apt-get,
+# as you and offline: a file: repo stands in for Ubuntu's, and a local server answers 403 as a third party.
 
 load helpers
 
@@ -11,7 +11,7 @@ setup() {
   touch "$apt/status"
 
   local name
-  for name in bubblewrap socat; do
+  for name in bubblewrap socat bats shellcheck; do
     printf 'Package: %s\nVersion: 1.0\nArchitecture: all\nFilename: %s.deb\nSize: 1\n\n' "$name" "$name"
   done >"$apt/repo/Packages"
   printf 'Types: deb\nURIs: file:%s\nSuites: ./\nTrusted: yes\n' "$apt/repo" >"$apt/sources/ubuntu.sources"
@@ -84,6 +84,29 @@ teardown() {
   [[ "$output" == *"Inst bubblewrap"* ]]
   [[ "$output" == *"Inst socat"* ]]
   [ ! -s "$REQUESTS" ]
+}
+
+@test "no workflow's apt lines ask the third party" {
+  local workflow lines found=""
+  for workflow in "$REPO_ROOT"/.github/workflows/*.yml; do
+    # Only the apt lines: the rest of their steps needs a real runner.
+    lines="$(sed -n '/^[[:space:]]*#/d; /apt-get\|apt-install\.sh/s/^[[:space:]]*\(- \)\{0,1\}\(run: \)\{0,1\}//p' "$workflow")"
+    [ -n "$lines" ] || continue
+    found+=" ${workflow##*/}"
+    : >"$REQUESTS"
+    echo "$workflow: $lines"
+    # As Actions runs a step, from the checkout.
+    cd "$REPO_ROOT"
+    run bash -eo pipefail -c "$lines"
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ ! -s "$REQUESTS" ]
+  done
+  # Finding no lines to run must not pass.
+  local expected
+  for expected in ci.yml prompt-evals.yml skill-evals.yml; do
+    [[ " $found " == *" $expected "* ]]
+  done
 }
 
 @test "a missing Ubuntu sources file stops it" {
