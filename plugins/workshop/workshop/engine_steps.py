@@ -7,11 +7,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import findings as ledger, learn
+from . import findings as ledger, learn, rules
 from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, workflow_source
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
+from .shell import ToolError
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
@@ -30,7 +31,18 @@ class Steps:
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step))
         run.launched_at = self.clock()
-        self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self.store.root / "agent-settings" / f"{name}.json")
+        waits = iter(rules.BUSY_WAITS)
+        while True:
+            try:
+                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self.store.root / "agent-settings" / f"{name}.json")
+                return
+            except ToolError as refused:
+                # A pane just made may not be a free shell yet, and is a few seconds later.
+                wait = next(waits, None) if re.search(r"\bagent_pane_busy\b", str(refused)) else None
+                if wait is None:
+                    raise
+                self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
+                self.wait(wait)
 
     def _keeps_skills(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether this agent starts with skills, which `--disable-slash-commands` takes away. Any prompt it can get that opens with one, a step, a repo or a workflow that relies on them keeps them."""
