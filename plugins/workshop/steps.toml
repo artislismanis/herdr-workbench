@@ -132,6 +132,22 @@ section = "Design"
 label = "designed"
 queues = true
 
+# grill-plan without the questions one at a time: a draft you mark up in the annotate pane, then one revision and your go.
+[step.draft-plan]
+stage = "Design"
+kind = "agent"
+prompt = "draft-plan.md"
+interactive = true
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "sonnet"
+effort = "medium"
+verdict = ["READY"]
+section = "Design"
+label = "designed"
+queues = true
+
 [step.queue]
 stage = "Queue"
 kind = "agent"
