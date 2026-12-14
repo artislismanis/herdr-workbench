@@ -1,6 +1,7 @@
 """Merging a PR on your go: only the commit you were shown, and only with checks that ran against the base's head.
 
 A PR behind its base has the base merged into it first. Its checks can take an hour, so the merge waits in MERGING and the tick finishes it.
+A PR below it in a GitHub stack that's behind stops the merge, as workshop updates only the one you named.
 """
 
 import json
@@ -62,6 +63,10 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         raise ToolError(f"{order.key} merges only after: {order.merge_after} Once that's true, clear it with workshop merge-after {order.repo}/{order.key}.")
     if threads := engine.tools.open_threads(url):
         raise ToolError(f"{url} has {threads} open thread{'s' * (threads > 1)}. Resolve them first.")
+    if stale := engine.tools.stale_below(url):  # before any update, as GitHub would merge it along with this one
+        lower, count = stale["url"], stale["behind"]
+        way = f"M on it, or workshop merge {lower}, brings it up to date and merges it alone once its checks pass. Then M here merges the rest."
+        raise ToolError(f"{url} isn't merged: {lower}, below it in the stack, is {count} commit{'s' * (count > 1)} behind {stale['branch']}. {way}")
     gap = engine.tools.against_base(url, head)
     if gap["behind"]:
         return update(engine, repo, url, head, checks, gap, pending, run or (held or {}).get("run", ""))
