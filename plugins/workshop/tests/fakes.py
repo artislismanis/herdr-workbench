@@ -250,8 +250,9 @@ class FakeTools:
     def fork_point(self, work, base):
         return "abc123"
 
-    def test_edits(self, work, fork):
-        return self.test_diffs.get(fork, self.test_diff)
+    def test_edits(self, work, fork, added=False):
+        diff = self.test_diffs.get(fork, self.test_diff)
+        return diff if added or "--- /dev/null" not in diff else ""
 
     since: int | Exception | None = 0  # lines changed since the handover
     timeline_events: list | Exception = []

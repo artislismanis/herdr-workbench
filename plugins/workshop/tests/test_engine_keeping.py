@@ -434,6 +434,18 @@ class FixingConflicts(OnAPr):
         run = self.agent_says(run, "FIXED")
         self.assertEqual((run.current["id"], run.flagged_tests, self.tools.pushes), ("fix-conflict", ["tests/test_a.py: time.sleep(1)"], 0))
 
+    def test_a_skip_the_resolution_adds_to_a_file_only_one_side_has_blocks(self):
+        for lacks in ("origin/their-branch", "base"):
+            with self.subTest(lacks=lacks):
+                self.setUp()
+                self.tools.tips = {"main": "base"}
+                run = self.start()
+                has = "base" if lacks != "base" else "origin/their-branch"
+                whole = edited("@unittest.skip('mine')").replace("--- a/tests/test_a.py", "--- /dev/null")
+                self.tools.test_diffs = {has: edited("@unittest.skip('mine')"), lacks: whole}
+                run = self.agent_says(run, "FIXED")
+                self.assertEqual((run.current["id"], run.flagged_tests), ("fix-conflict", ["tests/test_a.py: @unittest.skip('mine')"]))
+
     def test_only_check_config_the_resolution_itself_changes_waits(self):
         run = self.start()
         self.tools.edited_checks = {"origin/their-branch": ["pytest.ini", "tox.ini"], run.base_tip: ["tox.ini"]}

@@ -7,7 +7,7 @@ from typing import Any
 
 from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
 from .pipeline import REPO_STANDARDS
-from .proof import criteria, regression, table_problems, weakened, weakenings
+from .proof import criteria, regression, resolved, table_problems, weakened, weakenings
 from .review import section, with_needs_you
 from .shell import Offline
 from .store import Run
@@ -115,12 +115,11 @@ class Proof:
     def _block_weakened(self, run: Run, step: dict[str, Any]) -> bool:
         """Sends a reply or fix back before qa where it weakens an existing test itself, as these have no proof step. Whether it did."""
         work = Path(run.worktree)
-        found = weakenings(self.tools.test_edits(work, f"origin/{run.branch}"))
-        if run.resolving:  # only lines new to both sides, as the merge brings in the base's own
-            new = Counter(added for added, _ in weakenings(self.tools.test_edits(work, run.base_tip)))
-            ours = Counter(added for added, _ in found) & new
-            problems_by_line = dict(found)
-            found = [(added, problems_by_line[added]) for added in ours.elements()]
+        ours = f"origin/{run.branch}"
+        if run.resolving:  # against both sides, with added files, as a test file only one side has is new to the other
+            found = resolved(self.tools.test_edits(work, ours, added=True), self.tools.test_edits(work, run.base_tip, added=True))
+        else:
+            found = weakenings(self.tools.test_edits(work, ours))
         if not (problems := self._unwaved(run, found)):
             return False
         report = self._report(run, step)

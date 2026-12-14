@@ -1,6 +1,7 @@
 """What the builder's report, the task list and the diff of its tests say about proof. Parsing only: no files, no git."""
 
 import re
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -91,6 +92,26 @@ def _code(line: str, path: str) -> tuple[str, str]:
     return blanked.strip(), kept.strip()
 
 
+def _path(header: str) -> str:
+    """The file a diff's `+++ ` line names."""
+    return header[4:].rstrip("\t\r").strip('"').removeprefix("b/")
+
+
+def _new_files(diff: str) -> set[str]:
+    """The files the diff adds whole, as its old side hasn't got them."""
+    found, new, header = set(), False, True
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            new, header = False, True
+        elif header and line == "--- /dev/null":
+            new = True
+        elif header and new and line.startswith("+++ "):
+            found.add(_path(line))
+        elif line.startswith("@@"):
+            header = False
+    return found
+
+
 def weakened(diff: str) -> Iterator[tuple[str, str, str]]:
     """The path, kind and line of each skip, xfail, retry or sleep that a `-U0` diff adds to a test file. Comments and what strings hold don't count."""
     path, header = "", True
@@ -98,7 +119,7 @@ def weakened(diff: str) -> Iterator[tuple[str, str, str]]:
         if line.startswith("diff --git "):
             path, header = "", True
         elif header and line.startswith("+++ "):
-            path = line[4:].rstrip("\t\r").strip('"').removeprefix("b/")
+            path = _path(line)
         elif line.startswith("@@"):
             header = False
         elif not header and line.startswith("+") and is_test(path):
@@ -115,7 +136,21 @@ def weakened(diff: str) -> Iterator[tuple[str, str, str]]:
 
 def weakenings(diff: str) -> list[tuple[str, str]]:
     """Each weakened line as `path: line`, which a pass is remembered by, and the problem for the builder."""
-    return [(f"{path}: {added}", f"{path}: {kind} added to an existing test: `{added}`") for path, kind, added in weakened(diff)]
+    return [_said(*found) for found in weakened(diff)]
+
+
+def resolved(ours: str, theirs: str) -> list[tuple[str, str]]:
+    """The weakenings a conflict resolution adds itself, as `weakenings` gives them, from the diffs against each side with added files in.
+
+    The merge brings in each side's own lines, so one counts only where both diffs add it. A file new to both is no existing test.
+    """
+    neither = _new_files(ours) & _new_files(theirs)
+    both = Counter(weakened(ours)) & Counter(weakened(theirs))
+    return [_said(path, kind, added) for path, kind, added in both.elements() if path not in neither]
+
+
+def _said(path: str, kind: str, added: str) -> tuple[str, str]:
+    return f"{path}: {added}", f"{path}: {kind} added to an existing test: `{added}`"
 
 
 def table_problems(rows: list[dict[str, str]] | None) -> list[str]:

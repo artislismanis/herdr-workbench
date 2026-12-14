@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.proof import weakenings  # noqa: E402
+from workshop.proof import resolved, weakenings  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test"]
@@ -204,6 +204,33 @@ class RedToGreen(unittest.TestCase):
         self.git("add", "tests_new/test_new.py")
         self.git("config", "diff.mnemonicprefix", "true")
         self.assertEqual([added for added, _ in weakenings(self.tools.test_edits(self.work, fork))], ["tests_new/test_old.py: time.sleep(1)"])
+
+    def commit_tests(self, message, **files):
+        for name, text in files.items():
+            self.write(f"tests_new/test_{name}.py", text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def test_a_resolutions_own_weakenings_are_found_in_files_only_one_side_has(self):
+        theirs = TEST + "        time.sleep(9)\n"  # each side's own, which the merge brings in
+        self.commit_tests("shared", shared=TEST, moved=TEST * 3)
+        self.git("checkout", "-qb", "feature")
+        self.git("mv", "tests_new/test_moved.py", "tests_new/test_renamed.py")
+        branch = self.commit_tests("branch's", branch=theirs)
+        self.git("checkout", "-q", "-")
+        base = self.commit_tests("base's", base=theirs, moved=TEST * 3 + "        time.sleep(8)\n")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "-q", "--no-edit", base)
+        for name in ("shared", "branch", "base"):
+            with (self.work / f"tests_new/test_{name}.py").open("a") as file:
+                file.write(f"        time.sleep(1)  # {name}\n")
+        self.write("tests_new/test_new.py", "time.sleep(2)\n")
+        self.git("add", "-A")
+
+        found = resolved(*(self.tools.test_edits(self.work, ref, added=True) for ref in (branch, base)))
+
+        self.assertEqual(sorted(line for line, _ in found), [f"tests_new/test_{name}.py: time.sleep(1)  # {name}" for name in ("base", "branch", "shared")])
 
 
 if __name__ == "__main__":

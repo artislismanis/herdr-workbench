@@ -1161,10 +1161,13 @@ class Tools:
                 found.append(path)
         return found
 
-    def test_edits(self, work: Path, fork: str) -> str:
-        """What the worktree adds to and takes from files the fork point has, committed or not, with no context lines."""
+    def test_edits(self, work: Path, fork: str, added: bool = False) -> str:
+        """What the worktree adds to and takes from files the fork point has, committed or not, with no context lines.
+
+        `added` puts in the files the fork point hasn't got, whole.
+        """
         shape = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]  # whatever your git config says
-        done = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", "--diff-filter=MR", *shape, fork, "--"], cwd=work, capture_output=True)
+        done = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", f"--diff-filter={'AMR' if added else 'MR'}", *shape, fork, "--"], cwd=work, capture_output=True)
         if done.returncode != 0:
             raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")
