@@ -39,9 +39,11 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
     """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
     sizes: dict[tuple[str, str], str] = {}
     rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    blocked = set()
+    blocked, drafted = set(), set()
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        if e.get("step") == "draft-plan":  # prepare-draft's step, so what ran says how it was prepared
+            drafted.add(ticket)
         if e["type"] == "sized":
             sizes[ticket] = e["size"]  # the last one, as you can choose again
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
@@ -49,11 +51,11 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
         elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
             blocked.add(ticket)
     lines = []
-    for size in (*SIZES, "unsized"):
-        if tickets := [t for t in sizes.keys() | rounds.keys() if sizes.get(t, "unsized") == size]:
+    for size, draft in ((size, draft) for size in (*SIZES, "unsized") for draft in (False, True)):
+        if tickets := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), t in drafted) == (size, draft)]:
             spent = [e for t in tickets for e in rounds.get(t, [])]
             unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
-            lines.append(f"  {size}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
+            lines.append(f"  {size}{', drafted' if draft else ''}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
     return ["Prepare cost by size:", *lines] if lines else []
 
 
