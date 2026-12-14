@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .tools import sets_rules
+from .tools import sets_checks, sets_rules
 
 Files = list[tuple[str, int | None, int | None]]  # path, lines added and deleted, None for a binary file
 PER_FILE = 10
@@ -61,6 +61,7 @@ def _named(*words: str) -> tuple[str, ...]:
 
 BUILT_IN = (
     _never("files that set rules", test=sets_rules),
+    _never("files that set checks", test=sets_checks),
     _never("CI", "**/.gitlab-ci.yml", "**/Jenkinsfile", "**/.circleci/**", "**/.buildkite/**", "**/azure-pipelines.yml"),
     _never("auth", *_named("auth", "login", "session", "permission")),
     _never("billing", *_named("billing", "payment", "invoice")),
@@ -118,7 +119,7 @@ def load_policy(file: Path | None) -> Policy:
         return Policy(error=f"{file} didn't load: {failed}")
 
 
-def _is_test(path: str) -> bool:
+def is_test(path: str) -> bool:
     *folders, name = path.split("/")
     return bool(TEST_FOLDERS & {folder.lower() for folder in folders} or TEST_NAME.match(name))
 
@@ -127,7 +128,7 @@ def score(files: Files, policy: Policy) -> int:
     """Bigger is riskier: lines changed plus a charge per file, quartered when it's all tests or all docs."""
     points = sum(BINARY if added is None else added + (deleted or 0) for _, added, deleted in files) + PER_FILE * len(files)
     paths = [path for path, _, _ in files]
-    if paths and (all(map(_is_test, paths)) or all(path.lower().endswith(DOCS) for path in paths)):
+    if paths and (all(map(is_test, paths)) or all(path.lower().endswith(DOCS) for path in paths)):
         points = math.ceil(points / 4)
     return points + (NEVER if any(map(policy.never_auto, paths)) else 0)
 

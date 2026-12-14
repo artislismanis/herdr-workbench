@@ -97,6 +97,7 @@ Workshop looked at what the branch's commits hold, as it committed or after an a
 | `rules` | always |  | files the branch changes that set rules |
 | `held` | always |  | files left uncommitted because they look like secrets |
 | `secrets` | always |  | files in the branch's commits that look like secrets |
+| `checks` | sometimes | 2026-12-13 | files the branch changes that set tests, linting, type checks, coverage or CI |
 
 ## `conflict`
 
@@ -337,12 +338,13 @@ The ticket couldn't be moved to match its run. Since 2026-10-31.
 
 ## `not_asked`
 
-A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. Since 2026-12-01.
+A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved stops the run instead. Since 2026-12-01.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `what` | always |  | what it would have done |
 | `why` | always |  | its reason |
+| `decided` | sometimes | 2026-12-13 | your answer, `do` or `guide`, where you had given one |
 
 ## `noticed`
 
@@ -412,11 +414,15 @@ A talk to prepare a ticket ended. Since 2026-11-01.
 
 ## `proof`
 
-The proof step checked the builder's acceptance criteria. Since 2026-12-13.
+The proof step checked the builder's acceptance criteria, and for a bug ran its regression test. Since 2026-12-13.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
+| `bug` | always | 2026-12-13 | whether the ticket is a bug |
 | `unverified` | always |  | how many criteria the builder couldn't check |
+| `skipped` | always | 2026-12-13 | true when a bug's test didn't run, as the repo has no `test` command |
+| `base` | always | 2026-12-13 | the test's exit code over the base, or `timeout`, empty if it didn't run |
+| `head` | always | 2026-12-13 | its exit code with the change, or `timeout`, empty if it didn't run |
 
 ## `pushed`
 

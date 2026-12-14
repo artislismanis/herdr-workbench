@@ -25,7 +25,7 @@ class Score(unittest.TestCase):
     def test_all_docs_or_all_tests_score_a_quarter(self):
         code = self.of(("a.py", 30, 0))
         self.assertEqual(self.of(("docs/a.md", 30, 0)), code / 4)
-        for path in ("tests/a.py", "pkg/test_a.py", "a_test.go", "ui/a.spec.ts", "conftest.py", "x.bats"):
+        for path in ("tests/a.py", "pkg/test_a.py", "a_test.go", "ui/a.spec.ts", "x.bats"):
             self.assertEqual(self.of((path, 30, 0)), code / 4, path)
         self.assertEqual(self.of(("a.md", 30, 0), ("tests/a.py", 30, 0)), 80)  # a mix is neither
         self.assertEqual(self.of(("docs/conf.py", 30, 0)), code)
@@ -107,6 +107,16 @@ class Rules(unittest.TestCase):
             self.assertTrue(Policy().never_auto(path), path)
         for path in ("app/views.py", "docs/guide.md", "steps.py"):
             self.assertFalse(Policy().never_auto(path), path)
+
+    def test_files_that_set_checks_are_never_auto(self):
+        for path in (
+            "pytest.ini", "tox.ini", "setup.cfg", ".coveragerc", "tests/conftest.py", "pyproject.toml", "mypy.ini", "ruff.toml", ".flake8", "noxfile.py",
+            "jest.config.js", "web/vitest.config.ts", ".eslintrc.json", "eslint.config.mjs", "tsconfig.json", "tsconfig.build.json", ".golangci.yml", ".golangci.yaml", "codecov.yml",
+            ".github/workflows/ci.yml", ".circleci/config.yml", ".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml",
+        ):
+            self.assertIn("files that set checks", Policy().never_auto(path), path)
+        for path in ("tests/test_views.py", "docs/pytest.md", "package.json"):
+            self.assertNotIn("files that set checks", Policy().never_auto(path), path)
 
     def test_the_strictest_rule_wins(self):
         policy = self.load(self.rule("approves") + self.rule(override="{ percentile = 3 }") + self.rule(override="{ confidence = 10 }"))

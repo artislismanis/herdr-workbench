@@ -163,13 +163,13 @@ class Reviews:
         # From what workshop saw, as an agent's report can leave it out.
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
-        said = [*said, *self._unverified(run)]  # a passed run shows you this, not the review's Needs you
+        said = [*said, *self._unverified(run, events)]  # a passed run shows you this, not the review's Needs you
         # This round's only, and never its verdict: seeing that would colour yours, and the two are compared.
         rated = next((e for e in reversed(events) if e["type"] in ("claimed", "rework") or e["type"] == "shadow" and e["step"] == "handover"), None)
         if rated and rated.get("percentile") is not None:  # none until there are enough past runs
             said = [*said, _risk_line(rated)]
         if found := next((e for e in reversed(events) if e["type"] == "committed"), None):
-            labels = (("rules", "Sets rules"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
+            labels = (("rules", "Sets rules"), ("checks", "Changes checks"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
             said += [f"- {label}: {', '.join(found[name])}" for name, label in labels if found.get(name)]
         return "\n".join(said)
 

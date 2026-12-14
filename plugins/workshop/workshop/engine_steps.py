@@ -10,6 +10,7 @@ from typing import Any
 from . import findings as ledger, learn
 from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, standards, workflow_source, write_standards
+from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
@@ -53,6 +54,8 @@ class Steps:
     def _write_brief(self, run: Run) -> None:
         source = self.source_for(run)
         ticket = source.get(run.key)
+        run.bug = run.bug or ticket.bug
+        marked = "\nThe tracker marks this ticket a bug.\n" if ticket.bug else ""
         stack = (
             f"\n## Where this branch starts\n\nThis branch starts from `{run.base}`, the branch of {run.below}, whose PR hasn't merged yet. "
             f"Build only this ticket's part, on top of it. Where the ticket says to wait for {run.below} to merge, or to start from another branch, ignore that: "
@@ -67,7 +70,7 @@ class Steps:
             if decided
             else ""
         )
-        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{stack}{before}", encoding="utf-8")
+        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{before}", encoding="utf-8")
         if ticket.context:  # written over, not added to, as the ticket holds all of it
             (self.store.files(run) / "context.md").write_text(f"{OTHERS}{ticket.context}\n", encoding="utf-8")
 
@@ -583,6 +586,7 @@ class Steps:
         run.seen = ""
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
+        self._note_bug(run, step)
         self._say_unverified(run, step)
         self._say_standards_changed(run, step)
         rule = step.get("then", {}).get(verdict)
@@ -593,6 +597,12 @@ class Steps:
             run.step, run.phase = run.step + 1, ""
         else:
             self._follow(run, step, rule, verdict, f"See {report}.")
+
+    def _note_bug(self, run: Run, step: dict[str, Any]) -> None:
+        """Read as the tasks step ends, as a later step could rewrite the file to skip the proof."""
+        report = self._report(run, step)
+        if step["id"] == "tasks" and report.exists():
+            run.bug = run.bug or bug_flag(report.read_text(encoding="utf-8", errors="replace"))
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> bool:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do."""

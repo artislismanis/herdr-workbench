@@ -922,6 +922,11 @@ class Replies(unittest.TestCase):
         self.assertIn("- Sets rules: CLAUDE.md", self.engine.handover(run))
         self.assertEqual(self.tools.commits, [])
 
+    def test_the_handover_names_changed_check_config_before_your_go(self):
+        self.tools.check_files = ["pytest.ini", ".github/workflows/ci.yml"]
+        run = self.finished()
+        self.assertIn("- Changes checks: pytest.ini, .github/workflows/ci.yml", self.engine.handover(run))
+
     def test_the_popup_lists_fixes_the_agent_committed(self):
         run = self.finished()
         out = io.StringIO()

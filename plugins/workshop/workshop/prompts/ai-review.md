@@ -4,7 +4,7 @@ If the repo has a `REVIEW.md`, follow its guidance on what matters here.
 
 Judge the change against the standards and the ticket, not against the surrounding code. "Consistent with the file" doesn't excuse a defect, and "different from the file" isn't a finding on its own.
 
-Be sceptical. Send it back only for what's blocking: a bug, a security problem, data loss, a requirement not met, or tests that test nothing.
+Be sceptical. Send it back only for what's blocking: a bug, a security problem, data loss, a requirement not met, tests that test nothing, or a skip, xfail, retry or sleep added to an existing test.
 
 <!-- workshop -->
 
@@ -12,7 +12,7 @@ Do not edit any file except your report.
 
 The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. Review both. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
-When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`.
+When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`. Where it shows a bug's two test runs, read both and rerun the test with the change in place. A base run that is red for the wrong reason, such as an import error rather than the bug, is `blocking`.
 
 The standards are in `{standards}`. Judge the change against them, not the code around it. They are the base branch's, so a change that edits the standards file is still judged by these. A broken standard takes the kind any finding of its class does, and names the standard's ID: a bug, a swallowed error or a missing test is `blocking`, and what doesn't change behaviour, such as duplication, is a `note`.
 

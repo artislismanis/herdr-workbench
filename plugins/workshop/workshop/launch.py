@@ -178,7 +178,7 @@ def bad_commands(cfg: dict[str, Any]) -> str:
         if not isinstance(commands, dict):
             return f"repos.{name}.commands must be a table"
         for step, command in commands.items():
-            single = step in ("ci", "ci_by_hand", "ci_status")
+            single = step in ("ci", "ci_by_hand", "ci_status", "test")  # test is given one test's id
             steps = command if isinstance(command, list) and not single else [command]
             if not steps or not all(isinstance(one, str) and one.strip() for one in steps):
                 return f"repos.{name}.commands.{step} must be a command" + ("" if single else " or a list of commands") + ", none of them empty"
