@@ -481,7 +481,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
 
 
 def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> Result:
-    host = {"github": GITHUB_HOST, "jira": jira_host(jira)}.get(repo.get("source", ""))
+    host = {"github": GITHUB_HOST, "jira": jira_host(jira)}.get(repo.get("source", ""), "")
     if host in missing:
         return _skip(f"{name} source", host)
     try:
