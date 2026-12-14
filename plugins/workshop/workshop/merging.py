@@ -8,7 +8,7 @@ from typing import Any
 
 from . import tools
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, listed_prs, merge_heads, unfinished
+from .engine_base import CI_MINUTES, CI_RERUN_WINDOW, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, listed_prs, merge_heads, unfinished
 from .launch import repo_of
 from .shell import Offline, ToolError
 from .store import Run
@@ -46,7 +46,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     pending = held if held and (updated or head == held["from"]) else None  # else someone pushed, so this is a new go
     if sha and not names(sha, head) and not (pending and names(sha, pending["approved"])):
         raise head_moved(engine, repo, url, sha, head)
-    if pending and (head == pending["from"] or ci_state(checks) != "failed" and not settled(engine, pending, checks)):
+    if pending and (head == pending["from"] or ci_state(checks) != "failed" and not settled(engine, repo, url, pending, checks)):
         return Updating(f"{url} is being brought up to date with {pending['branch']}. It merges once its checks pass.")
     admin = cfg["repos"][repo].get("merge") == "admin"
     if not admin and engine.tools.pr_state(url)["reviewDecision"] != "APPROVED":
@@ -86,9 +86,23 @@ def carries(engine: Engine, url: str, pending: dict[str, Any], head: str) -> boo
     return engine.tools.parents(url, head) == [pending["from"], pending["base"]]
 
 
-def settled(engine: Engine, pending: dict[str, Any], checks: list[dict[str, str]]) -> bool:
-    """Right after a push the checks list is empty or partial, so each check the approved commit had must be back."""
-    return engine.clock() - pending["since"] >= CI_SETTLE and set(pending["checks"]) <= {c["name"] for c in checks} and not unfinished(checks)
+def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks: list[dict[str, str]]) -> bool:
+    """Whether the update's checks are all in. Right after a push the list is empty or partial, so each check the approved commit had is waited for.
+
+    One still absent after CI_RERUN_WINDOW isn't, unless the base requires it. The base's required checks count whether or not they've started.
+    """
+    waited = engine.clock() - pending["since"]
+    before, present = set(pending["checks"]), {c["name"] for c in checks}
+    if waited < CI_SETTLE or unfinished(checks) or before and not present:
+        return False
+    if not before <= present and waited < CI_RERUN_WINDOW:
+        return False
+    try:
+        required = set(engine.tools.required_checks(url, pending["branch"]))
+    except STOPS as failed:  # not knowing what's required, every earlier check is, so it never merges on less
+        engine.store.note(repo, key_of(engine, url), "check_failed", reason=f"reading the checks {pending['branch']} requires for {url}: {failed}")
+        required = before
+    return required <= present
 
 
 def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any], pending: dict[str, Any] | None, run: str) -> Updating:
@@ -247,7 +261,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
     elif ci_state(checks) == "failed":
         red = ", ".join(c["name"] for c in checks if c["state"] in FAILED_CHECKS)
         give_up(engine, cfg, url, pending, f"Checks failed once it was up to date with {pending['branch']}: {red}.")
-    elif not settled(engine, pending, checks):
+    elif not settled(engine, repo_of(cfg, url)[0], url, pending, checks):
         if waited >= CI_MINUTES * 60:
             give_up(engine, cfg, url, pending, f"Its checks hadn't finished {CI_MINUTES} minutes after it was brought up to date.")
     elif listed:

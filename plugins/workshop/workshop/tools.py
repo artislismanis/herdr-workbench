@@ -677,6 +677,20 @@ class Tools:
         found = run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(pr['baseRefName'])}...{head}")
         return {"behind": found["behind_by"], "base": found["base_commit"]["sha"], "branch": pr["baseRefName"], "mergeable": pr.get("mergeable") or "UNKNOWN"}
 
+    def required_checks(self, url: str, branch: str) -> list[str]:
+        """The names of the checks the base requires, by its rulesets and its classic protection. Raises where it can't tell, so that never reads as none.
+
+        Classic protection is read off the branch, which read access may see, unlike its /protection.
+        """
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
+        rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        if any(rule["type"] == "workflows" for rule in rules):
+            raise ToolError(f"{branch} requires whole workflows, whose checks can't be named before they start")
+        found = run_json("gh", "api", f"{path}/branches/{name}")
+        classic = found["protection"]["required_status_checks"]["contexts"] if found["protected"] else []
+        return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + classic
+
     def update_branch(self, url: str, expected: str) -> None:
         """Has GitHub merge the base into the PR's branch, which it does a moment later. It refuses if the PR's head isn't expected."""
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]

@@ -40,6 +40,7 @@ class FinishMerges(unittest.TestCase):
         self.tools.pr_state.return_value = {"state": "OPEN"}
         self.tools.open_threads.return_value = 0
         self.tools.parents.return_value = ["approved1", "base1"]
+        self.tools.required_checks.return_value = []
         self.behind = 0
         self.tools.against_base.side_effect = lambda url, head: {"behind": self.behind, "base": "base2", "branch": "main", "mergeable": "MERGEABLE"}
         self.head, self.checks, self.now = "update1", self.GREEN, 1000.0 + CI_SETTLE
@@ -67,6 +68,77 @@ class FinishMerges(unittest.TestCase):
             self.checks, self.now = checks, now
             self.assertIn(self.URL, self.finish())
         self.tools.merge.assert_not_called()
+
+    def approved_with_evals(self):
+        """The approved commit had ci and evals."""
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"checks": ["ci", "evals"]}})
+
+    def evals(self, state):
+        return [*self.GREEN, {"name": "evals", "state": state, "link": ""}]
+
+    def test_a_check_that_never_starts_on_the_update_stops_holding_the_merge(self):
+        self.approved_with_evals()
+        self.now = 1000.0 + 299
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.now = 1000.0 + 300
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_a_check_that_starts_late_is_waited_for(self):
+        self.approved_with_evals()
+        self.now = 1000.0 + 200
+        self.assertIn(self.URL, self.finish())
+        for now in (1000.0 + 250, 1000.0 + 400):
+            self.checks, self.now = self.evals("IN_PROGRESS"), now
+            self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.checks = self.evals("SUCCESS")
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_a_check_that_starts_late_and_fails_is_not_merged(self):
+        self.approved_with_evals()
+        self.checks, self.now = self.evals("FAILURE"), 1000.0 + 400
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("Checks failed once it was up to date with main: evals.", self.tools.notify.call_args.args[1])
+        self.assertEqual(self.logged(), ["merge_held"])
+
+    def test_a_required_check_that_never_starts_is_waited_for_then_given_up(self):
+        self.approved_with_evals()
+        self.tools.required_checks.return_value = ["evals"]
+        self.now = 1000.0 + 400
+        self.assertIn(self.URL, self.finish())
+        self.now = 1000.0 + CI_MINUTES * 60
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.tools.notify.assert_called_once()
+        self.assertEqual(self.logged(), ["merge_held"])
+        self.tools.required_checks.assert_called_with(self.URL, "main")
+
+    def test_a_required_check_the_approved_commit_never_had_counts(self):
+        self.tools.required_checks.return_value = ["audit"]
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+
+    def test_an_update_with_no_checks_is_never_merged(self):
+        self.approved_with_evals()
+        self.checks, self.now = [], 1000.0 + 400
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+
+    def test_not_knowing_what_is_required_waits_for_every_earlier_check(self):
+        self.approved_with_evals()
+        self.tools.required_checks.side_effect = ToolError("403")
+        self.now = 1000.0 + 400
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.assertEqual(self.logged(), ["check_failed"])
+        self.checks = self.evals("SUCCESS")
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
 
     def test_a_branch_not_yet_updated_is_waited_for_then_given_up(self):
         self.head, self.now = "approved1", 1001.0
