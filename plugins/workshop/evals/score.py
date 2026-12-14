@@ -383,14 +383,14 @@ def checked(run: dict[str, Any], check: Callable[[dict[str, Any]], tuple[dict[st
     """A run with what checking its files says, as graders of its own. Its report files are copied to `evidence`,
     an unknown run's too, as they may say why."""
     done = plain_run(run)
-    try:
-        if evidence:
-            keep(run, evidence)
-        if not done["unknown"]:
+    if not done["unknown"]:
+        try:
             passed, done["touched"] = check(run)
             done["passed"] |= passed
-    except Unchecked as error:
-        done["unknown"] = done["unknown"] or str(error)
+        except Unchecked as error:
+            done["unknown"] = str(error)
+    if evidence:
+        keep(run, evidence)
     return done
 
 

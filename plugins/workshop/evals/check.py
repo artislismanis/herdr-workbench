@@ -7,6 +7,7 @@ no home folder and an empty environment."""
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -75,14 +76,29 @@ def left(run: dict[str, Any]) -> Path:
 
 
 def keep(run: dict[str, Any], to: Path) -> None:
-    """Copies a run's report files into `to`, as run.sh removes the runner's temp folder. A link is never followed."""
-    folder = left(run) / "run"
-    if folder.is_symlink() or not folder.is_dir():
+    """Copies a run's report files into `to`, as run.sh removes the runner's temp folder. A link is never followed.
+    What can't be copied is said on stderr, and never raised, as the copy has no say in how a run is scored."""
+    def missed(what: str, error: Exception) -> None:
+        print(f"check.py: {what} wasn't copied to {to}: {error}", file=sys.stderr)
+
+    try:
+        folder = left(run) / "run"
+        if folder.is_symlink():
+            return
+    except (Unchecked, OSError) as error:
+        missed("the run's report", error)
         return
-    for name, content in files(folder).items():
-        if name in REPORTS and content is not None:
-            to.mkdir(parents=True, exist_ok=True)
-            (to / name).write_bytes(content)
+    for name in REPORTS:
+        source = folder / name
+        try:
+            if stat.S_ISREG(source.lstat().st_mode):
+                content = source.read_bytes()
+                to.mkdir(parents=True, exist_ok=True)
+                (to / name).write_bytes(content)
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # the run didn't write it
+        except OSError as error:
+            missed(name, error)
 
 
 def checker(case: Path, passes: Callable[[Path], bool] = tests_pass) -> Callable[[dict[str, Any]], tuple[dict[str, bool], list[str]]]:
