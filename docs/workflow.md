@@ -38,6 +38,7 @@ A run is checked before it starts, while it works and as it merges, so you needn
 | [Quarantine](../plugins/workshop/README.md#a-ticket-that-keeps-failing) | Runs of one ticket that failed in a row | Nothing: the ticket won't start | One notice, with why each run stopped |
 | [Open-PR cap](../plugins/workshop/README.md#json-output) | Unmerged delivery PRs against `max_open_prs`, when set | Nothing: the timer starts no more | The reason, in `workshop status` |
 | [Merge at the approved commit](../plugins/workshop/README.md#deploy) | The PR's head is still the one you confirmed | Nothing: the merge is refused | The question again, at the new head |
+| [Merge on a current base](../plugins/workshop/README.md#deploy) | The PR, and each one below it in a GitHub stack, has its base's head in its branch | Nothing: your PR is brought up to date first, and a stale one below stops the merge | Which PR below to merge first |
 | [Learn keys](../plugins/workshop/README.md#maintain) | What recurred on two PRs or more | A proposal its runs don't back is dropped | One proposed guard each, for your go |
 
 Workshop itself is tested too: [replayed evals](../plugins/workshop/evals/README.md#the-free-lane) run its engine on every PR with no model, and in the paid evals of its prompts a [leak canary](../plugins/workshop/evals/README.md#the-leak-canary) catches a run that read its own answers, which then counts as unknown.
