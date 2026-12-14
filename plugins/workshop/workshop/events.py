@@ -118,6 +118,8 @@ EVENTS = {
     "lead_retried": Event("2026-11-24", "The lead agent retried a stopped step.", {"step": STEP, "why": Field("its reason")}),
     "left_alone": Event("2026-11-01", "A sweep's proposal named a ticket that has a run or isn't open to it, or was a standing decision it couldn't write, so nothing was done.", {"ticket": Field("the ticket's key, empty for a standing decision"), "why": Field("its reason", "2026-11-29")}),
     "merge_order": Event("2026-12-03", "You set or cleared the order a run's PR waits for before workshop merges it.", {"order": Field("what must be true first, or empty once cleared")}),
+    "merge_updated": Event("2026-12-14", "A PR was behind its base, so its branch was brought up to date and its merge waits for the checks.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "base": Field("the base's commit merged in")}),
+    "merge_held": Event("2026-12-14", "A merge that waited for an updated branch's checks was given up, and you were told.", {"pr": Field("the PR's URL"), "why": Field("why it wasn't merged")}),
     "merge_refused": Event("2026-12-13", "A PR's head had moved past the commit you were shown, so it wasn't merged.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "head": Field("its head when refused")}),
     "merged": Event(
         "2026-11-23",

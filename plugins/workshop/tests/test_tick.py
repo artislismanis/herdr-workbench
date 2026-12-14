@@ -16,10 +16,140 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine  # noqa: E402
+from workshop.engine_base import CI_MINUTES, CI_SETTLE, MERGING  # noqa: E402
+from workshop.merging import finish_merges  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
+
+
+class FinishMerges(unittest.TestCase):
+    """A merge that waits for the checks on a branch brought up to date."""
+
+    URL = "https://github.com/o/r/pull/9"
+    GREEN, RED, RUNNING = ([{"name": "ci", "state": state, "link": ""}] for state in ("SUCCESS", "FAILURE", "IN_PROGRESS"))
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.engine = mock.Mock()
+        self.engine.store = Store(Path(tmp.name))
+        self.engine.clock.side_effect = lambda: self.now
+        self.tools = self.engine.tools
+        self.tools.pr_state.return_value = {"state": "OPEN"}
+        self.tools.open_threads.return_value = 0
+        self.tools.parents.return_value = ["approved1", "base1"]
+        self.behind = 0
+        self.tools.against_base.side_effect = lambda url, head: {"behind": self.behind, "base": "base2", "branch": "main", "mergeable": "MERGEABLE"}
+        self.head, self.checks, self.now = "update1", self.GREEN, 1000.0 + CI_SETTLE
+        self.tools.checks.side_effect = lambda url: (self.head, self.checks)
+        self.engine.store.write(MERGING, {self.URL: {"approved": "approved1", "from": "approved1", "base": "base1", "branch": "main", "checks": ["ci"], "since": 1000.0, "rounds": 1, "run": ""}})
+
+    def finish(self, table=None):
+        with cli_patch("repo_of", return_value=("r", "9")):
+            finish_merges(self.engine, {"repos": {"r": {"merge": "admin"} if table is None else table}})
+        return self.engine.store.read(MERGING)
+
+    def logged(self):
+        return [event["type"] for event in self.engine.store.history()]
+
+    def test_it_waits_for_the_checks_then_merges_the_update_commit(self):
+        self.checks = self.RUNNING
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.checks = self.GREEN
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_checks_not_yet_registered_are_waited_for(self):
+        for checks, now in (([], 2000.0), (self.GREEN, 1001.0)):
+            self.checks, self.now = checks, now
+            self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+
+    def test_a_branch_not_yet_updated_is_waited_for_then_given_up(self):
+        self.head, self.now = "approved1", 1001.0
+        self.assertIn(self.URL, self.finish())
+        self.now = 1000.0 + CI_SETTLE
+        self.assertEqual(self.finish(), {})
+        self.assertEqual(self.logged(), ["merge_held"])
+        self.tools.merge.assert_not_called()
+
+    def test_red_after_the_update_is_not_merged_and_you_are_told(self):
+        self.checks = self.RED
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("Checks failed once it was up to date with main: ci.", self.tools.notify.call_args.args[1])
+        self.assertEqual(self.logged(), ["merge_held"])
+
+    def test_an_approval_the_update_dismissed_is_asked_for_again(self):
+        self.tools.pr_state.return_value = {"state": "OPEN", "reviewDecision": ""}
+        self.assertEqual(self.finish({}), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("Approve it again on GitHub", self.tools.notify.call_args.args[1])
+        self.assertEqual(self.logged(), ["merge_held"])
+
+    def test_checks_that_never_finish_are_given_up(self):
+        self.checks, self.now = self.RUNNING, 1000.0 + CI_MINUTES * 60
+        self.assertEqual(self.finish(), {})
+        self.tools.notify.assert_called_once()
+        self.tools.merge.assert_not_called()
+
+    def test_a_push_beside_the_update_is_refused(self):
+        self.tools.parents.return_value = ["approved1", "someone-elses"]
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.tools.notify.assert_called_once()
+        self.assertEqual(self.logged(), ["merge_refused"])
+
+    def test_a_base_that_keeps_moving_is_updated_again_then_left_to_you(self):
+        self.behind = 1
+        entry = self.finish()[self.URL]
+        self.tools.update_branch.assert_called_once_with(self.URL, "update1")
+        self.assertEqual((entry["approved"], entry["from"], entry["base"], entry["rounds"]), ("approved1", "update1", "base2", 2))
+        for number in (2, 3):
+            self.head, self.now = f"update{number}", self.now + CI_SETTLE
+            self.tools.parents.return_value = [f"update{number - 1}", "base2" if number > 1 else "base1"]
+            found = self.finish()
+        self.assertEqual(found, {})
+        self.assertEqual(self.tools.update_branch.call_count, 2)
+        self.assertIn("main keeps moving", self.tools.notify.call_args.args[1])
+        self.tools.merge.assert_not_called()
+
+    def test_github_being_unreachable_is_tried_again(self):
+        self.tools.pr_state.side_effect = ToolError("502")
+        self.assertIn(self.URL, self.finish())
+        self.assertEqual(self.logged(), ["check_failed"])
+
+    def test_a_pr_closed_meanwhile_is_forgotten(self):
+        self.tools.pr_state.return_value = {"state": "CLOSED"}
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+
+    def test_a_listed_pr_that_goes_red_is_told_to_its_run(self):
+        run = mock.Mock(key="DE-1", repo="r", landed="")
+        self.engine.store.find = mock.Mock(return_value=run)
+        folder = Path(tempfile.mkdtemp())
+        self.engine.store.files = mock.Mock(return_value=folder)
+        (folder / "merges.md").write_text(f"{self.URL}\n", encoding="utf-8")
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"run": "r/DE-1"}})
+        self.checks = self.RED
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.finish()
+        self.assertIn(f"Not merged: {self.URL}: Checks failed", self.engine.answer.call_args.args[1])
+        self.tools.approve.assert_not_called()
+        self.tools.merge.assert_not_called()
+
+    def test_a_run_that_no_longer_lists_the_pr_is_told_to_you_once(self):
+        self.engine.store.find = mock.Mock(return_value=mock.Mock(key="DE-1", landed=""))
+        self.engine.store.files = mock.Mock(return_value=Path(tempfile.mkdtemp()))
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"run": "r/DE-1"}})
+        self.assertEqual(self.finish(), {})
+        self.tools.notify.assert_called_once()
+        self.tools.merge.assert_not_called()
 
 
 class Filling(unittest.TestCase):

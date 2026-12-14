@@ -19,6 +19,7 @@ from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.parse import quote
 
 from . import cost, prs
 from .pipeline import SUBAGENT_MODEL
@@ -148,6 +149,10 @@ class HeadMoved(ToolError):
     def __init__(self, url: str, approved: str, head: str) -> None:
         super().__init__(f"#{url.rstrip('/').rsplit('/', 1)[-1]} changed since you approved it: it's at {head} now, not {approved[:7]}.")
         self.url, self.approved, self.head = url, approved, head
+
+
+class MergeConflict(ToolError):
+    """GitHub couldn't merge the base into the PR's branch."""
 
 
 class UsageLimit(ToolError):
@@ -628,14 +633,17 @@ class Tools:
                     raise
                 self._merge_stacked(url, method.removeprefix("--"), admin, sha)
         except ToolError as refused:
-            # Read again, not from gh's words, which vary. Where that fails too, the merge's own error says more.
-            try:
-                head = self.checks(url)[0]
-            except (ToolError, ValueError, KeyError):
-                raise refused
-            if head != sha:
-                raise HeadMoved(url, sha, head) from refused
+            self._refuse_if_moved(url, sha, refused)
             raise
+
+    def _refuse_if_moved(self, url: str, sha: str, refused: ToolError) -> None:
+        """Raises HeadMoved where the PR's head isn't sha. Read again, not from gh's words, which vary. Where that fails too, the first error says more."""
+        try:
+            head = self.checks(url)[0]
+        except (ToolError, ValueError, KeyError):
+            raise refused
+        if head != sha:
+            raise HeadMoved(url, sha, head) from refused
 
     def _merge_stacked(self, url: str, method: str, admin: bool, sha: str) -> None:
         """GitHub merges a stacked PR only through its async API, with those below it.
@@ -661,6 +669,28 @@ class Tools:
             time.sleep(MERGE_POLL_SECONDS)
             found = run_json("gh", "api", f"{path}/{found['details']['uuid']}")
         raise ToolError(f"GitHub is still merging {url}. The board catches up once it lands.")
+
+    def against_base(self, url: str, head: str) -> dict[str, Any]:
+        """How far head is behind its base branch, and the base's head. GitHub's mergeStateStatus says BEHIND only where branch protection asks for it, so the two are compared."""
+        pr = run_json("gh", "pr", "view", url, "--json", "baseRefName,mergeable")
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        found = run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(pr['baseRefName'])}...{head}")
+        return {"behind": found["behind_by"], "base": found["base_commit"]["sha"], "branch": pr["baseRefName"], "mergeable": pr.get("mergeable") or "UNKNOWN"}
+
+    def update_branch(self, url: str, expected: str) -> None:
+        """Has GitHub merge the base into the PR's branch, which it does a moment later. It refuses if the PR's head isn't expected."""
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        try:
+            run("gh", "api", "-X", "PUT", f"repos/{owner}/{repo}/pulls/{number}/update-branch", "-f", f"expected_head_sha={expected}")
+        except ToolError as refused:
+            self._refuse_if_moved(url, expected, refused)
+            if "merge conflict" in str(refused).lower():
+                raise MergeConflict(str(refused)) from refused
+            raise
+
+    def parents(self, url: str, sha: str) -> list[str]:
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        return [parent["sha"] for parent in run_json("gh", "api", f"repos/{owner}/{repo}/commits/{sha}")["parents"]]
 
     def open_threads(self, url: str) -> int:
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
