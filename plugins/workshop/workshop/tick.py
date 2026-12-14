@@ -492,7 +492,7 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                 try:
                     ticket_pipeline(name, repo)
                 except (PipelineError, OSError) as broken:
-                    print(f"{name}: starting nothing, {broken}")
+                    print(f"{name}: nothing starts here, {broken}")
                     break
                 checked = True
             print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
