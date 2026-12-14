@@ -163,6 +163,7 @@ class FakeTools:
         self.copilot_on = True
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
         self.check_files, self.test_diff = [], ""
+        self.edited_checks, self.test_diffs = {}, {}  # by the commit compared against
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
         self.busy = 0  # how many starts herdr refuses because the pane isn't a free shell yet
@@ -244,7 +245,7 @@ class FakeTools:
         return "abc123"
 
     def test_edits(self, work, fork):
-        return self.test_diff
+        return self.test_diffs.get(fork, self.test_diff)
 
     since: int | Exception | None = 0  # lines changed since the handover
     timeline_events: list | Exception = []
@@ -500,6 +501,9 @@ class FakeTools:
 
     def check_changes(self, work, base):
         return list(self.check_files)
+
+    def check_edits(self, work, old):
+        return list(self.edited_checks.get(old, []))
 
     def read_file(self, path):
         return self.files_on_disk.get(path)

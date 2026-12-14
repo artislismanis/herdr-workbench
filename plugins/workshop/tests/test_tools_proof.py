@@ -167,6 +167,33 @@ class RedToGreen(unittest.TestCase):
         self.git("commit", "-qm", "config")
         self.assertEqual(self.tools.check_changes(self.work, "main"), ["pyproject.toml"])
 
+    def commit(self, files):
+        for name, text in files.items():
+            self.write(name, text)
+        self.git("add", *files)
+        self.git("commit", "-qm", "more")
+        return self.git("rev-parse", "HEAD").strip()
+
+    def test_a_pyproject_or_setup_cfg_counts_only_where_a_check_section_differs(self):
+        project = '[project]\ndependencies = []\n[tool.poetry.group.test.dependencies]\npytest = "8"\n[tool.pytest.ini_options]\naddopts = "-q"\n[tool.coverage.run]\nbranch = true\n'
+        setup = "[metadata]\nname = a\n[flake8]\nmax-line-length = 100\n"
+        old = self.commit({"pyproject.toml": project, "setup.cfg": setup, "sub/setup.cfg": setup})
+        self.commit({"pyproject.toml": project.replace("[]", '["x"]').replace('"8"', '"9"'), "setup.cfg": setup.replace("= a", "= b")})
+        self.assertEqual(self.tools.check_edits(self.work, old), [])
+        for changed in (project.replace("-q", "-x"), project.replace("true", "false"), project + "[tool.mypy]\n", "not toml ["):
+            with self.subTest(changed=changed):
+                self.commit({"pyproject.toml": changed})
+                self.assertEqual(self.tools.check_edits(self.work, old), ["pyproject.toml"])
+        self.commit({"pyproject.toml": project})
+        for changed in (setup.replace("100", "200"), setup + "[mypy-a.*]\n", setup + "[coverage:run]\n", "no section\n"):
+            with self.subTest(changed=changed):
+                self.commit({"setup.cfg": changed})
+                self.assertEqual(self.tools.check_edits(self.work, old), ["setup.cfg"])
+        self.commit({"setup.cfg": setup})
+        self.git("rm", "-q", "sub/setup.cfg")
+        self.git("commit", "-qm", "gone")
+        self.assertEqual(self.tools.check_edits(self.work, old), ["sub/setup.cfg"])
+
     def test_test_edits_reads_uncommitted_edits_to_files_the_base_has_only(self):
         self.write("tests_new/test_old.py", TEST)
         self.git("add", "tests_new/test_old.py")

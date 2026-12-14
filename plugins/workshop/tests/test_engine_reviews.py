@@ -976,6 +976,14 @@ class Shadow(unittest.TestCase):
         self.assertEqual((found["head"], found["percentile"], found["past"], found["files"], found["lines"], found["never_auto"]), ("one", 0.0, 10, 1, 1, []))
         self.assertEqual(found["reviewer"], {"risk": "low", "safe": ["new tests"], "confidence": 9})
 
+    def test_a_checked_pyproject_is_never_auto_and_a_dependency_bump_isnt(self):
+        self.past()
+        self.tools.diff = [("pyproject.toml", 1, 0)]
+        self.finish()
+        self.tools.check_files = ["pyproject.toml"]  # its check sections differ
+        self.finish(key="8", pr="")
+        self.assertEqual((self.logged()[0]["never_auto"], self.logged(key="8")[0]["never_auto"]), ([], ["pyproject.toml"]))
+
     def sized(self, size, repo="r", key="prep-7"):
         self.engine.store.note(repo, key, "sized", size=size, by="you", suggested="")
 
