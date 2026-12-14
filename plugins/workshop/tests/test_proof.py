@@ -126,7 +126,7 @@ class Weakenings(unittest.TestCase):
         self.blocks("sleep", "*p = 1; time.Sleep(1)", path="a_test.go")
 
     def test_a_quote_in_a_regex_hides_nothing(self):
-        self.blocks("skip", """const re = /['"]/; it.skip('x')""", """s.replace(/\\/"/g, q); it.skip('x')""", """return /[/']/.test(s) || it.skip('x')""", "const half = a / 2; it.skip('/y')", path="web/a.test.ts")
+        self.blocks("skip", 'const re = /[\'"]/; it.skip(\'x\')', 's.replace(/\\\\/"/g, q); it.skip(\'x\')', 'return /[/\']/.test(s) || it.skip(\'x\')', "const half = a / 2; it.skip('/y')", path="web/a.test.ts")
         self.passes("web/a.test.ts", "const n = a / 2; // it.skip(", "f(a) / 2 + 'it.skip(' / 3", "x = /* it's */ 1 // xit(")
 
     def test_an_unknown_kind_of_file_has_no_comments_to_strip(self):
