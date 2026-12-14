@@ -1,0 +1,3 @@
+[
+  {"file": "workshop/cost.py", "line": 40, "note": "blocking: splitlines() breaks a transcript line on U+2028 and the like, and the pieces are dropped."}
+]

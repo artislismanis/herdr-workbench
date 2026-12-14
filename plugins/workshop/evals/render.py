@@ -1,7 +1,10 @@
-"""Writes the prompt a step's first round gets, from the checkout's prompts, as Engine._prompt_agent does.
-Usage: render.py <step> <run folder> <base commit> [run branch] [pipeline]"""
+"""Writes the prompt a step's round gets, from the checkout's prompts, as Engine._prompt_agent does.
+Usage: render.py <step> <run folder> <base commit> [run branch] [pipeline]
+       render.py --again <since> <now> <step> <run folder> <base commit> [run branch] [pipeline]
+The second is a later round's, which judges <since> to <now>. The run folder holds the earlier rounds' reports."""
 
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -14,26 +17,44 @@ from workshop.store import Run  # noqa: E402
 
 
 def render(name: str, run: Path, since: str, branch: str = "main", pipeline: str = "ticket") -> str:
+    return filled("prompt", {}, name, run, since, branch, pipeline)
+
+
+def render_again(name: str, run: Path, base: str, since: str, now: str, branch: str = "main", pipeline: str = "ticket") -> str:
+    """A later round's, from the step's `again` prompt: `since` is what the last round judged, and `now` what this one does."""
+    return filled("again", {"{since}": since, "{now}": now}, name, run, base, branch, pipeline)
+
+
+def rounds(run: Path, name: str) -> int:
+    """How many earlier rounds left a report in a run folder, under the names the engine gives them."""
+    return sum(bool(re.fullmatch(rf"{re.escape(name)}-\d+\.md", path.name)) for path in run.glob(f"{name}-*.md"))
+
+
+def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, branch: str, pipeline: str) -> str:
     with tempfile.TemporaryDirectory() as empty:
         # Your own pipelines, prompts and workflow.md would otherwise be what gets tested.
         kept = dict(os.environ)
         os.environ.update({variable: empty for variable in ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS")})
         try:
             step = next(step for step in load(pipeline)["steps"] if step["id"] == name)
-            text = prompt_text(step["prompt"]) + contract_text("decision.md" if step.get("read_only") else "asking.md")
+            text = prompt_text(step[prompt]) + contract_text("decision.md" if step.get("read_only") else "asking.md")
         finally:
             os.environ.clear()
             os.environ.update(kept)
     ticket = Run(repo="", key="", repo_path="", base="main", pipeline={}, branch=branch)
-    for mark, value in {"{commits}": commit_rules(ticket, step), "{from}": since, "{run}": str(run), "{standards}": str(run / "standards.md")}.items():
+    for mark, value in {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), **marks}.items():
         text = text.replace(mark, value)
     return text.strip() + "\n"
 
 
 if __name__ == "__main__":
-    name, folder, since, *rest = sys.argv[1:]
+    args = sys.argv[1:]
+    since = now = ""
+    if args[0] == "--again":
+        since, now, *args = args[1:]
+    name, folder, base, *rest = args
     run = Path(folder)
-    text = render(name, run, since, *rest)
+    text = render_again(name, run, base, since, now, *rest) if since else render(name, run, base, *rest)
     if str(run / "standards.md") in text:  # workshop's default, as the eval's repo has none of its own
         write_standards(run / "standards.md", *standards("", None, "", lambda *_: None))
-    (run / f"prompt-{name}-1.md").write_text(text, encoding="utf-8")
+    (run / f"prompt-{name}-{rounds(run, name) + 1}.md").write_text(text, encoding="utf-8")

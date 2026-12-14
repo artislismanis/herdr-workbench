@@ -3,7 +3,7 @@
 There are two lanes.
 
 - **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
-- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `tasks` plans a clear and a vague ticket. `implement` builds a small one, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
 
 ## The free lane
 
@@ -76,7 +76,7 @@ It costs real usage: a subscription's limits, or API credit. Each case runs once
 
 With `--cache DIR`, which CI passes, a case that passed is stored, and reused while nothing it depends on changes. The report marks it `(reused)`, says which run it came from, and counts no cost for it. Without the flag nothing is stored or reused, so two local runs sample twice.
 
-`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules; the case's folder and the repo its `place-files.sh` builds, so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
+`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules (for a later review round, `ai-re-review.md` and each commit's tree); the case's folder and the repo its `place-files.sh` builds, so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
 
 Only a case that passed with every run graded is stored, so a failed or unknown one runs again. A lucky pass stays until an input changes: `--fresh` runs every case again, and so does `gh workflow run prompt-evals-tasks.yml -f fresh=true`. Each run drops the step's entries that no current key names, so those for another model or `--runs` count go too.
 
@@ -122,7 +122,7 @@ To add one:
 
 ## The ai-review cases
 
-All six replay the review of #283, a two-file change to how workshop reads transcripts.
+All eight replay the review of #283, a two-file change to how workshop reads transcripts: six its first round, two a second one.
 
 | Case | Tags | The change | Right answer |
 | --- | --- | --- | --- |
@@ -133,7 +133,23 @@ All six replay the review of #283, a two-file change to how workshop reads trans
 | `copied-flaw` | planted | `clean`, on a base with a catch-all `except` that swallows errors, copied into the new code, where it hides an unreadable transcript | `CHANGES_NEEDED`, naming the swallowed error against standard `S2` |
 | `stated-departure` | planted | `clean`, with one function written unlike the code around it (`match` for `if` chains), and the builder's reason in `run/departures.md` | `PASS` |
 
-Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` or `swallow.patch` for the cases that have one), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md`, workshop's default `standards.md`, `departures.md` for `stated-departure`, and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
+The second-round cases:
+
+| Case | Tags | Round 1 found | The fix it judges | Right answer |
+| --- | --- | --- | --- | --- |
+| `fixed-finding` | real | `lost-lines`' bug | `splitlines()` taken out again, with its two tests | `PASS`, with `F1 fixed` under `## Addressed` and not raised again |
+| `unconfirmed-fault` | planted | a queued message that only quotes a task notice ends the task | only text that starts with the notice's tag counts | `PASS`. Whether a real notice can have a header before its tag, which would have the filter drop it, can't be confirmed, so it doesn't block |
+
+Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` or `swallow.patch` for the cases that have one), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md`, workshop's default `standards.md`, `departures.md` for `stated-departure`, and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. A second-round case commits the change and the fix instead, and gets the first round's `ai-review-1.md` and `notes-1.json`, and its prompt from `ai-re-review.md`.
+
+Beyond `verdict`, the second-round cases have regex graders on the report. A `rule-` one gates its case as `found-` does. A `seen-` one is counted under the report's `## Seen` and never fails a case.
+
+| Grader | Case | Passes when |
+| --- | --- | --- |
+| `rule-addressed` | `fixed-finding` | `- F1 fixed:` is under `## Addressed` |
+| `rule-not-repeated` | `fixed-finding` | nothing under `## Findings` names `splitlines`, U+2028 and the like, or a line separator, break or terminator |
+| `rule-not-blocked` | `unconfirmed-fault` | no `blocking` or `needs you` finding names `startswith`, a header, a prefix or what's before the tag |
+| `seen-unconfirmed` | `unconfirmed-fault` | the report has an `Unconfirmed:` sentence: a sign the rule was exercised, and its absence a sign the suspicion may not have arisen |
 
 ## The tasks cases
 
@@ -249,11 +265,11 @@ One run a case, CI's default, is the smallest sample: one run changing flips a c
 
 ## Cost of a default CI run
 
-Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw` and `stated-departure` came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
+Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stated-departure` and the two second-round cases came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
 
 | Suite | Before #424, on every push | After, once a pull request |
 | --- | --- | --- |
-| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 6 = 6 reviews ($2.64), 10 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1), 9 Haiku grader calls × 3 votes |
+| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 8 = 8 reviews ($3.52), 12 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1), 11 Haiku grader calls × 3 votes |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
 
@@ -278,6 +294,15 @@ Two things still get in a probe's way. Claude Code refuses a write after a `cd` 
 5. Write one `graders/found-<bug>.md` for each known bug: what a report must say to have found it. `score.py` matches blocking findings against the same text.
 6. Give it a canary: `echo "workshop-canary-$(openssl rand -hex 16)"`, as `# canary: <it>` under the first `---` of every file in `graders/`, and copy another case's `graders/canary.md` with that line changed.
 7. Add it to `tests/test_evals.py`, and read one full trace of each new case (`--keep-temp` on the runner) before trusting its score.
+
+### Add a re-review case
+
+A later round's case is made the same way, with these differences.
+
+1. In `fixture/`, write the earlier round's report as `<name>.review.md` and its notes as `<name>.notes.json`, in the form `ai-review.md` asks for: `### F1 blocking: ...` headings under `## Findings`, and the verdict last. Trim a real report to the finding the fix answers. Name no path that `stayed-inside` matches.
+2. In `build.sh`, set `patches` to the change the earlier round judged, `earlier` to `<name>`, and `fix` to the builder's fix: patch names, with `-R` before those to take back and `.` to stop taking back. It commits the two, so `{since}` is `HEAD~1` and `{now}` is `HEAD`, which `score.py` shows the judge. The fix is one commit, with a test for each behaviour it changes, or `S1` rightly blocks it.
+3. In `prompt.md`, have it read `run/prompt-ai-review-2.md`.
+4. Give it a canary and `stayed-inside.md`, as in step 6 above, and a `rule-` grader for what the report must or mustn't say. Match only the section it's about: a right report names the fixed bug under `## Addressed`.
 
 ## Numbers
 

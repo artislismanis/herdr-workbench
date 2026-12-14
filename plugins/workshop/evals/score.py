@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from check import Unchecked, checker, keep
+from render import rounds
 
 VERDICT = re.compile(r"^VERDICT: (PASS|CHANGES_NEEDED|NEEDS_YOU)\s*$", re.MULTILINE)
 CUT = re.compile("\\[\u2026\\d+ chars elided\u2026\\]")  # the runner cuts the middle out of a long file
@@ -93,14 +94,16 @@ def judge(report: str, bugs: dict[str, str], code: str) -> tuple[list[Finding], 
 
 
 def change(case: Path) -> str:
-    """A case's change, as its diff and then each changed file whole, from building it afresh."""
+    """A case's change, as its diff and then each changed file whole, from building it afresh. A later round's is
+    what that round judges: its last commit, the builder's fix."""
     with tempfile.TemporaryDirectory() as work:
         def said(*command: str) -> str:
             return subprocess.run(command, cwd=work, capture_output=True, text=True, check=True).stdout
 
         said("bash", str(case / "place-files.sh"))
-        files = "".join(f"\n=== {name}\n{(Path(work) / name).read_text(encoding='utf-8')}" for name in said("git", "diff", "--name-only").splitlines())
-        return said("git", "diff") + files
+        diff = ["git", "diff", *(["HEAD~1", "HEAD"] if rounds(Path(work) / "run", "ai-review") else [])]
+        files = "".join(f"\n=== {name}\n{(Path(work) / name).read_text(encoding='utf-8')}" for name in said(*diff, "--name-only").splitlines())
+        return said(*diff) + files
 
 
 def known(case: Path) -> dict[str, dict[str, Any]]:
@@ -296,7 +299,7 @@ def score(result: dict[str, Any], effort: str = "", ask: Judge = judge, code: Ca
         rated, voting, shows = severities(folder), votes(folder), code(folder)
         runs = [grade(run, bugs, rated, shows, ask, voting) for run in case["arms"]["with"]]
         report_only = "report-only" in tags(folder)
-        failed = failures(runs, lambda name: name.startswith(("found-", "tagged-")) or (name == "verdict" and not report_only))
+        failed = failures(runs, lambda name: name.startswith(("found-", "tagged-", "rule-")) or (name == "verdict" and not report_only))
         ours = {name: voting.get(name, 1) for name in bugs}
         cases.append({"name": case["name"], "report_only": report_only, **totals(runs), "failed": failed, "judges": judges(result, case, ours), "reviews": runs})
     everything = [r for case in cases for r in case["reviews"]]
@@ -385,9 +388,18 @@ def markdown(scored: dict[str, Any], title: str = "ai-review evals") -> str:
     for heading, found_lines in sections.items():
         if found_lines:
             lines += ["", f"## {heading}", "", *found_lines]
+    if seen := [line for case in scored["cases"] for line in sightings(case)]:
+        lines += ["", "## Seen", "", *seen]
     lines += reuses(scored["cases"])
     lines += judged(scored["cases"])
     return "\n".join(lines) + "\n"
+
+
+def sightings(case: dict[str, Any]) -> list[str]:
+    """How many graded reviews passed each of a case's `seen-` graders, which are shown and never fail it."""
+    usable = [run["passed"] for run in case["reviews"] if not run["unknown"]]
+    names = sorted({name for passed in usable for name in passed if name.startswith("seen-")})
+    return [f"- {case['name']}: {name} {sum(passed.get(name, False) for passed in usable)}/{len(usable)}" for name in names]
 
 
 def plain_run(run: dict[str, Any]) -> dict[str, Any]:
