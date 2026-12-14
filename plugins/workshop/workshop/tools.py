@@ -1,6 +1,7 @@
 """The outside world: wt, herdr, git and gh. Tests swap this class for a fake."""
 
 import calendar
+import configparser
 import contextlib
 import fnmatch
 import json
@@ -14,6 +15,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import tomllib
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
@@ -98,12 +100,20 @@ ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
 # Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
 RULE_FILES = {"claude.md", "review.md", "agents.md", "codeowners", ".mcp.json", ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml"}
 RULE_FOLDERS = {".claude", ".github", ".workshop", ".husky", ".githooks"}
-# Test, lint, type-check, coverage and CI config, by name in lower case, and the folders CI reads.
+# Test, lint, type-check, coverage, hook and CI config, by name in lower case, and the folders CI reads.
 CHECK_FILES = (
-    "pytest.ini", "tox.ini", "setup.cfg", ".coveragerc", "conftest.py", "pyproject.toml", "mypy.ini", "ruff.toml", ".flake8", "noxfile.py",
-    "jest.config.*", "vitest.config.*", ".eslintrc*", "eslint.config.*", "tsconfig*.json", ".golangci.y*ml", "codecov.yml",
-    ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml",
+    "pytest.ini", "tox.ini", ".coveragerc", "conftest.py", "mypy.ini", "ruff.toml", ".ruff.toml", ".flake8", "noxfile.py",
+    "jest.config.*", "vitest.config.*", "vitest.workspace.*", "playwright.config.*", "cypress.config.*", "karma.conf.*", ".mocharc*",
+    ".nycrc*", ".c8rc*", "codecov.yml", "codecov.yaml", ".codecov.y*ml",
+    ".eslintrc*", "eslint.config.*", "biome.json*", "tsconfig*.json", "pyrightconfig.json", ".pylintrc", "pylintrc", ".golangci.y*ml", ".golangci.toml", ".golangci.json",
+    ".pre-commit-config.yaml", ".pre-commit-config.yml",
+    ".gitlab-ci.yml", ".travis.yml", "bitbucket-pipelines.yml", "jenkinsfile", "azure-pipelines.yml",
 )
+# Files that hold more than check config, so only a change to a check section counts.
+SECTIONED = ("pyproject.toml", "setup.cfg")
+PYPROJECT_CHECKS = ("pytest", "coverage", "mypy", "pyright", "basedpyright", "ruff", "pylint", "flake8", "black", "isort", "pytype", "bandit", "pydocstyle", "codespell", "tox", "vulture", "interrogate", "pyre")
+SETUP_CHECKS = ("tool:pytest", "pytest", "flake8", "pycodestyle", "pep8", "pydocstyle", "isort", "bandit", "tox:tox")
+SETUP_CHECK_STARTS = ("coverage:", "mypy", "pylint", "testenv")
 CHECK_FOLDERS = (".github/workflows/", ".circleci/")
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
@@ -187,6 +197,26 @@ def sets_checks(path: str) -> bool:
     low = path.lower()
     name = low.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in CHECK_FILES) or any(f"/{folder}" in f"/{low}" for folder in CHECK_FOLDERS)
+
+
+def _check_sections(name: str, text: str) -> dict[str, Any]:
+    """The check sections a pyproject.toml or setup.cfg holds. One that isn't there is left out, so an empty one still differs."""
+    if name == "pyproject.toml":
+        tool = tomllib.loads(text).get("tool", {})
+        if not isinstance(tool, dict):
+            raise ValueError("tool isn't a table")
+        return {section: tool[section] for section in PYPROJECT_CHECKS if section in tool}
+    parsed = configparser.ConfigParser(interpolation=None, strict=False)
+    parsed.read_string(text)
+    return {section: dict(parsed[section]) for section in parsed.sections() if section in SETUP_CHECKS or section.startswith(SETUP_CHECK_STARTS)}
+
+
+def sections_differ(name: str, before: str | None, after: str | None) -> bool:
+    """Whether a check section differs between two copies of a sectioned file, where None is no file. A copy that won't parse counts, which is the safe way to be wrong."""
+    try:
+        return _check_sections(name, before or "") != _check_sections(name, after or "")
+    except (ValueError, configparser.Error):  # a TOML error is a ValueError
+        return True
 
 
 def script(command: str | list[str]) -> str:
@@ -509,15 +539,29 @@ class Tools:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 
     def open_board(self) -> None:
-        """A second press goes back to the same board. Quitting closes its workspace, so one that's open is live."""
+        """A second press goes back to the same board, and starts it again where a herdr restart left a bare shell."""
         for space in run_json("herdr", "workspace", "list")["result"]["workspaces"]:
             if space.get("label") == BOARD:
+                self._revive_board(space["workspace_id"])
                 run("herdr", "workspace", "focus", space["workspace_id"])
                 return
         made = run_json("herdr", "workspace", "create", "--cwd", str(Path.home()), "--label", BOARD, "--focus")
         run("herdr", "tab", "rename", made["result"]["tab"]["tab_id"], BOARD_TAB)
         run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"exec {Path.home()}/.local/bin/workshop board")
         self._to_top(made["result"]["workspace"]["workspace_id"])
+
+    def _revive_board(self, space: str) -> None:
+        tab = next((t["tab_id"] for t in run_json("herdr", "tab", "list", "--workspace", space)["result"]["tabs"] if t["label"] == BOARD_TAB), None)
+        if tab is None:
+            made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(Path.home()), "--label", BOARD_TAB, "--focus")
+            pane = made["result"]["root_pane"]["pane_id"]
+        else:
+            pane = next(p["pane_id"] for p in run_json("herdr", "pane", "list", "--workspace", space)["result"]["panes"] if p["tab_id"] == tab)
+            running = run_json("herdr", "pane", "process-info", "--pane", pane)["result"]["process_info"]["foreground_processes"]
+            if any("board" in p["argv"] and any(a.endswith("workshop") for a in p["argv"]) for p in running):
+                return
+            run("herdr", "tab", "focus", tab)
+        run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
     def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None) -> None:
         """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it."""
@@ -1156,12 +1200,24 @@ class Tools:
 
     def check_changes(self, work: Path, base: str) -> list[str]:
         """The files that set tests, linting, type checks, coverage or CI which the branch changes, deletions included."""
-        return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_checks(path)]
+        return self.check_edits(work, self.fork_point(work, base))
 
-    def test_edits(self, work: Path, fork: str) -> str:
-        """What the worktree adds to and takes from files the fork point has, committed or not, with no context lines."""
+    def check_edits(self, work: Path, old: str) -> list[str]:
+        """The files that set those which commits after old change. A sectioned one counts only where a check section differs."""
+        found = []
+        for path in _names(work, "diff", "--name-only", "--no-renames", old, "HEAD", "--"):
+            name = path.rsplit("/", 1)[-1].lower()
+            if sets_checks(path) or name in SECTIONED and sections_differ(name, self.file_at(work, old, path), self.file_at(work, "HEAD", path)):
+                found.append(path)
+        return found
+
+    def test_edits(self, work: Path, fork: str, added: bool = False) -> str:
+        """What the worktree adds to and takes from files the fork point has, committed or not, with no context lines.
+
+        `added` puts in the files the fork point hasn't got, whole.
+        """
         shape = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]  # whatever your git config says
-        done = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", "--diff-filter=MR", *shape, fork, "--"], cwd=work, capture_output=True)
+        done = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", f"--diff-filter={'AMR' if added else 'MR'}", *shape, fork, "--"], cwd=work, capture_output=True)
         if done.returncode != 0:
             raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")

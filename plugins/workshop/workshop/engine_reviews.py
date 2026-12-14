@@ -8,7 +8,7 @@ from .engine_base import PR_BODY, Park, STOPS, _risk_line
 from .pipeline import approvals_source
 from .review import load_notes, load_replies, place, risk_view, section
 from .store import Run
-from .tools import LOCAL_SETTINGS
+from .tools import LOCAL_SETTINGS, sets_checks
 
 
 class Reviews:
@@ -195,6 +195,7 @@ class Reviews:
             work = Path(run.worktree)
             files = self.tools.changed_lines(work, run.base)
             policy = shadow.load_policy(approvals_source(Path(run.repo_path), run.repo))  # the main checkout's, never the run's own
+            policy = policy.with_checks([path for path in self.tools.check_changes(work, run.base) if not sets_checks(path)])  # sectioned files, which a path can't judge
             past = shadow.past_scores(self.store.history(), run.repo, run.key)
             score = shadow.score(files, policy)
             percentile = shadow.percentile(score, past)
