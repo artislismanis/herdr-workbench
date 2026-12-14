@@ -117,6 +117,8 @@ class Run:
     proof_base: str = ""  # the base's files with the regression test laid over them
     proof_test: str = ""  # the test both runs are of, so a report rewritten between them can't swap it
     proof_laid: bool = False  # the worktree may hold proof_base, so nothing else may read or commit it until it's put back
+    flagged_tests: list[str] = field(default_factory=list)  # the last proof's weakened test lines, as `path: line`
+    waved_tests: list[str] = field(default_factory=list)  # those you passed, so a later proof lets them by
 
     @property
     def current(self) -> dict[str, Any] | None:

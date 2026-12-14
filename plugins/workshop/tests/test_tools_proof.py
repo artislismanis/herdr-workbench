@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.proof import weakenings  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test"]
@@ -165,6 +166,17 @@ class RedToGreen(unittest.TestCase):
         self.git("add", "pyproject.toml")
         self.git("commit", "-qm", "config")
         self.assertEqual(self.tools.check_changes(self.work, "main"), ["pyproject.toml"])
+
+    def test_test_edits_reads_uncommitted_edits_to_files_the_base_has_only(self):
+        self.write("tests_new/test_old.py", TEST)
+        self.git("add", "tests_new/test_old.py")
+        self.git("commit", "-qm", "an existing test")
+        fork = self.git("rev-parse", "HEAD").strip()
+        self.write("tests_new/test_old.py", TEST + "        time.sleep(1)\n")
+        self.write("tests_new/test_new.py", "time.sleep(2)\n")
+        self.git("add", "tests_new/test_new.py")
+        self.git("config", "diff.mnemonicprefix", "true")
+        self.assertEqual([added for added, _ in weakenings(self.tools.test_edits(self.work, fork))], ["tests_new/test_old.py: time.sleep(1)"])
 
 
 if __name__ == "__main__":

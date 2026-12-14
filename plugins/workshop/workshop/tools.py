@@ -1118,6 +1118,14 @@ class Tools:
         """The files that set tests, linting, type checks, coverage or CI which the branch changes, deletions included."""
         return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_checks(path)]
 
+    def test_edits(self, work: Path, fork: str) -> str:
+        """What the worktree adds to and takes from files the fork point has, committed or not, with no context lines."""
+        shape = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]  # whatever your git config says
+        done = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", "--diff-filter=MR", *shape, fork, "--"], cwd=work, capture_output=True)
+        if done.returncode != 0:
+            raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
+        return done.stdout.decode(errors="replace")
+
     def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
         return _numstat(work, f"origin/{base}...HEAD")
