@@ -127,21 +127,6 @@ class Table(Case):
         self.to_proof(built() + said)
         self.assertEqual(self.file("departures.md"), said.lstrip())
 
-    def test_a_solo_run_proves_its_bug_and_fixes_it_in_the_one_agent(self):
-        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")}):
-            pipeline = load("ticket-solo")
-        said = "\n## Departures\n\n- The plan said two lists, and one does it.\n"
-        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "Bug: yes\n\nVERDICT: READY\n")
-        self.assertTrue(run.bug)
-        self.assertEqual((run.current["id"], run.step_agent, self.tools.started), ("implement", "", ["ws-de-1"]))
-        run = self.finish_agent(run, "ws-de-1", "implement", built(regression=TEST) + said)
-        self.assertEqual(run.current["id"], "ai-review")  # past qa and the proof
-        self.assertEqual([e["bug"] for e in self.engine.store.events(run) if e["type"] == "proof"], [True])
-        self.assertEqual(self.file("departures.md"), said.lstrip())
-        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
-        self.assertEqual((run.current["id"], self.tools.prompts[-1][0]), ("implement", "ws-de-1"))
-
     def test_a_ci_fix_round_is_told_to_keep_the_table(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", "ci"), self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
@@ -294,6 +279,22 @@ class Bugs(Proving):
         (self.kept() / "tasks.md").write_text("Bug: no\nVERDICT: READY\n", encoding="utf-8")
         run = self.finish_agent(run, run.step_agent, "implement", built())
         self.assertIn("no `## Regression test`", self.sent_back(run))
+
+    def test_a_solo_run_proves_its_bug_and_fixes_it_in_the_one_agent(self):
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")}):
+            pipeline = load("ticket-solo")
+        said = "\n## Departures\n\n- The plan said two lists, and one does it.\n"
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands=self.commands)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "Bug: yes\n\nVERDICT: READY\n")
+        self.assertTrue(run.bug)
+        self.assertEqual((run.current["id"], run.step_agent, self.tools.started), ("implement", "", ["ws-de-1"]))
+        run = self.finish_agent(run, "ws-de-1", "implement", built(regression=TEST) + said)
+        run = self.ran(self.ran(run, "base", 1), "head", 0)
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertEqual([(e["bug"], e["skipped"], e["base"], e["head"]) for e in self.events(run, "proof")], [(True, False, "1", "0")])
+        self.assertEqual(self.file("departures.md"), said.lstrip())
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual((run.current["id"], self.tools.prompts[-1][0]), ("implement", "ws-de-1"))
 
     def test_a_tasks_step_passed_by_hand_still_says_its_a_bug(self):
         run = self.start()
