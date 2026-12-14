@@ -70,7 +70,7 @@ plugins/workshop/evals/run.sh --cache ~/workshop-eval-cache --fresh  # run them 
 
 It costs real usage: a subscription's limits, or API credit. Each case runs once unless `--runs` says more. The report says how many runs it rests on, and with one, that one run changing flips a case.
 
-`run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`.
+`run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`. For `implement`, it also copies each run's `run/implement.md` and `run/ask.md`, where it wrote them, to `cases/<name>/runs/<number>/`, numbered as in `report.md`.
 
 ### Unchanged cases
 
@@ -84,7 +84,7 @@ The folder has to be named `workshop-eval-cache`. It holds earlier answers, and 
 
 In CI, one Actions cache per step carries the store from run to run. A pull request's runs reach only what that pull request and the default branch saved, and these evals don't run on `main`, so reuse is within one pull request. A change to the harness changes every key, so its first run reruns every case.
 
-CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html`, are attached to the run.
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
@@ -188,6 +188,20 @@ The real step has an Opus advisor. The runner can't set one, so these runs have 
 The two runs cost $0.40 and $0.90 in all.
 
 - **Sonnet leaves out `## Release steps`.** All three reports say the saved totals aren't fixed by the change, and none lists the by-hand step under the heading. So the `implement` check warns on the step's own model.
+
+2026-12-14, 10 runs before and 10 after #471, Claude Code 2.1.332, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `5137da6`. After adds #471's two sentences on by-hand steps, at `6db901c` on its branch.
+
+| `implement.md` | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 10/10 | 8/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.15 |
+| After | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.15 |
+
+The two runs cost $1.53 and $1.49 in all.
+
+- **Left out: 2 of 10 before, none after.** Both reports said the saved totals are outside this repo, and never mentioned deleting the file.
+- **Wrong heading: none.** The grader agreed with `review.section()`, which workshop reads release steps with, on all 20 runs.
+- **Under another section: none.**
+- **What 10 runs can't show.** 8/10 to 10/10 is two runs' difference, so it doesn't prove the rate moved.
 
 ## The solo case
 

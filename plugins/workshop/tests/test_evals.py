@@ -234,6 +234,74 @@ class Implement(unittest.TestCase):
         with self.assertRaises(check.Unchecked):
             inspect({"tracePath": "/nowhere/out/trace.jsonl"})
 
+    def test_each_runs_report_files_are_kept_and_nothing_else(self):
+        out = Path(tempfile.mkdtemp())
+        written = []
+        for files in (("implement.md", "ask.md", "qa.md"), ("ask.md",)):
+            run, repo, sealed = self.left()
+            sealed.chmod(0o700)
+            for name in files:
+                (repo / "run" / name).write_text(f"the run's {name}\n")
+            sealed.chmod(0)
+            written.append({**plain(), **run})
+        linked, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").symlink_to("/etc/hostname")
+        sealed.chmod(0)
+        lost = {**plain(), "tracePath": "/nowhere/out/trace"}
+        failed, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").write_text("half a report\n")
+        sealed.chmod(0)
+        runs = [*written, {**plain(), **linked}, lost, {**plain(), **failed, "error": "limit"}]
+
+        def looks(run):
+            check.left(run)
+            return {}, []
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            scored = score.score_plain(result(runs), "medium", lambda folder: looks, out)
+
+        kept = out / "cases" / "one" / "runs"
+        self.assertEqual(sorted(p.relative_to(kept).as_posix() for p in kept.rglob("*") if p.is_file()), ["1/ask.md", "1/implement.md", "2/ask.md", "5/implement.md"])
+        self.assertEqual((kept / "1" / "implement.md").read_text(), "the run's implement.md\n")
+        self.assertEqual([r["unknown"].split(":")[0] for r in scored["cases"][0]["results"]], ["", "", "", "its files weren't kept", "the run failed"])
+
+    def test_an_unreadable_file_or_folder_in_run_never_changes_how_a_run_is_scored(self):
+        run, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").write_text("the report\n")
+        (repo / "run" / "ask.md").write_text("a question\n")
+        (repo / "run" / "scratch.txt").write_text("notes\n")
+        (repo / "run" / "notes").mkdir()
+        locked = [repo / "run" / name for name in ("ask.md", "scratch.txt", "notes")]
+        for path in locked:
+            path.chmod(0)
+            self.addCleanup(lambda path=path: (sealed.chmod(0o700), path.chmod(0o700)))
+        sealed.chmod(0)
+        out = Path(tempfile.mkdtemp())
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            scored = score.score_plain(result([{**plain(), **run}]), "medium", lambda folder: lambda run: ({"tests-pass": True}, []), out)
+
+        done = scored["cases"][0]["results"][0]
+        self.assertEqual((done["unknown"], done["passed"]["tests-pass"]), ("", True))
+        kept = out / "cases" / "one" / "runs" / "1"
+        self.assertEqual([p.name for p in kept.iterdir()], ["implement.md"])
+        self.assertIn("ask.md", said.getvalue())
+
+    def test_a_linked_run_folder_is_never_followed(self):
+        run, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        elsewhere = Path(tempfile.mkdtemp())
+        (elsewhere / "implement.md").write_text("not the run's\n")
+        shutil.rmtree(repo / "run")
+        (repo / "run").symlink_to(elsewhere)
+        sealed.chmod(0)
+        out = Path(tempfile.mkdtemp())
+        check.keep(run, out / "1")
+        self.assertFalse((out / "1").exists())
+
     def test_the_tests_run_cut_off_from_the_machine(self):
         command = check.sandboxed(Path("/copy"))
         self.assertTrue({"--unshare-all", "--clearenv"} <= set(command))
