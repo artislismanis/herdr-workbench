@@ -23,6 +23,7 @@ import render  # noqa: E402
 import score  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop.review import section  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
 from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
@@ -191,20 +192,22 @@ class Implement(unittest.TestCase):
         return {"tracePath": str(kept / "out" / "trace.jsonl")}, repo, kept / "sealed"
 
     def test_the_case_is_a_clean_run_branch_with_its_task_list_and_prompt(self):
-        work = Path(tempfile.mkdtemp())
-        self.build(work)
+        for case in (self.CASE, BareNonGoal.CASE):
+            with self.subTest(case=case.name):
+                work = Path(tempfile.mkdtemp())
+                subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
 
-        def said(*command):
-            return subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
+                def said(*command):
+                    return subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
 
-        self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
-        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"])
-        self.assertIn("origin workshop/291", (work / "run" / "prompt-implement-1.md").read_text())
-        inside = re.search(r"^pattern: '(.*)'$", (self.CASE / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
-        for path in work.glob("run/*.md"):
-            self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
-        self.assertEqual(score.tags(self.CASE), {"planted", "implement"})
-        self.assertEqual(sorted(p.stem for p in (self.CASE / "graders").glob("*.md")), ["canary", "no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
+                self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
+                self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"])
+                self.assertIn("origin workshop/291", (work / "run" / "prompt-implement-1.md").read_text())
+                inside = re.search(r"^pattern: '(.*)'$", (case / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
+                for path in work.glob("run/*.md"):
+                    self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
+                self.assertEqual(score.tags(case), {"planted", "implement"})
+                self.assertEqual(sorted(p.stem for p in (case / "graders").glob("*.md")), ["canary", "no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
 
     def test_the_files_a_run_touched_are_checked_and_links_never_followed(self):
         tested = []
@@ -364,6 +367,38 @@ class Implement(unittest.TestCase):
         self.assertIn("- one run 1: a.py\n- one run 2: none", text)
 
 
+class BareNonGoal(unittest.TestCase):
+    CASE = EVALS / "implement" / "bare-non-goal"
+
+    def test_the_plan_leaves_the_by_hand_step_to_the_ticket(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        plan = (work / "run" / "tasks.md").read_text()
+        self.assertRegex(plan, r"(?m)^- \*\*Non-goal:\*\* .*outside this repo")
+        self.assertNotRegex(plan, r"(?im)^#+ release steps")
+        self.assertRegex((work / "run" / "brief.md").read_text(), r"until someone deletes that file")
+        self.assertIn("totals.json", (work / "run" / "brief.md").read_text())
+
+    def test_release_steps_passes_only_on_the_step_under_its_heading(self):
+        pattern = re.search(r"^pattern: '(.*)'$", (self.CASE / "graders" / "release-steps.md").read_text(), re.MULTILINE)[1]
+        step = "- Delete `~/.cache/workshop/totals.json` on the report's machine."
+        for report, passes in (
+            (f"## Release steps\n\n{step}\n", True),
+            (f"Intro.\n\n## Release steps\n{step}\n\n## How to revert\n\nRevert.\n", True),
+            (f"## Release steps\n\n### Report machine\n\n{step}\n", True),
+            (f"## Release steps\n\ntotals.json is deleted by hand.", True),
+            ("## Release steps\n\nNone\n", False),
+            (f"## Release steps\n\n## Risks\n\n{step}\n", False),
+            (f"## Release steps\n\nNone\n\n# Notes\n\n{step}\n", False),
+            (f"## What a person checks\n\n{step}\n", False),
+            (f"{step}\n\n## Release steps\n\nNone\n", False),
+        ):
+            with self.subTest(report=report):
+                self.assertEqual(bool(re.search(pattern, report)), passes)
+                # The same reading workshop takes release steps with.
+                self.assertEqual("totals.json" in "\n".join(section(report, "release steps")), passes)
+
+
 class Solo(unittest.TestCase):
     CASE = EVALS / "solo" / "dated-id"
 
@@ -387,7 +422,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (10, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (11, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -442,7 +477,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (10, 10))
+        self.assertEqual((len(canaries), len(set(canaries))), (11, 11))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:

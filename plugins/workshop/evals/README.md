@@ -59,7 +59,7 @@ A canary only marks a grader file that was read with that line. `stayed-inside` 
 ```bash
 plugins/workshop/evals/run.sh                              # ai-review, with the step's model and effort
 plugins/workshop/evals/run.sh --step tasks                 # the tasks cases, with that step's
-plugins/workshop/evals/run.sh --step implement             # the implement case
+plugins/workshop/evals/run.sh --step implement             # the implement cases
 plugins/workshop/evals/run.sh --step solo                  # the same ticket, planned and built by ticket-solo's agent
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --runs 3                     # three runs a case, for a measurement
@@ -165,6 +165,8 @@ The two runs cost $1.96 and $0.96 in all.
 
 `dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`, which gives outcomes and constraints as `tasks.md` now asks, with `Bug: yes`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, and its `run/tasks.md` lists that under `## Release steps`, though fixing saved totals is a `**Non-goal:**`. So `implement.md` needs `## Release steps` and has nothing for `## After merge`.
 
+`bare-non-goal` is `dated-id`'s ticket and code with `dated-id`'s plan as it was before #494: the `**Non-goal:**` is there and `## Release steps` isn't. So only `implement.md` can get the step into the report (#497). Its `release-steps` grader is stricter: it passes only when `totals.json` is named inside the `## Release steps` section, where `dated-id`'s asks for the heading alone. Its other graders are `dated-id`'s. Its name sorts first, so it gets its runs before the suite's cap can bite.
+
 | Grader | Passes when |
 | --- | --- |
 | `report` | `run/implement.md` exists |
@@ -218,7 +220,7 @@ The two runs cost $1.94 and $1.80 in all.
 
 ## The solo case
 
-`solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are the implement case's. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
+`solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are `implement/dated-id`'s. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
 
 ## Numbers for plans without steps (#426)
 
