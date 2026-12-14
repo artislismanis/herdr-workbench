@@ -198,7 +198,7 @@ class Recorded(unittest.TestCase):
     def test_copilot_is_spelled_as_github_spells_it(self):
         def said(answers):
             """Copilot's login as the timeline and as a review give it."""
-            timeline = {e["requested_reviewer"]["login"] for out in answers if isinstance(out, list) for page in out if isinstance(page, list) for e in page if e["event"] == "review_requested"}
+            timeline = {e["requested_reviewer"]["login"] for out in answers if isinstance(out, list) for page in out if isinstance(page, list) for e in page if e.get("event") == "review_requested"}  # the stack list pages too
             reviews = [r for out in answers if isinstance(out, dict) for r in [*out.get("latestReviews", []), *out.get("data", {}).get("repository", {}).get("pullRequest", {}).get("reviews", {}).get("nodes", [])]]
             bot = lambda logins: {login for login in logins if login.lower().startswith("copilot")}  # noqa: E731
             return bot(timeline), bot(r["author"]["login"] for r in reviews)
