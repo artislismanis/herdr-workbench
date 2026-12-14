@@ -559,6 +559,9 @@ class Tools:
     def cut_off(self, work: Path, since: float) -> float:
         return cost.cut_off(work, since)
 
+    def api_error(self, work: Path, since: float) -> tuple[str, bool]:
+        return cost.api_error(work, since)
+
     def spent(self, work: Path, since: float, until: float) -> dict[str, Any]:
         return cost.spent(work, since, until)
 

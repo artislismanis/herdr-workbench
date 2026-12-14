@@ -139,24 +139,31 @@ def limit_notice(entry: dict[str, Any]) -> str:
     return next((start for start in (REACHED, RESET) if said.startswith(start)), "")
 
 
-def cut_off(work: Path, since: float) -> float:
-    """When the 5h or weekly limit resets, if the last thing since then was Claude Code saying it's used up, otherwise 0."""
-    last: tuple[float, dict[str, Any]] = (since, {})
-    reply: dict[str, Any] = {}  # the last assistant line
+def said_since(work: Path, since: float) -> Iterator[tuple[float, dict[str, Any]]]:
+    """Each line with a time since then, from the agent's own sessions."""
     for path in transcripts(work).glob("*.jsonl"):  # subagents' sit in folders below
         if path.stat().st_mtime < since:
             continue
         for entry in entries(path):
-            if entry.get("type") != "assistant" and not limit_notice(entry):
-                continue
             try:
                 at = datetime.fromisoformat(entry["timestamp"]).timestamp()
             except (ValueError, KeyError, TypeError):
                 continue
-            if at >= last[0]:
-                last = (at, entry)
-                if entry.get("type") == "assistant":
-                    reply = entry
+            if at >= since:
+                yield at, entry
+
+
+def cut_off(work: Path, since: float) -> float:
+    """When the 5h or weekly limit resets, if the last thing since then was Claude Code saying it's used up, otherwise 0."""
+    last: tuple[float, dict[str, Any]] = (since, {})
+    reply: dict[str, Any] = {}  # the last assistant line
+    for at, entry in said_since(work, since):
+        if entry.get("type") != "assistant" and not limit_notice(entry):
+            continue
+        if at >= last[0]:
+            last = (at, entry)
+            if entry.get("type") == "assistant":
+                reply = entry
     at, found = last
     if limit_notice(found) != REACHED:
         return refusal(found)
@@ -175,6 +182,20 @@ def refusal(found: dict[str, Any]) -> float:
     if found.get("apiError") != USAGE_LIMIT or limit.get("rateLimitType") not in ("five_hour", "seven_day") or not isinstance(resets, (int, float)):
         return 0
     return resets
+
+
+def api_error(work: Path, since: float) -> tuple[str, bool]:
+    """Claude Code's own words where the last reply since then is its API error, and whether the cause passes: a dropped connection, overload, 5xx or timeout. Otherwise ("", False)."""
+    latest, reply = since, {}
+    for at, entry in said_since(work, since):
+        if entry.get("type") == "assistant" and at >= latest:
+            latest, reply = at, entry
+    if not reply.get("isApiErrorMessage"):  # only Claude Code sets it: an agent can quote the text
+        return "", False
+    status = reply.get("apiErrorStatus")
+    # It calls a dropped connection, a 5xx and its own timeout a server_error, but not a 408.
+    passing = reply.get("error") == "server_error" or isinstance(status, int) and (status == 408 or 500 <= status <= 599)
+    return plain(fields(reply.get("message")).get("content")), passing and reply.get("apiError") != USAGE_LIMIT
 
 
 TASK = "toolUseResult.backgroundTaskId on a user line"
