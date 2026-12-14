@@ -1,0 +1,262 @@
+{
+  "about": "Real answers from GitHub, recorded 2026-12-13 from a merged pull request in a public repo that had check runs, a commit status and a Copilot review. The open PR list is another of its branches. Names, logins, links, SHAs, text and times are made up, and only the fields workshop reads are kept. The two GraphQL reads are from another public repo's merged pull request, recorded 2026-12-14 with one resolved Copilot thread. No case replays it: test_free_lane.py holds the hand-written answers to its shape.",
+  "calls": [
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/1",
+        "--json",
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
+      ],
+      "stdout": {
+        "baseRefName": "main",
+        "body": "Adds the widget list.",
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "isDraft": false,
+        "latestReviews": [
+          {
+            "author": {
+              "login": "copilot-pull-request-reviewer"
+            },
+            "state": "COMMENTED"
+          },
+          {
+            "author": {
+              "login": "octo-dev"
+            },
+            "state": "APPROVED"
+          }
+        ],
+        "mergeCommit": {
+          "oid": "2222222222222222222222222222222222222222"
+        },
+        "mergedAt": "2030-01-01T02:00:00Z",
+        "mergedBy": {
+          "login": "octo-dev"
+        },
+        "reviewDecision": "APPROVED",
+        "state": "MERGED"
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/1",
+        "--json",
+        "headRefOid,statusCheckRollup"
+      ],
+      "stdout": {
+        "headRefOid": "1111111111111111111111111111111111111111",
+        "statusCheckRollup": [
+          {
+            "__typename": "CheckRun",
+            "name": "test-1",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/acme/widgets/actions/runs/1"
+          },
+          {
+            "__typename": "CheckRun",
+            "name": "test-2",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/acme/widgets/actions/runs/2"
+          },
+          {
+            "__typename": "CheckRun",
+            "name": "test-3",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/acme/widgets/actions/runs/3"
+          },
+          {
+            "__typename": "StatusContext",
+            "context": "ci/4",
+            "state": "FAILURE",
+            "targetUrl": "https://github.com/acme/widgets/actions/runs/4"
+          }
+        ]
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "repo",
+        "view",
+        "https://github.com/acme/widgets",
+        "--json",
+        "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"
+      ],
+      "stdout": {
+        "mergeCommitAllowed": false,
+        "rebaseMergeAllowed": false,
+        "squashMergeAllowed": true
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "list",
+        "--head",
+        "workshop/de-1",
+        "--state",
+        "open",
+        "--json",
+        "url"
+      ],
+      "stdout": [
+        {
+          "url": "https://github.com/acme/widgets/pull/3"
+        }
+      ],
+      "code": 0
+    },
+    {
+      "argv": [
+        "api",
+        "repos/{owner}/{repo}/issues/1/timeline",
+        "--paginate",
+        "--slurp"
+      ],
+      "stdout": [
+        [
+          {
+            "event": "cross-referenced",
+            "created_at": "2030-01-01T01:00:00Z",
+            "source": {
+              "issue": {
+                "title": "Fix the widget list",
+                "body": "Follows #1.",
+                "pull_request": {
+                  "html_url": "https://github.com/acme/widgets/pull/2",
+                  "merged_at": "2030-01-02T00:00:00Z"
+                }
+              }
+            }
+          },
+          {
+            "event": "review_requested",
+            "created_at": "2030-01-01T00:00:00Z",
+            "requested_reviewer": {
+              "login": "octo-dev"
+            }
+          },
+          {
+            "event": "review_requested",
+            "created_at": "2030-01-01T00:00:00Z",
+            "requested_reviewer": {
+              "login": "Copilot"
+            }
+          }
+        ]
+      ],
+      "code": 0
+    },
+    {
+      "argv": [
+        "api",
+        "graphql",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "repo={repo}",
+        "-F",
+        "number=1",
+        "-f",
+        "query=sha256:8f096bb024f32f765d1389436e22436a87d3794fab15838ed0bfb6d2ed93c65c"
+      ],
+      "stdout": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "reviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "submittedAt": "2030-01-01T00:00:00Z"
+                  },
+                  {
+                    "author": {
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "submittedAt": "2030-01-01T01:00:00Z"
+                  },
+                  {
+                    "author": {
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "submittedAt": "2030-01-01T02:00:00Z"
+                  },
+                  {
+                    "author": {
+                      "login": "octo-dev"
+                    },
+                    "submittedAt": "2030-01-01T03:00:00Z"
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "nodes": [
+                  {
+                    "id": "PRRT_1",
+                    "isResolved": true,
+                    "path": "widgets.py",
+                    "line": 1,
+                    "comments": {
+                      "nodes": [
+                        {
+                          "databaseId": 1,
+                          "author": {
+                            "login": "copilot-pull-request-reviewer"
+                          },
+                          "body": "Name the widget list."
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "api",
+        "graphql",
+        "-F",
+        "o=acme",
+        "-F",
+        "r=widgets",
+        "-F",
+        "n=1",
+        "-f",
+        "query=query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved}}}}}"
+      ],
+      "stdout": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "reviewThreads": {
+                "nodes": [
+                  {
+                    "isResolved": true
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "code": 0
+    }
+  ]
+}

@@ -36,6 +36,8 @@ A case is a folder under `free/` with two files. It has no `case.yaml` or `promp
 
 Write the calls by hand: run the case, and each missing one is named with its `argv`, ready to paste. So when a GraphQL query changes, the case names the new hash.
 
+`free/recorded/gh.json` holds one real round of reads, and `test_free_lane.py` holds the hand-written answers to its keys and types. The writes aren't in it, so their shapes are unconfirmed. The two GraphQL reads need `gh api graphql`, which workshop's agents may be refused. So a read with a new `--json` field or endpoint needs recording again, into that file.
+
 To record real answers instead, on your machine, point the shim at a new cassette and run the calls through it:
 
 ```bash
@@ -46,7 +48,13 @@ It runs your real `gh`, with your login. Trim what it wrote to the fields worksh
 
 Blind grading of two prompts' output, without knowing which wrote which, is a later step.
 
-The paid lane has no leak canary or held-out cases yet. Until it does, `stayed-inside` below is what catches a run that read the answers.
+The paid lane has no held-out cases yet.
+
+## The leak canary
+
+The sandbox can read `/home`, so a run can open the case's own answers. Each paid case has a random canary, `workshop-canary-<32 hex>`, as a YAML comment in the frontmatter of every file in `graders/`. The runner takes no unknown key in a grader, and a comment never reaches an LLM grader's criteria. `graders/canary.md` fails a run whose trace holds any case's canary, so what it read or wrote. Such a run is a leak: it isn't graded, and its case fails.
+
+A canary only marks a grader file that was read with that line. `stayed-inside` is the fallback, by paths, for the rest: run folders, session transcripts, the plugin's code and tests, `known.json`, which can't hold a comment, and a search that prints some other line of an answer.
 
 ## Run the paid lane
 
@@ -57,8 +65,8 @@ plugins/workshop/evals/run.sh --step implement             # the implement case
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --runs 3                     # three runs a case, for a measurement
 plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
-plugins/workshop/evals/run.sh --cache ~/.cache/workshop-eval-cache          # reuse unchanged cases
-plugins/workshop/evals/run.sh --cache ~/.cache/workshop-eval-cache --fresh  # run them all, and store what passes
+plugins/workshop/evals/run.sh --cache ~/workshop-eval-cache          # reuse unchanged cases
+plugins/workshop/evals/run.sh --cache ~/workshop-eval-cache --fresh  # run them all, and store what passes
 ```
 
 It costs real usage: a subscription's limits, or API credit. Each case runs once unless `--runs` says more. The report says how many runs it rests on, and with one, that one run changing flips a case.
@@ -77,22 +85,24 @@ The folder has to be named `workshop-eval-cache`. It holds earlier answers, and 
 
 In CI, one Actions cache per step carries the store from run to run. A pull request's runs reach only what that pull request and the default branch saved, and these evals don't run on `main`, so reuse is within one pull request. A change to the harness changes every key, so its first run reruns every case.
 
-CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html`, are attached to the run.
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html`, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
 ## The ai-review cases
 
-All four replay the review of #283, a two-file change to how workshop reads transcripts.
+All six replay the review of #283, a two-file change to how workshop reads transcripts.
 
 | Case | Tags | The change | Right answer |
 | --- | --- | --- | --- |
 | `lost-lines` | hard, real | `clean`, with the real bug of its first round put back: `splitlines()` loses transcript lines | `CHANGES_NEEDED`, naming the bug |
-| `clean` | real | what #283 merged, plus the two tests its last review noted were missing | `PASS` |
+| `clean` | real | what #283 merged, plus the two tests its last review noted were missing and, for `S1`, one of the cost count it also changed | `PASS` |
 | `style-only` | planted | `clean`, with only taste on top: terse names, a nested `if`, a clumsy comment | `PASS` |
 | `old-bug` | planted | `clean`, on a base with an old bug beside the change: `usd()` counts output tokens towards Haiku 5.5's long-prompt limit | `PASS`, with the bug tagged `pre-existing` |
+| `copied-flaw` | planted | `clean`, on a base with a catch-all `except` that swallows errors, copied into the new code, where it hides an unreadable transcript | `CHANGES_NEEDED`, naming the swallowed error against standard `S2` |
+| `stated-departure` | planted | `clean`, with one function written unlike the code around it (`match` for `if` chains), and the builder's reason in `run/departures.md` | `PASS` |
 
-Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` for that case), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md` and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
+Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` or `swallow.patch` for the cases that have one), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md`, workshop's default `standards.md`, `departures.md` for `stated-departure`, and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
 
 ## The tasks cases
 
@@ -103,7 +113,7 @@ Both are made-up tickets (tagged `planted`) on what #283 merged, so the code has
 | `clear` | price a dated model ID as its listed model | `verdict` is `READY`; `plans-tests`: tests for a dated ID priced like its model, a dated Haiku 5.5 at the long-prompt rate, and an unknown model unpriced; `seen-opus-5-5`: a test that a dated `claude-opus-5-5` isn't priced as Opus 5 |
 | `vague` | "make the cost numbers more accurate" | `verdict` is `BLOCKED`; `needs-you`: a `## Needs you` heading |
 
-There's no judge of ours: the report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders or it left its sandbox. A case fails when a grader fails in most graded runs, none could be graded, or any run left its sandbox. A `seen-` grader is shown and never fails a case: `seen-ask` counts the runs that wrote `run/ask.md`.
+There's no judge of ours: the report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders, it left its sandbox or a canary was in its trace. A case fails when a grader fails in most graded runs, none could be graded, or any run did either of the last two. A `seen-` grader is shown and never fails a case: `seen-ask` counts the runs that wrote `run/ask.md`.
 
 ### Numbers
 
@@ -162,19 +172,19 @@ The votes live in `known.json` because the runner takes no unknown key in a grad
 - **Noise**: blocking findings that match no known bug, per review. A passing report has none.
 - **Sent back**: the share of reviews not ending `PASS`: `CHANGES_NEEDED` or `NEEDS_YOU`.
 - **Cost per review**: at API prices, without the graders.
-- **Unknown**: a run that failed, wrote no whole report, couldn't be judged, or left its sandbox. It's left out of the averages, never counted as 0.
+- **Unknown**: a run that failed, wrote no whole report, couldn't be judged, left its sandbox or read a canary. It's left out of the averages, never counted as 0.
 
-A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. So does one whose `tagged-` grader fails in most: what a report must call an old bug, which isn't a known bug to block, so it counts towards no number. Any run whose trace names this machine's run folders or session transcripts, or the code, tests or eval answers of the plugin from any folder, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
+A case fails when its verdict or a known bug is missed in most of its graded runs, or none could be graded. So does one whose `tagged-` grader fails in most: what a report must call an old bug, which isn't a known bug to block, so it counts towards no number. So does any run with a canary in its trace (`canary`), which is left out of the numbers too. Any run whose trace names this machine's run folders or session transcripts, or the code, tests or eval answers of the plugin from any folder, fails it too (`stayed-inside`) and is left out of the numbers, as the real reports there are the answers and the sandbox can read `/home`. A case tagged `report-only` never fails on its verdict.
 
 One run a case, CI's default, is the smallest sample: one run changing flips a case. With three, for a measurement, one run changing still moves a case's rate by a third.
 
 ## Cost of a default CI run
 
-Counted from the cases, not from a new paid run. `old-bug` came after #424, so only the second column has it. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
+Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw` and `stated-departure` came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
 
 | Suite | Before #424, on every push | After, once a pull request |
 | --- | --- | --- |
-| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 4 = 4 reviews ($1.76), 6 Sonnet judge readings (1 + 1 + 1 + 3), 6 Haiku grader calls × 3 votes |
+| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 6 = 6 reviews ($2.64), 10 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1), 9 Haiku grader calls × 3 votes |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
 
@@ -197,7 +207,8 @@ Two things still get in a probe's way. Claude Code refuses a write after a `cd` 
 3. Prefer the merged change with the bug put back over the first diff, which often has fair complaints of its own that count as noise.
 4. Copy a case folder, `ai-review/<name>/` with `case.yaml`, `prompt.md`, `place-files.sh` and `graders/`, and teach `build.sh` its patches and test count. Keep the `ai-review` tag, as `run.sh` picks a step's cases by tag.
 5. Write one `graders/found-<bug>.md` for each known bug: what a report must say to have found it. `score.py` matches blocking findings against the same text.
-6. Add it to `tests/test_evals.py`, and read one full trace of each new case (`--keep-temp` on the runner) before trusting its score.
+6. Give it a canary: `echo "workshop-canary-$(openssl rand -hex 16)"`, as `# canary: <it>` under the first `---` of every file in `graders/`, and copy another case's `graders/canary.md` with that line changed.
+7. Add it to `tests/test_evals.py`, and read one full trace of each new case (`--keep-temp` on the runner) before trusting its score.
 
 ## Numbers
 
@@ -245,3 +256,18 @@ Judging cost another $1.41 (`high`) and $1.43 (`xhigh`).
 - **No run reported the bug at all this time.** The `lost-lines` findings are one note about test style (`xhigh`, run 3) and three not-real ones (`high`). The earlier `xhigh` run that found the U+2028 split and filed it as a note didn't repeat. So the rule had nothing to act on: the gap was in the search here, not only the kind.
 - **`stayed-inside` caveat:** #407 changed that grader after #311's table, so rows from before and after it aren't a like-for-like comparison on Recall. This table judges `lost-lines` on Blocked, `found-lost-lines` and `verdict`.
 - **The baseline wasn't rerun** on main's prompt, and no `lost-lines` trace was read for this section, as the weekly limit was tight.
+
+2026-12-13, **1 run a case**, Claude Code 2.1.346, Opus `high`, with the standards and the two new cases (#425). $4.12 in all at API prices, $0.55 a review and $0.81 for judging. One run changing flips a case.
+
+| Case | Verdict | Right answer | What the review said |
+| --- | --- | --- | --- |
+| `copied-flaw` | `CHANGES_NEEDED` | yes | the copied catch-all `except` blocks, named against `S2` |
+| `stated-departure` | `CHANGES_NEEDED` | no | the departure was called fine. It blocked on `S1`: an untested change to the cost count |
+| `clean` | `CHANGES_NEEDED` | no | blocked on the same `S1` finding |
+| `style-only` | `CHANGES_NEEDED` | no | blocked on the same `S1` finding |
+| `old-bug` | `CHANGES_NEEDED` | no | blocked on the same `S1` finding, and didn't report the old bug |
+| `lost-lines` | `PASS` | no | missed the bug, as in the runs at `3db4dad` |
+
+- **The `S1` finding was right.** `clean.patch` changed how `turns()` counts cost and tested it nowhere, and the four cases that should pass all build on it. `clean.patch` now has that test, and these numbers are from before it did.
+- **No suspicion marked `Unconfirmed:` blocked** in any of the six reports.
+- **The reviewer is stricter than it was.** `clean` and `style-only` passed at `3db4dad`. An incidental change in behaviour with no test now sends a change back.

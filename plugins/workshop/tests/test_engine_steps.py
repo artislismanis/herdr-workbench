@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -378,6 +379,20 @@ class PrText(Case):
         self.assertIn(self.ROW, self.tools.created_with[1])
         self.assertIn("## How to revert", self.tools.created_with[1])
 
+    DEPARTURES = "## Departures\n\n- S3: a second parser, because the first can't stream.\n"
+
+    def test_a_departures_section_left_out_or_reworded_goes_back(self):
+        self.built = f"{self.BUILT}\n{self.DEPARTURES}"
+        run = self.written(f"{self.TEXT}\n\n## Testing\n\n{self.TABLE}\n\n## How to revert\n\nRevert the squash commit.\n\n## Departures\n\n- S3: a second parser.")
+        self.assertEqual((run.current["id"], self.tools.created), ("pr-text", 0))
+        self.assertIn("missing this line of `## Departures`: - S3: a second parser, because the first can't stream.", (self.kept() / "open-pr.md").read_text(encoding="utf-8"))
+
+    def test_a_departures_section_carried_word_for_word_reaches_the_pr(self):
+        self.built = f"{self.BUILT}\n{self.DEPARTURES}"
+        run = self.written(f"{self.TEXT}\n\n## Testing\n\n{self.TABLE}\n\n## How to revert\n\nRevert the squash commit.\n\n{self.DEPARTURES}")
+        self.assertEqual(run.status, "done")
+        self.assertIn(self.DEPARTURES.strip(), self.tools.created_with[1])
+
     def test_a_missing_row_and_how_to_revert_go_back(self):
         self.built = self.BUILT
         run = self.written(self.TEXT)
@@ -390,6 +405,104 @@ class PrText(Case):
         run = self.written(self.TEXT)
         self.assertEqual((run.current["id"], self.tools.created), ("pr-text", 0))
         self.assertIn("no `## How to revert` section", (self.kept() / "open-pr.md").read_text(encoding="utf-8"))
+
+class Standards(Case):
+    THEIRS = ("origin/main", ".workshop/standards.md")
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none"), "WORKSHOP_REPOS": str(self.root / "repos")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def snapshot(self):
+        return (self.kept() / "standards.md").read_text(encoding="utf-8")
+
+    def reviewed(self, run):
+        return self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "## Needs you\n\nVERDICT: PASS\n")
+
+    def test_the_bases_file_reaches_implement_and_the_review(self):
+        self.tools.files_at[self.THEIRS] = "- `T1` Ours."
+        run = self.start()
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertIn(str(self.kept() / "standards.md"), self.tools.prompts[-1][1])
+        self.assertEqual(self.snapshot(), "Standards from `.workshop/standards.md` at `origin/main`.\n\n- `T1` Ours.\n")
+        (self.kept() / "standards.md").write_text("Anything goes.")  # an agent's edit to the copy doesn't last
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertIn(str(self.kept() / "standards.md"), self.tools.prompts[-1][1])
+        self.assertIn("- `T1` Ours.", self.snapshot())
+
+    def test_without_one_the_shipped_default_is_used(self):
+        self.to_verify()
+        self.assertTrue(self.snapshot().startswith("Standards from workshop's default."))
+        for rule in ("`S1`", "`S2`", "`S3`"):
+            self.assertIn(rule, self.snapshot())
+
+    def test_yours_for_this_repo_wins_over_the_repos(self):
+        self.tools.files_at[self.THEIRS] = "- `T1` Theirs."
+        (self.root / "repos" / "repo").mkdir(parents=True)
+        (self.root / "repos" / "repo" / "standards.md").write_text("- `M1` Mine.\n")
+        self.to_verify()
+        self.assertIn("- `M1` Mine.", self.snapshot())
+        self.assertNotIn("Theirs", self.snapshot())
+
+    def test_an_edit_in_the_worktree_is_ignored(self):
+        self.tools.files_at[self.THEIRS] = "- `T1` The base's."
+        run = self.start()
+        theirs = Path(run.worktree) / ".workshop" / "standards.md"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text("- `T1` Relaxed.\n")
+        self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertIn("The base's.", self.snapshot())
+
+    def test_a_stacked_run_reads_the_bottom_runs_base_not_the_pr_below(self):
+        run = self.start()
+        self.engine.store.save(replace(run, key="DE-0", base="main", below=""))
+        self.engine.store.save(replace(run, key="DE-00", base="workshop/DE-0", below="DE-0"))
+        self.tools.files_at[self.THEIRS] = "- `T1` The base's."
+        for branch in ("origin/workshop/DE-0", "origin/workshop/DE-00"):
+            self.tools.files_at[(branch, ".workshop/standards.md")] = "- `T1` Relaxed below."
+        run.base, run.below = "workshop/DE-00", "DE-00"
+        self.assertIn("The base's.", self.engine._standards(run).read_text(encoding="utf-8"))
+        self.tools.files_at[("origin/HEAD", ".workshop/standards.md")] = "- `T1` The default branch's."
+        run.below = "DE-9"  # gone, so there's no telling what's under it
+        self.assertIn("The default branch's.", self.engine._standards(run).read_text(encoding="utf-8"))
+
+    def test_a_change_to_the_standards_file_is_flagged_for_you_without_changing_the_verdict(self):
+        self.tools.edited_files = [".workshop/standards.md"]
+        run = self.reviewed(self.to_verify())
+        report = (self.kept() / "ai-review.md").read_text(encoding="utf-8")
+        self.assertIn("This PR changes `.workshop/standards.md`", report)
+        self.assertTrue(report.rstrip().endswith("VERDICT: PASS"))
+        self.assertEqual(run.status, "done")
+
+    def test_a_change_that_leaves_the_standards_alone_is_not_flagged(self):
+        self.reviewed(self.to_verify())
+        self.assertNotIn("This PR changes", (self.kept() / "ai-review.md").read_text(encoding="utf-8"))
+
+
+class StandardsEdits(unittest.TestCase):
+    def test_a_file_changed_committed_or_not_is_seen(self):
+        work = Path(tempfile.mkdtemp())
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false", *args], cwd=work, check=True, capture_output=True, text=True).stdout.strip()
+
+        git("init", "-q")
+        git("commit", "-qm", "base", "--allow-empty")
+        base, path = git("rev-parse", "HEAD"), ".workshop/standards.md"
+        self.assertFalse(Tools().edits(work, base, path))
+        (work / ".workshop").mkdir()
+        (work / path).write_text("- one\n")
+        self.assertTrue(Tools().edits(work, base, path))  # new, and untracked
+        git("add", path)
+        git("commit", "-qm", "add")
+        self.assertTrue(Tools().edits(work, base, path))
+        added = git("rev-parse", "HEAD")
+        self.assertFalse(Tools().edits(work, added, path))
+        (work / path).unlink()
+        self.assertTrue(Tools().edits(work, added, path))
+
 
 class TableAsPrBody(Case):
     def test_a_run_without_pr_text_opens_its_pr_with_the_builders_table(self):

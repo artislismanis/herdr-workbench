@@ -1,0 +1,37 @@
+diff --git a/workshop/cost.py b/workshop/cost.py
+index e77c6a8..60b8ffb 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -76,18 +76,21 @@ def background(work: Path, since: float) -> set[str]:
+     ended: set[str] = set()
+     # Only the fields Claude Code writes itself: anything an agent reads or runs can quote a notice.
+     for path in transcripts(work).glob("*.jsonl"):
+-        if path.stat().st_mtime < since:
++        try:
++            if path.stat().st_mtime < since:
++                continue
++            for entry in entries(path):
++                result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
++                if task := result.get("backgroundTaskId"):
++                    started.add(task)
++                if result.get("status") == "async_launched" and (task := result.get("agentId")):
++                    started.add(task)
++                if "task_type" in result and (task := result.get("task_id")):  # stopping a task sends no notice
++                    ended.add(task)
++                if found := TASK_ID.search(notice(entry)):  # the first: the event text after it can hold anything
++                    ended.add(found[1])
++        except Exception:  # one transcript mustn't stop a tick
+             continue
+-        for entry in entries(path):
+-            result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
+-            if task := result.get("backgroundTaskId"):
+-                started.add(task)
+-            if result.get("status") == "async_launched" and (task := result.get("agentId")):
+-                started.add(task)
+-            if "task_type" in result and (task := result.get("task_id")):  # stopping a task sends no notice
+-                ended.add(task)
+-            if found := TASK_ID.search(notice(entry)):  # the first: the event text after it can hold anything
+-                ended.add(found[1])
+     return started - ended
+ 
+ 

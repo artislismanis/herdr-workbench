@@ -988,6 +988,10 @@ class Tools:
         """The files that differ between two snapshots. Trees, as a file that was already modified looks the same to git status."""
         return _names(work, "diff-tree", "-r", "--name-only", before, after)
 
+    def edits(self, work: Path, since: str, path: str) -> bool:
+        """Whether a file differs from the commit, committed or not. No snapshot, which would cost the review its own."""
+        return bool(_names(work, "diff", "--name-only", since, "--", path)) or bool(run("git", "status", "--porcelain", "--untracked-files=all", "--", path, cwd=work).strip())
+
     def patch(self, work: Path, before: str, after: str) -> str:
         """The diff between two commits or trees, as text."""
         done = subprocess.run(["git", "diff", "--no-ext-diff", "--no-textconv", before, after, "--"], cwd=work, capture_output=True)

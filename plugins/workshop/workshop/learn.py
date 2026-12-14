@@ -23,7 +23,7 @@ FAILING = {"CHANGES_NEEDED", "FAILED", "REQUEST_CHANGES", "COMMENTS", "FIXED", "
 QA_TAIL = 3_000  # where a failed qa's key is read, from the end of its output, not what the sweep sees
 SAID = ("## On the PR", "## Thread on")  # the headings of what people said, in a reply's brief
 # Where a repo's rules live, besides the standing decisions, so one that nothing matches can be deleted.
-RULE_FILES = ("CLAUDE.md", "REVIEW.md", ".workshop/prompts/*.md", ".claude/skills/verify/SKILL.md")
+RULE_FILES = ("CLAUDE.md", "REVIEW.md", ".workshop/standards.md", ".workshop/prompts/*.md", ".claude/skills/verify/SKILL.md")
 GUARDS = ("lint", "test", "qa", "standard", "prompt")  # cheapest that enforces first
 COUNTED = ("blocking", "needs you")  # the findings that send work back
 # A `path:line` in prose. It can't start after a slash, so a URL or a path outside the worktree is no match.
