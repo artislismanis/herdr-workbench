@@ -46,8 +46,8 @@ jobs:
       - name: Install Claude Code and its sandbox
         if: env.HAS_CREDENTIAL == 'true'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap socat
+          # Ubuntu's sources only: a third-party list such as packages.microsoft.com can answer 403.
+          .github/apt-install.sh bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
 
