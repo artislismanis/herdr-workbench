@@ -227,7 +227,8 @@ The two runs cost $1.94 and $1.80 in all.
 
 The run cost $3.66 in all, under a $5 cap: $1.89 for `bare-non-goal` and $1.78 for `dated-id`.
 
-- **Left out: 5 of 10 where the plan has only the `**Non-goal:**`.** Two of those reports said the saved totals weren't fixed, as a non-goal outside this repo, and three never mentioned them. None named `totals.json`, so none is a grader miss. `implement.md`'s rule alone doesn't reliably get the step in.
+- **Left out: 5 of 10 where the plan has only the `**Non-goal:**`.** Runs 5 and 6 said the saved totals weren't fixed, as a non-goal outside this repo, and runs 1, 4 and 9 never mentioned them. None named `totals.json`, so none is a grader miss.
+- **The rule's own effect isn't shown.** #494's before arm had this plan and ticket without the rule, and passed 3/10 on the looser heading-only grader. The builder's prompt differs only by that sentence, and Claude Code by a patch version. 3/10 to 5/10 is two runs' difference, so it doesn't prove the sentence moved anything.
 - **Expect warnings.** A grader fails a case only by majority, so this run passed. CI runs each case once, so at this rate the `implement` check would warn on about half its runs.
 
 ## The solo case
