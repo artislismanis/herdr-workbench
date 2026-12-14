@@ -6,9 +6,9 @@ Tests patch names on `workshop.__main__`. When code moves out of it into other m
 from unittest import mock
 
 from workshop import __main__ as cli
-from workshop import finishing, launch, tick
+from workshop import finishing, launch, merging, tick
 
-MODULES = [cli, launch, tick, finishing]
+MODULES = [cli, launch, tick, finishing, merging]
 
 
 class Everywhere:
