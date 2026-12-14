@@ -8,7 +8,7 @@ The standards this change is judged by are in `{standards}`: read them before yo
 
 The task list is in `{run}/tasks.md`. {commits}
 
-Write the PR description to `{run}/implement.md`: what changed and why, and what a person still needs to check. If something must be done by hand when this ships, such as a data refresh, list it under a `## Release steps` heading. A check that can only run once the PR has merged, such as reading the runs a config change starts, goes under a `## After merge` heading, as a command with the output it must give. An agent runs those checks after the merge. Leave each heading out when there's nothing.
+Write the PR description to `{run}/implement.md`: what changed and why, and what a person still needs to check. If something must be done by hand when this ships, such as a data refresh, list it under a `## Release steps` heading. Anything the ticket or task list says must be done by hand then is one, even when it's outside this repo and no code changes it. Put it under that heading, not only in what a person still needs to check. A check that can only run once the PR has merged, such as reading the runs a config change starts, goes under a `## After merge` heading, as a command with the output it must give. An agent runs those checks after the merge. Leave each heading out when there's nothing.
 
 The description also has these sections, which workshop reads, so keep their form:
 
