@@ -3,6 +3,7 @@ noise, send-back rate and cost per review. For any other step, each grader's pas
 implement's runs also get check.py's verdicts on the files they left.
 Usage: score.py <aggregate-result.json> --out <folder> [--step NAME] [--effort E]
 
+A case run.sh reused (cache.py) keeps the score it got when it ran.
 Writes report.md and report.json, and exits 1 when a case fails by majority, or a run left its sandbox or read the answers.
 A run it can't grade, or that did either, is unknown, never 0: it's left out of the averages and counted."""
 
@@ -273,10 +274,23 @@ def header(result: dict[str, Any], effort: str, runs: list[list[dict[str, Any]]]
     }
 
 
+def stored(case: dict[str, Any]) -> dict[str, Any]:
+    """A reused case's score, as it was: nothing is graded, judged or checked again."""
+    return {**case["reused"]["scored"], "reused_from": case["reused"]["from"]}
+
+
+def paid(cases: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    """The runs this invocation paid for."""
+    return [run for case in cases if "reused_from" not in case for run in case[kind]]
+
+
 def score(result: dict[str, Any], effort: str = "", ask: Judge = judge, code: Callable[[Path], str] = change) -> dict[str, Any]:
     root = Path(result["suite"]["root"])
     cases = []
     for case in result["cases"]:
+        if "reused" in case:
+            cases.append(stored(case))
+            continue
         folder = root / case["dir"]
         bugs = {g["name"]: g["config"]["criteria"] for g in case["graders"] if g["name"].startswith("found-")}
         rated, voting, shows = severities(folder), votes(folder), code(folder)
@@ -289,8 +303,8 @@ def score(result: dict[str, Any], effort: str = "", ask: Judge = judge, code: Ca
     return {
         **header(result, effort, [case["reviews"] for case in cases]),
         "overall": totals(everything),
-        "judge_usd": sum(r["runner_judge_usd"] + r["judge_usd"] for r in everything),
-        "total_usd": result.get("costUsd", 0) + sum(r["judge_usd"] for r in everything),
+        "judge_usd": sum(r["runner_judge_usd"] + r["judge_usd"] for r in paid(cases, "reviews")),
+        "total_usd": result.get("costUsd", 0) + sum(r["judge_usd"] for r in paid(cases, "reviews")),
         "passed": bool(cases) and not any(case["failed"] for case in cases),
         "cases": cases,
     }
@@ -328,6 +342,16 @@ def opening(scored: dict[str, Any], title: str) -> list[str]:
     return lines
 
 
+def marked(case: dict[str, Any], outcome: str) -> str:
+    return f"{outcome} (reused)" if "reused_from" in case else outcome
+
+
+def reuses(cases: list[dict[str, Any]]) -> list[str]:
+    """The reused section of a report."""
+    lines = [f"- {case['name']}: reused from {case['reused_from']}" for case in cases if "reused_from" in case]
+    return ["", "## Reused", "", *lines] if lines else []
+
+
 STOPPED = "**The runner stopped early, so some runs are missing.**"
 
 
@@ -342,7 +366,7 @@ def markdown(scored: dict[str, Any], title: str = "ai-review evals") -> str:
         outcome = "FAIL" if case["failed"] else "pass"
         if case["report_only"]:
             outcome += " (report only)"
-        lines.append(row(case["name"], case, outcome if gated else "not gated"))
+        lines.append(row(case["name"], case, marked(case, outcome if gated else "not gated")))
     overall = "pass" if scored["passed"] else "FAIL"
     lines.append(row("**Overall**", scored["overall"], overall if gated else "not gated"))
     lines += ["", f"Judges cost ${scored['judge_usd']:.2f}, apart from cost per review. ${scored['total_usd']:.2f} in all, at API prices."]
@@ -361,6 +385,7 @@ def markdown(scored: dict[str, Any], title: str = "ai-review evals") -> str:
     for heading, found_lines in sections.items():
         if found_lines:
             lines += ["", f"## {heading}", "", *found_lines]
+    lines += reuses(scored["cases"])
     lines += judged(scored["cases"])
     return "\n".join(lines) + "\n"
 
@@ -407,6 +432,9 @@ def checked(run: dict[str, Any], check: Callable[[dict[str, Any]], tuple[dict[st
 def score_plain(result: dict[str, Any], effort: str = "", inspect: Inspect | None = None) -> dict[str, Any]:
     cases = []
     for case in result["cases"]:
+        if "reused" in case:
+            cases.append(stored(case))
+            continue
         check = inspect(Path(result["suite"]["root"]) / case["dir"]) if inspect else None
         runs = [checked(run, check) if check else plain_run(run) for run in case["arms"]["with"]]
         failed = failures(runs, lambda name: name not in LEAKS and not name.startswith("seen-"))
@@ -415,7 +443,7 @@ def score_plain(result: dict[str, Any], effort: str = "", inspect: Inspect | Non
     return {
         **header(result, effort, [case["results"] for case in cases]),
         "overall": plain_totals(everything),
-        "judge_usd": sum(r["runner_judge_usd"] for r in everything),
+        "judge_usd": sum(r["runner_judge_usd"] for r in paid(cases, "results")),
         "total_usd": result.get("costUsd", 0),
         "passed": bool(cases) and not any(case["failed"] for case in cases),
         "cases": cases,
@@ -423,13 +451,13 @@ def score_plain(result: dict[str, Any], effort: str = "", inspect: Inspect | Non
 
 
 def plain_markdown(scored: dict[str, Any], title: str) -> str:
-    def row(name: str, numbers: dict[str, Any], failed: bool) -> str:
+    def row(name: str, numbers: dict[str, Any], outcome: str) -> str:
         graders = ", ".join(f"{grader} {n['passed']}/{n['graded']}" for grader, n in sorted(numbers["graders"].items())) or "unknown"
-        return f"| {name} | {graders} | {shown(numbers['cost_per_run_usd'], '${:.2f}')} | {numbers['runs']} | {numbers['unknown']} | {'FAIL' if failed else 'pass'} |"
+        return f"| {name} | {graders} | {shown(numbers['cost_per_run_usd'], '${:.2f}')} | {numbers['runs']} | {numbers['unknown']} | {outcome} |"
 
     lines = [*opening(scored, title), "| Case | Graders passed | Cost per run | Runs | Unknown | Result |", f"|{' --- |' * 6}"]
-    lines += [row(case["name"], case, bool(case["failed"])) for case in scored["cases"]]
-    lines.append(row("**Overall**", scored["overall"], not scored["passed"]))
+    lines += [row(case["name"], case, marked(case, "FAIL" if case["failed"] else "pass")) for case in scored["cases"]]
+    lines.append(row("**Overall**", scored["overall"], "pass" if scored["passed"] else "FAIL"))
     lines += ["", f"The graders' judges cost ${scored['judge_usd']:.2f}, apart from cost per run. ${scored['total_usd']:.2f} in all, at API prices."]
     if scored["partial"]:
         lines += ["", STOPPED]
@@ -441,6 +469,7 @@ def plain_markdown(scored: dict[str, Any], title: str) -> str:
     for title_of, found in sections.items():
         if found:
             lines += ["", f"## {title_of}", "", *found]
+    lines += reuses(scored["cases"])
     lines += judged(scored["cases"])
     return "\n".join(lines) + "\n"
 
