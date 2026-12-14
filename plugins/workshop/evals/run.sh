@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs one step's eval cases against a real Claude, then scores them. CI and local runs both use this.
 # The step is ai-review unless --step names another. Model, effort and tools default to the step's in steps.toml.
+# --step solo plans and builds in one session, with what ticket-solo's shared agent gets.
 # It costs real usage. It exits 3 when a run ended on an API error, which no score can show, so rerun it.
 # It runs one case at a time, and starts no more after a run that ended on an API error, such as a limit.
 # --runs sets the runs a case, 1 unless it says more. --max-cost-usd raises the cost cap for the whole suite.
@@ -34,10 +35,16 @@ case "$runs" in '' | *[!0-9]* | 0*) usage ;; esac
 # One setting of the step. For tools, those a real run gives it, as far as the runner takes them: all of
 # them where the step names none, as only a read-only step is cut down.
 setting() {
-  python3 -I -c 'import sys, tomllib
-step = tomllib.load(open(sys.argv[1], "rb"))["step"][sys.argv[2]]
+  python3 -I -B -c 'import sys, tomllib
+sys.path.insert(0, sys.argv[1])
+from workshop.pipeline import SHIPPED, blocks, expand
+if sys.argv[2] == "solo":
+    solo = expand(tomllib.loads((SHIPPED / "ticket-solo.toml").read_text()), "ticket-solo")
+    step = next(s for s in solo["steps"] if s["id"] == "implement")
+else:
+    step = blocks()[sys.argv[2]]
 takes = ("Bash", "Write", "Edit")
-print(*([t for t in step.get("tools", takes) if t in takes] if sys.argv[3] == "tools" else [step[sys.argv[3]]]))' "$plugin/steps.toml" "$step" "$1"
+print(*([t for t in step.get("tools", takes) if t in takes] if sys.argv[3] == "tools" else [step[sys.argv[3]]]))' "$plugin" "$step" "$1"
 }
 tools=$(setting tools)
 [ -n "$model" ] || model=$(setting model)
@@ -58,8 +65,8 @@ else
   # The runner seals what it keeps, mode 000.
   trap 'chmod -R u+rwX "$scratch"; rm -rf "$scratch"' EXIT
 fi
-# score.py checks the files an implement run leaves, so the runner must keep them until then.
-[ "$step" != implement ] || keeping=--keep-temp
+# score.py checks the files a building run leaves, so the runner must keep them until then.
+case "$step" in implement | solo) keeping=--keep-temp ;; esac
 
 # The runner has no effort flag.
 export CLAUDE_CODE_EFFORT_LEVEL=$effort
