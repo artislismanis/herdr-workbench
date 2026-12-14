@@ -5,9 +5,7 @@
         "api",
         "repos/acme/widgets/pulls/1"
       ],
-      "stdout": {
-        "stack": null
-      },
+      "stdout": {},
       "code": 0
     },
     {

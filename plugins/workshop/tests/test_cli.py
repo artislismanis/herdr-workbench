@@ -391,7 +391,7 @@ class StackLayers(unittest.TestCase):
 
         def answer(*argv):
             if argv[2] == "repos/o/r/pulls/3":
-                return {"number": 3, "stack": record}
+                return {"number": 3} if record is None else {"number": 3, "stack": record}
             if argv[2] == "repos/o/r/stacks/7":
                 return {"number": 7, "base": {"ref": "main"}, "pull_requests": layers}
             head = argv[2].rsplit("...", 1)[1]
@@ -402,9 +402,11 @@ class StackLayers(unittest.TestCase):
             found = Tools.__new__(Tools).stale_below(self.URL)
         return found, [c.args[2].removeprefix("repos/o/r/") for c in asked.call_args_list]
 
-    def test_a_pr_with_nothing_below_it_costs_one_read(self):
-        for position in (None, 1):
-            self.assertEqual(self.below(position), (None, ["pulls/3"]))
+    def test_the_bottom_of_a_stack_costs_one_read(self):
+        self.assertEqual(self.below(1), (None, ["pulls/3"]))
+
+    def test_a_record_with_no_stack_key_is_in_no_stack(self):
+        self.assertEqual(self.below(None), (None, ["pulls/3"]))
 
     def test_each_layer_below_is_compared_with_its_own_base_and_not_the_pr_itself(self):
         found, asked = self.below(3, behind={"sha3": 1})
@@ -420,11 +422,6 @@ class StackLayers(unittest.TestCase):
         found, asked = self.below(3, behind={"sha1": 5, "sha2": 1}, merged=(1,))
         self.assertEqual(found, {"url": "https://github.com/o/r/pull/2", "branch": "main", "behind": 1})
         self.assertNotIn("compare/main...sha1", asked)
-
-    def test_an_answer_that_says_nothing_of_stacks_is_not_taken_for_none(self):
-        with mock.patch("workshop.tools.run_json", return_value={"number": 3}), self.assertRaisesRegex(ToolError, "didn't say whether .* is in a stack"):
-            from workshop.tools import Tools
-            Tools.__new__(Tools).stale_below(self.URL)
 
 class StaleLayer(unittest.TestCase):
     """A two-layer stack, merged from the top. The reads are the real ones, so only GitHub is stood in for."""
@@ -445,7 +442,7 @@ class StaleLayer(unittest.TestCase):
 
     def answer(self, *argv):
         if argv[2] == "repos/o/r/pulls/2":
-            return {"stack": self.stack}
+            return {} if self.stack is None else {"stack": self.stack}
         if argv[2] == "repos/o/r/stacks/7":
             return {"pull_requests": [{"number": 1, "state": "open", "html_url": self.BOTTOM, "head": {"sha": "sha1"}, "base": {"ref": "main"}}, {"number": 2, "state": "open", "html_url": self.TOP, "head": {"sha": "sha2"}, "base": {"ref": "layer1"}}]}
         self.assertEqual(argv[2], "repos/o/r/compare/main...sha1")
