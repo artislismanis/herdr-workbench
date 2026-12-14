@@ -656,6 +656,10 @@ class Key(unittest.TestCase):
 
             with self.subTest(prompt=changed), mock.patch.object(cache.render, "render", edited):
                 self.assertNotEqual(self.key("solo"), before)
+        # The implement case's graders are no input of the solo case beside it.
+        with (self.root / "implement" / "dated-id" / "graders" / "report.md").open("a") as grader:
+            grader.write("\n# changed\n")
+        self.assertEqual(self.key("solo"), before)
 
 
 class Cached(unittest.TestCase):
