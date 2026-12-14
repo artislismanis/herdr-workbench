@@ -1,4 +1,4 @@
-Build the change in the task list, following this repo's conventions. Add tests for the behaviour you change, and check your work with the repo's own commands from its CLAUDE.md, README or package config.
+Build the change the task list asks for, following this repo's conventions. It gives the outcome and the constraints: the approach is yours. Add tests for the behaviour you change, and check your work with the repo's own commands from its CLAUDE.md, README or package config.
 
 Match the repo's style: its naming, formatting and idiom. Where the standards and the surrounding code differ, follow the standards, as a flaw already there is no reason to add another. A better approach than the code nearby is fine when it's in scope.
 
@@ -8,11 +8,13 @@ The standards this change is judged by are in `{standards}`: read them before yo
 
 The task list is in `{run}/tasks.md`. {commits}
 
+Where the code shows a better way than the task list's, take it, and say so under `## Departures`. A departure that changes the scope or what done looks like, or alters an `**Invariant:**`, is not yours to make: don't build it, and ask in `{run}/ask.md`.
+
 Write the PR description to `{run}/implement.md`: what changed and why, and what a person still needs to check. If something must be done by hand when this ships, such as a data refresh, list it under a `## Release steps` heading. A check that can only run once the PR has merged, such as reading the runs a config change starts, goes under a `## After merge` heading, as a command with the output it must give. An agent runs those checks after the merge. Leave each heading out when there's nothing.
 
 The description also has these sections, which workshop reads, so keep their form:
 
-- `## Departures`: a bullet for each place you knowingly left the surrounding code's way or a standard, naming the standard by its ID, with your reason. The reviewer weighs the reason. Leave the heading out when there are none.
+- `## Departures`: a bullet for each place you knowingly left the surrounding code's way, a standard or the task list, with your reason. Name a standard by its ID. For the task list, say what it said, what you did instead and why. The reviewer weighs the reason. Leave the heading out when there are none.
 - `## Acceptance criteria`: a table with the columns `| Criterion | Status | Evidence |`, with a row for each item in the ticket's Done when, or each requirement where it has none. Status is `pass`, `fail` or `unverified`. Evidence is something a person can rerun: a test's name, a command and what it printed, or a file and line. A `pass` needs evidence, and a `fail` sends the work back. Say `unverified` where you couldn't check.
 - `## Regression test`, only where the task list says `Bug: yes`: a `Test:` line with the id the repo's test command takes, such as `tests/test_cost.py::test_keeps_lines`, and a `Files:` line with the test files to lay over the base, comma separated. The test must fail without your fix, for the bug's own reason, and pass with it.
 - `## How to revert`: usually `Revert the squash commit.` Say more where a data, schema or config change makes it more than that.

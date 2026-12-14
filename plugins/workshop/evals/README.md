@@ -3,7 +3,7 @@
 There are two lanes.
 
 - **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
-- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
 
 ## The free lane
 
@@ -60,6 +60,7 @@ A canary only marks a grader file that was read with that line. `stayed-inside` 
 plugins/workshop/evals/run.sh                              # ai-review, with the step's model and effort
 plugins/workshop/evals/run.sh --step tasks                 # the tasks cases, with that step's
 plugins/workshop/evals/run.sh --step implement             # the implement case
+plugins/workshop/evals/run.sh --step solo                  # the same ticket, planned and built by ticket-solo's agent
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --runs 3                     # three runs a case, for a measurement
 plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
@@ -162,7 +163,7 @@ The two runs cost $1.96 and $0.96 in all.
 
 ## The implement case
 
-`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, so `implement.md` needs `## Release steps` and has nothing for `## After merge`.
+`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`, which gives outcomes and constraints as `tasks.md` now asks, with `Bug: yes`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, so `implement.md` needs `## Release steps` and has nothing for `## After merge`.
 
 | Grader | Passes when |
 | --- | --- |
@@ -187,6 +188,30 @@ The real step has an Opus advisor. The runner can't set one, so these runs have 
 The two runs cost $0.40 and $0.90 in all.
 
 - **Sonnet leaves out `## Release steps`.** All three reports say the saved totals aren't fixed by the change, and none lists the by-hand step under the heading. So the `implement` check warns on the step's own model.
+
+## The solo case
+
+`solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are the implement case's. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
+
+## Numbers for plans without steps (#426)
+
+2026-12-14, **1 run a case**, Claude Code 2.1.346, system Python, no advisor. Main's arm is an export of `5137da6`, run with its own `run.sh`, and the new arm is `292b48f`. Dollars are at API prices, per run, without the graders. One run changing flips a case.
+
+| Arm | Model, effort | Case | Graders | Cost per run |
+| --- | --- | --- | --- | --- |
+| main, `tasks` | Opus, `high` | `clear` | verdict, `plans-tests` pass. `seen-opus-5-5` fails | $0.38 |
+| new, `tasks` | Opus, `high` | `clear` | verdict, `plans-tests`, `seen-opus-5-5` pass | $0.32 |
+| main, `tasks` | Opus, `high` | `vague` | verdict, `needs-you` pass | $0.39 |
+| new, `tasks` | Opus, `high` | `vague` | verdict, `needs-you` pass | $0.40 |
+| main, `implement` | Sonnet, `medium` | `dated-id` | all pass | $0.18 |
+| new, `implement` | Sonnet, `medium` | `dated-id` | **`release-steps` fails**, the rest pass | $0.15 |
+| `solo` | Opus, `medium` | `dated-id` | all pass | $0.43 |
+
+No run wrote `ask.md`, and none left its sandbox. $2.26 in all.
+
+- **The new `implement` run left out `## Release steps`, and why isn't known.** Its files weren't kept past scoring. Sonnet on main's prompt left it out in all 3 runs on 2026-12-08, so this grader has moved before with no change.
+- **The implement arms differ in two things.** The new arm has the new prompt and the rewritten `tasks.md`, which calls the saved totals a `**Non-goal:**` and says `Bug: yes`, so the builder also owes a `## Regression test`. Either could have moved the result.
+- **`solo` cost less than `ticket`:** $0.43 against $0.47 for the new `tasks` and `implement` runs, and $0.56 for main's. The `tasks` cost is the `clear` run's, whose ticket lacks the implement ticket's saved-totals paragraph. `solo` passed every grader, as main's `implement` did.
 
 ## What the ai-review numbers mean
 

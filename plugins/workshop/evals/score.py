@@ -1,6 +1,6 @@
 """Scores the eval runner's result. For ai-review, finding by finding: recall, precision, severity (severity.md),
 noise, send-back rate and cost per review. For any other step, each grader's passes and cost per run, with no judge.
-implement's runs also get check.py's verdicts on the files they left.
+implement's and solo's runs also get check.py's verdicts on the files they left.
 Usage: score.py <aggregate-result.json> --out <folder> [--step NAME] [--effort E]
 
 A case run.sh reused (cache.py) keeps the score it got when it ran.
@@ -487,7 +487,7 @@ def main(argv: list[str], ask: Judge = judge, code: Callable[[Path], str] = chan
         print(f"score.py: no result to score: {error}", file=sys.stderr)
         return 1
     judged = args.step == "ai-review"
-    inspect = checker if args.step == "implement" else None
+    inspect = checker if args.step in ("implement", "solo") else None
     scored = score(result, args.effort, ask, code) if judged else score_plain(result, args.effort, inspect)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "report.json").write_text(json.dumps(scored, indent=2) + "\n", encoding="utf-8")
