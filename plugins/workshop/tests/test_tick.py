@@ -129,6 +129,12 @@ class FinishMerges(unittest.TestCase):
         self.assertIn(self.URL, self.finish())
         self.tools.merge.assert_not_called()
 
+    def test_an_update_with_none_of_the_earlier_checks_is_not_merged(self):
+        self.approved_with_evals()
+        self.checks, self.now = [{"name": "cla", "state": "SUCCESS", "link": ""}], 1000.0 + 400
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+
     def test_not_knowing_what_is_required_waits_for_every_earlier_check(self):
         self.approved_with_evals()
         self.tools.required_checks.side_effect = ToolError("403")

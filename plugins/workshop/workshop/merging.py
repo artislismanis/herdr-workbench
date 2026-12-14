@@ -89,11 +89,12 @@ def carries(engine: Engine, url: str, pending: dict[str, Any], head: str) -> boo
 def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks: list[dict[str, str]]) -> bool:
     """Whether the update's checks are all in. Right after a push the list is empty or partial, so each check the approved commit had is waited for.
 
-    One still absent after CI_RERUN_WINDOW isn't, unless the base requires it. The base's required checks count whether or not they've started.
+    One still absent after CI_RERUN_WINDOW isn't, once at least one other of them is back, unless the base requires it.
+    The base's required checks count whether or not they've started.
     """
     waited = engine.clock() - pending["since"]
     before, present = set(pending["checks"]), {c["name"] for c in checks}
-    if waited < CI_SETTLE or unfinished(checks) or before and not present:
+    if waited < CI_SETTLE or unfinished(checks) or before and not before & present:
         return False
     if not before <= present and waited < CI_RERUN_WINDOW:
         return False
