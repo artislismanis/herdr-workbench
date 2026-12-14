@@ -193,9 +193,7 @@ class Recorded(unittest.TestCase):
             else:
                 unconfirmed.add(" ".join(what[:2]))
         writes = {"pr create", "pr edit", "pr merge", "pr review"}  # they change GitHub, and answer a URL or nothing
-        graphql = {what for what in unconfirmed if what.startswith("graphql ")}
-        self.assertEqual(unconfirmed - graphql, writes)
-        self.assertEqual(len(graphql), 2)  # Copilot's reviews and the open threads: nobody has recorded them
+        self.assertEqual(unconfirmed, writes)
 
     def test_copilot_is_spelled_as_github_spells_it(self):
         def said(answers):
