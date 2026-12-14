@@ -519,6 +519,8 @@ class Cached(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
         self.store = folder / "workshop-eval-cache"
+        # In CI, run.sh names the Actions run as a stored case's source, so these tests leave it out.
+        self.enterContext(mock.patch.dict(os.environ, {"GITHUB_RUN_ID": ""}))
 
     def run_it(self, *flags, clear=None, vague=None, exits=None, cached=True):
         """The cases the runner was called for, the exit code, the output and report.json."""
