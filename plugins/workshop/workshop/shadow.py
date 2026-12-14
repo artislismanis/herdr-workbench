@@ -4,8 +4,8 @@ The paths, size and source set the ceiling. A reviewer's view, which a ticket's 
 import math
 import re
 import tomllib
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +81,10 @@ class Policy:
 
     def never_auto(self, path: str) -> list[str]:
         return [rule.purpose for rule in self.matching(path) if rule.never_auto]
+
+    def with_checks(self, paths: Collection[str]) -> "Policy":
+        """This policy, with these paths as files that set checks too: ones only their contents say it of."""
+        return replace(self, rules=(*self.rules, _never("files that set checks", test=frozenset(paths).__contains__)))
 
 
 def _rule(raw: Any) -> Rule:
