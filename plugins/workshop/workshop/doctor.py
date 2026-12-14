@@ -19,7 +19,7 @@ from .engine_base import PENDING, STOPS
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
-from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, standards, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
 from .quarantine import label_for, standing
 from .shell import ToolError, run
 from .sources import JiraSource, make_source
@@ -321,6 +321,23 @@ def pipelines(name: str, path: Path, named: list[str]) -> tuple[Result, list[dic
     return Result(f"{name} pipelines", not broken, "; ".join(broken), ", ".join(mine) or "workshop's own"), loaded
 
 
+def left_out(name: str, path: Path, named: list[str]) -> Result:
+    """A pipeline of yours replaces workshop's whole, so a step workshop adds later never reaches it. Says which ones it lacks."""
+    lacking = []
+    for pipeline in dict.fromkeys(named):
+        if pipeline_source(pipeline, path, name) == "workshop" or (ours := shipped_steps(pipeline)) is None:
+            continue
+        try:
+            mine = load(pipeline, path, name)
+        except (PipelineError, OSError):
+            continue  # pipelines() reports it
+        have = {step["id"] for step in mine["steps"]} | set(mine.get("skips", []))
+        if missing := [f"`{step}`" for step in ours if step not in have]:
+            lacking.append(f"{pipeline} pipeline has no {', '.join(missing)}, which workshop's own has")
+    note = f"warning: {'; '.join(lacking)}. List them, or name them in skips if you left them out on purpose" if lacking else ""
+    return Result(f"{name} pipeline steps", True, note=note)
+
+
 def _call(argv: list[str], cwd: Path | None = None, token: str = "", stdin: str = "") -> subprocess.CompletedProcess[str]:
     """gh or git, with the agent token where one is given and your login otherwise. Never one that stops to ask."""
     env = os.environ | token_env(token) | {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
@@ -463,7 +480,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     found, loaded = pipelines(name, path, named)
     used += loaded
-    results += [found, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
+    results += [found, left_out(name, path, named), prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
     results.append(source_check(name, repo, jira))
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))

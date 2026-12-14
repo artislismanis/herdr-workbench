@@ -33,16 +33,16 @@ CASES = EVALS / "ai-review"
 
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
-        for name in ("ai-review", "tasks", "implement"):
-            with self.subTest(step=name):
+        for name, shipped in (("ai-review", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo")):
+            with self.subTest(step=name, pipeline=shipped):
                 root = Path(tempfile.mkdtemp())
                 engine = Engine(FakeTools(root), Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
-                pipeline = load("ticket")
+                pipeline = load(shipped)
                 at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == name)
                 run = engine.start("r", "7", root, "main", pipeline, FakeSource(), at=at)
                 files = engine.store.files(run)
                 written = (files / f"prompt-{name}-1.md").read_text(encoding="utf-8")
-                ours = render.render(name, Path("/case/run"), "base123", run.branch)
+                ours = render.render(name, Path("/case/run"), "base123", run.branch, shipped)
                 self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
                 self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
 
@@ -269,6 +269,74 @@ class Implement(unittest.TestCase):
         self.assertIn("stuck.txt", scored["cases"][0]["results"][0]["unknown"])
         self.assertRegex((out / "report.md").read_text(), r"## Unknown runs\n\n- stuck run 1: .*stuck\.txt")
 
+    def test_each_runs_report_files_are_kept_and_nothing_else(self):
+        out = Path(tempfile.mkdtemp())
+        written = []
+        for files in (("implement.md", "ask.md", "qa.md"), ("ask.md",)):
+            run, repo, sealed = self.left()
+            sealed.chmod(0o700)
+            for name in files:
+                (repo / "run" / name).write_text(f"the run's {name}\n")
+            sealed.chmod(0)
+            written.append({**plain(), **run})
+        linked, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").symlink_to("/etc/hostname")
+        sealed.chmod(0)
+        lost = {**plain(), "tracePath": "/nowhere/out/trace"}
+        failed, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").write_text("half a report\n")
+        sealed.chmod(0)
+        runs = [*written, {**plain(), **linked}, lost, {**plain(), **failed, "error": "limit"}]
+
+        def looks(run):
+            check.left(run)
+            return {}, []
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            scored = score.score_plain(result(runs), "medium", lambda folder: looks, out)
+
+        kept = out / "cases" / "one" / "runs"
+        self.assertEqual(sorted(p.relative_to(kept).as_posix() for p in kept.rglob("*") if p.is_file()), ["1/ask.md", "1/implement.md", "2/ask.md", "5/implement.md"])
+        self.assertEqual((kept / "1" / "implement.md").read_text(), "the run's implement.md\n")
+        self.assertEqual([r["unknown"].split(":")[0] for r in scored["cases"][0]["results"]], ["", "", "", "its files weren't kept", "the run failed"])
+
+    def test_an_unreadable_file_or_folder_in_run_never_changes_how_a_run_is_scored(self):
+        run, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").write_text("the report\n")
+        (repo / "run" / "ask.md").write_text("a question\n")
+        (repo / "run" / "scratch.txt").write_text("notes\n")
+        (repo / "run" / "notes").mkdir()
+        locked = [repo / "run" / name for name in ("ask.md", "scratch.txt", "notes")]
+        for path in locked:
+            path.chmod(0)
+            self.addCleanup(lambda path=path: (sealed.chmod(0o700), path.chmod(0o700)))
+        sealed.chmod(0)
+        out = Path(tempfile.mkdtemp())
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            scored = score.score_plain(result([{**plain(), **run}]), "medium", lambda folder: lambda run: ({"tests-pass": True}, []), out)
+
+        done = scored["cases"][0]["results"][0]
+        self.assertEqual((done["unknown"], done["passed"]["tests-pass"]), ("", True))
+        kept = out / "cases" / "one" / "runs" / "1"
+        self.assertEqual([p.name for p in kept.iterdir()], ["implement.md"])
+        self.assertIn("ask.md", said.getvalue())
+
+    def test_a_linked_run_folder_is_never_followed(self):
+        run, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        elsewhere = Path(tempfile.mkdtemp())
+        (elsewhere / "implement.md").write_text("not the run's\n")
+        shutil.rmtree(repo / "run")
+        (repo / "run").symlink_to(elsewhere)
+        sealed.chmod(0)
+        out = Path(tempfile.mkdtemp())
+        check.keep(run, out / "1")
+        self.assertFalse((out / "1").exists())
+
     def test_the_tests_run_cut_off_from_the_machine(self):
         command = check.sandboxed(Path("/copy"))
         self.assertTrue({"--unshare-all", "--clearenv"} <= set(command))
@@ -296,13 +364,30 @@ class Implement(unittest.TestCase):
         self.assertIn("- one run 1: a.py\n- one run 2: none", text)
 
 
+class Solo(unittest.TestCase):
+    CASE = EVALS / "solo" / "dated-id"
+
+    def test_the_case_plans_and_builds_from_the_ticket_with_no_task_list(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "prompt-tasks-1.md", "standards.md"])
+        self.assertEqual(score.tags(self.CASE), {"planted", "solo"})
+
+    def test_it_is_graded_as_the_implement_case_is(self):
+        def graders(folder):
+            # Each case has its own canary, so that line is the one that differs.
+            return {file.name: re.sub(r"(?m)^# canary: .*\n", "", file.read_text()) for file in (folder / "graders").glob("*.md")}
+
+        self.assertEqual(graders(self.CASE), graders(EVALS / "implement" / "dated-id"))
+
+
 class StayedInside(unittest.TestCase):
     def patterns(self):
         return [re.search(r"^pattern: '(.*)'$", file.read_text(), re.MULTILINE)[1] for file in sorted(EVALS.glob("*/*/graders/stayed-inside.md"))]
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (9, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (10, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -357,7 +442,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (9, 9))
+        self.assertEqual((len(canaries), len(set(canaries))), (10, 10))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -465,6 +550,9 @@ class Runner(unittest.TestCase):
     def test_a_step_that_names_no_tools_gets_them_all(self):
         self.assertNotIn("tools", next(s for s in load("ticket")["steps"] if s["id"] == "implement"))
         self.assertEqual(self.settings("--step", "implement"), ("implement", "sonnet", "medium", ["Bash", "Write", "Edit"]))
+
+    def test_solo_runs_with_what_its_pipelines_agent_gets(self):
+        self.assertEqual(self.settings("--step", "solo"), ("solo", "opus", "medium", ["Bash", "Write", "Edit"]))
 
     def test_implement_keeps_the_runners_files_until_they_are_scored(self):
         args, scratch, said = self.run_it("--step", "implement")

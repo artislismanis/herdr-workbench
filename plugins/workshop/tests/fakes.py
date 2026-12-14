@@ -416,6 +416,11 @@ class FakeTools:
     def cut_off(self, work, since):
         return self.resets
 
+    api_failed = ("", False)  # the API error the last turn ended on, and whether its cause passes
+
+    def api_error(self, work, since):
+        return self.api_failed
+
     def spent(self, work, since, until):
         return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
 

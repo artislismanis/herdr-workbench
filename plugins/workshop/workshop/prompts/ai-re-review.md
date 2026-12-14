@@ -16,6 +16,8 @@ When `{run}/evidence.md` exists, judge every acceptance criterion yourself from 
 
 The standards are in `{standards}`. Judge what changed against them, not the code around it: "consistent with the file" doesn't excuse a defect, and "different from the file" isn't a finding on its own. They are the base branch's, so a change that edits the standards file is still judged by these. A broken standard takes the kind any finding of its class does, and names the standard's ID: a bug, a swallowed error or a missing test is `blocking`.
 
+`{run}/tasks.md`, if it exists, is the plan the builder worked from. Judge the change against what the ticket and the plan say done looks like, not against the plan's steps or approach: another way to the same outcome isn't a finding. Without a plan, judge it against the ticket. A change that alters an `**Invariant:**`, in the ticket or the plan, or that changes the scope or what done looks like, is `needs you`, as only a person can allow it, unless `{run}/answers.md` already accepts it.
+
 `{run}/departures.md`, if it exists, holds the departures the builder listed, with reasons. A stated reason can soften only a code-quality finding, such as naming, structure or duplication. It never softens a correctness, security, edge-case or test finding.
 
 Workshop commits what's left and leaves generated files such as `__pycache__` out, so don't raise those unless a commit holds them.

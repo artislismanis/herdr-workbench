@@ -18,7 +18,8 @@ COPILOT = Rule("Copilot", r"Copilot hasn't reviewed the draft after ", wait=10 *
 CI = Rule("CI pending", r"CI hasn't finished after ")
 GITHUB = Rule("GitHub", r"(?si)\S+ failed: gh \S+ failed: .*(HTTP 50[234]\b|connection (timed out|reset)|i/o timeout|TLS handshake timeout)", wait=5 * 60)
 QUIET = Rule("quiet", r"Agent \S+ showed nothing new for ")  # told to carry on, as a turn frozen by a dropped connection resumes at once
-RULES = (GONE, TIME, COPILOT, CI, GITHUB, QUIET)
+API = Rule("API error", r"\S+ finished without writing \S+, as its last turn ended on a passing API error: ", wait=60)
+RULES = (GONE, TIME, COPILOT, CI, GITHUB, QUIET, API)
 WATCH_MORE = 30 * 60  # how much longer CI pending watches
 FLAKY = "flaky check"  # not in RULES: a red check is no stop, so the ci step asks for it by name
 BUSY = "pane busy"  # not in RULES: herdr refusing a pane whose shell isn't ready is no stop, so the start tries again itself
