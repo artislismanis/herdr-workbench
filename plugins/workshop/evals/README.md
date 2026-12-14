@@ -46,9 +46,7 @@ GH_RECORD="$PWD/gh.json" PATH="$PWD/plugins/workshop/evals/free/bin:$PATH" gh pr
 
 It runs your real `gh`, with your login. Trim what it wrote to the fields workshop reads, and put `acme/widgets` and made-up logins in place of real ones, before you commit it.
 
-Blind grading of two prompts' output, without knowing which wrote which, is a later step.
-
-The paid lane has no held-out cases yet.
+To grade two prompts' output without knowing which wrote which, use the [promotion lane](#promotion-lane).
 
 ## The leak canary
 
@@ -65,15 +63,61 @@ plugins/workshop/evals/run.sh --step implement             # the implement case
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --runs 3                     # three runs a case, for a measurement
 plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
+plugins/workshop/evals/run.sh --cache ~/workshop-eval-cache          # reuse unchanged cases
+plugins/workshop/evals/run.sh --cache ~/workshop-eval-cache --fresh  # run them all, and store what passes
 ```
 
 It costs real usage: a subscription's limits, or API credit. Each case runs once unless `--runs` says more. The report says how many runs it rests on, and with one, that one run changing flips a case.
 
 `run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`. For `implement`, it also copies each run's `run/implement.md` and `run/ask.md`, where it wrote them, to `cases/<name>/runs/<number>/`, numbered as in `report.md`.
 
+### Unchanged cases
+
+With `--cache DIR`, which CI passes, a case that passed is stored, and reused while nothing it depends on changes. The report marks it `(reused)`, says which run it came from, and counts no cost for it. Without the flag nothing is stored or reused, so two local runs sample twice.
+
+`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules; the case's folder and the repo its `place-files.sh` builds, so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
+
+Only a case that passed with every run graded is stored, so a failed or unknown one runs again. A lucky pass stays until an input changes: `--fresh` runs every case again, and so does `gh workflow run prompt-evals-tasks.yml -f fresh=true`. Each run drops the step's entries that no current key names, so those for another model or `--runs` count go too.
+
+The folder has to be named `workshop-eval-cache`. It holds earlier answers, and a run can read it, so `stayed-inside` leaves out a run whose trace names it.
+
+In CI, one Actions cache per step carries the store from run to run. A pull request's runs reach only what that pull request and the default branch saved, and these evals don't run on `main`, so reuse is within one pull request. A change to the harness changes every key, so its first run reruns every case.
+
 CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
+
+## Promotion lane
+
+It compares a step's prompts at a ref, the baseline, with the checkout's, the candidate, on held-out cases: ones whose content never enters the repo, so no prompt is written to fit them. It's local and opt-in, and no workflow runs it. It reports and doesn't gate.
+
+```bash
+python3 -B plugins/workshop/evals/promote.py --step tasks             # against main's prompts
+python3 -B plugins/workshop/evals/promote.py --step ai-review --baseline v1 --runs 3 --max-cost-usd 20 --out /tmp/promote
+```
+
+Both arms are the checkout: its harness, `steps.toml`, model, effort and cases. Only the baseline's `workshop/prompts/` comes from the ref, and for `ai-review` its `standards.md` too. The candidate is the checkout as it is, so uncommitted changes are in it, and the report says so.
+
+- **Blind.** Each side runs in its own copy of the plugin, as `arm-1` and `arm-2` by a coin toss, and each run is graded on its own under that name. `arms.json` says which was which, and is written after both are scored.
+- **Leaks.** A run that read a case's canary, or went where `stayed-inside` looks, is unknown and counted, as with `run.sh`.
+- **Report.** `report.md` and `report.json` in `--out` show each case's numbers side by side. Each arm's own results are under `arms/arm-N/`.
+- **Cost.** About twice a `run.sh` run of the same cases, under one cap: $8 unless `--max-cost-usd` says otherwise, half for each arm. The arms run one after the other, and after an API error in the first, the second doesn't start.
+- **Exit codes.** 3 when an arm hit an API error, 2 when the cap stopped one or a check before any run failed, 1 when an arm left no report, else 0, whatever the cases scored.
+- **Only `tasks` and `ai-review`.** `implement` isn't supported yet, as `check.py` holds every implement case to the files `dated-id` may touch.
+
+### Held-out cases
+
+They live under `<step>/` in `--cases`, else `$WORKSHOP_HELD_OUT`, else `~/.local/share/workshop/held-out` (under `$XDG_DATA_HOME` where it's set). A folder with a `case.yaml` is a case. Any other is a fixture the cases share: held-out cases bring their own, as the committed `build.sh` scripts only know their own cases.
+
+The repo holds only their digests, in `held-out.json`: a sha256 of each folder's paths and bytes, cases and fixtures alike. Before any run, the lane checks that the folders are exactly the committed set, and names each one that isn't. It also refuses a case that a run could read unnoticed.
+
+To add one:
+
+1. Write it as a case under `<step>/<name>/`: `case.yaml`, `prompt.md` tagged with the step, `place-files.sh` and `graders/`, with no name `evals/<step>/` already has. It can use a fixture beside it, which reaches the harness as the committed ones do, such as `$here/../../render.py`.
+2. Give it a canary, as in step 6 of [Add a case from a real round](#add-a-case-from-a-real-round), with `graders/canary.md` and `graders/stayed-inside.md`.
+3. Add its folder to the `pattern` in `stayed-inside.md`, such as `|workshop/held-out` for the default. The sandbox can read `/home`, and nothing else catches a run that opens the source.
+4. Print the digests and put each in `held-out.json`, as `{"<step>": ["sha256:<hex>", ...]}`: `python3 -B plugins/workshop/evals/promote.py --digest ~/.local/share/workshop/held-out/<step>`.
+5. Commit `held-out.json` alone. Any later edit to a case or fixture needs its new digest.
 
 ## The ai-review cases
 
