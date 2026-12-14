@@ -860,6 +860,14 @@ class RetryRules(Case):
         self.parks(self.ends_turn(run), "API error: API Error: Repeated 529 Overloaded errors")
         self.assertEqual(len(self.ruled()), 1)
 
+    def test_a_fresh_steps_agent_is_replaced_after_an_api_error(self):
+        run = self.to_verify()
+        closed = len(self.tools.closed)
+        self.tools.api_failed = (self.LOST, True)
+        run = self.later(self.ends_turn(run), 60)
+        self.assertEqual((run.status, run.phase, run.step_agent, len(self.tools.closed)), ("running", "prompted", "ws-de-1-ai-review-2", closed + 1))
+        self.assertEqual([e["rule"] for e in self.ruled()], ["API error"])
+
     def test_a_usage_limit_is_not_retried(self):
         folder = self.root / "transcripts"
         folder.mkdir()
@@ -908,12 +916,16 @@ class RetryRules(Case):
         self.assertEqual(self.ruled(), [])
 
     def test_a_restarted_step_keeps_the_findings_it_was_sent_back_with(self):
-        for how in ("gone", "past its time limit"):
+        for how in ("gone", "past its time limit", "cut off by an API error"):
             with self.subTest(how):
                 self.setUp()
                 run = self.finish_agent(self.reviewing(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
                 first = self.tools.prompts[-1][1]
-                run = self.gone(run) if how == "gone" else self.later(run, STEP_TIMEOUT + 1)
+                if how == "cut off by an API error":
+                    self.tools.api_failed = (self.LOST, True)
+                    run = self.later(self.ends_turn(run), 60)
+                else:
+                    run = self.gone(run) if how == "gone" else self.later(run, STEP_TIMEOUT + 1)
                 agent, again = self.tools.prompts[-1]
                 self.assertEqual((run.status, agent, len(self.ruled())), ("running", "ws-de-1-implement-3", 1))
                 self.assertEqual(again.replace("implement-3.md`", "implement-2.md`"), first)  # only the prompt's own name moves on
