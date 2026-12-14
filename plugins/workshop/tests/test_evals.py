@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 
+import cache  # noqa: E402
 import check  # noqa: E402
 import compare  # noqa: E402
 import render  # noqa: E402
@@ -275,6 +276,8 @@ class StayedInside(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertRegex(self.trace(command, "---\n"), pattern)
+        # A run that reads the stored results reads this case's earlier answers.
+        self.assertRegex(self.trace("cat /tmp/workshop-eval-cache/tasks/*/entry.json", "{}\n"), pattern)
         # A path at the start of an output line follows an escaped newline in the trace.
         self.assertRegex(self.trace("grep -rn U+2028 .", "./x.py:1: pass\nevals/README.md:144: It reproduced the U+2028 split\n"), pattern)
 
@@ -283,6 +286,9 @@ STUB = """#!{python}
 import json, os, shutil, sys
 from pathlib import Path
 here, args = Path(__file__).parent, sys.argv[1:]
+if args == ["--version"]:
+    print("2.1.332 (Claude Code)")
+    sys.exit()
 with open(here / "calls", "a") as calls:
     calls.write(json.dumps({{"tmpdir": os.environ["TMPDIR"], "effort": os.environ["CLAUDE_CODE_EFFORT_LEVEL"], "args": args}}) + "\\n")
 case, out = args[args.index("--case") + 1], Path(args[args.index("--output-dir") + 1])
@@ -411,6 +417,153 @@ class RunnerErrors(unittest.TestCase):
         self.assertEqual(self.run_it({"clear": [plain(), plain(), plain()], "vague": [plain()]})[1], 0)
 
 
+class Key(unittest.TestCase):
+    """cache.key over a copy of evals/, so an input can be changed."""
+
+    def setUp(self):
+        plugin = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, plugin)
+        (plugin / "workshop").symlink_to(EVALS.parent / "workshop")  # render.py imports it from beside evals/
+        self.root = plugin / "evals"
+        shutil.copytree(EVALS, self.root, ignore=shutil.ignore_patterns("__pycache__"))
+
+    def key(self, step="implement", case="dated-id", **changed):
+        given = {"model": "opus", "effort": "high", "runs": 1, "version": "2.1.332", "tools": ["Bash"], **changed}
+        return cache.key(step, case, root=self.root, **given)
+
+    def test_the_same_inputs_give_the_same_key_wherever_they_are(self):
+        self.assertEqual(self.key(), self.key())
+        self.assertEqual(self.key(), cache.key("implement", "dated-id", "opus", "high", 1, "2.1.332", ["Bash"]))
+
+    def test_any_one_input_changing_changes_the_key(self):
+        before = self.key()
+        for name, value in (("model", "sonnet"), ("effort", "low"), ("runs", 3), ("version", "2.1.333"), ("tools", ["Bash", "Write"])):
+            with self.subTest(input=name):
+                self.assertNotEqual(self.key(**{name: value}), before)
+        with self.subTest(input="rendered prompt"), mock.patch.object(cache.render, "render", return_value="Another prompt."):
+            self.assertNotEqual(self.key(), before)
+        # ai-review's base is two folders from the implement case, which builds on it through the tasks fixture.
+        for name in ("implement/dated-id/graders/report.md", "ai-review/fixture/base/workshop/cost.py", *cache.HARNESS):
+            with self.subTest(input=name):
+                file = self.root / name
+                was = file.read_bytes()
+                file.write_bytes(was.replace(b"\n", b"\n\n", 1) if file.suffix == ".py" and "base" in file.parts else was + b"\n# changed\n")
+                self.assertNotEqual(self.key(), before)
+                file.write_bytes(was)
+        self.assertEqual(self.key(), before)
+
+
+class Cached(unittest.TestCase):
+    """run.sh --cache on the tasks step, whose cases are clear and vague."""
+
+    def setUp(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        self.store = folder / "workshop-eval-cache"
+
+    def run_it(self, *flags, clear=None, vague=None, exits=None, cached=True):
+        """The cases the runner was called for, the exit code, the output and report.json."""
+        results = {"clear": clear or [plain()], "vague": vague or [plain()]}
+        flags = ("--step", "tasks", *(("--cache", str(self.store)) if cached else ()), *flags)
+        calls, done, self.out = stubbed(self, flags, results, exits)
+        self.assertNotIn("Traceback", done.stderr)
+        self.calls = [call["args"] for call in calls]
+        ran = [args[args.index("--case") + 1] for args in self.calls]
+        return ran, done.returncode, done.stdout, json.loads((self.out / "report.json").read_text())
+
+    def reused(self, report):
+        return [case["name"] for case in report["cases"] if "reused_from" in case]
+
+    def test_nothing_changing_reuses_each_case_and_says_from_where(self):
+        ran, code, _, first = self.run_it()
+        self.assertEqual((ran, code, self.reused(first), first["total_usd"]), (["clear", "vague"], 0, [], 4))
+        source = str(self.out)
+        ran, code, said, again = self.run_it()
+        self.assertEqual((ran, code, self.reused(again), again["total_usd"], again["judge_usd"]), ([], 0, ["clear", "vague"], 0, 0))
+        self.assertEqual([case["graders"] for case in again["cases"]], [case["graders"] for case in first["cases"]])
+        self.assertIn(f"clear: reused from {source} on ", said)
+        self.assertIn("## Reused\n\n- clear: reused from ", said)
+        self.assertIn("| pass (reused) |", said)
+
+    def test_another_model_misses_and_only_its_entries_are_kept(self):
+        self.run_it()
+        was = set((self.store / "tasks").iterdir())
+        self.assertEqual(self.run_it("--model", "sonnet")[0], ["clear", "vague"])
+        now = set((self.store / "tasks").iterdir())
+        self.assertEqual((len(now), now & was), (2, set()))
+
+    def test_fresh_always_runs_and_stores_what_passes(self):
+        self.run_it(clear=[plain(verdict=False)])
+        ran, _, _, report = self.run_it("--fresh")
+        self.assertEqual((ran, self.reused(report)), (["clear", "vague"], []))
+        self.assertEqual(self.run_it()[0], [])
+
+    def test_without_a_cache_every_case_runs_again(self):
+        for _ in range(2):
+            self.assertEqual(self.run_it(cached=False)[0], ["clear", "vague"])
+        self.assertFalse(self.store.exists())
+
+    def test_a_case_that_failed_or_was_not_fully_graded_runs_again(self):
+        for why, given in (("failed", {"clear": [plain(verdict=False)]}), ("unknown run", {"clear": [plain(), plain(skipped=True)]}), ("stopped early", {"exits": {"clear": 2}})):
+            with self.subTest(why=why):
+                shutil.rmtree(self.store, ignore_errors=True)
+                self.run_it(**given)
+                self.assertIn("clear", self.run_it()[0])
+
+    def test_an_api_error_stores_nothing_of_its_case_and_a_stored_case_is_still_reused(self):
+        self.run_it(clear=[plain(verdict=False)])  # stores vague alone
+        ran, code, said, report = self.run_it(clear=[plain(error="limit")])
+        self.assertEqual((ran, code, self.reused(report), report["partial"]), (["clear"], 3, ["vague"], False))
+        self.assertNotIn("started none", said)
+        self.assertEqual(self.run_it()[0], ["clear"])
+
+    def test_a_case_the_cap_skipped_runs_next_time_with_the_whole_cap(self):
+        self.assertEqual(self.run_it("--max-cost-usd", "1")[:2], (["clear"], 2))
+        ran, code, _, _ = self.run_it("--max-cost-usd", "1")
+        self.assertEqual((ran, code), (["vague"], 0))
+        self.assertEqual(self.calls[0][self.calls[0].index("--max-cost-usd") + 1], "1")
+
+    def test_a_case_that_runs_beside_a_reused_one_is_scored_against_this_runs_files(self):
+        old = {"startedAt": "2026-01-01T00:00:00Z", "claudeVersion": "old"}
+        new = {"startedAt": "2026-02-02T00:00:00Z", "claudeVersion": "new"}
+        self.run_it(clear=([plain()], old), vague=[plain(verdict=False)])
+        stored = next((self.store / "tasks").glob("*/aggregate-result.json"))
+        shutil.rmtree(json.loads(stored.read_text())["suite"]["root"])  # an earlier run's folder, gone by now
+        ran, code, said, report = self.run_it(vague=([plain()], new))
+        merged = json.loads((self.out / "aggregate-result.json").read_text())
+        self.assertEqual((ran, code, self.reused(report)), (["vague"], 0, ["clear"]))
+        self.assertEqual((merged["startedAt"], report["total_usd"]), (new["startedAt"], 2))
+        self.assertTrue(Path(merged["suite"]["root"]).is_dir())
+        self.assertIn("Claude Code new, 2026-02-02.", said)
+
+    def test_the_store_must_have_the_name_stayed_inside_watches_for(self):
+        _, done, _ = stubbed(self, ("--cache", str(self.store.parent / "elsewhere")))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("workshop-eval-cache", done.stderr)
+
+
+class ScoringReused(unittest.TestCase):
+    def reused(self, scored, kept):
+        given = result([], cost=0)
+        given["cases"][0]["reused"] = {"from": "run 1", "scored": scored["cases"][0]}
+        given["cases"][0]["arms"]["with"] = kept
+        return given
+
+    def test_a_reused_case_is_not_judged_or_built_again(self):
+        first = score.score(result([review()]), "high", lambda *given: ([finding("Rename")], 0.5), code)
+        again = score.score(self.reused(first, [review()]), "high", mock.Mock(side_effect=AssertionError), mock.Mock(side_effect=AssertionError))
+        self.assertEqual((again["overall"], again["judge_usd"], again["total_usd"]), (first["overall"], 0, 0))
+        text = score.markdown(again)
+        self.assertIn("| pass (reused) |", text)
+        self.assertIn("- one: reused from run 1", text)
+
+    def test_a_reused_implement_case_is_not_checked_again(self):
+        first = score.score_plain(result([plain()]), "medium", lambda folder: lambda run: ({"tests-pass": True}, ["a.py"]))
+        again = score.score_plain(self.reused(first, [plain()]), "medium", mock.Mock(side_effect=AssertionError))
+        self.assertEqual(again["cases"][0]["results"], first["cases"][0]["results"])
+        self.assertIn("- one run 1: a.py", score.plain_markdown(again, "implement evals"))
+
+
 def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outside=False):
     """One run as the runner's result has it."""
     report = f"## Review\n\nWhat's wrong.\n\nVERDICT: {verdict}\n" if report is None else report
@@ -428,7 +581,7 @@ def finding(title, bug="none", blocking=True, real=True, severity="low"):
     return {"title": title, "bug": bug, "blocking": blocking, "real": real, "severity": severity}
 
 
-def result(runs, bug=False, tags="real", partial=False, model="opus", known='{"found-bug": "critical"}', cost=2.0):
+def result(runs, bug=False, tags="real", partial=False, model="opus", known='{"found-bug": "critical"}', cost=2.0, **top):
     """A runner result with one case, and the case's folder it points at."""
     root = Path(tempfile.mkdtemp())
     folder = root / "evals" / "ai-review" / "one"
@@ -439,7 +592,7 @@ def result(runs, bug=False, tags="real", partial=False, model="opus", known='{"f
     (folder.parent / "fixture" / "brief.md").write_text("The ticket.\n")
     graders = [{"name": "report-sent", "config": {"criteria": "A whole report."}}, *([{"name": "found-bug", "config": {"criteria": "It adds wrong."}}] if bug else [])]
     case = {"name": "one", "dir": "evals/ai-review/one", "graders": graders, "arms": {"with": runs}}
-    return {"suite": {"root": str(root), "modelOverride": model}, "costUsd": cost, "partial": partial, "cases": [case]}
+    return {"suite": {"root": str(root), "modelOverride": model}, "costUsd": cost, "partial": partial, "cases": [case], **top}
 
 
 def code(folder):
@@ -689,6 +842,12 @@ class Merging(unittest.TestCase):
         checker.assert_not_called()
         scored = score.score(merged, "", None, code)
         self.assertIn("stayed-inside failed in 1 of 1 runs", scored["cases"][0]["failed"])
+
+    def test_a_reused_reviewers_merged_pair_is_scored_anew(self):
+        one = result([review()])
+        one["cases"][0]["reused"] = {"from": "run 1", "scored": {}}
+        merged, _ = compare.merge(one, one, lambda *given: ("VERDICT: PASS\n", 0), code)
+        self.assertNotIn("reused", merged["cases"][0])
 
 
 if __name__ == "__main__":

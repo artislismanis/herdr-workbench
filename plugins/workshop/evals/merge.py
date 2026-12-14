@@ -13,9 +13,11 @@ from typing import Any
 
 
 def merge(results: list[dict[str, Any]], partial: bool = False) -> dict[str, Any]:
-    """The first result, with every result's cases and cost, and partial if any was."""
+    """The first result that ran, with every result's cases and cost, and partial if any was. A reused result's
+    folder and date are an earlier run's, and score.py finds each case that ran under this folder."""
+    top = next((r for r in results if not any("reused" in case for case in r["cases"])), results[0])
     return {
-        **results[0],
+        **top,
         "costUsd": sum(r.get("costUsd") or 0 for r in results),
         "partial": partial or any(r.get("partial") for r in results),
         "cases": [case for r in results for case in r["cases"]],

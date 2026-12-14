@@ -14,6 +14,7 @@ on:
       - "plugins/workshop/evals/run.sh"
       - "plugins/workshop/evals/score.py"
       - "plugins/workshop/evals/merge.py"
+      - "plugins/workshop/evals/cache.py"
       - "plugins/workshop/evals/check.py"
       - "plugins/workshop/evals/render.py"
       - "plugins/workshop/evals/severity.md"
@@ -28,6 +29,10 @@ on:
       runs:
         description: "Runs a case. 3 for a measurement."
         default: "1"
+      fresh:
+        description: "Run every case, reusing no stored result."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,4 +47,5 @@ jobs:
       model: ${{ inputs.model }}
       effort: ${{ inputs.effort }}
       runs: ${{ inputs.runs }}
+      fresh: ${{ inputs.fresh || false }}
     secrets: inherit
