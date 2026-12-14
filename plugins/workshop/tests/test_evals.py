@@ -316,7 +316,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (7, 7))
+        self.assertEqual((len(canaries), len(set(canaries))), (9, 9))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
