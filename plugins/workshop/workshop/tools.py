@@ -539,15 +539,29 @@ class Tools:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 
     def open_board(self) -> None:
-        """A second press goes back to the same board. Quitting closes its workspace, so one that's open is live."""
+        """A second press goes back to the same board, and starts it again where a herdr restart left a bare shell."""
         for space in run_json("herdr", "workspace", "list")["result"]["workspaces"]:
             if space.get("label") == BOARD:
+                self._revive_board(space["workspace_id"])
                 run("herdr", "workspace", "focus", space["workspace_id"])
                 return
         made = run_json("herdr", "workspace", "create", "--cwd", str(Path.home()), "--label", BOARD, "--focus")
         run("herdr", "tab", "rename", made["result"]["tab"]["tab_id"], BOARD_TAB)
         run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"exec {Path.home()}/.local/bin/workshop board")
         self._to_top(made["result"]["workspace"]["workspace_id"])
+
+    def _revive_board(self, space: str) -> None:
+        tab = next((t["tab_id"] for t in run_json("herdr", "tab", "list", "--workspace", space)["result"]["tabs"] if t["label"] == BOARD_TAB), None)
+        if tab is None:
+            made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(Path.home()), "--label", BOARD_TAB, "--focus")
+            pane = made["result"]["root_pane"]["pane_id"]
+        else:
+            pane = next(p["pane_id"] for p in run_json("herdr", "pane", "list", "--workspace", space)["result"]["panes"] if p["tab_id"] == tab)
+            running = run_json("herdr", "pane", "process-info", "--pane", pane)["result"]["process_info"]["foreground_processes"]
+            if any("board" in p["argv"] and any(a.endswith("workshop") for a in p["argv"]) for p in running):
+                return
+            run("herdr", "tab", "focus", tab)
+        run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
     def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None) -> None:
         """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it."""
