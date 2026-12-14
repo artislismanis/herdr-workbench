@@ -94,7 +94,7 @@ def settled(engine: Engine, pending: dict[str, Any], checks: list[dict[str, str]
 def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any], pending: dict[str, Any] | None, run: str) -> Updating:
     """Merges the base into the PR's branch on GitHub, never rebasing, and leaves the merge for later."""
     branch = gap["branch"]
-    conflict = f"{url} conflicts with {branch}: run workshop fix-conflict {url}, or a on its row; where watch is on, the next tick starts it itself."
+    conflict = f"{url} conflicts with {branch}: run workshop fix-conflict {url}; where watch is on, the next tick starts it itself."
     if gap["mergeable"] == "CONFLICTING":
         raise ToolError(conflict)
     rounds = pending["rounds"] if pending else 0

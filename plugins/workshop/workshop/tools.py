@@ -627,14 +627,17 @@ class Tools:
                     raise
                 self._merge_stacked(url, method.removeprefix("--"), admin, sha)
         except ToolError as refused:
-            # Read again, not from gh's words, which vary. Where that fails too, the merge's own error says more.
-            try:
-                head = self.checks(url)[0]
-            except (ToolError, ValueError, KeyError):
-                raise refused
-            if head != sha:
-                raise HeadMoved(url, sha, head) from refused
+            self._refuse_if_moved(url, sha, refused)
             raise
+
+    def _refuse_if_moved(self, url: str, sha: str, refused: ToolError) -> None:
+        """Raises HeadMoved where the PR's head isn't sha. Read again, not from gh's words, which vary. Where that fails too, the first error says more."""
+        try:
+            head = self.checks(url)[0]
+        except (ToolError, ValueError, KeyError):
+            raise refused
+        if head != sha:
+            raise HeadMoved(url, sha, head) from refused
 
     def _merge_stacked(self, url: str, method: str, admin: bool, sha: str) -> None:
         """GitHub merges a stacked PR only through its async API, with those below it.
@@ -674,13 +677,7 @@ class Tools:
         try:
             run("gh", "api", "-X", "PUT", f"repos/{owner}/{repo}/pulls/{number}/update-branch", "-f", f"expected_head_sha={expected}")
         except ToolError as refused:
-            # As in merge: the head is read again, not guessed from gh's words.
-            try:
-                head = self.checks(url)[0]
-            except (ToolError, ValueError, KeyError):
-                raise refused
-            if head != expected:
-                raise HeadMoved(url, expected, head) from refused
+            self._refuse_if_moved(url, expected, refused)
             if "merge conflict" in str(refused).lower():
                 raise MergeConflict(str(refused)) from refused
             raise

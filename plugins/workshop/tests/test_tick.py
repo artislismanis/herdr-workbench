@@ -45,9 +45,9 @@ class FinishMerges(unittest.TestCase):
         self.tools.checks.side_effect = lambda url: (self.head, self.checks)
         self.engine.store.write(MERGING, {self.URL: {"approved": "approved1", "from": "approved1", "base": "base1", "branch": "main", "checks": ["ci"], "since": 1000.0, "rounds": 1, "run": ""}})
 
-    def finish(self):
+    def finish(self, table=None):
         with cli_patch("repo_of", return_value=("r", "9")):
-            finish_merges(self.engine, {"repos": {"r": {"merge": "admin"}}})
+            finish_merges(self.engine, {"repos": {"r": {"merge": "admin"} if table is None else table}})
         return self.engine.store.read(MERGING)
 
     def logged(self):
@@ -80,6 +80,13 @@ class FinishMerges(unittest.TestCase):
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_not_called()
         self.assertIn("Checks failed once it was up to date with main: ci.", self.tools.notify.call_args.args[1])
+        self.assertEqual(self.logged(), ["merge_held"])
+
+    def test_an_approval_the_update_dismissed_is_asked_for_again(self):
+        self.tools.pr_state.return_value = {"state": "OPEN", "reviewDecision": ""}
+        self.assertEqual(self.finish({}), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("Approve it again on GitHub", self.tools.notify.call_args.args[1])
         self.assertEqual(self.logged(), ["merge_held"])
 
     def test_checks_that_never_finish_are_given_up(self):
