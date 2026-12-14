@@ -3,12 +3,13 @@ import json
 import os
 import sys
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead, rules  # noqa: E402
+from workshop import cost, lead, rules  # noqa: E402
 from workshop.__main__ import check_approvals  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
@@ -732,6 +733,7 @@ class RulePatterns(unittest.TestCase):
             gh + "dial tcp: i/o timeout": rules.GITHUB,
             gh + "net/http: TLS handshake timeout": rules.GITHUB,
             "Agent ws-de-1 showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: x": rules.QUIET,
+            "tasks finished without writing tasks.md, as its last turn ended on a passing API error: Request timed out.": rules.API,
         }
         for reason, rule in taken.items():
             self.assertEqual(rules.match(reason), rule, reason)
@@ -752,6 +754,9 @@ class RulePatterns(unittest.TestCase):
             "ci failed: git push failed: connection reset by peer",
             "The PR's head is abc1234, not the fix workshop pushed, so someone else has pushed. Look before going on.",
             "implement committed what looks like a secret: .env",
+            "tasks finished without writing tasks.md.",
+            "tasks finished without writing tasks.md, as its last turn ended on an API error: Failed to authenticate. API Error: 401",
+            "tasks asks: it finished without writing tasks.md, as its last turn ended on a passing API error: x",
         )
         for reason in left:
             self.assertIsNone(rules.match(reason), reason)
@@ -828,6 +833,47 @@ class RetryRules(Case):
     def test_each_step_gets_its_own_go(self):
         run = self.finish_agent(self.gone(self.start()), "ws-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(self.gone(run).status, "running")
+
+    LOST = "API Error: Connection lost mid-response. The response above may be incomplete."
+
+    def ends_turn(self, run):
+        self.tools.statuses[run.step_agent or run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def test_a_step_a_dropped_connection_ended_runs_again_after_a_minute(self):
+        run, before = self.start(), self.heard()
+        self.tools.api_failed = (self.LOST, True)
+        run = self.ends_turn(run)
+        self.assertEqual((run.status, run.reason, self.heard()), ("running", "", before))
+        self.assertEqual([(e["rule"], e["until"]) for e in self.ruled()], [("API error", self.now + 60)])
+        self.assertEqual(len(self.tools.prompts), 1)
+        run = self.later(run, 60)
+        self.assertEqual((run.phase, len(self.tools.prompts)), ("prompted", 2))
+        self.tools.api_failed = ("", False)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual([e["step"] for e in self.engine.store.history() if e["type"] == "spent"], ["tasks", "tasks"])
+
+    def test_a_second_passing_api_error_parks_with_it(self):
+        self.tools.api_failed = ("API Error: Repeated 529 Overloaded errors", True)
+        run = self.later(self.ends_turn(self.start()), 60)
+        self.parks(self.ends_turn(run), "API error: API Error: Repeated 529 Overloaded errors")
+        self.assertEqual(len(self.ruled()), 1)
+
+    def test_a_usage_limit_is_not_retried(self):
+        folder = self.root / "transcripts"
+        folder.mkdir()
+        refused = {"type": "assistant", "timestamp": datetime.fromtimestamp(self.now + 5, UTC).isoformat(), "message": {"content": [{"type": "text", "text": "You've hit your limit."}]}, "error": "rate_limit", "isApiErrorMessage": True, "apiError": "usage_limit_reached", "apiErrorStatus": 429, "apiErrorParams": {"rate_limit_info": {"rateLimitType": "overage", "resetsAt": self.now + 3600}}}
+        (folder / "s.jsonl").write_text(json.dumps(refused), encoding="utf-8")
+        self.tools.cut_off = cost.cut_off  # the real reads, over that transcript
+        self.tools.api_error = cost.api_error
+        with mock.patch("workshop.cost.transcripts", lambda work: folder):
+            self.parks(self.ends_turn(self.start()), "ended on an API error: You've hit your limit.")
+        self.assertEqual(self.ruled(), [])
+
+    def test_a_missing_report_with_no_api_error_parks_as_before(self):
+        run = self.ends_turn(self.start())
+        self.assertEqual((run.status, run.reason, self.ruled()), ("parked", "tasks finished without writing tasks.md.", []))
 
     def test_a_talks_gone_agent_is_yours(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}, self.source)

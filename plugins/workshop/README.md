@@ -479,6 +479,7 @@ Some stops need no judgement, so a rule takes them before the run parks. Nothing
 | Copilot | No review in time | It's asked again after 10 minutes |
 | CI pending | CI hasn't finished in time | The checks are watched for 30 more minutes. Nothing is pushed or started again |
 | GitHub | A `gh` call in `open-pr`, `ci` or `copilot` met a 502, 503, 504 or a dropped or timed-out connection. In `copilot`, only while waiting for the review | The same thing is tried after 5 minutes |
+| API error | An agent step ended without its report, its last turn cut off by a passing API error: a dropped connection, overload, 5xx or timeout. A usage limit is left to its own wait | The step runs again after a minute |
 | quiet | herdr says an agent is working, but its pane and branch have shown nothing new for `quiet_minutes`, 20 by default | Workshop presses Escape in its pane and tells the same agent to carry on |
 
 The quiet rule catches a turn that froze, as after a dropped connection. herdr reads the agent's state off its screen, so the frozen spinner still reads as working. A working Claude counts the seconds on screen, so a pane that holds still has stopped. Each tick compares all the pane shows and the branch head with the last tick. Output or a new commit resets the clock. An agent that waits on its own background work and a pane that can't be read are left alone. It covers talks too. A second freeze in the step stops the run with the end of the pane in the reason. Set `quiet_minutes` at the top of the config.
