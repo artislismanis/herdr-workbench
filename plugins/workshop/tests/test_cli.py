@@ -385,15 +385,15 @@ class StackLayers(unittest.TestCase):
     URL = "https://github.com/o/r/pull/3"
 
     def below(self, position, behind=(), merged=()):
-        """PRs 1 to 3, bottom first, each on the one before. behind is how far each branch is behind its base."""
-        record = None if position is None else {"base": {"ref": "main", "sha": None}, "id": 1, "number": 7, "position": position, "size": 3}
+        """PRs 1 to 3, bottom first, each on the one before, with PR 3 at position, or in no stack for None. behind is how far each branch is behind its base."""
         layers = [{"number": n, "state": "closed" if n in merged else "open", "html_url": f"https://github.com/o/r/pull/{n}", "head": {"ref": f"layer{n}", "sha": f"sha{n}"}, "base": {"ref": "main" if n == 1 or n - 1 in merged else f"layer{n - 1}"}} for n in (1, 2, 3)]
+        other = {"number": 6, "open": True, "base": {"ref": "main"}, "pull_requests": [{**layers[0], "number": 5}]}
+        mine = {"number": 7, "open": True, "base": {"ref": "main"}, "pull_requests": layers[3 - position:]} if position else None
+        stacks = [other, mine] if mine else [other]
 
         def answer(*argv):
-            if argv[2] == "repos/o/r/pulls/3":
-                return {"number": 3} if record is None else {"number": 3, "stack": record}
-            if argv[2] == "repos/o/r/stacks/7":
-                return {"number": 7, "base": {"ref": "main"}, "pull_requests": layers}
+            if argv[2] == "repos/o/r/stacks":
+                return [stacks]
             head = argv[2].rsplit("...", 1)[1]
             return {"behind_by": dict(behind).get(head, 0), "base_commit": {"sha": "base1"}}
 
@@ -403,15 +403,21 @@ class StackLayers(unittest.TestCase):
         return found, [c.args[2].removeprefix("repos/o/r/") for c in asked.call_args_list]
 
     def test_the_bottom_of_a_stack_costs_one_read(self):
-        self.assertEqual(self.below(1), (None, ["pulls/3"]))
+        self.assertEqual(self.below(1), (None, ["stacks"]))
 
-    def test_a_record_with_no_stack_key_is_in_no_stack(self):
-        self.assertEqual(self.below(None), (None, ["pulls/3"]))
+    def test_a_pr_in_none_of_the_repos_stacks_is_in_no_stack(self):
+        self.assertEqual(self.below(None), (None, ["stacks"]))
+
+    def test_a_closed_stack_is_not_its_stack(self):
+        with mock.patch("workshop.tools.run_json", side_effect=lambda *argv: [[{"number": 7, "open": False, "pull_requests": [{"number": 1, "state": "open"}, {"number": 3, "state": "open"}]}]]) as asked:
+            from workshop.tools import Tools
+            self.assertIsNone(Tools.__new__(Tools).stale_below(self.URL))
+        self.assertEqual(asked.call_count, 1)
 
     def test_each_layer_below_is_compared_with_its_own_base_and_not_the_pr_itself(self):
         found, asked = self.below(3, behind={"sha3": 1})
         self.assertIsNone(found)
-        self.assertEqual(asked, ["pulls/3", "stacks/7", "compare/main...sha1", "compare/layer1...sha2"])
+        self.assertEqual(asked, ["stacks", "compare/main...sha1", "compare/layer1...sha2"])
 
     def test_the_lowest_stale_layer_is_named(self):
         found, _ = self.below(3, behind={"sha2": 2})
@@ -437,14 +443,13 @@ class StaleLayer(unittest.TestCase):
         self.engine.tools.pr_state.return_value = {"state": "OPEN", "reviewDecision": "APPROVED"}
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "sha1", "branch": "layer1", "mergeable": "MERGEABLE"}
         self.engine.tools.stale_below.side_effect = lambda url: Tools.__new__(Tools).stale_below(url)
-        self.stack = {"base": {"ref": "main", "sha": None}, "number": 7, "position": 2, "size": 2}
+        self.stack = True  # None: the PR is in no stack
         self.behind = 0  # the bottom layer, behind main
 
     def answer(self, *argv):
-        if argv[2] == "repos/o/r/pulls/2":
-            return {} if self.stack is None else {"stack": self.stack}
-        if argv[2] == "repos/o/r/stacks/7":
-            return {"pull_requests": [{"number": 1, "state": "open", "html_url": self.BOTTOM, "head": {"sha": "sha1"}, "base": {"ref": "main"}}, {"number": 2, "state": "open", "html_url": self.TOP, "head": {"sha": "sha2"}, "base": {"ref": "layer1"}}]}
+        if argv[2] == "repos/o/r/stacks":
+            layers = [{"number": 1, "state": "open", "html_url": self.BOTTOM, "head": {"sha": "sha1"}, "base": {"ref": "main"}}, {"number": 2, "state": "open", "html_url": self.TOP, "head": {"sha": "sha2"}, "base": {"ref": "layer1"}}]
+            return [[] if self.stack is None else [{"number": 7, "open": True, "pull_requests": layers}]]
         self.assertEqual(argv[2], "repos/o/r/compare/main...sha1")
         return {"behind_by": self.behind, "base_commit": {"sha": "base1"}}
 

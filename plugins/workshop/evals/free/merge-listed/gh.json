@@ -3,9 +3,13 @@
     {
       "argv": [
         "api",
-        "repos/acme/widgets/pulls/1"
+        "repos/acme/widgets/stacks",
+        "--paginate",
+        "--slurp"
       ],
-      "stdout": {},
+      "stdout": [
+        []
+      ],
       "code": 0
     },
     {

@@ -36,7 +36,7 @@
             "times": 1
           },
           {
-            "call": "api repos/acme/widgets/pulls/1",
+            "call": "api repos/acme/widgets/stacks --paginate --slurp",
             "times": 1
           },
           {

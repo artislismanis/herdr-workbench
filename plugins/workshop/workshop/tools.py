@@ -681,13 +681,12 @@ class Tools:
         return run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(base)}...{head}")
 
     def stale_below(self, url: str) -> dict[str, Any] | None:
-        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read."""
+        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
-        pr = run_json("gh", "api", f"repos/{owner}/{repo}/pulls/{number}")
-        stack = pr.get("stack")  # GitHub leaves the key out of a PR in no stack
-        if stack is None or stack["position"] == 1:
-            return None
-        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
+        # A PR's own record has no stack field, so its stack is found in the repo's list.
+        stacks = [stack for page in run_json("gh", "api", f"repos/{owner}/{repo}/stacks", "--paginate", "--slurp") for stack in page]
+        layers = next((stack["pull_requests"] for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), [])
+        for layer in layers:  # bottom first
             if layer["number"] == int(number):
                 break
             if layer["state"] == "open" and (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):
