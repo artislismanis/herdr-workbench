@@ -12,11 +12,12 @@ from .boardview import waiting as runs_waiting
 from .chat import CHAT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, work_of
+from .launch import PATIENCE, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
+from .merging import finish_merges
 from .pipeline import PipelineError
 from .remind import remind
 from .review import needs_you
-from .shell import ToolError
+from .shell import ToolError, dns_failure, hosts
 from .sources import ReplySource, make_source
 from .store import Run
 from .tools import owner_repo
@@ -25,6 +26,7 @@ from .tools import owner_repo
 APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a moment to dismiss an approval
 WATCH_CALLS = "watch_calls.json"  # each repo's totals since its last watch_read
 WATCH_READ_EVERY = 3600  # one event an hour, as a line a tick would soon be most of the log
+DNS = "dns.json"  # why ticks are doing nothing, empty once names resolve
 
 def start_sweeps(engine: Engine, cfg: dict[str, Any]) -> None:
     """Sweeps are due by the calendar, but they queue behind the same limits and slots as tickets. One waiting for your answer isn't joined by another."""
@@ -436,8 +438,21 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
         elif kind == "stop" and lead.stopped(run) == found["seen"]["question"]:
             lead.settle_stopped(engine, run, found)
 
+def name_check(engine: Engine, cfg: dict[str, Any]) -> bool:
+    """Whether a host doesn't resolve, so a tick would only fail at each read. Logged when the reason changes, so once an outage."""
+    missing = engine.tools.unresolved(hosts(cfg))
+    reason = dns_failure(missing) if missing else ""
+    if reason != engine.store.read(DNS).get("reason", ""):
+        engine.store.note("workshop", "dns", "unresolved", reason=reason)
+        engine.store.write(DNS, {"reason": reason})
+        print(f"{reason}, so this tick did nothing" if reason else "DNS resolves again")
+    return bool(missing)
+
 def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
-    """Reads that change nothing run outside the lock, so what you ask for meanwhile waits less. The board polls after, even when the workshop is full."""
+    """Reads that change nothing run outside the lock, so what you ask for meanwhile waits less. The board polls after, even when the workshop is full. Nothing runs while a host doesn't resolve."""
+    # Outside the lock, as a lookup has no timeout of its own.
+    if name_check(engine, cfg):
+        return
     read_limits(engine)
     warm_tickets(engine)
     before = Counter(engine.tools.reads)
@@ -463,6 +478,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     before = Counter(engine.tools.reads)
     check_approvals(engine)
     approvals = Counter(engine.tools.reads) - before
+    finish_merges(engine, cfg)
     restack_all(engine)
     watch_prs(engine, cfg, batch, approvals)
     check_outcomes(engine, cfg, looked)
@@ -477,6 +493,7 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
     skipped: dict[str, str] = queue_held(cfg)
     for name, repo in cfg["repos"].items():
         source = make_source(name, repo, cfg.get("jira", {}))
+        checked = False
         for key in engine.in_order(name, source.ready()):
             if engine.store.exists(name, key) or being_prepared(engine, name, key):
                 continue
@@ -487,6 +504,13 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
             if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason)):
                 skipped[f"{name}/{key}"] = reason
                 continue
+            if not checked:  # before "starting" is said, and once, so a bad file is one line however many tickets are ready
+                try:
+                    ticket_pipeline(name, repo)
+                except (PipelineError, OSError) as broken:
+                    print(f"{name}: nothing starts here, {broken}")
+                    break
+                checked = True
             print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
             begin(engine, cfg, name, key, below=below)
             if no_room(engine, cfg):

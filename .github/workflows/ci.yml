@@ -16,8 +16,8 @@ jobs:
 
       - name: Install bats + shellcheck
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bats shellcheck
+          # Ubuntu's sources only: a third-party list such as packages.microsoft.com can answer 403.
+          .github/apt-install.sh bats shellcheck
 
       - name: Lint
         run: ./lint.sh

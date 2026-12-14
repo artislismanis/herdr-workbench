@@ -196,11 +196,14 @@ def bad_watch(cfg: dict[str, Any]) -> str:
             return f"repos.{name}.bots must be a list of logins"
     return ""
 
+def ticket_pipeline(name: str, repo: dict[str, Any]) -> dict[str, Any]:
+    return load(repo.get("pipeline", "ticket"), Path(repo["path"]).expanduser(), name)
+
 def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
-    pipeline = load(repo.get("pipeline", "ticket"), path, name)
+    pipeline = ticket_pipeline(name, repo)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
     if below is None and repo.get("stack") and (reason := source.guard(key)):

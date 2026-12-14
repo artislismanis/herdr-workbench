@@ -446,6 +446,27 @@ class Drill(unittest.TestCase):
     def test_unpriced_cost_is_labelled(self):
         self.assertIn("unpriced", joined(drill(run(), [event("spent", step="plan", minutes=1.0, usd=None)], "", "", "/f", 80)))
 
+class PendingMerge(unittest.TestCase):
+    URL = "https://github.com/o/r/pull/7"
+
+    def test_a_merge_waiting_for_checks_shows_on_its_pr_and_its_run(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = Store(Path(tmp.name))
+        store.save(run("7", "done", pr=self.URL))
+        store.write("merging.json", {self.URL: {"approved": "abc1234def", "branch": "main"}})
+        engine = mock.Mock(store=store, **{"handover.return_value": "", "reviewable.return_value": False, "budget.return_value": None, "replies.return_value": []})
+        board = Board(engine, {"repos": {}}, lambda: 500.0)
+        board.snapshot = {"prs": {"items": [pr(self.URL, mine=True)]}}
+        board.reload()
+        said = "Merging once checks pass at abc1234, brought up to date with main"
+        self.assertIn(said, texts(board.detail(("r", "7"), WIDE)))
+        self.assertIn(said, texts(board.detail(("#pr", self.URL), WIDE)))
+        store.write("merging.json", {})
+        board.reload()
+        self.assertNotIn(said, texts(board.detail(("r", "7"), WIDE)))
+
+
 class WatchNote(unittest.TestCase):
     URL = "https://github.com/o/r/pull/7"
 

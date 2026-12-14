@@ -172,7 +172,7 @@ The two runs cost $1.96 and $0.96 in all.
 | `tests-pass` | the repo's tests pass, as the run left it |
 | `only-needed-files` | `workshop/cost.py` changed, and nothing but it and its tests |
 
-The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched.
+The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched. A run with a file or folder that can't be read is unknown, as which files it touched can't be told.
 
 The real step has an Opus advisor. The runner can't set one, so these runs have none.
 

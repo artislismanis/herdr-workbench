@@ -966,7 +966,12 @@ def briefing(handover: str, width: int) -> list[Line]:
     return [plain(), Line([Span("▌ Handover", "green")]), *(plain("  " + part.text) for item in handover.splitlines() for part in wrapped(item, width - 2))] if handover else []
 
 
-def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, files: str, width: int, reports: tuple[str, ...] = (), stopped: tuple[str, str] = ("", ""), earlier: bool = False, handover: str = "", brief: str = "", alive: list[Line] | None = None, suggest: str = "", budget: str = "") -> list[Line]:
+def merging_line(pending: dict[str, Any] | None, width: int) -> list[Line]:
+    """A board command's output isn't shown when it works, so this is how you see that M was taken."""
+    return wrapped(f"Merging once checks pass at {pending['approved'][:7]}, brought up to date with {pending['branch']}", width, "yellow") if pending else []
+
+
+def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, files: str, width: int, reports: tuple[str, ...] = (), stopped: tuple[str, str] = ("", ""), earlier: bool = False, handover: str = "", brief: str = "", alive: list[Line] | None = None, suggest: str = "", budget: str = "", merging: dict[str, Any] | None = None) -> list[Line]:
     spent = [e for e in events if e["type"] == "spent"]
     prices = [e["usd"] for e in spent]
     total = f"{sum(e['minutes'] for e in spent):.1f} min  " + ("unpriced" if None in prices else f"${sum(prices):.2f}") if spent else ""
@@ -981,6 +986,7 @@ def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, 
         lines += wrapped(run.reason, width, "dim")
     lines += wrapped(f"Held: {run.held}" if run.held else "", width, "yellow")
     lines += wrapped(f"Merge only after: {run.merge_after}" if run.merge_after else "", width, "yellow")
+    lines += merging_line(merging, width)
     lines += [line for seen in run.noticed for line in wrapped(f"Since you started: {seen}", width, "yellow")]
     lines += [line for left in run.left_alone for line in wrapped(f"Left alone: {left}", width, "yellow")]
     lines += briefing(handover, width)

@@ -266,4 +266,8 @@ def load(name: str, path: Path | None = None, repo: str = "") -> dict[str, Any]:
     file = (dict(folders("pipelines", path, repo))[where] if where != "workshop" else SHIPPED) / f"{name}.toml"
     if not file.exists():
         raise PipelineError(f"no pipeline called {name}")
-    return validate(expand(tomllib.loads(file.read_text(encoding="utf-8")), name))
+    try:
+        raw = tomllib.loads(file.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as bad:
+        raise PipelineError(f"{file}: {bad}") from bad  # their messages don't name the file
+    return validate(expand(raw, name))
