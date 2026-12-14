@@ -780,6 +780,31 @@ class RetryRules(Case):
         self.tools.statuses[run.step_agent or run.agent] = "gone"
         return self.engine.advance(run)
 
+    def waits(self, busy):
+        """The waits between starts, with herdr refusing the first `busy` of them."""
+        waited = []
+        self.engine.wait, self.tools.busy = waited.append, busy
+        return waited
+
+    def test_a_busy_pane_is_tried_again(self):
+        waited = self.waits(1)
+        run = self.start()
+        self.assertEqual((run.status, run.phase, self.tools.started, waited), ("running", "prompted", ["ws-de-1"], [5]))
+        self.assertEqual((self.tools.notes, self.source.moves.count("blocked")), ([], 0))
+        [retried] = self.ruled()
+        self.assertEqual((retried["rule"], retried["step"], retried["until"]), (rules.BUSY, "tasks", self.now + 5))
+        self.assertIn("agent_pane_busy", retried["reason"])
+
+    def test_a_pane_busy_on_every_try_parks_with_herdrs_words(self):
+        waited = self.waits(3)
+        self.parks(self.start(), "agent_pane_busy")
+        self.assertEqual((waited, [e["rule"] for e in self.ruled()], self.tools.started), ([5, 10], [rules.BUSY] * 2, []))
+
+    def test_another_start_error_is_not_tried_again(self):
+        waited, self.tools.start_fails = self.waits(0), True
+        self.parks(self.start(), "agent_pane_not_found")
+        self.assertEqual((waited, self.ruled()), ([], []))
+
     def test_a_gone_agent_starts_again_at_once_then_parks(self):
         run, before = self.start(), self.heard()
         self.tools.lost = {run.pane}

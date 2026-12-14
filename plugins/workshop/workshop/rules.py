@@ -21,6 +21,8 @@ QUIET = Rule("quiet", r"Agent \S+ showed nothing new for ")  # told to carry on,
 RULES = (GONE, TIME, COPILOT, CI, GITHUB, QUIET)
 WATCH_MORE = 30 * 60  # how much longer CI pending watches
 FLAKY = "flaky check"  # not in RULES: a red check is no stop, so the ci step asks for it by name
+BUSY = "pane busy"  # not in RULES: herdr refusing a pane whose shell isn't ready is no stop, so the start tries again itself
+BUSY_WAITS = (5, 10)  # seconds before each further try at that start
 
 
 def match(reason: str) -> Rule | None:
