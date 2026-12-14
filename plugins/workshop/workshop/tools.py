@@ -683,10 +683,12 @@ class Tools:
     def stale_below(self, url: str) -> dict[str, Any] | None:
         """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
-        # A PR's own record has no stack field, so its stack is found in the repo's list.
+        # A PR's own record has no stack field, so its stack is found in the repo's list, whose layers are only numbers and states.
         stacks = [stack for page in run_json("gh", "api", f"repos/{owner}/{repo}/stacks", "--paginate", "--slurp") for stack in page]
-        layers = next((stack["pull_requests"] for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), [])
-        for layer in layers:  # bottom first
+        stack = next((stack for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), None)
+        if stack is None or stack["pull_requests"][0]["number"] == int(number):
+            return None
+        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
             if layer["number"] == int(number):
                 break
             if layer["state"] == "open" and (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):

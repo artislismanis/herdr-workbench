@@ -15,26 +15,10 @@
           "open": true,
           "pull_requests": [
             {
-              "base": {
-                "ref": "main"
-              },
-              "head": {
-                "sha": "7777777777777777777777777777777777777777"
-              },
-              "html_url": "https://github.com/acme/widgets/pull/7",
-              "number": 7,
-              "state": "open"
+              "number": 7
             },
             {
-              "base": {
-                "ref": "stack-a"
-              },
-              "head": {
-                "sha": "8888888888888888888888888888888888888888"
-              },
-              "html_url": "https://github.com/acme/widgets/pull/8",
-              "number": 8,
-              "state": "open"
+              "number": 8
             }
           ]
         }
