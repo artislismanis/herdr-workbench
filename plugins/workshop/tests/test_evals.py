@@ -268,7 +268,8 @@ class Solo(unittest.TestCase):
 
     def test_it_is_graded_as_the_implement_case_is(self):
         def graders(folder):
-            return {file.name: file.read_text() for file in (folder / "graders").glob("*.md")}
+            # Each case has its own canary, so that line is the one that differs.
+            return {file.name: re.sub(r"(?m)^# canary: .*\n", "", file.read_text()) for file in (folder / "graders").glob("*.md")}
 
         self.assertEqual(graders(self.CASE), graders(EVALS / "implement" / "dated-id"))
 
@@ -332,7 +333,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (9, 9))
+        self.assertEqual((len(canaries), len(set(canaries))), (10, 10))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
