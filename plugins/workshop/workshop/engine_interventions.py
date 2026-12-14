@@ -180,7 +180,7 @@ class Interventions:
                 self._park(run, str(stop))
                 self.save(run)
                 return run
-        if step["kind"] == "proof":
+        if step["kind"] == "proof" or step["id"] == "qa" and run.on_a_pr and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         self._post(run, f"Passed {step['id']} by hand. {note}".strip())
         self.store.event(run, "passed", step=step["id"], note=note)

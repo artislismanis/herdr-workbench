@@ -14,7 +14,7 @@ What was flagged is in the replies to `gh pr view {pr} --comments` and `gh api r
 
 If `{run}/qa.md` exists, the repo's checks have run: `{run}/qa.exit` holds their exit code, 0 for a pass. Read the output rather than running them again, and treat a failure as a finding.
 
-Label each finding as `blocking:`, `suggestion:`, `question:` or `nit:`.
+Label each finding as `blocking:`, `suggestion:`, `question:` or `nit:`. A skip, xfail, retry or sleep added to an existing test is `blocking:`.
 
 Write your report to `{run}/ai-review.md`:
 

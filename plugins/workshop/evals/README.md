@@ -163,7 +163,7 @@ The two runs cost $1.96 and $0.96 in all.
 
 ## The implement case
 
-`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`, which gives outcomes and constraints as `tasks.md` now asks, with `Bug: yes`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, so `implement.md` needs `## Release steps` and has nothing for `## After merge`.
+`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`, which gives outcomes and constraints as `tasks.md` now asks, with `Bug: yes`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, and its `run/tasks.md` lists that under `## Release steps`, though fixing saved totals is a `**Non-goal:**`. So `implement.md` needs `## Release steps` and has nothing for `## After merge`.
 
 | Grader | Passes when |
 | --- | --- |
@@ -202,6 +202,19 @@ The two runs cost $1.53 and $1.49 in all.
 - **Wrong heading: none.** The grader agreed with `review.section()`, which workshop reads release steps with, on all 20 runs.
 - **Under another section: none.**
 - **What 10 runs can't show.** 8/10 to 10/10 is two runs' difference, so it doesn't prove the rate moved.
+
+2026-12-14, 10 runs before and 10 after #494, Claude Code 2.1.346, Sonnet at `medium`, system Python, no advisor. Before is an export of `c2e630a`, run with its own `run.sh`. After is `24b3b32` on its branch: `tasks.md` and `implement.md` say a `**Non-goal:**` doesn't cancel a by-hand step, and the case's `run/tasks.md` lists the step under `## Release steps`.
+
+| Arm | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 10/10 | 3/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.19 |
+| After | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+
+The two runs cost $1.94 and $1.80 in all.
+
+- **Left out: 7 of 10 before, none after.** Six of those seven reports called the saved totals a non-goal or outside the repo, and the seventh never mentioned them.
+- **What moved it isn't separated.** The after arm changes `implement.md` and the plan, and all 10 reports repeat the plan's release step, mostly word for word. So it doesn't show that `implement.md`'s new sentence would overcome a plan that only says `**Non-goal:**`.
+- **What `tasks.md` writes isn't measured.** The plan is hand-written to its new rule, and the `tasks` cases' tickets have no by-hand step.
 
 ## The solo case
 
