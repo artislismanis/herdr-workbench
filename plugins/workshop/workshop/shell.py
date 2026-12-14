@@ -3,14 +3,18 @@
 import json
 import os
 import re
+import socket
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 
 OFFLINE = re.compile(r"error connecting to|no such host|connection refused|TLS handshake timeout|dial tcp.*(i/o timeout|connection timed out)")  # before the request leaves, so a retry can't post twice
 GH_TRIES = 3  # a few seconds in all, as a tick holds the lock while it waits
+GITHUB_HOST = "api.github.com"
+RESOLV = Path("/etc/resolv.conf")
 
 
 class ToolError(RuntimeError):
@@ -19,6 +23,41 @@ class ToolError(RuntimeError):
 
 class Offline(ToolError):
     """gh couldn't reach GitHub, which passes. An answer from GitHub, such as a 4xx, is a plain ToolError."""
+
+
+def jira_host(jira: dict[str, Any]) -> str:
+    return urlparse(jira.get("base_url", "")).hostname or ""
+
+
+def hosts(cfg: dict[str, Any]) -> list[str]:
+    """What has to resolve before a source can be read."""
+    jira = jira_host(cfg.get("jira", {}))
+    return [GITHUB_HOST, *([jira] if jira else [])]
+
+
+def unresolved(hosts: list[str]) -> list[str]:
+    missing = []
+    for host in hosts:
+        try:
+            socket.getaddrinfo(host, 443)
+        except OSError:  # socket.gaierror is one
+            missing.append(host)
+    return missing
+
+
+def nameservers(path: Path | None = None) -> list[str]:
+    try:
+        text = (path or RESOLV).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [words[1] for words in map(str.split, text.splitlines()) if len(words) > 1 and words[0] == "nameserver"]
+
+
+def dns_failure(missing: list[str], path: Path | None = None) -> str:
+    """The one sentence doctor and tick both say."""
+    found, path = nameservers(path), path or RESOLV
+    servers = f"nameservers in {path}: {', '.join(found)}" if found else f"nameservers: none listed in {path}"
+    return f"DNS can't resolve {', '.join(missing)} ({servers})"
 
 
 def write_private(path: Path, text: str) -> None:

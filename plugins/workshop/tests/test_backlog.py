@@ -130,7 +130,7 @@ class Tick(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             free = []
-            with cli_patch("poll", side_effect=lambda *a: free.append(cli.locked(root, lambda: None))) as polled, cli_patch("read_limits"), cli_patch("warm_tickets"), cli_patch("look_outcomes", return_value=[]):
+            with cli_patch("poll", side_effect=lambda *a: free.append(cli.locked(root, lambda: None))) as polled, cli_patch("read_limits"), cli_patch("warm_tickets"), cli_patch("look_outcomes", return_value=[]), cli_patch("name_check", return_value=False):
                 cli.timed_tick(engine, {"repos": {}, "max_active": 1}, root)
         polled.assert_called_once()
         self.assertEqual(free, [True])

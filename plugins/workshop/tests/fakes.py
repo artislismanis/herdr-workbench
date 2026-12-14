@@ -171,6 +171,7 @@ class FakeTools:
         self.kept_launches = []
         self.replies, self.asked = [], []  # what claude answers, in turn, and each call it got
         self.reads, self.batched = Counter(), []
+        self.unresolved_hosts = []
 
 
     def claude(self, prompt, model, tools, **how):
@@ -186,6 +187,9 @@ class FakeTools:
 
     def refused(self, work, since):
         return list(self.denied)
+    def unresolved(self, hosts):
+        return [host for host in hosts if host in self.unresolved_hosts]
+
     def mark(self, pane, label):
         self.marked[pane] = label
 
