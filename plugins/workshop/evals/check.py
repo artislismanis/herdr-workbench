@@ -24,19 +24,22 @@ class Unchecked(Exception):
 
 def files(repo: Path) -> dict[str, bytes | None]:
     """Each file of a case's repo by its path, without git's, run/, caches and the sandbox's top-level dotfiles.
-    A link or other special file is None, and never followed."""
+    A link or other special file is None, and never followed. A file or folder that can't be read raises Unchecked."""
     def stop(error: OSError) -> None:
         raise Unchecked(f"its files can't be read: {error}")
 
     found: dict[str, bytes | None] = {}
-    for folder, folders, names in os.walk(repo, onerror=stop):
-        top = Path(folder) == repo
-        folders[:] = [f for f in folders if f != "__pycache__" and not (top and (f.startswith(".") or f == "run"))]
-        links = [f for f in folders if (Path(folder) / f).is_symlink()]
-        for name in [*names, *links]:
-            path = Path(folder) / name
-            if not (top and name.startswith(".")):
-                found[path.relative_to(repo).as_posix()] = path.read_bytes() if stat.S_ISREG(path.lstat().st_mode) else None
+    try:
+        for folder, folders, names in os.walk(repo, onerror=stop):
+            top = Path(folder) == repo
+            folders[:] = [f for f in folders if f != "__pycache__" and not (top and (f.startswith(".") or f == "run"))]
+            links = [f for f in folders if (Path(folder) / f).is_symlink()]
+            for name in [*names, *links]:
+                path = Path(folder) / name
+                if not (top and name.startswith(".")):
+                    found[path.relative_to(repo).as_posix()] = path.read_bytes() if stat.S_ISREG(path.lstat().st_mode) else None
+    except OSError as error:  # a file's own lstat or read, which os.walk's onerror never sees
+        stop(error)
     return found
 
 

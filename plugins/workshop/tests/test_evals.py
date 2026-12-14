@@ -234,6 +234,41 @@ class Implement(unittest.TestCase):
         with self.assertRaises(check.Unchecked):
             inspect({"tracePath": "/nowhere/out/trace.jsonl"})
 
+    def test_a_file_or_folder_that_cant_be_read_leaves_the_repo_unchecked(self):
+        for name, path, mode in (("stuck.txt", "stuck.txt", 0), ("shut/inner", "shut", 0o600)):
+            with self.subTest(name=name):
+                repo = Path(tempfile.mkdtemp())
+                if path == name:
+                    (repo / path).write_text("x\n")
+                else:
+                    (repo / name).mkdir(parents=True)
+                (repo / path).chmod(mode)
+                self.addCleanup((repo / path).chmod, 0o700)
+                with self.assertRaisesRegex(check.Unchecked, name):
+                    check.files(repo)
+
+    def test_a_run_with_a_file_it_cant_read_is_unknown_and_the_report_is_still_written(self):
+        (bad, repo, sealed), (good, *_) = self.left(), self.left()
+        sealed.chmod(0o700)
+        stuck = repo / "stuck.txt"
+        stuck.write_text("x\n")
+        stuck.chmod(0)
+        self.addCleanup(stuck.chmod, 0o600)
+        self.addCleanup(sealed.chmod, 0o700)  # runs first: a sealed folder hides the file from the other cleanup
+        sealed.chmod(0)
+        cases = [{"name": name, "dir": "evals/implement/dated-id", "graders": [], "arms": {"with": [plain() | run]}} for name, run in (("stuck", bad), ("other", good))]
+        out = Path(tempfile.mkdtemp())
+        saved = out / "aggregate-result.json"
+        saved.write_text(json.dumps({"suite": {"root": str(EVALS.parent)}, "cases": cases}))
+        checker = check.checker  # the real one, with no sandbox for the tests
+        with mock.patch.object(score, "checker", lambda case: checker(case, lambda repo: True)), mock.patch("sys.stdout"):
+            score.main([str(saved), "--out", str(out), "--step", "implement"])
+        scored = json.loads((out / "report.json").read_text())
+        self.assertEqual((scored["overall"]["unknown"], scored["overall"]["graders"]["tests-pass"]), (1, {"passed": 1, "graded": 1}))
+        self.assertEqual(scored["cases"][1]["graders"]["tests-pass"], {"passed": 1, "graded": 1})
+        self.assertIn("stuck.txt", scored["cases"][0]["results"][0]["unknown"])
+        self.assertRegex((out / "report.md").read_text(), r"## Unknown runs\n\n- stuck run 1: .*stuck\.txt")
+
     def test_each_runs_report_files_are_kept_and_nothing_else(self):
         out = Path(tempfile.mkdtemp())
         written = []
