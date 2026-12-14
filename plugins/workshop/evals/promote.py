@@ -298,7 +298,8 @@ def main(argv: list[str]) -> int:
     out = (args.out or Path(tempfile.mkdtemp(prefix=f"promote-{args.step}."))).resolve()
     # An earlier run's results would pass for this one's, and its arms.json would unblind it.
     for arm in ARMS:
-        shutil.rmtree(out / "arms" / arm, ignore_errors=True)
+        if (out / "arms" / arm).exists():
+            shutil.rmtree(out / "arms" / arm)
     for name in ("arms.json", "report.json", "report.md"):
         (out / name).unlink(missing_ok=True)
 
