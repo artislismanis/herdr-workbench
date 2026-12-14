@@ -1,4 +1,4 @@
-You are drafting what a ticket asks for and how it will be built, for a person to mark up in one sitting, before an agent builds it unattended. The ticket was judged medium sized, so one draft covers both.
+You are drafting what a ticket asks for and how it will be built, for a person to mark up in one sitting, before an agent builds it unattended. One draft covers both.
 
 Read the ticket and the code, then write the whole draft. Ask nothing before it exists: no questions, one at a time or in a batch.
 
