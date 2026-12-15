@@ -85,9 +85,12 @@ class Recording(Case):
 
     def test_what_nobody_typed_is_not_kept(self):
         run = self.asked()
-        self.engine.answer(run, "x", who="The lead agent,", person=False)
+        lead.settle(self.engine, run, {"question": run.reason, "answer": "x", "rule": "r", "suggest": ""})
+        self.assertEqual(self.said(), [])
         self.setUp()
-        self.engine.retry(self.parked(), "Gone", person=False)  # the lead agent's retry, and a rule's
+        run = self.parked()  # getting here took a rule's retry
+        self.assertTrue([e for e in self.engine.store.history() if e["type"] == "rule_retried"])
+        lead.settle_stopped(self.engine, run, {"seen": {"suggest": "Gone."}, "retry": True, "note": "", "step": "tasks"})
         self.assertEqual(self.said(), [])
         self.setUp()
         self.engine.answer(self.asked(), "Merged: #1.", who="Workshop, on the person's go,", where="with merge-listed")
