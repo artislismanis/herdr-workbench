@@ -18,7 +18,7 @@ from workshop.__main__ import finish_reply  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park  # noqa: E402
 from workshop.cost import figures  # noqa: E402
-from workshop.pipeline import load  # noqa: E402
+from workshop.pipeline import load, prompt_text  # noqa: E402
 from workshop.review import findings  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, PullRequestSource, Ticket  # noqa: E402
@@ -27,7 +27,7 @@ from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools, UsageLimit  # noqa: E402
 from workshop.tools import Tools, UsageLimit  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
-from fakes import Case, FakeSource, FakeThrottle, FakeTools, acted, to_draft  # noqa: E402
+from fakes import Case, FakeSource, FakeThrottle, FakeTools, acted, to_draft, edited  # noqa: E402
 
 
 class Finding(unittest.TestCase):
@@ -81,6 +81,22 @@ class Reviews(unittest.TestCase):
         self.assertEqual(self.tools.commands, ["make test"])
         run = self.engine.advance(self.engine.store.load("r", "pr-7"))
         self.assertEqual(self.tools.worktrees, 0)
+
+    def test_a_review_lists_what_the_pr_weakens_under_needs_you(self):
+        self.tools.test_diffs["abc123"] = edited("@unittest.expectedFailure", "time.sleep(1)", "time.sleep(1)")
+        run = self.to_review(self.start(), "## Needs you\n\nVERDICT: COMMENT\n")
+        said = (self.engine.store.files(run) / "ai-review.md").read_text()
+        self.assertIn("- Adds an xfail to an existing test: `tests/test_a.py: @unittest.expectedFailure`", said)
+        self.assertEqual(said.count("- Adds a sleep to an existing test: `tests/test_a.py: time.sleep(1)`"), 1)
+
+    def test_a_reviews_handover_names_changed_check_config(self):
+        self.tools.check_files = ["pytest.ini"]
+        run = self.to_review(self.start())
+        self.assertIn("- Changes checks: pytest.ini", self.engine.handover(run))
+
+    def test_both_review_prompts_block_a_weakened_test(self):
+        for name in ("review-pr.md", "re-review-pr.md"):
+            self.assertIn("added to an existing test is `blocking:`", prompt_text(name))
 
     def test_a_finished_review_opens_against_where_the_pr_branched(self):
         run = self.to_review(self.start())
@@ -927,6 +943,12 @@ class Replies(unittest.TestCase):
         run = self.finished()
         self.assertIn("- Changes checks: pytest.ini, .github/workflows/ci.yml", self.engine.handover(run))
 
+    def test_a_small_fix_that_weakens_a_test_goes_back_to_implement(self):
+        self.tools.test_diffs["origin/their-branch"] = edited("time.sleep(1)")
+        run = self.finished(verdict="FIXED", commands={"qa": "make test"})
+        self.assertEqual((run.current["id"], self.tools.commands), ("implement", []))
+        self.assertIn("`time.sleep(1)`", (self.engine.store.files(run) / "qa.md").read_text())
+
     def test_the_popup_lists_fixes_the_agent_committed(self):
         run = self.finished()
         out = io.StringIO()
@@ -975,6 +997,14 @@ class Shadow(unittest.TestCase):
         self.assertEqual((found["step"], found["verdict"], found["why"], found["source"]), ("handover", "passes", [], "ticket"))
         self.assertEqual((found["head"], found["percentile"], found["past"], found["files"], found["lines"], found["never_auto"]), ("one", 0.0, 10, 1, 1, []))
         self.assertEqual(found["reviewer"], {"risk": "low", "safe": ["new tests"], "confidence": 9})
+
+    def test_a_checked_pyproject_is_never_auto_and_a_dependency_bump_isnt(self):
+        self.past()
+        self.tools.diff = [("pyproject.toml", 1, 0)]
+        self.finish()
+        self.tools.check_files = ["pyproject.toml"]  # its check sections differ
+        self.finish(key="8", pr="")
+        self.assertEqual((self.logged()[0]["never_auto"], self.logged(key="8")[0]["never_auto"]), ([], ["pyproject.toml"]))
 
     def sized(self, size, repo="r", key="prep-7"):
         self.engine.store.note(repo, key, "sized", size=size, by="you", suggested="")

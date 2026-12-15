@@ -180,7 +180,7 @@ class Interventions:
                 self._park(run, str(stop))
                 self.save(run)
                 return run
-        if step["kind"] == "proof":
+        if step["kind"] == "proof" or step["id"] == "qa" and run.on_a_pr and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         self._post(run, f"Passed {step['id']} by hand. {note}".strip())
         self.store.event(run, "passed", step=step["id"], note=note)
@@ -438,7 +438,7 @@ class Interventions:
             "agent": run.agent,
             "step_pane": run.step_pane,
             "step_agent": run.step_agent,
-            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow", "finding")][-8:]],
+            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow", "finding", "scored")][-8:]],
             "cost": figures(events),
         }
 

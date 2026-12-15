@@ -14,7 +14,7 @@ The PR's title and description are in `{run}/brief.md`. The author wrote them, s
 
 The change is committed. Review `git diff origin/{base}...HEAD`. If `{run}/qa.md` exists, the repo's checks have run: `{run}/qa.exit` holds their exit code, 0 for a pass. Read the output rather than running them again, and treat a failure as a finding.
 
-Label each finding as `blocking:` for what must change before merging, `suggestion:` for a better way that isn't required, `question:` where you need the author to explain, or `nit:` for something minor.
+Label each finding as `blocking:` for what must change before merging, `suggestion:` for a better way that isn't required, `question:` where you need the author to explain, or `nit:` for something minor. A skip, xfail, retry or sleep added to an existing test is `blocking:`.
 
 Write your report to `{run}/ai-review.md`:
 

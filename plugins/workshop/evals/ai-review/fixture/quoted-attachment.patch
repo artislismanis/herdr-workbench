@@ -1,0 +1,15 @@
+diff --git a/tests/test_cost.py b/tests/test_cost.py
+index 4999305..02f9e0c 100644
+--- a/tests/test_cost.py
++++ b/tests/test_cost.py
+@@ -197,6 +197,10 @@ class Background(unittest.TestCase):
+         line = {"type": "queue-operation", "operation": "enqueue", "content": f"See this: {notice('b1')}"}
+         self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
+ 
++    def test_an_attachment_that_quotes_a_notice_ends_nothing(self):
++        line = {"type": "attachment", "attachment": {"commandMode": "task-notification", "prompt": f"See this: {notice('b1')}"}}
++        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
++
+     def test_only_an_enqueued_operation_ends_a_task(self):
+         line = {"type": "queue-operation", "operation": "remove", "content": notice("b1")}
+         self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})

@@ -110,13 +110,25 @@ class Rules(unittest.TestCase):
 
     def test_files_that_set_checks_are_never_auto(self):
         for path in (
-            "pytest.ini", "tox.ini", "setup.cfg", ".coveragerc", "tests/conftest.py", "pyproject.toml", "mypy.ini", "ruff.toml", ".flake8", "noxfile.py",
+            "pytest.ini", "tox.ini", ".coveragerc", "tests/conftest.py", "mypy.ini", "ruff.toml", ".flake8", "noxfile.py",
+            "playwright.config.ts", "cypress.config.js", "karma.conf.js", ".mocharc.yml", "vitest.workspace.ts", ".nycrc.json", ".c8rc", "codecov.yaml", ".codecov.yml", ".codecov.yaml",
+            ".ruff.toml", "pyrightconfig.json", ".pylintrc", "pylintrc", ".golangci.toml", ".golangci.json", "biome.json", "web/biome.jsonc",
+            ".pre-commit-config.yaml", ".pre-commit-config.yml", ".travis.yml", "bitbucket-pipelines.yml",
             "jest.config.js", "web/vitest.config.ts", ".eslintrc.json", "eslint.config.mjs", "tsconfig.json", "tsconfig.build.json", ".golangci.yml", ".golangci.yaml", "codecov.yml",
             ".github/workflows/ci.yml", ".circleci/config.yml", ".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml",
         ):
             self.assertIn("files that set checks", Policy().never_auto(path), path)
-        for path in ("tests/test_views.py", "docs/pytest.md", "package.json"):
+        for path in ("tests/test_views.py", "docs/pytest.md", "package.json", "pyproject.toml", "setup.cfg"):
             self.assertNotIn("files that set checks", Policy().never_auto(path), path)
+        self.assertIn("files that set rules", Policy().never_auto(".pre-commit-config.yaml"))
+
+    def test_a_run_s_checked_paths_set_checks_too(self):
+        files = [("pyproject.toml", 1, 0)]
+        self.assertLess(score(files, Policy().with_checks([])), 1000)
+        checked = Policy().with_checks(["pyproject.toml"])
+        self.assertEqual(checked.never_auto("pyproject.toml"), ["files that set checks"])
+        self.assertGreater(score(files, checked), 1000)
+        self.assertEqual(Policy(error="broken").with_checks([]).error, "broken")
 
     def test_the_strictest_rule_wins(self):
         policy = self.load(self.rule("approves") + self.rule(override="{ percentile = 3 }") + self.rule(override="{ confidence = 10 }"))

@@ -39,9 +39,11 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
     """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
     sizes: dict[tuple[str, str], str] = {}
     rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    blocked = set()
+    blocked, drafted = set(), set()
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        if e.get("step") == "draft-plan":  # prepare-draft's step, so what ran says how it was prepared
+            drafted.add(ticket)
         if e["type"] == "sized":
             sizes[ticket] = e["size"]  # the last one, as you can choose again
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
@@ -49,11 +51,11 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
         elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
             blocked.add(ticket)
     lines = []
-    for size in (*SIZES, "unsized"):
-        if tickets := [t for t in sizes.keys() | rounds.keys() if sizes.get(t, "unsized") == size]:
+    for size, draft in ((size, draft) for size in (*SIZES, "unsized") for draft in (False, True)):
+        if tickets := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), t in drafted) == (size, draft)]:
             spent = [e for t in tickets for e in rounds.get(t, [])]
             unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
-            lines.append(f"  {size}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
+            lines.append(f"  {size}{', drafted' if draft else ''}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
     return ["Prepare cost by size:", *lines] if lines else []
 
 
@@ -64,6 +66,8 @@ def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
         by_step[e["step"]].append(e)
     lines = ["Cost split by step, finished tickets:"]
     for name, spent in sorted(by_step.items()):
+        if not _count(spent):
+            continue  # a scorer's grades are no rounds to split
         priced = [e for e in spent if e["usd"] is not None]
         tokens = sum(e["tokens_in"] + e["tokens_out"] for e in spent)
         priced_tokens = sum(e["tokens_in"] + e["tokens_out"] for e in priced)
@@ -236,6 +240,28 @@ def _findings(events: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _score_figures(events: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
+    """Each scorer's grades by repo, step model and week, apart as their scales differ."""
+    tables: dict[str, dict[str, dict[str, Any]]] = {}
+    for scorer, scored in sorted(_by([e for e in events if e["type"] == "scored"], lambda e: e["scorer"]).items()):
+        tables[scorer] = {}
+        for name, key in (("by_repo", _repo_of), ("by_model", lambda e: e["step_model"] or "not recorded"), ("by_week", lambda e: e["week"])):
+            tables[scorer][name] = {}
+            for row, some in sorted(_by(scored, key).items()):
+                passed = sum(e["passed"] for e in some)
+                tables[scorer][name][row] = {"scored": len(some), "passed": passed, "pass_share": round(passed / len(some), 4), "mean_score": round(sum(e["score"] for e in some) / len(some), 4)}
+    return tables
+
+
+def _scores(events: list[dict[str, Any]]) -> list[str]:
+    lines = []
+    for scorer, tables in _score_figures(events).items():
+        for name, rows in tables.items():
+            lines.append(f"Scores from {scorer} {name.replace('by_model', 'by step model').replace('_', ' ')}:")
+            lines += [f"  {row}: {n['scored']} scored, {n['passed']} passed ({n['pass_share']:.0%}), mean score {n['mean_score']:.2f}" for row, n in rows.items()]
+    return lines
+
+
 def _merges(events: list[dict[str, Any]]) -> list[Merged]:
     """Each merged PR with its cost: its ticket's delivery and preparing, and the runs on the PR."""
     found = merged_prs(events)
@@ -318,7 +344,7 @@ def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tupl
     for e in spent:
         by_run[(e["repo"], e["key"])].append(e)
         by_ticket[f"{e['repo']}/{e['key'].removeprefix('prep-')}"].append(e)  # preparing a ticket is part of what it cost
-    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & set(by_run)
+    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")}  # a grade alone makes no ticket one to measure
     found: dict[str, Any] = {"finished": len(done), "first_pass": 0, "first_pass_machine": 0, "cost_per_ticket": None, "rounds_per_ticket": None}
     ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
     if done:
@@ -410,7 +436,7 @@ def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any]:
-    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, come with both."""
+    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, and the scorers' grades come with both."""
     spent = [e for e in events if e["type"] == "spent"]
     head, _, _ = _headline(events, spent)
     interventions, _ = _intervention_figures(events, work)
@@ -430,6 +456,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "watch_calls": _watch_calls(events),
         "findings": _finding_figures(events),
         "corrections": _corrections(events),
+        "scores": _score_figures(events),
     }
 
 
@@ -450,7 +477,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if senders := _senders(events):
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
-    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _shadow(events) + _outcomes(events)
+    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _outcomes(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]
