@@ -51,7 +51,8 @@ jobs:
             --runs 1 --ablation none --scaffold --trust-plugin \
             --allow-tools Bash Write Edit \
             --threshold 0.8 --max-cost-usd 5 \
-            --no-publish --report eval-report.html
+            --no-publish --report eval-report.html \
+            --output-dir "$RUNNER_TEMP/skill-evals/workshop-config"
 
       - name: Run the operate-workshop evals
         if: ${{ !cancelled() && env.HAS_CREDENTIAL == 'true' }}
@@ -60,10 +61,13 @@ jobs:
             --runs 1 --ablation none --scaffold --trust-plugin \
             --allow-tools Bash Write Edit \
             --threshold 0.8 --max-cost-usd 2 \
-            --no-publish --report eval-report-operate.html
+            --no-publish --report eval-report-operate.html \
+            --output-dir "$RUNNER_TEMP/skill-evals/operate-workshop"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && env.HAS_CREDENTIAL == 'true'
         with:
           name: skill-eval-report
-          path: eval-report*.html
+          path: |
+            eval-report*.html
+            ${{ runner.temp }}/skill-evals/
