@@ -19,6 +19,7 @@ from .cost import transcripts
 from .lead import left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .engine_base import MERGES, MERGING, listed_prs, merge_heads
+from .pipeline import RISKS
 from .prs import FAILING
 from .review import decisions
 from .shell import ToolError
@@ -65,6 +66,7 @@ LEAD = ord("L")
 TALK = "talk"
 SIZE = "size"  # the command that reads a ticket's size before it's asked
 CHOOSE_REPO = "choose-repo"  # stays on the board: its answer leads to the next question
+CHOOSE_SIZE = "choose-size"  # so does this one, as the risk is asked next
 RENEWED = ("re-review", "new commits")
 ENTERS = (10, 13, curses.KEY_ENTER)
 BACKSPACES = (8, 127, curses.KEY_BACKSPACE)
@@ -86,10 +88,12 @@ class Ask(NamedTuple):
     typed: str  # what writing your own answer means
     command: str  # and what it runs
     within: str = ""  # the repo already chosen, which the command needs in front of your words
+    flags: tuple[str, ...] = ()  # chosen on an earlier card, and passed with this one's answer
 
 
 # What each size means, and the flag that prepares a ticket that way.
-SIZE_CHOICES = {"S": ("S  No talk, straight to the queue", "--small"), "M": ("M  One talk", "--medium"), "L": ("L  Two talks", "--large")}
+SIZE_CHOICES = {"S": ("S  No talk unless the risk is high", "--small"), "M": ("M  One talk, two at high risk", "--medium"), "L": ("L  Two talks", "--large")}
+RISK_CHOICES = {level: (level, f"--{level}-risk") for level in RISKS}
 ANSWER = ord("a")
 DROP = ord("d")
 
@@ -119,6 +123,7 @@ class Board:
         self.choice = 0  # which option the card has selected. Past the last is your own words
         self.follow = ""  # the run just answered, to carry on with once its command is done
         self.sizing: list[str] = []  # what you've asked to prepare, until each one's size is asked
+        self.rating: dict[str, Any] = {}  # what was found for the ticket whose size is being asked
         self.offer: Ask | None = None  # asks whether the answer just sent is a standing decision
         self.moved: tuple[str, str] | None = None  # a PR whose merge was refused, and its head now, to ask about again
         self.reasked: set[str] = set()  # asked about again since you last pressed M on it
@@ -661,7 +666,7 @@ class Board:
             self.picked = (waiting.repo, waiting.key)
 
     def ask_size(self, asked: str) -> None:
-        """What the size command found. A ticket past new has no size to ask, so it's prepared at once."""
+        """What the size command found. A ticket past new has nothing to ask, so it's prepared at once."""
         entry = self.store.read(SIZING).get(asked)
         if self.failed or not entry:  # the failure says why, and an older entry mustn't answer for it
             return
@@ -673,8 +678,19 @@ class Board:
         context: tuple[str, ...] = ()
         if entry["size"]:
             context = (f"It's labelled {first}." if entry["label"] else f"Suggested {first}: {entry['why']}",)
-        options = tuple((SIZE_CHOICES[size][0], "prepare", SIZE_CHOICES[size][1]) for size in sizes)
-        self.begin_note(Ask(entry["ticket"], "What size is it?", context, options, "", "prepare"))
+        options = tuple((SIZE_CHOICES[size][0], CHOOSE_SIZE, SIZE_CHOICES[size][1]) for size in sizes)
+        self.rating = entry
+        self.begin_note(Ask(entry["ticket"], "What size is it?", context, options, "", CHOOSE_SIZE))
+
+    def ask_risk(self, size_flag: str) -> None:
+        entry = self.rating
+        first = entry.get("risk") or "low"
+        levels = [first, *(level for level in RISK_CHOICES if level != first)]
+        context: tuple[str, ...] = ()
+        if entry.get("risk"):
+            context = (f"It's labelled {first} risk." if entry["risk_label"] else f"Suggested {first}: {entry['risk_why']}",)
+        options = tuple((RISK_CHOICES[level][0], "prepare", RISK_CHOICES[level][1]) for level in levels)
+        self.begin_note(Ask(entry["ticket"], "What's the risk?", context, options, "", "prepare", flags=(size_flag,)))
 
     def ask_to_prepare(self, ref: tuple[str, str] | None) -> None:
         """The selected card is the likely answer, but an idea or another ticket can still be typed."""
@@ -731,6 +747,9 @@ class Board:
                 if command == CHOOSE_REPO:
                     self.ask_what_to_prepare(words)
                     return
+                if command == CHOOSE_SIZE:
+                    self.ask_risk(words)
+                    return
                 if self.series:
                     self.given.append(f"{asking.question.partition(': ')[2]} {words}" if words else "")
                     if self.queue:
@@ -749,7 +768,7 @@ class Board:
                 words = f"{asking.within}/{words}" if asking.within else words
                 if command == SIZE:
                     self.sizing.append(words)
-                self.send(*filter(None, (command, asking.key, words)))
+                self.send(*filter(None, (command, asking.key, *asking.flags, words)))
         elif key in (curses.KEY_UP, curses.KEY_DOWN):
             self.choice = max(0, min(self.choice + (1 if key == curses.KEY_DOWN else -1), len(asking.options) - (not asking.typed)))
         elif key in BACKSPACES:

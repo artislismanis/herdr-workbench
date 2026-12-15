@@ -280,6 +280,7 @@ class Filling(unittest.TestCase):
         engine.store.all.return_value = []
         engine.store.read.return_value = {}
         engine.store.exists.return_value = False
+        engine.store.rated.return_value = "low"
         engine.in_order.side_effect = lambda repo, keys: keys
         engine.throttle.hold_new.return_value = ""
         source = mock.Mock()
