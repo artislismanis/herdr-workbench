@@ -528,6 +528,12 @@ class Profiles(unittest.TestCase):
             ("Write profile-floor: M-medium in the ticket.", ""),
             ("`profile-floor: M-medium` is how you ask.", ""),
             ("", ""),
+            ("```\nprofile-floor: M-medium\n```", ""),
+            ("~~~text\nprofile-floor: <cell>\n~~~", ""),
+            ("{code:none}\nprofile-floor: <cell>\n{code}", ""),
+            ("{noformat}\nprofile-floor: L-high\n{noformat}", ""),
+            ("```\nprofile-floor: L-high\n```\nprofile-floor: S-medium", "S-medium"),
+            ("{code}x = 1{code}\nprofile-floor: M-low", "M-low"),
         ):
             with self.subTest(text):
                 self.assertEqual(profiles.floor_in(text), floor)

@@ -518,7 +518,8 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
             except BadFloor as bad:
                 skipped[f"{name}/{key}"] = str(bad)
                 continue
-            begin(engine, cfg, name, key, below=below, floor=floor, said=f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
+            print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
+            begin(engine, cfg, name, key, below=below, floor=floor)
             if no_room(engine, cfg):
                 save_skipped(skipped)
                 return

@@ -14,6 +14,7 @@ CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds",
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # until the risk is rated at prepare
 FLOOR = "profile-floor:"  # a line of a ticket's description
+FENCE = re.compile(r"```|~~~|\{(code|noformat)\b[^}]*\}")  # opens or closes a code block, in Markdown or Jira's markup
 
 
 def shipped() -> dict[str, dict[str, Any]]:
@@ -42,10 +43,19 @@ def raise_to(cell: str, floor: str) -> str:
 
 
 def floor_in(text: str) -> str:
-    """The lowest cell a ticket's description asks for, or "" with no floor line. Only a whole line counts, alone or wrapped as code, so a mention in a sentence sets none. A line that names no cell raises."""
-    floor = ""
+    """The lowest cell a ticket's description asks for, or "" with no floor line. Only a whole line counts, alone or wrapped as code, so a mention in a sentence sets none, and nor does an example in a code block. A line that names no cell raises."""
+    floor, fence = "", ""
     for written in text.splitlines():
         line = written.strip()
+        if fence:
+            if fence in line:
+                fence = ""
+            continue
+        if opened := FENCE.match(line):
+            mark = f"{{{opened[1]}}}" if opened[1] else opened[0]
+            if mark not in line[opened.end() :]:  # not closed on the line that opens it
+                fence = mark
+            continue
         for before, after in (("`", "`"), ("{{", "}}")):
             if line.startswith(before) and line.endswith(after):
                 line = line.removeprefix(before).removesuffix(after).strip()

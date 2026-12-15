@@ -212,7 +212,7 @@ def floor_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
     try:
         floor = floor_in(source.body(key))
     except PipelineError as bad:
-        raise BadFloor(f"{key}: {bad}") from bad
+        raise BadFloor(str(bad)) from bad
     if floor:
         size = size_of(engine, cfg, name, key)[0]
         # A floor can reach a cell the ticket's size never would, so a broken one must hold this ticket alone.
@@ -220,16 +220,19 @@ def floor_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
             try:
                 choose(repo, size, Path(repo["path"]).expanduser(), name, floor)
             except PipelineError as bad:
-                raise BadFloor(f"{key}: profile-floor {floor}: {bad}") from bad
+                raise BadFloor(f"profile-floor {floor}: {bad}") from bad
     return floor
 
-def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None, floor: str | None = None, said: str = "") -> Run:
-    """A floor already read is passed in, or it's read here. `said` is printed once the ticket's cell is settled."""
+def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None, floor: str | None = None) -> Run:
+    """A floor already read is passed in, or it's read here."""
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, decided, budget = "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
-    floor = floor_of(engine, cfg, name, key) if floor is None else floor
+    try:
+        floor = floor_of(engine, cfg, name, key) if floor is None else floor
+    except BadFloor as bad:
+        raise Park(f"{key}: {bad}") from bad
     if "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:
@@ -241,8 +244,6 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     if below is None and repo.get("stack") and (reason := source.guard(key)):
         below = stack_on(engine, repo, name, reason)
     base = below.branch if below else repo.get("base", "main")
-    if said:
-        print(said)
     run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
     engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, decided=decided, floor=floor)
     return run
