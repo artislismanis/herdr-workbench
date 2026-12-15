@@ -96,4 +96,10 @@ def choose(repo: dict[str, Any], size: str, path: Path | None = None, repo_name:
     name = cell_for(size)
     mine = overrides(repo)
     cell = mine.get(name, shipped()[name])
-    return name, cell, build(name, cell, path, repo_name), name in mine
+    try:
+        built = build(name, cell, path, repo_name)
+    except PipelineError as bad:
+        if str(bad).startswith(f"{where_of(name)}:"):
+            raise
+        raise PipelineError(f"{where_of(name)}: {bad}") from bad  # a step's settings are named by their pipeline alone
+    return name, cell, built, name in mine

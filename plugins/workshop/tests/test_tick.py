@@ -908,6 +908,32 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(self.skipped, {"r/1": "ticket pipeline: a pipeline has name, steps"})
         self.assertEqual(printed, ["r: starting 1", "r: 1 didn't start, ticket pipeline: a pipeline has name, steps"])
 
+    def cells(self, cell):
+        """Ticket 1 of r, sized S, gets this cell, and ticket 2, sized M, the shipped one. begin and choose are the real ones."""
+        self.engine.store.sized = lambda _repo, key: {"1": "S", "2": "M"}[key]
+        self.engine.store.event = mock.Mock()  # start is a stand-in, so there's no run to log
+        source = mock.Mock()
+        source.ready.return_value, source.guard.return_value, source.held.return_value = ["1", "2"], "", []
+        cfg = {"repos": {"r": {"path": str(self.root), "profiles": {"S-low": cell}}}, "max_active": 9}
+        with cli_patch_multiple(make_source=mock.Mock(return_value=source), save_skipped=mock.Mock(side_effect=self.skipped.update), running=mock.Mock(return_value=[])), contextlib.redirect_stdout(io.StringIO()):
+            cli.start_ready(self.engine, cfg)
+        return [call.args[1] for call in self.engine.start.call_args_list]
+
+    def test_a_broken_cell_is_named_and_the_ticket_with_a_fine_one_starts(self):
+        self.assertEqual(self.cells({"rounds": 0}), ["2"])
+        self.assertEqual(self.skipped, {"r/1": "profiles.S-low: rounds is a whole number, 1 or more"})
+
+    def test_a_cells_bad_step_setting_names_the_cell(self):
+        self.assertEqual(self.cells({"step": {"implement": {"foo": 1}}}), ["2"])
+        self.assertEqual(self.skipped, {"r/1": "profiles.S-low: ticket.implement: unknown keys ['foo']"})
+
+    def test_a_missing_prompt_under_a_cell_names_the_cell(self):
+        missing = Park(self.NO_PROMPT)
+        missing.__cause__ = PipelineError(self.NO_PROMPT)
+        self.engine.start.side_effect = [missing, mock.Mock()]
+        self.assertEqual(self.cells({}), ["1", "2"])
+        self.assertEqual(self.skipped, {"r/1": f"profiles.S-low: {self.NO_PROMPT}"})
+
     def test_a_missing_prompt_arrives_as_a_park_and_names_the_pipeline_too(self):
         missing = Park(self.NO_PROMPT)
         missing.__cause__ = PipelineError(self.NO_PROMPT)
@@ -917,7 +943,8 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(self.skipped, {"r/1": f"ticket pipeline: {self.NO_PROMPT}"})
 
     def test_a_reason_that_names_the_pipeline_or_isnt_about_it_is_left_as_it_is(self):
-        for error in (PipelineError("/p/ticket.toml: bad"), PipelineError("no pipeline called ticket"), Park("Set git user.name first")):
+        named = ("/p/ticket.toml: bad", "no pipeline called ticket", "ticket: steps is a list of step names", "ticket.implement: unknown keys ['foo']", "profiles.S-low: rounds is a whole number")
+        for error in (*map(PipelineError, named), Park("Set git user.name first")):
             self.errors = {"r/1": error}
             self.fill()
             self.assertEqual(self.skipped["r/1"], str(error))

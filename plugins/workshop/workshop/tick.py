@@ -491,10 +491,10 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     start_sweeps(engine, cfg)
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:
-    """The error, after the pipeline's name where the fault is the pipeline's and its text doesn't say which."""
+    """The error, after the pipeline's name where the fault is the pipeline's and its text doesn't name it or a profile cell."""
     said = str(failed)
     faulty = isinstance(failed, PipelineError) or isinstance(failed.__cause__, PipelineError)  # a missing prompt arrives as a Park
-    named = f"{pipeline}.toml" in said or said.endswith(f" {pipeline}")
+    named = said.startswith((f"{pipeline}:", f"{pipeline}.", "profiles.", "profiles ")) or f"{pipeline}.toml" in said or said.endswith(f" {pipeline}")
     return f"{pipeline} pipeline: {said}" if faulty and not named else said
 
 def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
