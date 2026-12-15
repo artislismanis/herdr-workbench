@@ -3,6 +3,7 @@
 An llm grader with `focus: trace` is shown only a run's first and last 12 messages. A regex over the
 trace, and a focus on a written file, see all of it.
 """
+import isolation  # noqa: F401
 import json
 import re
 import subprocess
