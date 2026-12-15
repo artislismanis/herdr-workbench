@@ -821,6 +821,9 @@ class TokenChecks(unittest.TestCase):
                 with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.ready_merges", return_value=passed) as asked:
                     _repo("r", repo, {}, False, [])
                 self.assertEqual(asked.call_count, times, repo)
+            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=""), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None):
+                found = {r.name: r.note for r in _repo("r", {"path": tmp, "auto_approve": ["ticket"]}, {}, False, [])}
+            self.assertIn("no GitHub origin", found["r marking ready"])
 
     def test_a_wrong_auto_approve_fails(self):
         for value, ok in ((["ticket", "docs"], True), ("ticket", False), (["made-up"], False)):

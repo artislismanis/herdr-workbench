@@ -538,6 +538,8 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
             results.append(_skip(f"{name} marking ready", GITHUB_HOST))
         elif slugged := github_repo(path):
             results.append(ready_merges(name, slugged, base))
+        else:
+            results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
     if token:
         results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
     if launch:
