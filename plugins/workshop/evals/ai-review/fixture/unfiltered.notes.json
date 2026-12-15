@@ -1,0 +1,3 @@
+[
+  {"file": "workshop/cost.py", "line": 70, "note": "blocking: a queued message or attachment that only quotes a notice ends its task."}
+]

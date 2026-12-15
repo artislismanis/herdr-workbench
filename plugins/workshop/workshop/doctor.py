@@ -22,6 +22,7 @@ from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
 from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
 from .quarantine import label_for, standing
+from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, run, unresolved
 from .sources import JiraSource, make_source
 from .store import Store
@@ -589,6 +590,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     for name, repo in cfg["repos"].items():
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing)
     results += models(used, launch, token)
+    results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
     if probe:
         results.append(_probe(cfg, runs or Path("runs"), broken, token))
     # A command's output or an agent's screen can show the token, and a report mustn't.

@@ -64,6 +64,14 @@ class Validate(unittest.TestCase):
         self.assertEqual((steps[0]["model"], steps[0]["section"], steps[0]["label"], steps[0]["queues"]), ("sonnet", "Design", "designed", True))
         self.assertTrue(all(s["fresh"] and s["read_only"] and s["interactive"] for s in steps))
 
+    def test_a_draft_prepare_is_one_fresh_read_only_step_that_drafts_before_it_asks(self):
+        steps = load("prepare-draft")["steps"]
+        self.assertEqual([s["id"] for s in steps], ["draft-plan", "queue"])
+        self.assertEqual((steps[0]["section"], steps[0]["label"], steps[0]["queues"]), ("Design", "designed", True))
+        self.assertTrue(all(s["fresh"] and s["read_only"] for s in steps))
+        self.assertNotIn("AskUserQuestion", steps[0]["tools"])
+        self.assertIn("Ask nothing before it exists", prompt_text(steps[0]["prompt"]))
+
     def test_a_step_of_your_own_called_plan_takes_nothing_from_workshops(self):
         mine = {"prompt": "my-plan.md", "verdict": ["READY", "BLOCKED"]}
         steps = expand({"steps": ["plan"], "step": {"plan": mine}}, "x")["steps"]
@@ -118,6 +126,7 @@ class Validate(unittest.TestCase):
             "requirements": ("opus", "medium", "", True),
             "design": ("opus", "medium", "", True),
             "grill-plan": ("sonnet", "medium", "", True),
+            "draft-plan": ("sonnet", "medium", "", True),
             "queue": ("opus", "medium", "", True),
             "sweep": ("sonnet", "medium", "", True),
             "fix-ci": ("sonnet", "medium", "opus", False),
@@ -404,7 +413,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "premise-reset.md", "same-premise.md", "check-premise.md"}:  # the checks are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "premise-reset.md", "same-premise.md", "check-premise.md", "score.md"}:  # the checks and the scorers are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 

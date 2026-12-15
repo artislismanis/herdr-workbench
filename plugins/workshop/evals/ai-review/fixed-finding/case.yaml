@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: fixed-finding
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The second review passes the fix, lists F1 as fixed, and doesn't raise it again.

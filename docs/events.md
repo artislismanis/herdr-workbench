@@ -58,6 +58,7 @@ Something workshop tried between steps failed, such as reading a PR or asking th
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | why, as text |
+| `scorer` | sometimes | 2026-12-14 | the scorer that failed, where one did |
 
 ## `checked`
 
@@ -605,6 +606,20 @@ A retry rule took a step's stop, or reran its flaky checks, so it didn't reach y
 | `reason` | always |  | the stop's words, or the names of the flaky checks |
 | `until` | sometimes |  | when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check |
 
+## `scored`
+
+A scorer graded a sampled delivery. Nothing acts on it. Since 2026-12-14.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `scorer` | always |  | the scorer's name |
+| `target` | always |  | the step it graded, or `run` for the whole run |
+| `label` | always |  | the label it gave |
+| `score` | always |  | that label's score |
+| `passed` | always |  | whether the score reached the pass mark |
+| `step_model` | always |  | the model of the graded step's last round, `implement`'s for a whole run, empty if not recorded |
+| `week` | always |  | the ISO week the delivery finished, such as `2026-W50` |
+
 ## `sent_back`
 
 A step's verdict sent the work back to an earlier step. Since 2026-11-08.
@@ -673,11 +688,11 @@ You said no to a sweep's proposal. Since 2026-11-01.
 
 ## `spent`
 
-What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings or a judging of fix premises used. Since 2026-10-31.
+What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `step` | always |  | the step's id, `lead`, or a chat call's name |
+| `step` | always |  | the step's id, `lead`, `score`, or a chat call's name |
 | `turns` | always |  | the agent's turns |
 | `model` | always | 2026-11-01 | the model most turns used, empty if there were none |
 | `tokens_in` | always |  | input tokens, cache writes and reads included |
@@ -690,7 +705,8 @@ What a round of an agent step, a lead agent's look, a chat call, a check of a re
 | `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it |
 | `launch` | sometimes | 2026-12-06 | `trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory |
 | `models` | sometimes | 2026-11-29 | every model a chat call, a lead agent's look or a finding check used |
-| `check` | sometimes | 2026-12-07 | `true` for the check of a review's blocking findings or a judging of fix premises, which is no round of its step |
+| `check` | sometimes | 2026-12-07 | `true` for the check of a review's blocking findings a judging of fix premises or a scorer's grade, none of which is a round of a step |
+| `scorer` | sometimes | 2026-12-14 | the scorer whose grade this paid for |
 
 ## `split`
 

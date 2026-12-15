@@ -17,6 +17,7 @@ from .merging import finish_merges
 from .pipeline import PipelineError
 from .remind import remind
 from .review import needs_you
+from .scoring import score
 from .shell import ToolError, dns_failure, hosts
 from .sources import ReplySource, make_source
 from .store import Run
@@ -468,6 +469,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     else:
         look_again(engine, looked_before, looked)
     poll(cfg, engine.store)
+    score(engine, cfg, root)  # last, as its model calls hold nothing else up
 
 def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None, batch: Batch | None = None) -> None:
     """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""

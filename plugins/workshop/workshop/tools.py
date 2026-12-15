@@ -539,15 +539,29 @@ class Tools:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 
     def open_board(self) -> None:
-        """A second press goes back to the same board. Quitting closes its workspace, so one that's open is live."""
+        """A second press goes back to the same board, and starts it again where a herdr restart left a bare shell."""
         for space in run_json("herdr", "workspace", "list")["result"]["workspaces"]:
             if space.get("label") == BOARD:
+                self._revive_board(space["workspace_id"])
                 run("herdr", "workspace", "focus", space["workspace_id"])
                 return
         made = run_json("herdr", "workspace", "create", "--cwd", str(Path.home()), "--label", BOARD, "--focus")
         run("herdr", "tab", "rename", made["result"]["tab"]["tab_id"], BOARD_TAB)
         run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"exec {Path.home()}/.local/bin/workshop board")
         self._to_top(made["result"]["workspace"]["workspace_id"])
+
+    def _revive_board(self, space: str) -> None:
+        tab = next((t["tab_id"] for t in run_json("herdr", "tab", "list", "--workspace", space)["result"]["tabs"] if t["label"] == BOARD_TAB), None)
+        if tab is None:
+            made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(Path.home()), "--label", BOARD_TAB, "--focus")
+            pane = made["result"]["root_pane"]["pane_id"]
+        else:
+            pane = next(p["pane_id"] for p in run_json("herdr", "pane", "list", "--workspace", space)["result"]["panes"] if p["tab_id"] == tab)
+            running = run_json("herdr", "pane", "process-info", "--pane", pane)["result"]["process_info"]["foreground_processes"]
+            if any("board" in p["argv"] and any(a.endswith("workshop") for a in p["argv"]) for p in running):
+                return
+            run("herdr", "tab", "focus", tab)
+        run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
     def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None) -> None:
         """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it."""
@@ -703,9 +717,27 @@ class Tools:
     def against_base(self, url: str, head: str) -> dict[str, Any]:
         """How far head is behind its base branch, and the base's head. GitHub's mergeStateStatus says BEHIND only where branch protection asks for it, so the two are compared."""
         pr = run_json("gh", "pr", "view", url, "--json", "baseRefName,mergeable")
-        owner, repo = url.rstrip("/").split("/")[-4:-2]
-        found = run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(pr['baseRefName'])}...{head}")
+        found = self._compare(url, pr["baseRefName"], head)
         return {"behind": found["behind_by"], "base": found["base_commit"]["sha"], "branch": pr["baseRefName"], "mergeable": pr.get("mergeable") or "UNKNOWN"}
+
+    def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        return run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(base)}...{head}")
+
+    def stale_below(self, url: str) -> dict[str, Any] | None:
+        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        # A PR's own record has no stack field, so its stack is found in the repo's list, whose layers are only numbers and states.
+        stacks = [stack for page in run_json("gh", "api", f"repos/{owner}/{repo}/stacks", "--paginate", "--slurp") for stack in page]
+        stack = next((stack for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), None)
+        if stack is None or stack["pull_requests"][0]["number"] == int(number):
+            return None
+        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
+            if layer["number"] == int(number):
+                break
+            if layer["state"] == "open" and (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):
+                return {"url": layer["html_url"], "branch": layer["base"]["ref"], "behind": behind}
+        return None
 
     def update_branch(self, url: str, expected: str) -> None:
         """Has GitHub merge the base into the PR's branch, which it does a moment later. It refuses if the PR's head isn't expected."""
@@ -1076,7 +1108,7 @@ class Tools:
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
-    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT) -> dict[str, Any]:
+    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
@@ -1084,10 +1116,11 @@ class Tools:
         env = os.environ | token_env(self.agent_token) if self.agent_token else None
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
         reach = [*(["--add-dir", *map(str, add_dirs)] if add_dirs else []), *(["--setting-sources", "user"] if user_settings_only else [])]
+        cap = ["--max-budget-usd", str(max_usd)] if max_usd else []
         # Your own settings can allow more than a call asks for, so a call that reads a checkout has no other tools at all.
         only = ["--tools", ",".join(tools)] if add_dirs and tools else []
         try:
-            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *reach, *only, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
+            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         try:
