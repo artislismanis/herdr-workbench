@@ -5,14 +5,13 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .pipeline import SHIPPED, SIZES, PipelineError, blocks, expand, raw, validate
+from .pipeline import RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, raw, validate
 
-RISKS = ("low", "medium", "high")
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
 CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
-RISK = "low"  # until the risk is rated at prepare
+RISK = "low"  # a ticket never rated
 FLOOR = "profile-floor:"  # a line of a ticket's description
 FENCE = re.compile(r"`{3,}|~{3,}|\{(code|noformat)\b[^}]*\}")  # opens or closes a code block, in Markdown or Jira's markup
 
@@ -129,9 +128,25 @@ def table(repo: dict[str, Any], path: Path | None = None, repo_name: str = "") -
     return {name: (cell, build(name, cell, path, repo_name), name in mine) for name, cell in cells.items()}
 
 
-def choose(repo: dict[str, Any], size: str, path: Path | None = None, repo_name: str = "", floor: str = "") -> tuple[str, dict[str, Any], dict[str, Any], bool]:
-    """The cell a ticket of this size and floor gets, built alone, so one bad cell only stops the tickets that reach it: its name, settings, pipeline and whether the repo replaced it."""
-    name = raise_to(cell_for(size), floor)
+def cell_of(repo: dict[str, Any], size: str, risk: str = RISK, floor: str = "") -> tuple[str, dict[str, Any], bool]:
+    """The cell a ticket of this size, risk and floor gets: its name, settings and whether the repo replaced it."""
+    name = raise_to(cell_for(size, risk), floor)
     mine = overrides(repo)
-    cell = mine.get(name, shipped()[name])
-    return name, cell, build(name, cell, path, repo_name), name in mine
+    return name, mine.get(name, shipped()[name]), name in mine
+
+
+def choose(repo: dict[str, Any], size: str, risk: str = RISK, path: Path | None = None, repo_name: str = "", floor: str = "") -> tuple[str, dict[str, Any], dict[str, Any], bool]:
+    """The ticket's cell, raised to its floor and built alone, so one bad cell only stops the tickets that reach it: its name, settings, pipeline and whether the repo replaced it."""
+    name, cell, replaced = cell_of(repo, size, risk, floor)
+    return name, cell, build(name, cell, path, repo_name), replaced
+
+
+def preparing(repo: dict[str, Any], size: str, risk: str) -> str:
+    """The pipeline that prepares a new ticket, or none. It's what the cell's prepare names, with the repo's medium_pipeline or prepare_pipeline standing in for workshop's two. A replaced cell that doesn't set prepare takes the shipped cell's own. A repo with its own pipeline skips the table, so size alone decides."""
+    name = shipped()[cell_for(size)]["prepare"]
+    if "pipeline" not in repo:
+        cell_name, cell, _ = cell_of(repo, size, risk)
+        check(cell_name, cell)
+        name = cell.get("prepare", shipped()[cell_name]["prepare"])
+    stand_in = {"prepare-medium": "medium_pipeline", "prepare": "prepare_pipeline"}.get(name)
+    return repo.get(stand_in, name) if stand_in else name

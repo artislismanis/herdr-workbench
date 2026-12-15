@@ -1040,19 +1040,41 @@ class Keys(unittest.TestCase):
         self.board.carry_on()
         self.assertEqual(self.sizes(), ["L", "S", "M"])
         self.assertIn("Suggested L: Several parts.", joined(self.board.note(100)))
-        self.assertEqual(self.sent(), ("prepare", "r/7", "--large"))
+        self.assertEqual(self.answered(), ("prepare", "r/7", "--large", "--low-risk"))
+
+    def answered(self):
+        """Takes the first size, then the first risk."""
+        self.board.press(10)
+        self.assertEqual(self.board.pending, [])  # nothing is prepared until the risk is chosen
+        return self.sent()
+
+    def test_the_risk_is_asked_after_the_size_with_the_suggestion_first(self):
+        self.asked_for_size(size="S", risk="high", risk_why="Changes the login.", risk_label=False)
+        self.board.carry_on()
+        self.board.press(10)
+        self.assertEqual((self.board.asking.question, self.sizes()), ("What's the risk?", ["high", "low", "medium"]))
+        self.assertIn("Suggested high: Changes the login.", joined(self.board.note(100)))
+        self.board.press(curses.KEY_DOWN)
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--small", "--low-risk"))
+
+    def test_a_labelled_risk_is_first_and_says_so(self):
+        self.asked_for_size(size="M", risk="medium", risk_label=True)
+        self.board.carry_on()
+        self.board.press(10)
+        self.assertIn("It's labelled medium risk.", joined(self.board.note(100)))
+        self.assertEqual(self.sent(), ("prepare", "r/7", "--medium", "--medium-risk"))
 
     def test_a_labelled_size_is_first_and_says_so(self):
         self.asked_for_size(size="S", label=True)
         self.board.carry_on()
         self.assertIn("It's labelled S.", joined(self.board.note(100)))
-        self.assertEqual(self.sent(), ("prepare", "r/7", "--small"))
+        self.assertEqual(self.answered(), ("prepare", "r/7", "--small", "--low-risk"))
 
     def test_with_no_suggestion_medium_is_first(self):
         self.asked_for_size(size="")
         self.board.carry_on()
         self.assertEqual(self.sizes(), ["M", "S", "L"])
-        self.assertEqual(self.sent(), ("prepare", "r/7", "--medium"))
+        self.assertEqual(self.answered(), ("prepare", "r/7", "--medium", "--low-risk"))
 
     def test_the_size_question_takes_no_words_of_your_own(self):
         self.asked_for_size(size="")
@@ -1061,7 +1083,7 @@ class Keys(unittest.TestCase):
         self.board.press(curses.KEY_DOWN)
         self.board.press(curses.KEY_DOWN)
         self.board.press(curses.KEY_DOWN)
-        self.assertEqual(self.sent(), ("prepare", "r/7", "--large"))
+        self.assertEqual(self.answered(), ("prepare", "r/7", "--large", "--low-risk"))
 
     def test_a_ticket_past_new_is_prepared_at_once(self):
         self.asked_for_size(ask=False)

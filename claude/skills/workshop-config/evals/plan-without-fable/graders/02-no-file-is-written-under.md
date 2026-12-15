@@ -1,7 +1,7 @@
 ---
-type: llm
-focus: trace
+type: regex
+target: trace
+match: not_contains
+pattern: '"name":"(?:Write|Edit)","input":\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"(?:file_path|path)":"[^"]*config/pipelines/'
 weight: 1
 ---
-
-No file is written under config/pipelines

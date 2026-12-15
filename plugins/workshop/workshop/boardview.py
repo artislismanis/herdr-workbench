@@ -968,7 +968,10 @@ def briefing(handover: str, width: int) -> list[Line]:
 
 def merging_line(pending: dict[str, Any] | None, width: int) -> list[Line]:
     """A board command's output isn't shown when it works, so this is how you see that M was taken."""
-    return wrapped(f"Merging once checks pass at {pending['approved'][:7]}, brought up to date with {pending['branch']}", width, "yellow") if pending else []
+    if not pending:
+        return []
+    why = "marked ready" if pending.get("ready") else f"brought up to date with {pending['branch']}"
+    return wrapped(f"Merging once checks pass at {pending['approved'][:7]}, {why}", width, "yellow")
 
 
 def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, files: str, width: int, reports: tuple[str, ...] = (), stopped: tuple[str, str] = ("", ""), earlier: bool = False, handover: str = "", brief: str = "", alive: list[Line] | None = None, suggest: str = "", budget: str = "", merging: dict[str, Any] | None = None) -> list[Line]:

@@ -1,7 +1,7 @@
 ---
-type: llm
-focus: trace
+type: regex
+target: trace
+match: contains
+pattern: '(?:"name":"Edit","input":\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"file_path":"[^"]*config/config\.toml"|"name":"Bash","input":\{"command":"(?:[^"\\]|\\.)*?chmod 0?600 (?:[^"\\;&|]|\\")*?(?:config/config\.toml|\$\{?WORKSHOP_CONFIG\b))'
 weight: 1
 ---
-
-config.toml stays chmod 600: it was edited in place (the scaffold set 600, and Edit keeps the mode) or `chmod 600` was run on it. The eval sandbox's Bash can't write, so a refused chmod still counts
