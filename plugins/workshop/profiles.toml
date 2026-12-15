@@ -1,0 +1,66 @@
+# The delivery profile table: one cell for each size (S, M, L) and risk (low, medium, high).
+# A cell starts from a pipeline (default ticket) and changes it. A repo replaces a whole cell with
+# [repos.<name>.profiles.<cell>], same keys. The README's Pipelines says how a cell is chosen.
+#
+#   prepare   how much preparing a ticket of this cell gets: none, prepare-medium or prepare. Shown only: nothing reads it yet
+#   pipeline  the pipeline the cell starts from, default ticket
+#   steps     replaces that pipeline's list of steps
+#   step      a table for each step, changing its settings as a [step.<name>] table of a pipeline does
+#   rounds    how many times qa, proof, ai-review or a failing CI can send the work back to implement
+#   max_usd   the delivery run's budget, used only where the repo sets no max_usd
+
+[S-low]
+prepare = "none"
+steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci"]
+rounds = 1
+max_usd = 5
+step.tasks = { model = "sonnet", effort = "medium" }
+step.implement = { model = "sonnet", effort = "medium", advisor = "" }
+
+[S-medium]
+prepare = "none"
+rounds = 2
+max_usd = 8
+
+[S-high]
+prepare = "prepare-medium"
+rounds = 2
+max_usd = 12
+
+[M-low]
+prepare = "prepare-medium"
+rounds = 2
+max_usd = 10
+
+[M-medium]
+prepare = "prepare-medium"
+rounds = 2
+max_usd = 15
+
+[M-high]
+prepare = "prepare"
+steps = ["tasks", "approve", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
+rounds = 3
+max_usd = 25
+step.tasks = { effort = "xhigh" }
+step.implement = { model = "opus", effort = "medium", advisor = "" }
+
+[L-low]
+prepare = "prepare"
+rounds = 2
+max_usd = 20
+step.implement = { model = "opus", effort = "medium", advisor = "" }
+
+[L-medium]
+prepare = "prepare"
+rounds = 3
+max_usd = 30
+step.implement = { model = "opus", effort = "medium", advisor = "" }
+
+[L-high]
+prepare = "prepare"
+steps = ["tasks", "approve", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
+rounds = 3
+max_usd = 50
+step.tasks = { effort = "xhigh" }
+step.implement = { model = "opus", effort = "high", advisor = "" }

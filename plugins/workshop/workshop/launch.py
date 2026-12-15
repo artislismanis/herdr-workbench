@@ -17,6 +17,7 @@ from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
 from .pipeline import load
+from .profiles import choose
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .store import SIZING, Run, Store
@@ -108,11 +109,11 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
     return key
 
 def budget_for(cfg: dict[str, Any]) -> Callable[[Run], float]:
-    """A repo's max_usd beats the top level's, and 0 turns it off. A run whose repo has left the config has none."""
+    """A repo's max_usd beats the top level's, and 0 turns it off. Where neither is set, the run's profile cell gives one. A run whose repo has left the config has none."""
 
     def find(run: Run) -> float:
         repo = cfg.get("repos", {}).get(run.repo)
-        return 0 if repo is None else repo.get("max_usd", cfg.get("max_usd", 0))
+        return 0 if repo is None else repo.get("max_usd", cfg.get("max_usd", run.cell_usd))
 
     return find
 
@@ -200,13 +201,28 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
-    pipeline = load(repo.get("pipeline", "ticket"), path, name)
+    cell, size, by, decided, budget = "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
+    if "pipeline" in repo:
+        pipeline = load(repo["pipeline"], path, name)
+    else:
+        size, by = size_of(engine, cfg, name, key)
+        cell, settings, pipeline, replaced = choose(repo, size, path, name)
+        decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
     if below is None and repo.get("stack") and (reason := source.guard(key)):
         below = stack_on(engine, repo, name, reason)
     base = below.branch if below else repo.get("base", "main")
-    return engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "")
+    run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
+    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, decided=decided)
+    return run
+
+def size_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:
+    """A ticket's size and where it came from: the log from prepare, else its size label, else none."""
+    if found := engine.store.sized(name, key):
+        return found, "prepare"
+    held = prepare_source(cfg, name).size(f"prep-{key}")
+    return (held, "label") if held else ("", "default")
 
 def repo_of(cfg: dict[str, Any], url: str) -> tuple[str, str]:
     """The configured repo and number of a PR. Matched on origin, because a repo's table can have any name."""

@@ -173,6 +173,28 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 |---|---|
 | `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `proof`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for green checks on the draft and sends red back to `implement`, and `copilot` when `[review] copilot` is on |
 | `gated` | The same, with your approval after `tasks` |
+
+A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size picks, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review` or a failing CI can send the work back to `implement` (`rounds`), and the run's budget (`max_usd`). The copilot round, CI reruns and the approve gate's revisions keep their own limits. Risk isn't rated yet, so every ticket is low:
+
+| Cell | Steps | tasks / implement / ai-review | Rounds | `max_usd` |
+|---|---|---|---|---|
+| S-low | `ticket` without `copilot` | sonnet medium / sonnet medium, no advisor / opus high | 1 | 5 |
+| S-medium, S-high | `ticket` | opus high / sonnet medium + opus advisor / opus high | 2 | 8, 12 |
+| M-low, M-medium | `ticket`, as it is | the same | 2 | 10, 15 |
+| M-high | `ticket` + your approval after `tasks` | opus xhigh / opus medium / opus high | 3 | 25 |
+| L-low, L-medium | `ticket` | opus high / opus medium / opus high | 2, 3 | 20, 30 |
+| L-high | `ticket` + your approval after `tasks` | opus xhigh / opus high / opus high | 3 | 50 |
+
+The size is the one logged when the ticket was prepared. With none, it's the ticket's size label, and failing that M, so a ticket with no size runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, where the size came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
+
+A repo replaces a whole cell, not single keys, with a table named for it. A cell takes `pipeline` (what it starts from, default `ticket`), `steps`, `step` tables as a pipeline's `[step.<name>]` tables, `rounds`, `max_usd` and `prepare`, which doctor shows but nothing reads yet. The other eight cells stay workshop's. A cell with an unknown step, a bad effort, round count or budget fails `workshop doctor`, and a ticket that reaches it won't start.
+
+```toml
+[repos.my-app.profiles.S-low]
+rounds = 2
+max_usd = 6
+step.implement = { model = "sonnet", effort = "high" }
+```
 | `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort with no advisor. A repo opts in. There's no plan gate, so `gated` has no solo twin |
 | `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
 | `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR |
@@ -612,7 +634,7 @@ Each agent step records its turns, tokens, minutes and API-equivalent dollars, r
 
 All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a line. [docs/events.md](../../docs/events.md) lists each event and its fields, and workshop refuses to log one that isn't there or lacks a field it must have. For your own questions, use `jq` or DuckDB, such as `duckdb -c "select type, count(*) from read_json_auto('~/.local/state/workshop/events.jsonl') group by 1"`. A new event goes in `workshop/events.py`, then `cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md` rewrites the page.
 
-`max_usd` in the config limits what one run spends, in the same dollars. It's off by default. Set it at the top level, or in a repo's table, which wins, with 0 turning it off for that repo. Each run counts from when it was claimed, so `--restart` and a new sweep or re-review start at nothing. Preparing, reviews and sweeps are runs too, and a ticket's preparing has a budget of its own. The lead agent's looks at a run count towards it.
+`max_usd` in the config limits what one run spends, in the same dollars. Where it isn't set, a ticket delivery gets the budget of its profile cell (see Pipelines), and nothing else has one. Set it at the top level, or in a repo's table, which wins, with 0 turning it off for that repo. Either beats the cell's. Each run counts from when it was claimed, so `--restart` and a new sweep or re-review start at nothing. Preparing, reviews and sweeps are runs too, and a ticket's preparing has a budget of its own, which the table doesn't set. The lead agent's looks at a run count towards it.
 
 - At 80% you get one notification with the spend by step, and the run carries on.
 - At 100% the run stops as `decide`, with the spend by step. `a` on the board offers to carry on with another `max_usd` or to run the step again, and `d` drops it. Raising `max_usd` applies to a run already going, from the next step it finishes.

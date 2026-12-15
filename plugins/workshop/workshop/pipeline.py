@@ -250,11 +250,16 @@ def pipeline_source(name: str, path: Path | None = None, repo: str = "") -> str:
     return next((where for where, folder in folders("pipelines", path, repo) if (folder / f"{name}.toml").is_file()), "workshop")
 
 
-def load(name: str, path: Path | None = None, repo: str = "") -> dict[str, Any]:
+def raw(name: str, path: Path | None = None, repo: str = "") -> dict[str, Any]:
+    """A pipeline file as written, before its steps are looked up."""
     if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
         raise PipelineError(f"bad pipeline name: {name}")
     where = pipeline_source(name, path, repo)
     file = (dict(folders("pipelines", path, repo))[where] if where != "workshop" else SHIPPED) / f"{name}.toml"
     if not file.exists():
         raise PipelineError(f"no pipeline called {name}")
-    return validate(expand(tomllib.loads(file.read_text(encoding="utf-8")), name))
+    return tomllib.loads(file.read_text(encoding="utf-8"))
+
+
+def load(name: str, path: Path | None = None, repo: str = "") -> dict[str, Any]:
+    return validate(expand(raw(name, path, repo), name))

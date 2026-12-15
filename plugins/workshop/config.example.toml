@@ -204,7 +204,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # manual: only when you run it. On Jira, needs [jira] project and moves.dropped
 # environments = { main = "prod", dev = "preprod" }
 #                             # replaces the default: main and master are prod, dev and preprod are preprod
-# max_usd = 30                # default: the top-level max_usd. This repo's budget per run, and 0 turns it off
+# max_usd = 30                # default: the top-level max_usd, else the budget of the ticket's profile cell. This repo's budget per run, and 0 turns it off
 # quarantine_after = 3        # failed runs of a ticket in a row before it's labelled <label>-quarantined and won't start. 0 is off. README: A ticket that keeps failing
 # max_open_prs = 0            # 0 is off. At this many delivery PRs open and unmerged, the timer starts no new ticket here
 # qa_minutes = 90             # default: the qa step's minutes, else 45. Past it qa is stopped and runs once more,
@@ -221,7 +221,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # default: none. Bots whose PR comments count for a reply, as those of people with write access do
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
 #                             # on top of the blocker's open PR, up to five layers deep
-# pipeline = "ticket"         # or "gated", for your approval after planning. README: Your own pipelines
+# pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size picks. Set it to skip the table, or "gated", for your approval after planning. README: Your own pipelines
 # review_pipeline = "review"  # AI review of someone's PR
 # reply_pipeline = "reply"    # answering comments on your own PR
 # ci_pipeline = "fix-ci"      # fixing your PR's failing CI
@@ -231,3 +231,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #
 # [repos.my-app.review]       # this repo's own [review] settings, same keys as above
 # claim = "github-reviewer"
+#
+# [repos.my-app.profiles.S-low]   # replaces a whole cell of the profile table: S, M or L, then -low, -medium or -high. README: Pipelines
+# rounds = 1                      # times qa, proof, ai-review or a failing CI can send the work back to implement
+# max_usd = 5                     # the run's budget, which a max_usd above beats
+# step.implement = { model = "sonnet", effort = "medium", advisor = "" }
+# steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci"]
