@@ -101,7 +101,7 @@ class Safety:
         if found:
             raise Park(
                 f"{step['id']} committed what looks like a secret: {', '.join(found)}. To take it out, rewrite the commits in {run.worktree}, "
-                f"such as with git reset --soft {since}, then commit again without the file. Then retry. A retry or pass without that keeps the file. "
+                f"such as with git reset --soft {since}, then commit again without the secret. Then retry. A retry or pass without that keeps it. "
                 "If the agent already pushed it, workshop can only report it: rewriting here doesn't take it back, so change the secret."
             )
 

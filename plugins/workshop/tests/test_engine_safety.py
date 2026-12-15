@@ -409,6 +409,70 @@ class RealCommit(unittest.TestCase):
                 self.assertEqual(tools.secrets_committed(self.work, since, "main"), found)
                 self.assertEqual(tools.branch_secrets(self.work, "main"), found)
 
+    TOKEN = "ghp_" + "a1B2c3D4e5F6" * 3  # joined here, so no line of this file looks like one
+
+    def test_a_token_in_an_ordinary_file_is_held_by_its_line(self):
+        self.branch()
+        self.write("app.py", f"one\nkey = '{self.TOKEN}'\n")
+        self.write("odd name é.py", f"{self.TOKEN}\n")
+        self.write("fine.py", "x")
+        held = Tools().commit_all(self.work, "Change")
+        self.assertEqual(sorted(held), ["app.py:2", "odd name é.py:1"])
+        self.assertEqual(self.committed(), ["fine.py"])
+        self.assertNotIn(self.TOKEN, str(held))
+
+    def test_a_token_in_an_agents_own_commit_is_found_even_once_removed(self):
+        self.branch()
+        since = self.head()
+        self.write("odd name é.py", f"one\n++ {self.TOKEN}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add")
+        self.git("rm", "-q", "odd name é.py")
+        self.git("commit", "-qm", "remove")
+        for found in (Tools().secrets_committed(self.work, since, "main"), Tools().branch_secrets(self.work, "main")):
+            self.assertEqual(found, ["odd name é.py:2"])
+
+    def merge_with_the_bases_token(self):
+        """The base adds a token both to a file only it changed and to the one that conflicts."""
+        self.branch()
+        self.write("app.py", "ours")
+        self.git("commit", "-qam", "ours")
+        self.git("checkout", "-q", "main")
+        self.write("app.py", f"theirs\n{self.TOKEN}\n")
+        self.write("base.py", f"{self.TOKEN}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "theirs")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "work")
+        since = self.head()
+        self.assertEqual(subprocess.run(["git", "merge", "main"], cwd=self.work, capture_output=True).returncode, 1)
+        self.write("app.py", f"both\n{self.TOKEN}\n")
+        return since
+
+    def test_a_merge_keeps_the_token_lines_the_base_brings(self):
+        since = self.merge_with_the_bases_token()
+        self.assertEqual(Tools().commit_all(self.work, "Merge"), [])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(Tools().secrets_committed(self.work, since, "main"), [])
+
+    def test_a_token_added_while_merging_is_held_and_the_bases_changes_stay(self):
+        since = self.merge_with_the_bases_token()
+        mine = "ghp_" + "z9Y8x7W6v5U4" * 3
+        self.write("app.py", f"both\n{self.TOKEN}\n{mine}\n")
+        self.assertEqual(Tools().commit_all(self.work, "Merge"), ["app.py:3"])
+        self.assertEqual(self.git("show", "HEAD:app.py"), self.git("show", "main:app.py"))
+        self.assertIn(mine, (self.work / "app.py").read_text(encoding="utf-8"))
+        self.git("commit", "-qam", "the agent's own")
+        self.assertEqual(Tools().secrets_committed(self.work, since, "main"), ["app.py:3"])
+
+    def test_a_token_in_a_merge_commit_is_found(self):
+        since = self.merge_with_the_bases_token()
+        mine = "ghp_" + "z9Y8x7W6v5U4" * 3
+        self.write("app.py", f"both\n{self.TOKEN}\n{mine}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "merged, and more")
+        self.assertEqual(Tools().secrets_committed(self.work, since, "main"), ["app.py:3"])
+
     def test_a_tip_made_here_is_told_from_someone_elses(self):
         self.branch()
         self.assertEqual(Tools().remote_tip(self.work, "work"), "")
