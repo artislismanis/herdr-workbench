@@ -74,7 +74,11 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
     # A repo's own pipeline may lack one of workshop's steps, and then the cell's settings for it have nothing to change.
     mine = {id: table for id, table in cell.get("step", {}).items() if id in steps or id not in blocks()}
     merged = {id: tables.get(id, {}) | mine.get(id, {}) for id in tables.keys() | mine.keys() if id not in cell.get("drop", [])}
-    pipeline = validate(expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket")))
+    expanded = expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket"))
+    for step in expanded["steps"]:
+        if step["kind"] != "agent":  # a repo's command step named security has no reviewer to hold to a rubric
+            step.pop("rubric", None)
+    pipeline = validate(expanded)
     if "rounds" in cell:
         for step in pipeline["steps"]:
             for rule in step.get("then", {}).values():

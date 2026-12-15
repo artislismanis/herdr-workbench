@@ -8,6 +8,7 @@
 #   drop      step ids taken out of that pipeline's list (and their step tables)
 #   insert    step = "id it goes after", added to that pipeline's list
 #   step      a table for each step, changing its settings as a [step.<name>] table of a pipeline does
+#             a high cell's ai-review and security steps take rubric = "high-risk"
 #   rounds    (unset keeps the pipeline's own limits) how many times qa, proof, ai-review or a failing CI can send the work back to implement
 #   max_usd   the delivery run's budget, used only where the repo sets no max_usd
 
@@ -21,13 +22,17 @@ step.implement = { model = "sonnet", effort = "medium", advisor = "" }
 
 [S-medium]
 prepare = "none"
+insert = { security = "ai-review" }
 rounds = 2
 max_usd = 8
 
 [S-high]
 prepare = "prepare-medium"
+insert = { security = "ai-review" }
 rounds = 2
 max_usd = 12
+step.ai-review = { rubric = "high-risk" }
+step.security = { rubric = "high-risk" }
 
 [M-low]
 prepare = "prepare-medium"
@@ -35,16 +40,19 @@ max_usd = 10
 
 [M-medium]
 prepare = "prepare-medium"
+insert = { security = "ai-review" }
 rounds = 2
 max_usd = 15
 
 [M-high]
 prepare = "prepare"
-insert = { approve = "tasks" }
+insert = { approve = "tasks", security = "ai-review" }
 rounds = 3
 max_usd = 25
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "medium", advisor = "" }
+step.ai-review = { rubric = "high-risk" }
+step.security = { rubric = "high-risk" }
 
 [L-low]
 prepare = "prepare"
@@ -54,14 +62,17 @@ step.implement = { model = "opus", effort = "medium", advisor = "" }
 
 [L-medium]
 prepare = "prepare"
+insert = { security = "ai-review" }
 rounds = 3
 max_usd = 30
 step.implement = { model = "opus", effort = "medium", advisor = "" }
 
 [L-high]
 prepare = "prepare"
-insert = { approve = "tasks" }
+insert = { approve = "tasks", security = "ai-review" }
 rounds = 3
 max_usd = 50
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "high", advisor = "" }
+step.ai-review = { rubric = "high-risk" }
+step.security = { rubric = "high-risk" }

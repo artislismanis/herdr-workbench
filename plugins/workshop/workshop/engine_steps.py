@@ -9,7 +9,7 @@ from typing import Any
 
 from . import findings as ledger, learn, rules
 from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, standards, workflow_source, write_standards
+from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
 from .shell import ToolError
@@ -400,6 +400,12 @@ class Steps:
         write_standards(target, *standards(run.repo, Path(run.repo_path) if run.repo_path else None, f"origin/{self._root_base(run)}", self.tools.file_at))
         return target
 
+    def _rubric(self, run: Run) -> Path:
+        """Writes the high-risk rubric into the run's folder, afresh and from the base branch, as the standards are."""
+        target = self.store.files(run) / "rubric.md"
+        write_standards(target, *high_risk(Path(run.repo_path) if run.repo_path else None, f"origin/{self._root_base(run)}", self.tools.file_at), what="High-risk rubric")
+        return target
+
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
@@ -457,6 +463,8 @@ class Steps:
             raise Park(str(missing)) from missing
         if not shipped(prompt):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
+        if "rubric" in step:
+            method += f"\n\n{contract_text('rubric.md').strip()}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
         text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") else "")
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
@@ -464,6 +472,8 @@ class Steps:
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}
         if "{standards}" in text:
             fills["{standards}"] = str(self._standards(run))
+        if "{rubric}" in text:
+            fills["{rubric}"] = str(self._rubric(run))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
             text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         for mark, value in fills.items():

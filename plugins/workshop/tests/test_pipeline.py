@@ -2,8 +2,10 @@ import isolation  # noqa: F401
 import copy
 import json
 import os
+import re
 import sys
 import tempfile
+import tomllib
 import unittest
 from importlib import resources
 from pathlib import Path
@@ -12,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import profiles  # noqa: E402
-from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
+from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, contract_text, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
 
 
 def agent(**extra):
@@ -123,6 +125,7 @@ class Validate(unittest.TestCase):
             "tasks": ("opus", "high", "", False),
             "implement": ("sonnet", "medium", "opus", True),
             "ai-review": ("opus", "high", "", True),
+            "security": ("opus", "high", "", True),
             "pr-text": ("sonnet", "medium", "", True),
             "reply": ("opus", "medium", "", False),
             "requirements": ("opus", "medium", "", True),
@@ -420,7 +423,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "premise-reset.md", "same-premise.md", "check-premise.md", "score.md"}:  # the checks and the scorers are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "check-premise.md", "score.md"}:  # the checks and the scorers are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 
@@ -543,7 +546,50 @@ class Profiles(unittest.TestCase):
     def test_the_high_cells_add_the_approve_gate_after_tasks(self):
         for name in ("M-high", "L-high"):
             ids = [s["id"] for s in load("ticket")["steps"]]
-            self.assertEqual([s["id"] for s in self.cell(name)["steps"]], ids[:1] + ["approve"] + ids[1:])
+            want = ids[:1] + ["approve"] + ids[1:]
+            want.insert(want.index("ai-review") + 1, "security")
+            self.assertEqual([s["id"] for s in self.cell(name)["steps"]], want)
+
+    def test_only_medium_and_high_cells_review_security_and_only_high_ones_get_the_rubric(self):
+        for name in profiles.CELLS:
+            with self.subTest(name):
+                steps = self.cell(name)["steps"]
+                ids = [s["id"] for s in steps]
+                self.assertEqual("security" in ids, not name.endswith("-low"))
+                if "security" in ids:
+                    self.assertEqual(ids[ids.index("ai-review") + 1], "security")
+                want = ["ai-review", "security"] if name.endswith("-high") else []
+                self.assertEqual([s["id"] for s in steps if s.get("rubric") == "high-risk"], want)
+
+    def test_a_blocking_security_finding_goes_back_to_implement_under_the_cells_rounds(self):
+        for name, rounds in (("S-medium", 2), ("L-high", 3)):
+            by = {s["id"]: s for s in self.cell(name)["steps"]}
+            self.assertEqual(by["security"]["verdict"], ["PASS", "CHANGES_NEEDED"])
+            self.assertEqual(by["security"]["then"], {"CHANGES_NEEDED": {"goto": "implement", "max": rounds, "prompt": "fix.md"}})
+
+    def test_a_repos_own_security_step_builds_every_cell_with_its_own_verdicts(self):
+        for table in ('prompt = "security.md"\nfresh = true\nread_only = true\nverdict = ["PASS", "CHANGES_NEEDED"]\nthen.CHANGES_NEEDED = { goto = "implement", max = 2 }', 'kind = "command"\nverdict = ["PASS", "FAILED"]'):
+            own = expand(tomllib.loads(f'steps = ["tasks", "implement", "qa", "proof", "ai-review", "security", "open-pr"]\n[step.security]\nstage = "Test"\n{table}\n'), "ticket")
+            folder = Path(tempfile.mkdtemp())
+            (folder / "ticket.toml").write_text(f'steps = {json.dumps([s["id"] for s in own["steps"]])}\n[step.security]\nstage = "Test"\n{table}\n')
+            with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):
+                for name in profiles.CELLS:
+                    with self.subTest(name, table=table):
+                        by = {s["id"]: s for s in profiles.build(name, profiles.shipped()[name])["steps"]}
+                        self.assertNotIn("NEEDS_YOU", by["security"]["verdict"])
+                        self.assertEqual("rubric" in by["security"], name.endswith("-high") and by["security"]["kind"] == "agent")
+
+    def test_the_shipped_security_rules_ask_only_for_the_verdicts_a_repos_own_step_has(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "security.md").write_text("Check for secrets.\n")
+        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):
+            text = prompt_text("security.md") + contract_text("decision.md")
+        self.assertTrue(text.startswith("Check for secrets."))
+        self.assertEqual(set(re.findall(r"VERDICT: ([A-Z_]+)", text)), {"PASS", "CHANGES_NEEDED"})
+
+    def test_a_rubric_is_one_workshop_knows(self):
+        with self.assertRaisesRegex(PipelineError, "rubric must be one of"):
+            profiles.build("S-high", {"step": {"ai-review": {"rubric": "gentle"}}})
 
     def test_l_low_builds_on_opus_medium(self):
         by = {s["id"]: s for s in self.cell("L-low")["steps"]}
@@ -585,15 +631,19 @@ class Profiles(unittest.TestCase):
         repo = folder / "repo"
         (repo / ".workshop" / "pipelines").mkdir(parents=True)
         ticket = repo / ".workshop" / "pipelines" / "ticket.toml"
-        for steps, refused in ((["implement", "qa", "ai-review", "open-pr"], ("M-high", "L-high")), (["tasks", "approve", "implement", "open-pr"], ())):
+        risky = [n for n in profiles.CELLS if not n.endswith("-low")]
+        for steps, refused, why in ((["implement", "qa", "ai-review", "open-pr"], ("M-high", "L-high"), "insert approve after tasks"), (["tasks", "approve", "implement", "open-pr"], risky, "insert security after ai-review")):
             ticket.write_text(f"steps = {json.dumps(steps)}\n")
             for name in profiles.CELLS:
                 with self.subTest(name, steps=steps):
                     if name in refused:  # the gate approves the tasks, so it's never silently left out
-                        with self.assertRaisesRegex(PipelineError, rf"insert approve after tasks.*profiles\.{name}\]"):
+                        with self.assertRaisesRegex(PipelineError, rf"{why}.*profiles\.{name}\]"):
                             profiles.build(name, profiles.shipped()[name], repo, "r")
                     else:
-                        self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], steps)
+                        want = list(steps)
+                        if name in risky and "ai-review" in want:  # never silently left out either
+                            want.insert(want.index("ai-review") + 1, "security")
+                        self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], want)
 
     def test_a_malformed_cell_is_a_pipeline_error_and_never_another(self):
         for cell in ({"step": {"tasks": "x"}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": {"goto": "implement"}}}}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": 3}}}}, {"drop": "copilot"}, {"insert": {"approve": "nowhere"}}, {"steps": ["tasks"], "drop": ["tasks"]}):

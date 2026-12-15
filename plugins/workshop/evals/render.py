@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine_base import commit_rules  # noqa: E402
-from workshop.pipeline import contract_text, load, prompt_text, standards, write_standards  # noqa: E402
+from workshop.pipeline import contract_text, expand, load, prompt_text, standards, write_standards  # noqa: E402
 from workshop.store import Run  # noqa: E402
 
 
@@ -36,13 +36,14 @@ def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, 
         kept = dict(os.environ)
         os.environ.update({variable: empty for variable in ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS")})
         try:
-            step = next(step for step in load(pipeline)["steps"] if step["id"] == name)
+            # security is in the profile table's cells and no pipeline, so it's taken as steps.toml has it.
+            step = next((step for step in load(pipeline)["steps"] if step["id"] == name), None) or expand({"steps": [name]}, name)["steps"][0]
             text = prompt_text(step[prompt]) + contract_text("decision.md" if step.get("read_only") else "asking.md")
         finally:
             os.environ.clear()
             os.environ.update(kept)
     ticket = Run(repo="", key="", repo_path="", base="main", pipeline={}, branch=branch)
-    for mark, value in {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), **marks}.items():
+    for mark, value in {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), "{out}": str(run / f"{name}.md"), **marks}.items():
         text = text.replace(mark, value)
     return text.strip() + "\n"
 

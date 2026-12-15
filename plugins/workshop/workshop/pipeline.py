@@ -7,6 +7,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Callable
 
+from .review import section
+
 KINDS = ("agent", "gate", "command", "proof", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
 EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume relies on refuses it
@@ -16,7 +18,7 @@ SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in t
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
 RISKS = ("low", "medium", "high")  # how much could go wrong building it
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model", "rubric"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -27,6 +29,11 @@ STEPS = SHIPPED.parent / "steps.toml"  # workshop's steps, which pipelines list 
 MARK = "<!-- workshop -->"  # above it, how to do the step, which a repo or you can replace; below, how it reports back
 STANDARDS = SHIPPED.parent / "standards.md"  # the rules a repo without its own is judged by. Not in prompts/, where each .md is a step's prompt
 REPO_STANDARDS = ".workshop/standards.md"  # a repo's own, only ever read from the base branch, so a change can't relax the rules it's judged by
+
+
+RUBRICS = ("high-risk",)  # a stricter bar a step's reviewer is also held to
+HIGH_RISK = SHIPPED.parent / "rubric-high.md"  # beside STANDARDS, for the same reason
+REVIEW = "REVIEW.md"  # its `## High risk` section is a repo's own high-risk rubric, only ever read from the base branch
 
 
 class PipelineError(ValueError):
@@ -68,9 +75,16 @@ def standards(repo: str, path: Path | None, ref: str, file_at: Callable[[Path, s
     return "workshop's default", STANDARDS.read_text(encoding="utf-8")
 
 
-def write_standards(target: Path, source: str, text: str) -> None:
+def high_risk(path: Path | None, ref: str, file_at: Callable[[Path, str, str], str | None]) -> tuple[str, str]:
+    """The high-risk rubric, and where it came from: the repo's own section at `ref`, or else workshop's."""
+    if path and (found := section(file_at(path, ref, REVIEW) or "", "high risk")):
+        return f"`{REVIEW}` at `{ref}`", "\n".join(found)
+    return "workshop's default", "\n".join(section(HIGH_RISK.read_text(encoding="utf-8"), "high risk"))
+
+
+def write_standards(target: Path, source: str, text: str, what: str = "Standards") -> None:
     """The snapshot agents read, headed by where it came from, so they and a person can tell which applied."""
-    target.write_text(f"Standards from {source}.\n\n{text.strip()}\n", encoding="utf-8")
+    target.write_text(f"{what} from {source}.\n\n{text.strip()}\n", encoding="utf-8")
 
 
 def approvals_source(path: Path | None = None, repo: str = "") -> Path | None:
@@ -174,6 +188,8 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: tools is a non-empty list of tool names")
             if "skills" in step and not isinstance(step["skills"], bool):
                 raise PipelineError(f"{where}: skills is true or false")
+            if "rubric" in step and step["rubric"] not in RUBRICS:
+                raise PipelineError(f"{where}: rubric must be one of {RUBRICS}")
             if "subagent_model" in step and (not isinstance(step["subagent_model"], str) or not step["subagent_model"]):
                 raise PipelineError(f"{where}: subagent_model is a model name")
             if "mcp" in step:
@@ -242,6 +258,8 @@ def expand(raw: dict[str, Any], name: str) -> dict[str, Any]:
         if id not in ours and id not in tables:
             raise PipelineError(f"{name}: workshop has no step called {id}, so define it with [step.{id}]")
         base, mine = ours.get(id, {"kind": "agent"}), tables.get(id, {})
+        if mine.get("kind", base["kind"]) != base["kind"]:  # another kind of step under a name of workshop's is yours alone
+            base = {}
         # Workshop's rules are for workshop's verdicts, so new verdicts start without them.
         then = ({} if "verdict" in mine else base.get("then", {})) | mine.get("then", {})
         step = {"id": id} | {k: v for k, v in (base | mine).items() if k != "then"} | ({"then": then} if then else {})

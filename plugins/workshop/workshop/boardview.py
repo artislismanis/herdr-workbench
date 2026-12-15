@@ -891,7 +891,8 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
     homed = {path for paths in placed.values() for path in paths}
     lines = ticket_rows(run, sorted((path for path in reports if path not in owned and path not in homed), key=lambda path: not path.endswith("/brief.md")), staged, room)
     # Only workshop's own prompts and proposing steps are asked for these, so a step of your own after them doesn't take them.
-    writes_notes = max((index for index, step in enumerate(steps) if step["kind"] == "agent" and (shipped(step.get("prompt", "")) or step.get("proposes"))), default=-1)
+    # security runs after the review and writes none, so it doesn't take the review's either.
+    writes_notes = max((index for index, step in enumerate(steps) if step["kind"] == "agent" and (shipped(step.get("prompt", "")) and step["prompt"] != "security.md" or step.get("proposes"))), default=-1)
     groups = stage_groups(steps)
     starts = {indexes[0]: indexes for indexes in groups}
     ends = {indexes[-1] for indexes in groups}

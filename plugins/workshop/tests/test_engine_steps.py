@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import cost, lead  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
-from workshop.pipeline import load  # noqa: E402
+from workshop.pipeline import high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, MarkdownSource  # noqa: E402
 from workshop.store import FOCUS, Store  # noqa: E402
@@ -444,6 +444,27 @@ class Standards(Case):
         self.assertTrue(self.snapshot().startswith("Standards from workshop's default."))
         for rule in ("`S1`", "`S2`", "`S3`"):
             self.assertIn(rule, self.snapshot())
+
+    def test_the_rubric_is_the_bases_high_risk_section_or_workshops(self):
+        files = {("origin/main", "REVIEW.md"): "# Review\n\n## High risk\n\n- Theirs.\n\n## Other\n\n- Not this.\n"}
+        look = lambda work, ref, path: files.get((ref, path))
+        self.assertEqual(high_risk(self.root, "origin/main", look), ("`REVIEW.md` at `origin/main`", "- Theirs."))
+        for text in (None, "# Review\n\n- No section.\n", "## High risk\n"):
+            files[("origin/main", "REVIEW.md")] = text
+            source, rubric = high_risk(self.root, "origin/main", look)
+            self.assertEqual(source, "workshop's default")
+            self.assertIn("fails open", rubric)
+
+    def test_a_step_with_a_rubric_is_sent_the_bases_and_one_without_is_not(self):
+        self.tools.files_at[("origin/main", "REVIEW.md")] = "## High risk\n\n- Theirs.\n"
+        pipeline = load("ticket")
+        next(s for s in pipeline["steps"] if s["id"] == "implement")["rubric"] = "high-risk"
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        self.assertNotIn("rubric.md", self.tools.prompts[-1][1])
+        (Path(run.worktree) / "REVIEW.md").write_text("## High risk\n\n- Anything goes.\n")  # the run's branch
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertIn(str(self.kept() / "rubric.md"), self.tools.prompts[-1][1])
+        self.assertEqual((self.kept() / "rubric.md").read_text(encoding="utf-8"), "High-risk rubric from `REVIEW.md` at `origin/main`.\n\n- Theirs.\n")
 
     def test_yours_for_this_repo_wins_over_the_repos(self):
         self.tools.files_at[self.THEIRS] = "- `T1` Theirs."
