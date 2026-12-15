@@ -51,7 +51,7 @@ jobs:
             --runs 1 --ablation none --scaffold --trust-plugin \
             --allow-tools Bash Write Edit \
             --threshold 0.8 --max-cost-usd 5 \
-            --no-publish --report eval-report.html \
+            --no-publish --keep-temp --report eval-report.html \
             --output-dir "$RUNNER_TEMP/skill-evals/workshop-config"
 
       - name: Run the operate-workshop evals
@@ -61,8 +61,13 @@ jobs:
             --runs 1 --ablation none --scaffold --trust-plugin \
             --allow-tools Bash Write Edit \
             --threshold 0.8 --max-cost-usd 2 \
-            --no-publish --report eval-report-operate.html \
+            --no-publish --keep-temp --report eval-report-operate.html \
             --output-dir "$RUNNER_TEMP/skill-evals/operate-workshop"
+
+      # The judge and the report see only a run's first and last 12 messages, so keep the whole traces too.
+      - name: Keep the whole traces
+        if: always() && env.HAS_CREDENTIAL == 'true'
+        run: .github/keep-traces.sh "$RUNNER_TEMP/skill-evals/traces"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && env.HAS_CREDENTIAL == 'true'
