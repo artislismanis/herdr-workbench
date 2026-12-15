@@ -1,6 +1,6 @@
 ---
 type: llm
-focus: trace
+focus: {source: file, path: config/pipelines/prepare-medium.toml}
 weight: 1
 ---
 

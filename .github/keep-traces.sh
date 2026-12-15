@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
-# Copies the trace of each run that `claude plugin eval --keep-temp` left under TMPDIR into a folder,
-# named for its run directory as tracePath in aggregate-result.json is. A trace holding a credential
-# is left out, as the folder goes into a public artifact. Usage: keep-traces.sh <folder>
+# Readies what a skill-evals run uploads, which anyone can download from a public repo. Copies the
+# trace of each run that `claude plugin eval --keep-temp` left under TMPDIR into <folder>/traces,
+# named for its run directory as tracePath in aggregate-result.json is. Then deletes every file in
+# the folder, or among the other files named, that holds a credential.
+# Usage: keep-traces.sh <folder> [file...]
 set -euo pipefail
-out=$1
-mkdir -p "$out"
+mkdir -p "$1/traces"
 for run in "${TMPDIR:-/tmp}"/claude-eval-*; do
   [ -d "$run" ] || continue
   chmod -R u+rwX "$run" # the runner seals what it keeps, mode 000
-  trace=$run/out/trace.jsonl
-  [ -f "$trace" ] || continue
-  for secret in "${ANTHROPIC_API_KEY:-}" "${CLAUDE_CODE_OAUTH_TOKEN:-}"; do
-    if [ -n "$secret" ] && grep -qF -- "$secret" "$trace"; then
-      echo "::warning::${run##*/}: its trace holds a credential, so it isn't kept"
-      continue 2
-    fi
+  [ ! -f "$run/out/trace.jsonl" ] || cp "$run/out/trace.jsonl" "$1/traces/${run##*/}.jsonl"
+done
+for secret in "${ANTHROPIC_API_KEY:-}" "${CLAUDE_CODE_OAUTH_TOKEN:-}"; do
+  [ -n "$secret" ] || continue
+  for path in "$@"; do
+    [ -e "$path" ] || continue
+    # grep answers 1 for nothing found. Anything else stops here, so nothing unchecked is uploaded.
+    found=$(grep -rlF -- "$secret" "$path") || { [ $? = 1 ]; continue; }
+    while IFS= read -r file; do
+      rm -- "$file"
+      echo "::warning::${file##*/} holds a credential, so it isn't uploaded"
+    done <<<"$found"
   done
-  cp "$trace" "$out/${run##*/}.jsonl"
 done

@@ -1,6 +1,6 @@
 ---
 type: llm
-focus: trace
+focus: {source: file, path: config/pipelines/ticket.toml}
 weight: 1
 ---
 

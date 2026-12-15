@@ -7,13 +7,18 @@ setup() {
   echo '{"type":"result"}' >"$TMPDIR/claude-eval-ok/out/trace.jsonl"
   echo '{"env":"sekret-token"}' >"$TMPDIR/claude-eval-leak/out/trace.jsonl"
   chmod 000 "$TMPDIR/claude-eval-ok" # as the runner leaves what it keeps
+  OUT=$BATS_TEST_TMPDIR/upload
+  mkdir -p "$OUT/skill"
+  echo '{"evidence":"sekret-token"}' >"$OUT/skill/aggregate-result.json"
+  echo 'sekret-token' >"$BATS_TEST_TMPDIR/report.html"
 }
 
 teardown() { chmod -R u+rwX "$TMPDIR"; }
 
-@test "keeps each run's whole trace, but none that holds a credential" {
-  run "$REPO_ROOT/.github/keep-traces.sh" "$BATS_TEST_TMPDIR/traces"
+@test "keeps each run's whole trace, and nothing that holds a credential" {
+  run "$REPO_ROOT/.github/keep-traces.sh" "$OUT" "$BATS_TEST_TMPDIR/report.html"
   [ "$status" -eq 0 ]
-  [ "$(ls "$BATS_TEST_TMPDIR/traces")" = claude-eval-ok.jsonl ]
-  [[ "$output" == *"claude-eval-leak"* ]]
+  [ "$(cd "$OUT" && find . -type f)" = ./traces/claude-eval-ok.jsonl ]
+  [ ! -e "$BATS_TEST_TMPDIR/report.html" ]
+  [[ "$output" == *"claude-eval-leak.jsonl holds a credential"* ]]
 }

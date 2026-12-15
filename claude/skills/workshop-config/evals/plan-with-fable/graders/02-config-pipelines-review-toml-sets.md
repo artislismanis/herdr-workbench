@@ -1,6 +1,6 @@
 ---
 type: llm
-focus: trace
+focus: {source: file, path: config/pipelines/review.toml}
 weight: 1
 ---
 
