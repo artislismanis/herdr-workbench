@@ -28,6 +28,7 @@ def merging_engine(**more):
     """A mock engine whose PRs are up to date with their base, with no merge waiting."""
     engine = mock.Mock(**more)
     engine.store.read.return_value = {}
+    engine.tools.pr_state.return_value = {"isDraft": False}
     engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
     engine.tools.stale_below.return_value = None
     engine.clock.return_value = 1000.0
@@ -42,7 +43,7 @@ class Merge(unittest.TestCase):
 
     def merge(self, table, decision):
         engine = merging_engine()
-        engine.tools.pr_state.return_value = {"reviewDecision": decision}
+        engine.tools.pr_state.return_value = {"isDraft": False, "reviewDecision": decision}
         engine.tools.checks.return_value = ("head", self.checks)
         engine.tools.open_threads.return_value = self.threads
         engine.store.all.return_value = []
@@ -102,7 +103,7 @@ class Merge(unittest.TestCase):
 
     def test_a_merge_order_stops_the_merge_until_you_clear_it(self):
         engine = merging_engine()
-        engine.tools.pr_state.return_value = {"reviewDecision": "APPROVED"}
+        engine.tools.pr_state.return_value = {"isDraft": False, "reviewDecision": "APPROVED"}
         engine.tools.checks.return_value = ("head", self.checks)
         engine.store.all.return_value = [mock.Mock(pr=self.URL, below="", merge_after="DE-1 has built in both targets.", repo="r", key="DE-2")]
         with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "DE-2 merges only after: DE-1 has built"):
@@ -184,6 +185,71 @@ class StaleMerge(unittest.TestCase):
         self.engine.tools.merge.assert_called_once_with(self.URL, True, "update12")
 
 
+class DraftMerge(unittest.TestCase):
+    """A merge asked for on a draft: the go to merge is the go to leave draft."""
+
+    URL = "https://github.com/o/r/pull/9"
+
+    def setUp(self):
+        self.engine = merging_engine()
+        self.engine.tools.pr_state.return_value = {"isDraft": True, "reviewDecision": ""}
+        self.engine.tools.checks.return_value = ("head1234", [{"name": "ci", "state": "SUCCESS", "link": ""}])
+        self.engine.tools.open_threads.return_value = 0
+        self.engine.store.all.return_value = []
+
+    def merge(self, sha="head1234"):
+        with cli_patch("repo_of", return_value=("r", "9")):
+            return cli.merge(self.engine, {"repos": {"r": {"merge": "admin"}}}, self.URL, sha)
+
+    def behind(self):
+        self.engine.tools.against_base.return_value = {"behind": 2, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
+
+    def writes(self):
+        """The calls that change the PR, in the order made."""
+        return [c for c in self.engine.tools.mock_calls if c[0] in ("mark_ready", "update_branch", "merge")]
+
+    def test_an_up_to_date_draft_is_marked_ready_then_merged(self):
+        said = self.merge()
+        self.assertEqual(self.writes(), [mock.call.mark_ready(None, self.URL), mock.call.merge(self.URL, True, "head1234")])
+        self.assertIn(f"Merged {self.URL}", said)
+
+    def test_a_draft_behind_its_base_is_marked_ready_before_the_update(self):
+        self.behind()
+        self.merge()
+        self.assertEqual(self.writes(), [mock.call.mark_ready(None, self.URL), mock.call.update_branch(self.URL, "head1234")])
+        name, saved = self.engine.store.write.call_args.args
+        self.assertEqual((name, saved[self.URL]), ("merging.json", {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": ["ci"], "since": 1000.0, "rounds": 1, "run": ""}))
+
+    def test_where_it_cant_be_marked_ready_nothing_else_happens(self):
+        from workshop.shell import Offline
+        self.behind()
+        for kind in (ToolError, Offline):
+            self.engine.tools.mark_ready.side_effect = kind("gh pr failed: no permission")
+            with self.assertRaisesRegex(kind, "couldn't be marked ready.*no permission"):
+                self.merge()
+        self.engine.tools.update_branch.assert_not_called()
+        self.engine.tools.merge.assert_not_called()
+        self.engine.store.write.assert_not_called()
+
+    def test_a_pr_that_is_no_draft_is_never_marked_ready(self):
+        self.engine.tools.pr_state.return_value = {"isDraft": False, "reviewDecision": ""}
+        self.merge()
+        self.behind()
+        self.merge()
+        self.engine.tools.mark_ready.assert_not_called()
+
+    def test_a_draft_whose_head_moved_stays_a_draft(self):
+        with self.assertRaises(HeadMoved):
+            self.merge("older123")
+        self.assertEqual(self.writes(), [])
+        self.engine.store.note.assert_called_once_with("r", "merge", "merge_refused", pr=self.URL, approved="older123", head="head1234")
+
+    def test_a_draft_refused_for_an_open_thread_has_still_left_draft(self):
+        self.engine.tools.open_threads.return_value = 1
+        with self.assertRaisesRegex(ToolError, f"^{self.URL} has 1 open thread. Resolve them first.$"):
+            self.merge()
+        self.assertEqual(self.writes(), [mock.call.mark_ready(None, self.URL)])
+
 class BaseTools(unittest.TestCase):
     URL = "https://github.com/o/r/pull/9"
 
@@ -248,7 +314,7 @@ class MergeListed(unittest.TestCase):
         self.engine = merging_engine(mark="[ai] ")
         self.engine.store.files.return_value = self.folder
         self.engine.store.all.return_value = []
-        self.engine.tools.pr_state.return_value = {"state": "OPEN", "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         self.engine.tools.checks.side_effect = lambda url: (self.heads[url], [])
         self.engine.tools.open_threads.return_value = 0
         self.run_ = mock.Mock(key="DE-1")
@@ -270,6 +336,14 @@ class MergeListed(unittest.TestCase):
         self.engine.answer.assert_called_once_with(self.run_, said, who="Workshop, on the person's go,", where="with merge-listed")
         self.assertFalse((self.folder / "merges.md").exists())
         self.assertFalse((self.folder / "merge-heads.json").exists())
+
+    def test_a_listed_draft_is_marked_ready_and_merged(self):
+        self.asked(dict(self.heads), self.ONE)
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "reviewDecision": "APPROVED"}
+        said = self.go()
+        self.assertEqual([c for c in self.engine.tools.mock_calls if c[0] in ("mark_ready", "merge")], [mock.call.mark_ready(None, self.ONE), mock.call.merge(self.ONE, False, "1111111aaa")])
+        self.engine.answer.assert_called_once_with(self.run_, said, who="Workshop, on the person's go,", where="with merge-listed")
+        self.assertIn(f"Approved and merged: {self.ONE}.", said)
 
     def test_one_already_merged_is_left_alone(self):
         self.asked(None, self.ONE)
@@ -350,7 +424,7 @@ class MergeListed(unittest.TestCase):
 
         self.heads[self.TWO] = "3333333ccc"
         self.engine.clock.return_value = 2000.0
-        self.engine.tools.pr_state.side_effect = lambda url: {"state": "MERGED" if url == self.ONE else "OPEN", "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "MERGED" if url == self.ONE else "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         with cli_patch("repo_of", return_value=("r", "9")):
             said = cli.merge_listed(self.engine, {"repos": {"r": {}}}, self.run_, ready=self.TWO)
         self.assertEqual(self.engine.tools.merge.call_args.args, (self.TWO, False, "3333333ccc"))
@@ -472,7 +546,7 @@ class StaleLayer(unittest.TestCase):
         self.engine.store.all.return_value = []
         self.engine.tools.checks.return_value = ("sha2", [])
         self.engine.tools.open_threads.return_value = 0
-        self.engine.tools.pr_state.return_value = {"state": "OPEN", "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "sha1", "branch": "layer1", "mergeable": "MERGEABLE"}
         self.engine.tools.stale_below.side_effect = lambda url: Tools.__new__(Tools).stale_below(url)
         self.stack = True  # None: the PR is in no stack

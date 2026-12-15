@@ -15,3 +15,4 @@ Facts the user knows:
 - The team assigns reviewers through CODEOWNERS. All their repos are in the GitHub org "acme".
 - They do not want chat, sweeps or any other extras for now.
 - Their Claude plan includes Opus, Sonnet and Fable.
+- They use the `reply` pipeline for comments on their own PRs.
