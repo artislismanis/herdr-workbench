@@ -197,13 +197,16 @@ def bad_watch(cfg: dict[str, Any]) -> str:
             return f"repos.{name}.bots must be a list of logins"
     return ""
 
+def ticket_pipeline(name: str, repo: dict[str, Any]) -> dict[str, Any]:
+    return load(repo.get("pipeline", "ticket"), Path(repo["path"]).expanduser(), name)
+
 def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, decided, budget = "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
     if "pipeline" in repo:
-        pipeline = load(repo["pipeline"], path, name)
+        pipeline = ticket_pipeline(name, repo)
     else:
         size, by = size_of(engine, cfg, name, key)
         cell, settings, pipeline, replaced = choose(repo, size, path, name)

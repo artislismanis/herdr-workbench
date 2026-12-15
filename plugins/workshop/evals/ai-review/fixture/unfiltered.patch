@@ -1,0 +1,28 @@
+diff --git a/tests/test_cost.py b/tests/test_cost.py
+index 4999305..2d4c47c 100644
+--- a/tests/test_cost.py
++++ b/tests/test_cost.py
+@@ -193,10 +193,6 @@ class Background(unittest.TestCase):
+         other = result({"task_id": "b1"})
+         self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), other), {"b1"})
+ 
+-    def test_a_queued_message_that_quotes_a_notice_ends_nothing(self):
+-        line = {"type": "queue-operation", "operation": "enqueue", "content": f"See this: {notice('b1')}"}
+-        self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
+-
+     def test_only_an_enqueued_operation_ends_a_task(self):
+         line = {"type": "queue-operation", "operation": "remove", "content": notice("b1")}
+         self.assertEqual(self.running(result({"backgroundTaskId": "b1"}), line), {"b1"})
+diff --git a/workshop/cost.py b/workshop/cost.py
+index 1358211..3fa13f8 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -67,7 +67,7 @@ def notice(entry: dict[str, Any]) -> str:
+         text = plain(entry.get("content"))
+     elif kind == "attachment" and attachment.get("commandMode") == "task-notification":
+         text = plain(attachment.get("prompt"))
+-    return text if text.startswith("<task-notification>") else ""
++    return text
+ 
+ 
+ def background(work: Path, since: float) -> set[str]:

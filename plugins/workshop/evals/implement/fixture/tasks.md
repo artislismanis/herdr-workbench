@@ -21,6 +21,10 @@ A run whose transcripts name a dated model ID, such as `claude-sonnet-5-5-202610
 
 Tests: `python3 -m unittest discover -s tests`
 
+## Release steps
+
+- Delete `~/.cache/workshop/totals.json` on the machine that builds the report, so totals saved as unpriced are worked out again.
+
 ## Risks and unknowns
 
 The long-prompt rate is chosen by model name, so a dated ID has to reach it too. (needs review)

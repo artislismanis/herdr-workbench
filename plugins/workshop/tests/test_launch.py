@@ -395,6 +395,10 @@ class PreparingBySize(Sized):
         self.assertEqual(self.started(), ["grill-plan"])
         self.assertEqual(self.engine.start.call_args.args[4]["name"], "prepare-medium")
 
+    def test_a_repo_opts_a_medium_ticket_into_a_draft(self):
+        cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "prepare-draft"}}}, "r/7", "M")
+        self.assertEqual([s["id"] for s in self.engine.start.call_args.args[4]["steps"]], ["draft-plan", "queue"])
+
     def test_a_repo_can_name_its_own_medium_pipeline(self):
         with cli_patch("load", return_value=load("prepare-medium")) as loaded:
             cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "mine"}}}, "r/7", "M")

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,9 +21,10 @@ from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, standards, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
 from .quarantine import label_for, standing
-from .shell import ToolError, run
+from .scoring import scorers
+from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, run, unresolved
 from .sources import JiraSource, make_source
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, token_env
@@ -48,10 +50,15 @@ class Result:
     ok: bool
     detail: str = ""  # why it failed
     note: str = ""  # what to know when it didn't
+    skipped: bool = False  # not run, so it neither passed nor failed
 
 
 def _tools() -> list[Result]:
     return [Result(f"tool {t}", shutil.which(t) is not None, "not on PATH") for t in TOOLS]
+
+
+def _skip(name: str, host: str) -> Result:
+    return Result(name, True, note=f"skipped: DNS can't resolve {host}", skipped=True)
 
 
 def _try(name: str, *argv: str) -> Result:
@@ -336,6 +343,23 @@ def profiles(name: str, repo: dict[str, Any], path: Path) -> tuple[Result, list[
     return Result(f"{name} profiles", True, note=unused + "\n".join(lines)), [pipeline for _, pipeline, _ in cells.values()]
 
 
+def left_out(name: str, path: Path, named: list[str]) -> Result:
+    """A pipeline of yours replaces workshop's whole, so a step workshop adds later never reaches it. Says which ones it lacks."""
+    lacking = []
+    for pipeline in dict.fromkeys(named):
+        if pipeline_source(pipeline, path, name) == "workshop" or (ours := shipped_steps(pipeline)) is None:
+            continue
+        try:
+            mine = load(pipeline, path, name)
+        except (PipelineError, OSError):
+            continue  # pipelines() reports it
+        have = {step["id"] for step in mine["steps"]} | set(mine.get("skips", []))
+        if missing := [f"`{step}`" for step in ours if step not in have]:
+            lacking.append(f"{pipeline} pipeline has no {', '.join(missing)}, which workshop's own has")
+    note = f"warning: {'; '.join(lacking)}. List them, or name them in skips if you left them out on purpose" if lacking else ""
+    return Result(f"{name} pipeline steps", True, note=note)
+
+
 def _call(argv: list[str], cwd: Path | None = None, token: str = "", stdin: str = "") -> subprocess.CompletedProcess[str]:
     """gh or git, with the agent token where one is given and your login otherwise. Never one that stops to ask."""
     env = os.environ | token_env(token) | {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
@@ -465,7 +489,7 @@ def token_file(path: Path) -> Result:
     return Result("agent token file", True, note=f"warning: others can read {path}. Run chmod 600 on it" if shared else "")
 
 
-def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "") -> list[Result]:
+def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = ()) -> list[Result]:
     """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
     results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
@@ -480,18 +504,21 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     used += loaded
     shown, cells = profiles(name, repo, path)
     used += cells
-    results += [found, shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
-    results.append(source_check(name, repo, jira))
+    results += [found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
+    results.append(source_check(name, repo, jira, missing))
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))
     if token:
-        results += token_checks(name, path, base, token)
+        results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
     if launch:
         results.append(launch_test(path, name, base, token))
     return results
 
 
-def source_check(name: str, repo: dict[str, Any], jira: dict[str, str]) -> Result:
+def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> Result:
+    host = {"github": GITHUB_HOST, "jira": jira_host(jira)}.get(repo.get("source", ""), "")
+    if host in missing:
+        return _skip(f"{name} source", host)
     try:
         source = make_source(name, repo, jira)
         who = f", as {source.login()}" if isinstance(source, JiraSource) else ""
@@ -564,17 +591,23 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     if runs:
         results.append(run_folder(runs))
     broken = [r.name for r in results if not r.ok]
+    # After broken, as a host that doesn't resolve stops only the checks that need it.
+    missing = unresolved(hosts(cfg))
+    results.append(Result("name resolution", not missing, dns_failure(missing) if missing else ""))
     if not broken:
-        results.append(_try("gh login", "gh", "auth", "status"))
+        results.append(_skip("gh login", GITHUB_HOST) if GITHUB_HOST in missing else _try("gh login", "gh", "auth", "status"))
         results.append(_try("herdr server", "herdr", "workspace", "list"))
         broken = [r.name for r in results[-1:] if not r.ok]
+    if missing:
+        broken.append("name resolution")
     if runs:
         results.append(pending_writes(runs))  # after broken, as a write given up on blocks no other check
         results.append(quarantined(cfg, runs))
     used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
-        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token)
+        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing)
     results += models(used, launch, token)
+    results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
     if probe:
         results.append(_probe(cfg, runs or Path("runs"), broken, token))
     # A command's output or an agent's screen can show the token, and a report mustn't.

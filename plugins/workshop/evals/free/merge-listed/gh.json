@@ -2,6 +2,45 @@
   "calls": [
     {
       "argv": [
+        "api",
+        "repos/acme/widgets/stacks",
+        "--paginate",
+        "--slurp"
+      ],
+      "stdout": [
+        []
+      ],
+      "code": 0
+    },
+    {
+      "argv": [
+        "pr",
+        "view",
+        "https://github.com/acme/widgets/pull/1",
+        "--json",
+        "baseRefName,mergeable"
+      ],
+      "stdout": {
+        "baseRefName": "main",
+        "mergeable": "MERGEABLE"
+      },
+      "code": 0
+    },
+    {
+      "argv": [
+        "api",
+        "repos/acme/widgets/compare/main...1111111111111111111111111111111111111111"
+      ],
+      "stdout": {
+        "behind_by": 0,
+        "base_commit": {
+          "sha": "3333333333333333333333333333333333333333"
+        }
+      },
+      "code": 0
+    },
+    {
+      "argv": [
         "pr",
         "view",
         "https://github.com/acme/widgets/pull/1",

@@ -912,6 +912,51 @@ class Prepare(unittest.TestCase):
         self.medium("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
         self.assertEqual(self.ticket.tags, ["designed"])
 
+    def draft(self):
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare-draft"), self.source, preparing=True, until=1)
+        (self.engine.store.files(run) / "draft.md").write_text("### Summary\n\nA draft.\n")
+        self.tools.statuses[run.step_agent] = "idle"
+        return self.engine.advance(run)
+
+    def written(self):
+        return (self.ticket.text, self.ticket.tags, self.ticket.reports, self.ticket.moves)
+
+    def test_the_drafting_agent_opens_the_draft_with_notes_coming_back_to_it(self):
+        run = self.draft()
+        files, prompt = self.engine.store.files(run), self.tools.prompts[0][1]
+        pane = run.step_pane or run.pane
+        self.assertIn(f"--target-pane {pane} ", prompt)
+        self.assertIn(f'PLANNOTATOR_TUI_FILE="{files}/draft.md" --env PLANNOTATOR_TUI_DELIVER_TO={pane}\n', prompt)
+        for asked in ("`**Recommended:**`", "in at most 12,000 characters", "in at most 2,500 characters", "what the draft left out", "Revise again only when they ask"):
+            self.assertIn(asked, prompt)
+
+    def test_a_draft_and_its_revision_wait_on_you_and_write_nothing(self):
+        run = self.draft()
+        for status in ("working", "idle"):  # your notes arrive, and it revises
+            self.now[0] += 10 * STEP_TIMEOUT
+            self.tools.statuses[run.step_agent] = status
+            run = self.engine.advance(run)
+        self.assertEqual((run.status, run.label), ("running", "your turn"))
+        self.assertEqual(len([n for n in self.tools.notes if "prep-7" in n]), 1)
+        self.assertEqual(self.written(), ("Body", [], [], []))
+
+    def test_your_go_on_a_draft_writes_what_the_talks_yes_does(self):
+        report = "### How\n\nLike so.\n\nHANDOFF: 9 | Do the rest.\nESTIMATE: Small\nPR: One\nPR: Two\nQUEUE: 1\nVERDICT: READY\n"
+        seen = []
+        for pipeline, step in (("prepare-medium", "grill-plan"), ("prepare-draft", "draft-plan")):
+            self.setUp()
+            calls = []
+            self.ticket.forward = lambda key, move: calls.append(("forward", key, move))
+            self.ticket.hand_on = lambda key, target, what: calls.append(("hand_on", key, target, what))
+            self.ticket.add_part = lambda original, blocker, title, body: calls.append(("add_part", blocker, title, body)) or "8"
+            self.source.set_estimate = lambda key, value: calls.append(("estimate", key, value))
+            run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load(pipeline), self.source, preparing=True, until=1), step, report)
+            seen.append((self.written(), calls, run.status, run.landed_as))
+        self.assertEqual(seen[0], seen[1])
+        self.assertTrue(seen[1][0][0].startswith("## Design\n\n### How"))
+        self.assertEqual(seen[1][0][1], ["designed"])
+        self.assertEqual({call[0] for call in seen[1][1]}, {"forward", "hand_on", "add_part", "estimate"})
+
     def finished(self):
         return self.design("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
 

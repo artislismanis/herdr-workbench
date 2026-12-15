@@ -26,8 +26,8 @@ class Refused(ValueError):
 COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
-    "repo": Field("the repo's name in your config, or `chat` for a chat call"),
-    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, or `merge` for a merge of a PR with no run"),
+    "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
+    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -58,7 +58,7 @@ EVENTS = {
         {"step": STEP, "kept": Field("the ids that still send work back"), "dropped": Field("the ids moved to the report's Checked and dropped")},
         {"repeats": Field("the ids dropped as settled in an earlier round, with the code under them unchanged", "2026-12-13")},
     ),
-    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}),
+    "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}, {"scorer": Field("the scorer that failed, where one did", "2026-12-14")}),
     "ci_started": Event("2026-11-22", "The repo's `ci` command was run to start checks on a draft PR."),
     "claimed": Event(
         "2026-10-31",
@@ -118,6 +118,8 @@ EVENTS = {
     "lead_retried": Event("2026-11-24", "The lead agent retried a stopped step.", {"step": STEP, "why": Field("its reason")}),
     "left_alone": Event("2026-11-01", "A sweep's proposal named a ticket that has a run or isn't open to it, or was a standing decision it couldn't write, so nothing was done.", {"ticket": Field("the ticket's key, empty for a standing decision"), "why": Field("its reason", "2026-11-29")}),
     "merge_order": Event("2026-12-03", "You set or cleared the order a run's PR waits for before workshop merges it.", {"order": Field("what must be true first, or empty once cleared")}),
+    "merge_updated": Event("2026-12-14", "A PR was behind its base, so its branch was brought up to date and its merge waits for the checks.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "base": Field("the base's commit merged in")}),
+    "merge_held": Event("2026-12-14", "A merge that waited for an updated branch's checks was given up, and you were told.", {"pr": Field("the PR's URL"), "why": Field("why it wasn't merged")}),
     "merge_refused": Event("2026-12-13", "A PR's head had moved past the commit you were shown, so it wasn't merged.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "head": Field("its head when refused")}),
     "merged": Event(
         "2026-11-23",
@@ -202,6 +204,19 @@ EVENTS = {
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check")},
     ),
     "sent_back": Event("2026-11-08", "A step's verdict sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it"), "verdict": Field("what that step said")}),
+    "scored": Event(
+        "2026-12-14",
+        "A scorer graded a sampled delivery. Nothing acts on it.",
+        {
+            "scorer": Field("the scorer's name"),
+            "target": Field("the step it graded, or `run` for the whole run"),
+            "label": Field("the label it gave"),
+            "score": Field("that label's score"),
+            "passed": Field("whether the score reached the pass mark"),
+            "step_model": Field("the model of the graded step's last round, `implement`'s for a whole run, empty if not recorded"),
+            "week": Field("the ISO week the delivery finished, such as `2026-W50`"),
+        },
+    ),
     "settings_restored": Event("2026-11-28", "An agent changed the checkout's local Claude settings, and workshop put them back.", {"copy": Field("where the changed file was kept, empty if it had been deleted")}),
     "shadow": Event(
         "2026-11-30",
@@ -228,9 +243,9 @@ EVENTS = {
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",
-        "What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings or a judging of fix premises used.",
+        "What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
         {
-            "step": Field("the step's id, `lead`, or a chat call's name"),
+            "step": Field("the step's id, `lead`, `score`, or a chat call's name"),
             "turns": Field("the agent's turns"),
             "model": Field("the model most turns used, empty if there were none", "2026-11-01"),
             "tokens_in": Field("input tokens, cache writes and reads included"),
@@ -245,7 +260,8 @@ EVENTS = {
             "setup_tokens": Field("the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it", "2026-11-28"),
             "launch": Field("`trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory", "2026-12-06"),
             "models": Field("every model a chat call, a lead agent's look or a finding check used", "2026-11-29"),
-            "check": Field("`true` for the check of a review's blocking findings or a judging of fix premises, which is no round of its step", "2026-12-07"),
+            "check": Field("`true` for the check of a review's blocking findings a judging of fix premises or a scorer's grade, none of which is a round of a step", "2026-12-07"),
+            "scorer": Field("the scorer whose grade this paid for", "2026-12-14"),
         },
     ),
     "split": Event("2026-11-22", "A design that needs more than one PR filed a ticket for each of the rest.", {"parts": Field("their keys, in build order")}),
@@ -259,6 +275,7 @@ EVENTS = {
     "thread_held": Event("2026-12-04", "The watch stopped answering one thread on a PR.", {"thread": Field("`pr` for the PR's own comments, else the id of the thread's first comment"), "reason": Field("`three tries` or `needs you`")}),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
     "unparked": Event("2026-12-01", "A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step.", {"step": STEP, "reason": Field("why it had parked")}),
+    "unresolved": Event("2026-12-14", "A tick found a host that doesn't resolve, so it did nothing, or found that names resolve again. Logged when that changes, not every tick.", {"reason": Field("which hosts and nameservers, empty once names resolve again")}),
     "watch_stopped": Event("2026-11-30", "The watch on a delivery's PR ended.", {"reason": Field("`merged`, `closed`, `dropped`, `removed`, `turned off` or `days up`")}),
     "watch_read": Event("2026-12-08", "What the PR watch read from GitHub for a repo in about an hour of ticks.", {"ticks": Field("how many ticks had a watched PR"), "calls": Field("the GitHub reads the watch made in them, batched queries included"), "fell_back": Field("the ticks whose batched query failed, so each PR was read on its own")}),
     "watching": Event("2026-11-30", "The watch began on a delivery's PR, or began again after it was turned off."),

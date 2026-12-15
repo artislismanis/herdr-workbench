@@ -1,6 +1,7 @@
 """The outside world: wt, herdr, git and gh. Tests swap this class for a fake."""
 
 import calendar
+import configparser
 import contextlib
 import fnmatch
 import json
@@ -14,15 +15,17 @@ import socket
 import subprocess
 import tempfile
 import time
+import tomllib
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.parse import quote
 
 from . import cost, prs
 from .pipeline import SUBAGENT_MODEL
-from .shell import ToolError, run, run_json, write_private
+from .shell import ToolError, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 
 BOARD = "workshop"  # the board's workspace
@@ -97,12 +100,20 @@ ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
 # Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
 RULE_FILES = {"claude.md", "review.md", "agents.md", "codeowners", ".mcp.json", ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml"}
 RULE_FOLDERS = {".claude", ".github", ".workshop", ".husky", ".githooks"}
-# Test, lint, type-check, coverage and CI config, by name in lower case, and the folders CI reads.
+# Test, lint, type-check, coverage, hook and CI config, by name in lower case, and the folders CI reads.
 CHECK_FILES = (
-    "pytest.ini", "tox.ini", "setup.cfg", ".coveragerc", "conftest.py", "pyproject.toml", "mypy.ini", "ruff.toml", ".flake8", "noxfile.py",
-    "jest.config.*", "vitest.config.*", ".eslintrc*", "eslint.config.*", "tsconfig*.json", ".golangci.y*ml", "codecov.yml",
-    ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml",
+    "pytest.ini", "tox.ini", ".coveragerc", "conftest.py", "mypy.ini", "ruff.toml", ".ruff.toml", ".flake8", "noxfile.py",
+    "jest.config.*", "vitest.config.*", "vitest.workspace.*", "playwright.config.*", "cypress.config.*", "karma.conf.*", ".mocharc*",
+    ".nycrc*", ".c8rc*", "codecov.yml", "codecov.yaml", ".codecov.y*ml",
+    ".eslintrc*", "eslint.config.*", "biome.json*", "tsconfig*.json", "pyrightconfig.json", ".pylintrc", "pylintrc", ".golangci.y*ml", ".golangci.toml", ".golangci.json",
+    ".pre-commit-config.yaml", ".pre-commit-config.yml",
+    ".gitlab-ci.yml", ".travis.yml", "bitbucket-pipelines.yml", "jenkinsfile", "azure-pipelines.yml",
 )
+# Files that hold more than check config, so only a change to a check section counts.
+SECTIONED = ("pyproject.toml", "setup.cfg")
+PYPROJECT_CHECKS = ("pytest", "coverage", "mypy", "pyright", "basedpyright", "ruff", "pylint", "flake8", "black", "isort", "pytype", "bandit", "pydocstyle", "codespell", "tox", "vulture", "interrogate", "pyre")
+SETUP_CHECKS = ("tool:pytest", "pytest", "flake8", "pycodestyle", "pep8", "pydocstyle", "isort", "bandit", "tox:tox")
+SETUP_CHECK_STARTS = ("coverage:", "mypy", "pylint", "testenv")
 CHECK_FOLDERS = (".github/workflows/", ".circleci/")
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
@@ -150,6 +161,10 @@ class HeadMoved(ToolError):
         self.url, self.approved, self.head = url, approved, head
 
 
+class MergeConflict(ToolError):
+    """GitHub couldn't merge the base into the PR's branch."""
+
+
 class UsageLimit(ToolError):
     """`claude -p` was refused by the 5h or weekly limit. It gives up until `resets`."""
 
@@ -182,6 +197,26 @@ def sets_checks(path: str) -> bool:
     low = path.lower()
     name = low.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in CHECK_FILES) or any(f"/{folder}" in f"/{low}" for folder in CHECK_FOLDERS)
+
+
+def _check_sections(name: str, text: str) -> dict[str, Any]:
+    """The check sections a pyproject.toml or setup.cfg holds. One that isn't there is left out, so an empty one still differs."""
+    if name == "pyproject.toml":
+        tool = tomllib.loads(text).get("tool", {})
+        if not isinstance(tool, dict):
+            raise ValueError("tool isn't a table")
+        return {section: tool[section] for section in PYPROJECT_CHECKS if section in tool}
+    parsed = configparser.ConfigParser(interpolation=None, strict=False)
+    parsed.read_string(text)
+    return {section: dict(parsed[section]) for section in parsed.sections() if section in SETUP_CHECKS or section.startswith(SETUP_CHECK_STARTS)}
+
+
+def sections_differ(name: str, before: str | None, after: str | None) -> bool:
+    """Whether a check section differs between two copies of a sectioned file, where None is no file. A copy that won't parse counts, which is the safe way to be wrong."""
+    try:
+        return _check_sections(name, before or "") != _check_sections(name, after or "")
+    except (ValueError, configparser.Error):  # a TOML error is a ValueError
+        return True
 
 
 def script(command: str | list[str]) -> str:
@@ -428,6 +463,9 @@ class Tools:
             found.append((_approved({"author": pr["author"], "reviews": pr["approvals"]}), "approvers", url))
         return found
 
+    def unresolved(self, hosts: list[str]) -> list[str]:
+        return unresolved(hosts)
+
     def identity_ok(self, repo: Path) -> bool:
         settings = ("user.name", "user.email")
         return all(subprocess.run(["git", "config", s], cwd=repo, capture_output=True).returncode == 0 for s in settings)
@@ -501,15 +539,29 @@ class Tools:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 
     def open_board(self) -> None:
-        """A second press goes back to the same board. Quitting closes its workspace, so one that's open is live."""
+        """A second press goes back to the same board, and starts it again where a herdr restart left a bare shell."""
         for space in run_json("herdr", "workspace", "list")["result"]["workspaces"]:
             if space.get("label") == BOARD:
+                self._revive_board(space["workspace_id"])
                 run("herdr", "workspace", "focus", space["workspace_id"])
                 return
         made = run_json("herdr", "workspace", "create", "--cwd", str(Path.home()), "--label", BOARD, "--focus")
         run("herdr", "tab", "rename", made["result"]["tab"]["tab_id"], BOARD_TAB)
         run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"exec {Path.home()}/.local/bin/workshop board")
         self._to_top(made["result"]["workspace"]["workspace_id"])
+
+    def _revive_board(self, space: str) -> None:
+        tab = next((t["tab_id"] for t in run_json("herdr", "tab", "list", "--workspace", space)["result"]["tabs"] if t["label"] == BOARD_TAB), None)
+        if tab is None:
+            made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(Path.home()), "--label", BOARD_TAB, "--focus")
+            pane = made["result"]["root_pane"]["pane_id"]
+        else:
+            pane = next(p["pane_id"] for p in run_json("herdr", "pane", "list", "--workspace", space)["result"]["panes"] if p["tab_id"] == tab)
+            running = run_json("herdr", "pane", "process-info", "--pane", pane)["result"]["process_info"]["foreground_processes"]
+            if any("board" in p["argv"] and any(a.endswith("workshop") for a in p["argv"]) for p in running):
+                return
+            run("herdr", "tab", "focus", tab)
+        run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
     def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None) -> None:
         """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it."""
@@ -625,14 +677,17 @@ class Tools:
                     raise
                 self._merge_stacked(url, method.removeprefix("--"), admin, sha)
         except ToolError as refused:
-            # Read again, not from gh's words, which vary. Where that fails too, the merge's own error says more.
-            try:
-                head = self.checks(url)[0]
-            except (ToolError, ValueError, KeyError):
-                raise refused
-            if head != sha:
-                raise HeadMoved(url, sha, head) from refused
+            self._refuse_if_moved(url, sha, refused)
             raise
+
+    def _refuse_if_moved(self, url: str, sha: str, refused: ToolError) -> None:
+        """Raises HeadMoved where the PR's head isn't sha. Read again, not from gh's words, which vary. Where that fails too, the first error says more."""
+        try:
+            head = self.checks(url)[0]
+        except (ToolError, ValueError, KeyError):
+            raise refused
+        if head != sha:
+            raise HeadMoved(url, sha, head) from refused
 
     def _merge_stacked(self, url: str, method: str, admin: bool, sha: str) -> None:
         """GitHub merges a stacked PR only through its async API, with those below it.
@@ -658,6 +713,60 @@ class Tools:
             time.sleep(MERGE_POLL_SECONDS)
             found = run_json("gh", "api", f"{path}/{found['details']['uuid']}")
         raise ToolError(f"GitHub is still merging {url}. The board catches up once it lands.")
+
+    def against_base(self, url: str, head: str) -> dict[str, Any]:
+        """How far head is behind its base branch, and the base's head. GitHub's mergeStateStatus says BEHIND only where branch protection asks for it, so the two are compared."""
+        pr = run_json("gh", "pr", "view", url, "--json", "baseRefName,mergeable")
+        found = self._compare(url, pr["baseRefName"], head)
+        return {"behind": found["behind_by"], "base": found["base_commit"]["sha"], "branch": pr["baseRefName"], "mergeable": pr.get("mergeable") or "UNKNOWN"}
+
+    def required_checks(self, url: str, branch: str) -> list[str]:
+        """The names of the checks the base requires, by its rulesets and its classic protection. Raises where it can't tell, so that never reads as none.
+
+        Classic protection is read off the branch, which read access may see, unlike its /protection.
+        """
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
+        rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        if any(rule["type"] == "workflows" for rule in rules):
+            raise ToolError(f"{branch} requires whole workflows, whose checks can't be named before they start")
+        found = run_json("gh", "api", f"{path}/branches/{name}")
+        classic = found["protection"]["required_status_checks"]["contexts"] if found["protected"] else []
+        return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + classic
+
+    def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        return run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(base)}...{head}")
+
+    def stale_below(self, url: str) -> dict[str, Any] | None:
+        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        # A PR's own record has no stack field, so its stack is found in the repo's list, whose layers are only numbers and states.
+        stacks = [stack for page in run_json("gh", "api", f"repos/{owner}/{repo}/stacks", "--paginate", "--slurp") for stack in page]
+        stack = next((stack for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), None)
+        if stack is None or stack["pull_requests"][0]["number"] == int(number):
+            return None
+        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
+            if layer["number"] == int(number):
+                break
+            if layer["state"] == "open" and (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):
+                return {"url": layer["html_url"], "branch": layer["base"]["ref"], "behind": behind}
+        return None
+
+    def update_branch(self, url: str, expected: str) -> None:
+        """Has GitHub merge the base into the PR's branch, which it does a moment later. It refuses if the PR's head isn't expected."""
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        try:
+            run("gh", "api", "-X", "PUT", f"repos/{owner}/{repo}/pulls/{number}/update-branch", "-f", f"expected_head_sha={expected}")
+        except ToolError as refused:
+            self._refuse_if_moved(url, expected, refused)
+            if "merge conflict" in str(refused).lower():
+                raise MergeConflict(str(refused)) from refused
+            raise
+
+    def parents(self, url: str, sha: str) -> list[str]:
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        return [parent["sha"] for parent in run_json("gh", "api", f"repos/{owner}/{repo}/commits/{sha}")["parents"]]
 
     def open_threads(self, url: str) -> int:
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
@@ -1013,7 +1122,7 @@ class Tools:
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
-    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT) -> dict[str, Any]:
+    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
@@ -1021,10 +1130,11 @@ class Tools:
         env = os.environ | token_env(self.agent_token) if self.agent_token else None
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
         reach = [*(["--add-dir", *map(str, add_dirs)] if add_dirs else []), *(["--setting-sources", "user"] if user_settings_only else [])]
+        cap = ["--max-budget-usd", str(max_usd)] if max_usd else []
         # Your own settings can allow more than a call asks for, so a call that reads a checkout has no other tools at all.
         only = ["--tools", ",".join(tools)] if add_dirs and tools else []
         try:
-            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *reach, *only, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
+            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         try:
@@ -1123,12 +1233,24 @@ class Tools:
 
     def check_changes(self, work: Path, base: str) -> list[str]:
         """The files that set tests, linting, type checks, coverage or CI which the branch changes, deletions included."""
-        return [path for path in _names(work, "diff", "--name-only", "--no-renames", f"origin/{base}...HEAD", "--") if sets_checks(path)]
+        return self.check_edits(work, self.fork_point(work, base))
 
-    def test_edits(self, work: Path, fork: str) -> str:
-        """What the worktree adds to and takes from files the fork point has, committed or not, with no context lines."""
+    def check_edits(self, work: Path, old: str) -> list[str]:
+        """The files that set those which commits after old change. A sectioned one counts only where a check section differs."""
+        found = []
+        for path in _names(work, "diff", "--name-only", "--no-renames", old, "HEAD", "--"):
+            name = path.rsplit("/", 1)[-1].lower()
+            if sets_checks(path) or name in SECTIONED and sections_differ(name, self.file_at(work, old, path), self.file_at(work, "HEAD", path)):
+                found.append(path)
+        return found
+
+    def test_edits(self, work: Path, fork: str, added: bool = False) -> str:
+        """What the worktree adds to and takes from files the fork point has, committed or not, with no context lines.
+
+        `added` puts in the files the fork point hasn't got, whole.
+        """
         shape = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]  # whatever your git config says
-        done = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", "--diff-filter=MR", *shape, fork, "--"], cwd=work, capture_output=True)
+        done = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", f"--diff-filter={'AMR' if added else 'MR'}", *shape, fork, "--"], cwd=work, capture_output=True)
         if done.returncode != 0:
             raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")
@@ -1253,7 +1375,8 @@ class Tools:
     def start_ci(self, command: str, work: Path, branch: str) -> None:
         run("sh", "-c", command, cwd=work, env=os.environ | {"BRANCH": branch})
 
-    def mark_ready(self, work: Path, pr: str) -> None:
+    def mark_ready(self, work: Path | None, pr: str) -> None:
+        """work may be None where pr is a URL, which names its repo."""
         run("gh", "pr", "ready", pr, cwd=work)
 
     def mark_draft(self, work: Path, pr: str) -> None:

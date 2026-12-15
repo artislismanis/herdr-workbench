@@ -446,6 +446,27 @@ class Drill(unittest.TestCase):
     def test_unpriced_cost_is_labelled(self):
         self.assertIn("unpriced", joined(drill(run(), [event("spent", step="plan", minutes=1.0, usd=None)], "", "", "/f", 80)))
 
+class PendingMerge(unittest.TestCase):
+    URL = "https://github.com/o/r/pull/7"
+
+    def test_a_merge_waiting_for_checks_shows_on_its_pr_and_its_run(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = Store(Path(tmp.name))
+        store.save(run("7", "done", pr=self.URL))
+        store.write("merging.json", {self.URL: {"approved": "abc1234def", "branch": "main"}})
+        engine = mock.Mock(store=store, **{"handover.return_value": "", "reviewable.return_value": False, "budget.return_value": None, "replies.return_value": []})
+        board = Board(engine, {"repos": {}}, lambda: 500.0)
+        board.snapshot = {"prs": {"items": [pr(self.URL, mine=True)]}}
+        board.reload()
+        said = "Merging once checks pass at abc1234, brought up to date with main"
+        self.assertIn(said, texts(board.detail(("r", "7"), WIDE)))
+        self.assertIn(said, texts(board.detail(("#pr", self.URL), WIDE)))
+        store.write("merging.json", {})
+        board.reload()
+        self.assertNotIn(said, texts(board.detail(("r", "7"), WIDE)))
+
+
 class WatchNote(unittest.TestCase):
     URL = "https://github.com/o/r/pull/7"
 
@@ -922,11 +943,39 @@ class OpenBoard(unittest.TestCase):
             made.return_value.__enter__.return_value.connect.side_effect = OSError("no server")
             Tools()._to_top("w3")
 
+    BOARD_SPACES = {"result": {"workspaces": [{"workspace_id": "w1", "label": "repo"}, {"workspace_id": "w2", "label": "workshop"}]}}
+    BOARD_TABS = {"result": {"tabs": [{"tab_id": "w2:t1", "label": "Dashboard"}, {"tab_id": "w2:t2", "label": "Lead"}]}}
+    BOARD_PANES = {"result": {"panes": [{"pane_id": "w2:p1", "tab_id": "w2:t1"}, {"pane_id": "w2:p2", "tab_id": "w2:t2"}]}}
+
+    @staticmethod
+    def running(*argv):
+        return {"result": {"process_info": {"foreground_processes": [{"argv": list(argv)}]}}}
+
     def test_goes_back_to_an_open_board(self):
-        spaces = {"result": {"workspaces": [{"workspace_id": "w1", "label": "repo"}, {"workspace_id": "w2", "label": "workshop"}]}}
-        with mock.patch("workshop.tools.run_json", return_value=spaces), mock.patch("workshop.tools.run") as called:
+        answers = [self.BOARD_SPACES, self.BOARD_TABS, self.BOARD_PANES, self.running("/usr/bin/python3", "/home/me/.local/bin/workshop", "board")]
+        with mock.patch("workshop.tools.run_json", side_effect=answers), mock.patch("workshop.tools.run") as called:
             Tools().open_board()
         called.assert_called_once_with("herdr", "workspace", "focus", "w2")
+
+    def test_starts_the_board_again_in_a_bare_shell(self):
+        answers = [self.BOARD_SPACES, self.BOARD_TABS, self.BOARD_PANES, self.running("/usr/bin/zsh")]
+        with mock.patch("workshop.tools.run_json", side_effect=answers), mock.patch("workshop.tools.run") as called:
+            Tools().open_board()
+        called.assert_any_call("herdr", "tab", "focus", "w2:t1")
+        ran = next(c.args for c in called.call_args_list if c.args[:3] == ("herdr", "pane", "run"))
+        self.assertEqual(ran[3], "w2:p1")
+        self.assertTrue(ran[4].startswith("exec ") and ran[4].endswith("workshop board"))
+        self.assertEqual(called.call_args.args, ("herdr", "workspace", "focus", "w2"))
+
+    def test_makes_a_dashboard_tab_when_it_is_gone(self):
+        tabs = {"result": {"tabs": [{"tab_id": "w2:t2", "label": "Lead"}]}}
+        made = {"result": {"root_pane": {"pane_id": "w2:p3"}}}
+        with mock.patch("workshop.tools.run_json", side_effect=[self.BOARD_SPACES, tabs, made]) as asked, mock.patch("workshop.tools.run") as called:
+            Tools().open_board()
+        self.assertEqual(asked.call_args.args[:4], ("herdr", "tab", "create", "--workspace"))
+        self.assertIn("Dashboard", asked.call_args.args)
+        ran = next(c.args for c in called.call_args_list if c.args[:3] == ("herdr", "pane", "run"))
+        self.assertEqual(ran[3], "w2:p3")
 
     def test_opens_one_when_there_is_none(self):
         answers = [{"result": {"workspaces": []}}, {"result": {"workspace": {"workspace_id": "w3"}, "tab": {"tab_id": "w3:t1"}, "root_pane": {"pane_id": "w3:p1"}}}]

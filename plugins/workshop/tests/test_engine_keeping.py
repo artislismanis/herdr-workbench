@@ -1,4 +1,6 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import json
 import os
 import sys
@@ -10,18 +12,19 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import cost, lead, rules  # noqa: E402
-from workshop.__main__ import check_approvals  # noqa: E402
+from workshop.__main__ import check_approvals, main  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run  # noqa: E402
-from fakes import Case, FakeSource, OnAPr, acted, to_draft  # noqa: E402
+from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
 
 
 class FixingCi(OnAPr):
-    def start(self):
-        return self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True)
+    def start(self, **extra):
+        return self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True, **extra)
 
     def theory(self, run):
         """A new premise each round, judged different, so these loops reach their own limits and no diagnostic is forced."""
@@ -33,6 +36,39 @@ class FixingCi(OnAPr):
         (self.engine.store.files(run) / "fix-ci.md").write_text(f"test failed: a typo\n\nVERDICT: {verdict}\n")
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
+
+    def test_a_fix_that_weakens_a_test_is_sent_back_before_qa_or_a_push(self):
+        for commands in ({}, {"qa": "make test"}):
+            with self.subTest(commands=commands):
+                self.setUp()
+                self.tools.test_diffs["origin/their-branch"] = edited("time.sleep(1)")
+                run = self.agent_says(self.start(commands=commands), "FIXED")
+                self.assertEqual((run.current["id"], run.status, self.tools.commands, self.tools.pushes), ("fix-ci", "running", [], 0))
+                said = (self.engine.store.files(run) / "qa.md").read_text()
+                self.assertIn("tests/test_a.py: sleep added to an existing test: `time.sleep(1)`", said)
+                self.assertIn("Take each of these out and fix the cause", said)
+
+    def test_a_weakening_you_passed_at_qa_gets_through_the_next_round(self):
+        self.tools.test_diffs["origin/their-branch"] = edited("time.sleep(1)")
+        run = self.start()
+        for _ in range(3):
+            run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.current["id"], run.status), ("qa", "parked"))
+        run = self.engine.accept(run)
+        self.assertEqual((run.current["id"], self.tools.pushes), ("ci", 1))
+        self.tools.ci = self.RED
+        run = self.later(run)
+        self.assertEqual(run.current["id"], "fix-ci")
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.current["id"], run.status), ("ci", "running"))
+
+    def test_a_fix_that_changes_check_config_waits_even_on_a_draft(self):
+        self.tools.edited_checks["origin/their-branch"] = ["pytest.ini"]
+        run = self.agent_says(self.start(), "FIXED")
+        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+        self.assertIn("The CI fix changes check config: pytest.ini. Check it", run.reason)
+        run = self.engine.approve(run)
+        self.assertEqual((self.tools.pushes, run.phase), (1, "pushed"))
 
     def test_a_drafts_fix_is_pushed_and_watched_until_it_passes(self):
         run = self.start()
@@ -392,6 +428,35 @@ class FixingConflicts(OnAPr):
         self.tools.ci = self.GREEN
         self.assertEqual(self.later(run).label, "green")
 
+    def test_a_skip_the_base_brings_in_doesnt_block_and_one_the_resolution_adds_does(self):
+        run = self.start()
+        self.tools.test_diffs = {"origin/their-branch": edited("@unittest.skip('theirs')")}  # nothing new against the base
+        self.assertEqual(self.agent_says(run, "FIXED").current["id"], "ci")
+        self.setUp()
+        run = self.start()
+        self.tools.test_diffs = {"origin/their-branch": edited("@unittest.skip('theirs')", "time.sleep(1)"), run.base_tip: edited("time.sleep(1)")}
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.current["id"], run.flagged_tests, self.tools.pushes), ("fix-conflict", ["tests/test_a.py: time.sleep(1)"], 0))
+
+    def test_a_skip_the_resolution_adds_to_a_file_only_one_side_has_blocks(self):
+        for lacks in ("origin/their-branch", "base"):
+            with self.subTest(lacks=lacks):
+                self.setUp()
+                self.tools.tips = {"main": "base"}
+                run = self.start()
+                has = "base" if lacks != "base" else "origin/their-branch"
+                whole = edited("@unittest.skip('mine')").replace("--- a/tests/test_a.py", "--- /dev/null")
+                self.tools.test_diffs = {has: edited("@unittest.skip('mine')"), lacks: whole}
+                run = self.agent_says(run, "FIXED")
+                self.assertEqual((run.current["id"], run.flagged_tests), ("fix-conflict", ["tests/test_a.py: @unittest.skip('mine')"]))
+
+    def test_only_check_config_the_resolution_itself_changes_waits(self):
+        run = self.start()
+        self.tools.edited_checks = {"origin/their-branch": ["pytest.ini", "tox.ini"], run.base_tip: ["tox.ini"]}
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+        self.assertIn("The conflict fix changes check config: tox.ini. Check it", run.reason)
+
     def test_a_conflict_sent_to_you_pushes_nothing_and_shows_both_sides(self):
         run = self.agent_says(self.start(), "NEEDS_YOU", self.SIDES)
         self.assertEqual((run.status, self.tools.pushes, self.tools.commits), ("parked", 0, []))
@@ -448,6 +513,39 @@ class FixingConflicts(OnAPr):
         self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
         self.assertIn("The conflict fix is ready", run.reason)
 
+    def answered(self, run, text):
+        """`workshop answer`, run through the CLI's main against this engine."""
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root / "xdg")}), cli_patch("Engine", return_value=self.engine), contextlib.redirect_stdout(io.StringIO()):
+            (self.root / "config.toml").write_text("[repos]\n", encoding="utf-8")
+            code = main(["answer", run.key, text])
+        self.assertEqual(code, 0)
+        return self.engine.store.find(run.key)
+
+    def waiting_for_your_go(self):
+        self.tools.pr = {"isDraft": False}
+        return self.agent_says(self.start(), "FIXED")
+
+    def test_answering_push_it_pushes_the_conflict_fix_once(self):
+        run = self.answered(self.waiting_for_your_go(), " push IT ")
+        self.assertEqual(self.tools.pushes, 1)
+        self.assertNotEqual(run.status, "waiting")
+        self.assertEqual(acted(self.engine), [("approve", "ci")])
+
+    def test_any_other_answer_at_that_stop_sends_the_fix_back_and_pushes_nothing(self):
+        for text in ("push", "yes"):
+            with self.subTest(text=text):
+                self.setUp()
+                run = self.answered(self.waiting_for_your_go(), text)
+                self.assertEqual((self.tools.pushes, run.current["id"]), (0, "fix-conflict"))
+                self.assertIn(text, (self.engine.store.files(run) / "feedback.md").read_text())
+                self.assertEqual(acted(self.engine), [("reject", "ci")])
+
+    def test_the_engines_own_answer_never_pushes_at_a_stop_that_offers_options(self):
+        run = self.waiting_for_your_go()
+        with self.assertRaisesRegex(KeyError, "isn't waiting for an answer"):
+            self.engine.answer(run, "Push it", who="The lead agent", person=False)
+        self.assertEqual(self.tools.pushes, 0)
+
     def test_a_repo_with_no_ci_ends_once_its_clear_none_is_coming(self):
         run = self.agent_says(self.start(), "FIXED")
         self.assertEqual(self.later(run).status, "running")
@@ -480,6 +578,11 @@ class TicketCi(Case):
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
         return run
+
+    def test_a_delivery_that_changes_check_config_still_pushes_its_draft(self):
+        self.tools.behind = 1  # its ci step has a commit to push
+        self.tools.edited_checks["origin/workshop/de-1"] = ["pytest.ini"]
+        self.at_ci()  # which asserts it's pushed, not waiting
 
     def later(self, run, seconds=CI_SETTLE + 1):
         self.now += seconds

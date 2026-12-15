@@ -2,7 +2,7 @@
 
 Config and glue for a terminal workbench built on [herdr](https://github.com/herdrdev/herdr), [worktrunk](https://github.com/max-sixty/worktrunk) and [hunk](https://github.com/modem-dev/hunk). It installs into `$HOME` and expects the tools themselves to be installed already, as pinned binaries in `~/.local/bin` ([wsl-starter-script](https://github.com/artislismanis/wsl-starter-script) does that, then runs this repo's installer at a pinned commit).
 
-How work moves through it, and what you do at each point: [docs/workflow.md](docs/workflow.md).
+Its workshop plugin for herdr takes tickets from the backlog to draft PRs that agents have built, checked and reviewed, and stops for you at each decision. [docs/workflow.md](docs/workflow.md) shows the path a ticket takes and the gates on the way, and the [workshop README](plugins/workshop/README.md) is the reference.
 
 ## What it installs
 
@@ -127,7 +127,7 @@ CI runs all of these on every PR. Test installs on a throwaway distro, not your 
 Other workflows:
 
 - `bump-plugins`, on the 1st and 15th: moves the plugin commits in `pins` to upstream's tip and opens a draft PR with a compare link for each. Reviewing those diffs and merging is the approval. Close and reopen the PR to run CI on it. Dependabot bumps the Actions on the same days, after a week's cooldown.
-- `skill-evals`, when a skill changes: runs the eval cases of `workshop-config` and `operate-workshop` against a real Claude. Needs an `ANTHROPIC_API_KEY` repo secret and skips without one. The HTML report is attached to the run.
+- `skill-evals`, when a skill changes: runs the eval cases of `workshop-config` and `operate-workshop` against a real Claude. Needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` repo secret and skips without one. The HTML report, and each case's full result with the judges' votes are attached to the run for 7 days, with each run's whole trace when a case fails ([pass rates, causes of past failures and cost](docs/skill-evals.md)).
 - `prompt-evals-ai-review`, `prompt-evals-tasks` and `prompt-evals-implement`, when that step's prompt, its evals or the harness change: replay real review rounds against `ai-review.md` (recall, noise and cost per review), plan a clear and a vague ticket with `tasks.md`, and build a small one with `implement.md` (graders passed and cost per run) ([how](plugins/workshop/evals/README.md)). All need a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret and skip without one. The reports are attached to the run.
 
 ## Licence

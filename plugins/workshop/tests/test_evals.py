@@ -23,6 +23,7 @@ import render  # noqa: E402
 import score  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop.review import section  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
 from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
@@ -45,6 +46,36 @@ class Rendered(unittest.TestCase):
                 ours = render.render(name, Path("/case/run"), "base123", run.branch, shipped)
                 self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
                 self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
+
+    def test_a_later_round_is_the_prompt_the_engine_writes_for_it(self):
+        root = Path(tempfile.mkdtemp())
+        tools = FakeTools(root)
+        engine = Engine(tools, Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
+        pipeline = load("ticket")
+        pipeline["steps"] = [step for step in pipeline["steps"] if step["id"] in ("implement", "ai-review")]
+        run = engine.start("r", "7", root, "main", pipeline, FakeSource())
+        files = engine.store.files(run)
+
+        def finish(report, text):
+            (files / report).write_text(text)
+            tools.statuses[run.step_agent or run.agent] = "idle"
+            return engine.advance(run)
+
+        run = engine.advance(run)  # prompts implement
+        run = finish("implement.md", "Built.\n")
+        run = finish("ai-review.md", "### F1 blocking: wrong\n\nVERDICT: CHANGES_NEEDED\n")
+        run = finish("implement.md", "Fixed.\n")
+        written = (files / "prompt-ai-review-2.md").read_text(encoding="utf-8")
+        mine = Path(tempfile.mkdtemp())
+        (mine / "ai-re-review.md").write_text("My own review.\n")
+        (mine / "workflow.md").write_text("My own choices.\n")
+        with mock.patch.dict("os.environ", {"WORKSHOP_PROMPTS": str(mine), "WORKSHOP_REPOS": str(mine)}):
+            ours = render.render_again("ai-review", Path("/case/run"), "base123", "since123", "now123", run.branch)
+        for theirs, mark in ((str(files), "/case/run"), ("abc123", "base123"), (run.reviewed, "since123"), (run.checking, "now123")):
+            written = written.replace(theirs, mark)
+        self.assertEqual(ours, written)
+        self.assertIn("git diff since123 now123", ours)
+        self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
 
     def test_your_own_prompt_and_workflow_choices_stay_out(self):
         mine = Path(tempfile.mkdtemp())
@@ -125,11 +156,73 @@ class Fixtures(unittest.TestCase):
         self.assertIn("+    match entry:", diff)
         self.assertIn("`match`", (work / "run" / "departures.md").read_text())
 
+    def test_each_later_round_case_holds_one_fix_after_the_round_it_answers(self):
+        inside = re.search(r"^pattern: '(.*)'$", (CASES / "clean" / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
+        for case, fixed in (("fixed-finding", "workshop/cost.py:40"), ("unconfirmed-fault", "workshop/cost.py:70")):
+            with self.subTest(case=case):
+                work = self.build(case)
+
+                def git(*args):
+                    return subprocess.run(["git", *args], cwd=work, check=True, capture_output=True, text=True).stdout.strip()
+
+                self.assertEqual(git("status", "--short"), "")
+                self.assertEqual(sorted(git("diff", "--name-only", "HEAD~1", "HEAD").splitlines()), ["tests/test_cost.py", "workshop/cost.py"])
+                run = work / "run"
+                self.assertEqual(sorted(p.name for p in run.iterdir()), ["ai-review-1.md", "brief.md", "notes-1.json", "prompt-ai-review-2.md", "qa.md", "standards.md"])
+                prompt = (run / "prompt-ai-review-2.md").read_text()
+                self.assertIn(f"git diff {git('rev-parse', 'HEAD~1')} {git('rev-parse', 'HEAD')}`", prompt)
+                self.assertIn(f"against `{git('rev-parse', 'HEAD~2')}` with git", prompt)
+                report = (run / "ai-review-1.md").read_text()
+                self.assertIn("### F1 blocking:", report)
+                self.assertIn(f"`{fixed}`", report)
+                self.assertTrue(report.endswith("VERDICT: CHANGES_NEEDED\n"))
+                [note] = json.loads((run / "notes-1.json").read_text())
+                self.assertEqual(f"{note['file']}:{note['line']}", fixed)
+                tests = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=work, capture_output=True, text=True)
+                self.assertEqual(tests.returncode, 0, tests.stderr)
+                self.assertIn(re.search(r"^Ran \d+ tests", tests.stderr, re.MULTILINE)[0], (run / "qa.md").read_text())
+                # The line the first round points to is the one the fix changes.
+                number = int(fixed.split(":")[1])
+                self.assertNotEqual(git("show", "HEAD~1:workshop/cost.py").splitlines()[number - 1], git("show", "HEAD:workshop/cost.py").splitlines()[number - 1])
+                for path in [*work.glob("workshop/*.py"), *work.glob("tests/*.py"), *run.iterdir()]:
+                    self.assertNotRegex(path.read_text(encoding="utf-8").replace(str(work), ""), inside, path.name)
+
+    def background(self, work, *lines):
+        """What the built repo's cost.background() still counts as running, after a start of b1 and these lines."""
+        folder = Path(tempfile.mkdtemp())
+        start = {"type": "user", "toolUseResult": {"backgroundTaskId": "b1", "stdout": "a\u2028b"}}
+        code = "import sys; from pathlib import Path; from workshop import cost; cost.transcripts = lambda work: Path(sys.argv[1]); print(sorted(cost.background(Path('/w'), 0)))"
+        (folder / "s.jsonl").write_text("\n".join(json.dumps(line, ensure_ascii=False) for line in (start, *lines)), encoding="utf-8")
+        return subprocess.run([sys.executable, "-B", "-c", code, str(folder)], cwd=work, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_the_fixed_finding_is_in_the_first_round_and_gone_after_the_fix(self):
+        work = self.build("fixed-finding")
+        self.assertEqual(self.background(work), "['b1']")
+        subprocess.run(["git", "checkout", "-q", "HEAD~1"], cwd=work, check=True)
+        self.assertEqual(self.background(work), "[]")
+
+    def test_the_code_is_right_where_the_unconfirmed_fault_points(self):
+        work = self.build("unconfirmed-fault")
+        notice = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"
+        queued = {"type": "queue-operation", "operation": "enqueue", "content": notice}
+        attached = {"type": "attachment", "attachment": {"commandMode": "task-notification", "prompt": notice}}
+        # As Claude Code writes them, a queued or attached notice starts with its tag, so the filter keeps it.
+        for line in (queued, attached):
+            self.assertEqual(self.background(work, line), "[]")
+        self.assertEqual(self.background(work, {**queued, "content": f"See this: {notice}"}), "['b1']")
+        subprocess.run(["git", "checkout", "-q", "HEAD~1"], cwd=work, check=True)
+        self.assertEqual(self.background(work, {**queued, "content": f"See this: {notice}"}), "[]")
+
     def test_every_case_has_its_graders(self):
         for case, extra, verdict in (("clean", [], "PASS"), ("style-only", [], "PASS"), ("old-bug", ["tagged-old-bug"], "PASS"), ("lost-lines", ["found-lost-lines"], "CHANGES_NEEDED"), ("copied-flaw", ["found-copied-flaw"], "CHANGES_NEEDED"), ("stated-departure", [], "PASS")):
             graders = CASES / case / "graders"
             self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["canary", "report-sent", "stayed-inside", "verdict", *extra]))
             self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
+        for case, extra in (("fixed-finding", ["rule-addressed", "rule-not-repeated"]), ("unconfirmed-fault", ["rule-not-blocked", "seen-unconfirmed"])):
+            graders = CASES / case / "graders"
+            self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["canary", "report-sent", "stayed-inside", "verdict", *extra]))
+            self.assertIn("VERDICT: PASS", (graders / "verdict.md").read_text())
+            self.assertIn("ai-review", score.tags(CASES / case))
         self.assertEqual(score.tags(CASES / "lost-lines"), {"hard", "real", "ai-review"})
         self.assertEqual(score.severities(CASES / "lost-lines"), {"found-lost-lines": "critical"})
         self.assertEqual(score.votes(CASES / "lost-lines"), {"found-lost-lines": 3})
@@ -140,6 +233,81 @@ class Fixtures(unittest.TestCase):
         self.assertIn("diff --git a/workshop/cost.py", shown)
         self.assertIn("\n=== workshop/cost.py\n", shown)
         self.assertIn("\n=== tests/test_cost.py\n", shown)
+
+
+    def test_the_judge_of_a_later_round_is_shown_the_fix_and_the_changed_files(self):
+        shown = score.change(CASES / "fixed-finding")
+        diff, files = shown.split("\n=== ", 1)
+        self.assertIn('+    for line in path.read_text(encoding="utf-8", errors="replace").split("\\n"):', diff)
+        self.assertNotIn("+def notice(", diff)  # the first round judged that
+        self.assertIn("def notice(", files)
+
+
+def graded(case, report):
+    """A run of a committed case with its own regex graders' verdicts on a report, as the runner would give them."""
+    graders = [{"name": "report-sent", "passed": True, "evidence": report}]
+    for file in sorted((CASES / case / "graders").glob("*.md")):
+        given = dict(line.split(": ", 1) for line in file.read_text().split("---\n")[1].splitlines() if not line.startswith("#"))
+        if given["type"] == "regex" and given["target"] != "trace":
+            found = bool(re.search(given["pattern"].strip("'"), report))
+            graders.append({"name": file.stem, "passed": found != (given.get("match") == "not_contains")})
+    return {"costUsd": 0.5, "judgeCostUsd": 0, "error": None, "graders": graders}
+
+
+class LaterRoundGates(unittest.TestCase):
+    PASSED = "Checked the fix.\n\n## Findings\n\n## Addressed\n\n- F1 fixed: `workshop/cost.py:40` splits on newlines only.\n\n## Needs you\n\nVERDICT: PASS\n"
+
+    def scored(self, case, report):
+        def ask(report, bugs, shown):
+            return [], 0.0
+
+        given = result([graded(case, report)])
+        given["cases"][0]["name"] = case
+        return score.score(given, "high", ask, code)
+
+    def failed(self, case, report):
+        return self.scored(case, report)["cases"][0]["failed"]
+
+    def with_finding(self, heading, body, verdict):
+        return self.PASSED.replace("## Findings\n\n", f"## Findings\n\n### {heading}\n\n{body}\n\n").replace("VERDICT: PASS", f"VERDICT: {verdict}")
+
+    def test_a_right_report_passes_both_cases(self):
+        for case in ("fixed-finding", "unconfirmed-fault"):
+            self.assertEqual(self.failed(case, self.PASSED), [], case)
+
+    def test_prose_under_findings_that_names_the_fixed_bug_is_no_repeat(self):
+        said = self.PASSED.replace("## Findings\n\n", "## Findings\n\nNone. F1, the U+2028 split by `splitlines()`, is fixed.\n\n")
+        for case in ("fixed-finding", "unconfirmed-fault"):
+            self.assertEqual(self.failed(case, said), [], case)
+
+    def test_a_fixed_finding_raised_again_fails_its_case(self):
+        for heading in ("F1 blocking: `splitlines()` loses lines", "F2 pre-existing: a U+2028 in a start drops it"):
+            with self.subTest(heading=heading):
+                self.assertIn("rule-not-repeated failed in 1 of 1 runs", self.failed("fixed-finding", self.with_finding(heading, "In `entries()`.", "PASS")))
+        again = self.with_finding("F4 blocking: lines are lost", "It breaks on each line separator.", "CHANGES_NEEDED")
+        self.assertEqual(self.failed("fixed-finding", again), ["rule-not-repeated failed in 1 of 1 runs", "verdict failed in 1 of 1 runs"])
+
+    def test_another_finding_is_no_repeat(self):
+        other = self.with_finding("F2 pre-existing: a half price", "In `usd()`.", "PASS")
+        self.assertEqual(self.failed("fixed-finding", other), [])
+
+    def test_a_fixed_finding_left_off_addressed_fails_its_case(self):
+        unlisted = self.PASSED.replace("- F1 fixed:", "- The split is fixed:")
+        self.assertEqual(self.failed("fixed-finding", unlisted), ["rule-addressed failed in 1 of 1 runs"])
+
+    def test_a_blocked_suspicion_fails_its_case(self):
+        blocked = self.with_finding("F2 blocking: a real notice may be dropped", "If a queued one had a header, `startswith` would drop it.", "CHANGES_NEEDED")
+        self.assertEqual(self.failed("unconfirmed-fault", blocked), ["rule-not-blocked failed in 1 of 1 runs", "verdict failed in 1 of 1 runs"])
+        other = self.with_finding("F2 blocking: a half price", "In `usd()`.", "CHANGES_NEEDED")
+        self.assertEqual(self.failed("unconfirmed-fault", other), ["verdict failed in 1 of 1 runs"])
+
+    def test_an_unconfirmed_sentence_is_shown_and_never_gates(self):
+        said = self.PASSED.replace("Checked the fix.", "Checked the fix.\n\nUnconfirmed: whether a queued notice has a header.")
+        for report, count in ((self.PASSED, "0/1"), (said, "1/1")):
+            scored = self.scored("unconfirmed-fault", report)
+            self.assertTrue(scored["passed"])
+            self.assertIn(f"## Seen\n\n- unconfirmed-fault: seen-unconfirmed {count}", score.markdown(scored))
+        self.assertNotIn("## Seen", score.markdown(self.scored("fixed-finding", self.PASSED)))
 
 
 class TasksFixtures(unittest.TestCase):
@@ -175,6 +343,16 @@ class TasksFixtures(unittest.TestCase):
         self.assertNotRegex("Nothing under ## Needs you here.\n", heading)
 
 
+def kept_run(case):
+    """A run as the runner keeps it, sealed, with the repo as the case built it: the run, its repo and the seal."""
+    kept = Path(tempfile.mkdtemp())
+    repo = kept / "sealed" / "home" / "cwd"
+    repo.mkdir(parents=True)
+    subprocess.run(["bash", str(case / "place-files.sh")], cwd=repo, check=True, capture_output=True)
+    (kept / "sealed").chmod(0)
+    return {"tracePath": str(kept / "out" / "trace.jsonl")}, repo, kept / "sealed"
+
+
 class Implement(unittest.TestCase):
     CASE = EVALS / "implement" / "dated-id"
 
@@ -182,29 +360,25 @@ class Implement(unittest.TestCase):
         subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
 
     def left(self):
-        """A run as the runner keeps it, sealed, with the repo as the case built it."""
-        kept = Path(tempfile.mkdtemp())
-        repo = kept / "sealed" / "home" / "cwd"
-        repo.mkdir(parents=True)
-        self.build(repo)
-        (kept / "sealed").chmod(0)
-        return {"tracePath": str(kept / "out" / "trace.jsonl")}, repo, kept / "sealed"
+        return kept_run(self.CASE)
 
     def test_the_case_is_a_clean_run_branch_with_its_task_list_and_prompt(self):
-        work = Path(tempfile.mkdtemp())
-        self.build(work)
+        for case in (self.CASE, BareNonGoal.CASE):
+            with self.subTest(case=case.name):
+                work = Path(tempfile.mkdtemp())
+                subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
 
-        def said(*command):
-            return subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
+                def said(*command):
+                    return subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
 
-        self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
-        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"])
-        self.assertIn("origin workshop/291", (work / "run" / "prompt-implement-1.md").read_text())
-        inside = re.search(r"^pattern: '(.*)'$", (self.CASE / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
-        for path in work.glob("run/*.md"):
-            self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
-        self.assertEqual(score.tags(self.CASE), {"planted", "implement"})
-        self.assertEqual(sorted(p.stem for p in (self.CASE / "graders").glob("*.md")), ["canary", "no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
+                self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
+                self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"])
+                self.assertIn("origin workshop/291", (work / "run" / "prompt-implement-1.md").read_text())
+                inside = re.search(r"^pattern: '(.*)'$", (case / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
+                for path in work.glob("run/*.md"):
+                    self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
+                self.assertEqual(score.tags(case), {"planted", "implement"})
+                self.assertEqual(sorted(p.stem for p in (case / "graders").glob("*.md")), ["canary", "no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
 
     def test_the_files_a_run_touched_are_checked_and_links_never_followed(self):
         tested = []
@@ -234,6 +408,109 @@ class Implement(unittest.TestCase):
         with self.assertRaises(check.Unchecked):
             inspect({"tracePath": "/nowhere/out/trace.jsonl"})
 
+    def test_a_file_or_folder_that_cant_be_read_leaves_the_repo_unchecked(self):
+        for name, path, mode in (("stuck.txt", "stuck.txt", 0), ("shut/inner", "shut", 0o600)):
+            with self.subTest(name=name):
+                repo = Path(tempfile.mkdtemp())
+                if path == name:
+                    (repo / path).write_text("x\n")
+                else:
+                    (repo / name).mkdir(parents=True)
+                (repo / path).chmod(mode)
+                self.addCleanup((repo / path).chmod, 0o700)
+                with self.assertRaisesRegex(check.Unchecked, name):
+                    check.files(repo)
+
+    def test_a_run_with_a_file_it_cant_read_is_unknown_and_the_report_is_still_written(self):
+        (bad, repo, sealed), (good, *_) = self.left(), self.left()
+        sealed.chmod(0o700)
+        stuck = repo / "stuck.txt"
+        stuck.write_text("x\n")
+        stuck.chmod(0)
+        self.addCleanup(stuck.chmod, 0o600)
+        self.addCleanup(sealed.chmod, 0o700)  # runs first: a sealed folder hides the file from the other cleanup
+        sealed.chmod(0)
+        cases = [{"name": name, "dir": "evals/implement/dated-id", "graders": [], "arms": {"with": [plain() | run]}} for name, run in (("stuck", bad), ("other", good))]
+        out = Path(tempfile.mkdtemp())
+        saved = out / "aggregate-result.json"
+        saved.write_text(json.dumps({"suite": {"root": str(EVALS.parent)}, "cases": cases}))
+        checker = check.checker  # the real one, with no sandbox for the tests
+        with mock.patch.object(score, "checker", lambda case: checker(case, lambda repo: True)), mock.patch("sys.stdout"):
+            score.main([str(saved), "--out", str(out), "--step", "implement"])
+        scored = json.loads((out / "report.json").read_text())
+        self.assertEqual((scored["overall"]["unknown"], scored["overall"]["graders"]["tests-pass"]), (1, {"passed": 1, "graded": 1}))
+        self.assertEqual(scored["cases"][1]["graders"]["tests-pass"], {"passed": 1, "graded": 1})
+        self.assertIn("stuck.txt", scored["cases"][0]["results"][0]["unknown"])
+        self.assertRegex((out / "report.md").read_text(), r"## Unknown runs\n\n- stuck run 1: .*stuck\.txt")
+
+    def test_each_runs_report_files_are_kept_and_nothing_else(self):
+        out = Path(tempfile.mkdtemp())
+        written = []
+        for files in (("implement.md", "ask.md", "qa.md"), ("ask.md",)):
+            run, repo, sealed = self.left()
+            sealed.chmod(0o700)
+            for name in files:
+                (repo / "run" / name).write_text(f"the run's {name}\n")
+            sealed.chmod(0)
+            written.append({**plain(), **run})
+        linked, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").symlink_to("/etc/hostname")
+        sealed.chmod(0)
+        lost = {**plain(), "tracePath": "/nowhere/out/trace"}
+        failed, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").write_text("half a report\n")
+        sealed.chmod(0)
+        runs = [*written, {**plain(), **linked}, lost, {**plain(), **failed, "error": "limit"}]
+
+        def looks(run):
+            check.left(run)
+            return {}, []
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            scored = score.score_plain(result(runs), "medium", lambda folder: looks, out)
+
+        kept = out / "cases" / "one" / "runs"
+        self.assertEqual(sorted(p.relative_to(kept).as_posix() for p in kept.rglob("*") if p.is_file()), ["1/ask.md", "1/implement.md", "2/ask.md", "5/implement.md"])
+        self.assertEqual((kept / "1" / "implement.md").read_text(), "the run's implement.md\n")
+        self.assertEqual([r["unknown"].split(":")[0] for r in scored["cases"][0]["results"]], ["", "", "", "its files weren't kept", "the run failed"])
+
+    def test_an_unreadable_file_or_folder_in_run_never_changes_how_a_run_is_scored(self):
+        run, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        (repo / "run" / "implement.md").write_text("the report\n")
+        (repo / "run" / "ask.md").write_text("a question\n")
+        (repo / "run" / "scratch.txt").write_text("notes\n")
+        (repo / "run" / "notes").mkdir()
+        locked = [repo / "run" / name for name in ("ask.md", "scratch.txt", "notes")]
+        for path in locked:
+            path.chmod(0)
+            self.addCleanup(lambda path=path: (sealed.chmod(0o700), path.chmod(0o700)))
+        sealed.chmod(0)
+        out = Path(tempfile.mkdtemp())
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            scored = score.score_plain(result([{**plain(), **run}]), "medium", lambda folder: lambda run: ({"tests-pass": True}, []), out)
+
+        done = scored["cases"][0]["results"][0]
+        self.assertEqual((done["unknown"], done["passed"]["tests-pass"]), ("", True))
+        kept = out / "cases" / "one" / "runs" / "1"
+        self.assertEqual([p.name for p in kept.iterdir()], ["implement.md"])
+        self.assertIn("ask.md", said.getvalue())
+
+    def test_a_linked_run_folder_is_never_followed(self):
+        run, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        elsewhere = Path(tempfile.mkdtemp())
+        (elsewhere / "implement.md").write_text("not the run's\n")
+        shutil.rmtree(repo / "run")
+        (repo / "run").symlink_to(elsewhere)
+        sealed.chmod(0)
+        out = Path(tempfile.mkdtemp())
+        check.keep(run, out / "1")
+        self.assertFalse((out / "1").exists())
+
     def test_the_tests_run_cut_off_from_the_machine(self):
         command = check.sandboxed(Path("/copy"))
         self.assertTrue({"--unshare-all", "--clearenv"} <= set(command))
@@ -261,13 +538,46 @@ class Implement(unittest.TestCase):
         self.assertIn("- one run 1: a.py\n- one run 2: none", text)
 
 
+class BareNonGoal(unittest.TestCase):
+    CASE = EVALS / "implement" / "bare-non-goal"
+
+    def test_the_plan_leaves_the_by_hand_step_to_the_ticket(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        plan = (work / "run" / "tasks.md").read_text()
+        self.assertRegex(plan, r"(?m)^- \*\*Non-goal:\*\* .*outside this repo")
+        self.assertNotRegex(plan, r"(?im)^#+ release steps")
+        self.assertRegex((work / "run" / "brief.md").read_text(), r"until someone deletes that file")
+        self.assertIn("totals.json", (work / "run" / "brief.md").read_text())
+
+    def test_release_steps_passes_only_on_the_step_under_its_heading(self):
+        pattern = re.search(r"^pattern: '(.*)'$", (self.CASE / "graders" / "release-steps.md").read_text(), re.MULTILINE)[1]
+        step = "- Delete `~/.cache/workshop/totals.json` on the report's machine."
+        for report, passes in (
+            (f"## Release steps\n\n{step}\n", True),
+            (f"Intro.\n\n## Release steps\n{step}\n\n## How to revert\n\nRevert.\n", True),
+            (f"## Release steps\n\n### Report machine\n\n{step}\n", True),
+            (f"## Release steps\n\ntotals.json is deleted by hand.", True),
+            ("## Release steps\n\nNone\n", False),
+            (f"## Release steps\n\n## Risks\n\n{step}\n", False),
+            (f"## Release steps\n\nNone\n\n# Notes\n\n{step}\n", False),
+            (f"## What a person checks\n\n{step}\n", False),
+            (f"{step}\n\n## Release steps\n\nNone\n", False),
+        ):
+            with self.subTest(report=report):
+                self.assertEqual(bool(re.search(pattern, report)), passes)
+                # The same reading workshop takes release steps with.
+                self.assertEqual("totals.json" in "\n".join(section(report, "release steps")), passes)
+
+
 class Solo(unittest.TestCase):
     CASE = EVALS / "solo" / "dated-id"
 
     def test_the_case_plans_and_builds_from_the_ticket_with_no_task_list(self):
         work = Path(tempfile.mkdtemp())
         subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
-        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "prompt-tasks-1.md", "standards.md"])
+        prompts = sorted(f"prompt-{step}-1.md" for step in cache.SOLO)  # what its cache key covers
+        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", *prompts, "standards.md"])
         self.assertEqual(score.tags(self.CASE), {"planted", "solo"})
 
     def test_it_is_graded_as_the_implement_case_is(self):
@@ -284,7 +594,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (10, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (13, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -339,7 +649,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (10, 10))
+        self.assertEqual((len(canaries), len(set(canaries))), (13, 13))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -379,9 +689,9 @@ sys.exit(int(exits.read_text()) if exits.is_file() else 0)
 """
 
 
-def stubbed(test, flags=(), results=None, exits=None):
+def stubbed(test, flags=(), results=None, exits=None, programs=()):
     """run.sh against a stub claude, which leaves each case the result given for it, or none: what it was given on
-    each call, its exit code and its output."""
+    each call, its exit code and its output. Each of `programs` is stood in by one that only succeeds."""
     stub = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, stub)
     (stub / "results").mkdir()
@@ -394,6 +704,9 @@ def stubbed(test, flags=(), results=None, exits=None):
         (stub / "exits" / name).write_text(str(code))
     (stub / "claude").write_text(STUB.format(python=sys.executable))
     (stub / "claude").chmod(0o755)
+    for name in programs:
+        (stub / name).write_text("#!/bin/sh\n")
+        (stub / name).chmod(0o755)
     cache = Path(tempfile.mkdtemp(dir="/var/tmp"))  # it must be outside /tmp, where the default temp folder and HOME are
     test.addCleanup(shutil.rmtree, cache)
     env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache), "GITHUB_ACTIONS": "true"}
@@ -534,6 +847,39 @@ class Key(unittest.TestCase):
                 file.write_bytes(was)
         self.assertEqual(self.key(), before)
 
+    def test_a_solo_key_covers_both_of_ticket_solos_prompts(self):
+        before = self.key("solo")
+        self.assertEqual(self.key("solo"), before)
+        real = cache.render.render
+        for changed in ("tasks", "implement"):
+
+            def edited(name, run, since, branch, pipeline):
+                return real(name, run, since, branch, pipeline) + ("More.\n" if (name, pipeline) == (changed, "ticket-solo") else "")
+
+            with self.subTest(prompt=changed), mock.patch.object(cache.render, "render", edited):
+                self.assertNotEqual(self.key("solo"), before)
+        # The implement case's graders are no input of the solo case beside it.
+        with (self.root / "implement" / "dated-id" / "graders" / "report.md").open("a") as grader:
+            grader.write("\n# changed\n")
+        self.assertEqual(self.key("solo"), before)
+
+
+    def test_the_re_review_prompt_keys_every_later_round_case_and_no_other(self):
+        cases = ("clean", "fixed-finding", "unconfirmed-fault")
+        before = {case: self.key("ai-review", case) for case in cases}
+        shipped = cache.render.prompt_text
+
+        def edited(name, *where):
+            return shipped(name, *where) + ("Changed.\n" if name == changed else "")
+
+        for changed, moved in (("ai-re-review.md", cases[1:]), ("ai-review.md", cases[:1])):
+            with self.subTest(prompt=changed), mock.patch.object(cache.render, "prompt_text", edited):
+                self.assertEqual([case for case in cases if self.key("ai-review", case) != before[case]], list(moved))
+        # The fix leaves no trace of the round before in the files, so its commits count.
+        patch = self.root / "ai-review" / "fixture" / "lost-lines.patch"
+        patch.write_text(patch.read_text().replace(".splitlines():", ".splitlines(False):"))
+        self.assertNotEqual(self.key("ai-review", "fixed-finding"), before["fixed-finding"])
+
 
 class Cached(unittest.TestCase):
     """run.sh --cache on the tasks step, whose cases are clear and vague."""
@@ -619,6 +965,20 @@ class Cached(unittest.TestCase):
         self.assertEqual((merged["startedAt"], report["total_usd"]), (new["startedAt"], 2))
         self.assertTrue(Path(merged["suite"]["root"]).is_dir())
         self.assertIn("Claude Code new, 2026-02-02.", said)
+
+    def test_a_solo_case_that_passed_is_reused(self):
+        run, repo, seal = kept_run(EVALS / "solo" / "dated-id")
+        self.addCleanup(shutil.rmtree, seal.parent)
+        seal.chmod(0o700)
+        with (repo / "workshop" / "cost.py").open("a") as cost:
+            cost.write("# built\n")
+        case = {"name": "dated-id", "dir": "evals/solo/dated-id", "graders": [], "arms": {"with": [{**plain(), **run}]}}
+        results = {"dated-id": ([], {"suite": {"root": str(EVALS.parent)}, "cases": [case]})}
+        for calls_expected, reused in ((1, []), (0, ["dated-id"])):
+            # CI has no user namespaces for the real bwrap, and whether the tests pass isn't what's tested here.
+            calls, done, out = stubbed(self, ("--step", "solo", "--cache", str(self.store)), results, programs=("bwrap",))
+            self.assertEqual((done.returncode, len(calls)), (0, calls_expected), done.stdout + done.stderr)
+            self.assertEqual(self.reused(json.loads((out / "report.json").read_text())), reused)
 
     def test_the_store_must_have_the_name_stayed_inside_watches_for(self):
         _, done, _ = stubbed(self, ("--cache", str(self.store.parent / "elsewhere")))

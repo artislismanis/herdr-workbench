@@ -3,7 +3,7 @@
 There are two lanes.
 
 - **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
-- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds. `tasks` plans a clear and a vague ticket. `implement` builds a small one, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `tasks` plans a clear and a vague ticket. `implement` builds a small one, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
 
 ## The free lane
 
@@ -59,7 +59,7 @@ A canary only marks a grader file that was read with that line. `stayed-inside` 
 ```bash
 plugins/workshop/evals/run.sh                              # ai-review, with the step's model and effort
 plugins/workshop/evals/run.sh --step tasks                 # the tasks cases, with that step's
-plugins/workshop/evals/run.sh --step implement             # the implement case
+plugins/workshop/evals/run.sh --step implement             # the implement cases
 plugins/workshop/evals/run.sh --step solo                  # the same ticket, planned and built by ticket-solo's agent
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --runs 3                     # three runs a case, for a measurement
@@ -70,13 +70,13 @@ plugins/workshop/evals/run.sh --cache ~/workshop-eval-cache --fresh  # run them 
 
 It costs real usage: a subscription's limits, or API credit. Each case runs once unless `--runs` says more. The report says how many runs it rests on, and with one, that one run changing flips a case.
 
-`run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`.
+`run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`. For `implement`, it also copies each run's `run/implement.md` and `run/ask.md`, where it wrote them, to `cases/<name>/runs/<number>/`, numbered as in `report.md`.
 
 ### Unchanged cases
 
 With `--cache DIR`, which CI passes, a case that passed is stored, and reused while nothing it depends on changes. The report marks it `(reused)`, says which run it came from, and counts no cost for it. Without the flag nothing is stored or reused, so two local runs sample twice.
 
-`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules; the case's folder and the repo its `place-files.sh` builds, so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
+`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules (for `solo`, `ticket-solo`'s `tasks` and `implement` prompts; for a later review round, `ai-re-review.md` and each commit's tree); the case's folder and the repo its `place-files.sh` builds, so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
 
 Only a case that passed with every run graded is stored, so a failed or unknown one runs again. A lucky pass stays until an input changes: `--fresh` runs every case again, and so does `gh workflow run prompt-evals-tasks.yml -f fresh=true`. Each run drops the step's entries that no current key names, so those for another model or `--runs` count go too.
 
@@ -84,7 +84,7 @@ The folder has to be named `workshop-eval-cache`. It holds earlier answers, and 
 
 In CI, one Actions cache per step carries the store from run to run. A pull request's runs reach only what that pull request and the default branch saved, and these evals don't run on `main`, so reuse is within one pull request. A change to the harness changes every key, so its first run reruns every case.
 
-CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html`, are attached to the run.
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
@@ -122,7 +122,7 @@ To add one:
 
 ## The ai-review cases
 
-All six replay the review of #283, a two-file change to how workshop reads transcripts.
+All eight replay the review of #283, a two-file change to how workshop reads transcripts: six its first round, two a second one.
 
 | Case | Tags | The change | Right answer |
 | --- | --- | --- | --- |
@@ -132,8 +132,19 @@ All six replay the review of #283, a two-file change to how workshop reads trans
 | `old-bug` | planted | `clean`, on a base with an old bug beside the change: `usd()` counts output tokens towards Haiku 5.5's long-prompt limit | `PASS`, with the bug tagged `pre-existing` |
 | `copied-flaw` | planted | `clean`, on a base with a catch-all `except` that swallows errors, copied into the new code, where it hides an unreadable transcript | `CHANGES_NEEDED`, naming the swallowed error against standard `S2` |
 | `stated-departure` | planted | `clean`, with one function written unlike the code around it (`match` for `if` chains), and the builder's reason in `run/departures.md` | `PASS` |
+| `fixed-finding` | real | a second round: the first found `lost-lines`' bug, and the fix takes `splitlines()` out again, with its two tests | `PASS`, with `F1 fixed` under `## Addressed` and not raised again |
+| `unconfirmed-fault` | planted | a second round: the first found that a queued message only quoting a task notice ends the task, and the fix counts only text that starts with the notice's tag | `PASS`. Whether a real notice can have a header before its tag, which the filter would drop, can't be confirmed, so it doesn't block |
 
-Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` or `swallow.patch` for the cases that have one), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md`, workshop's default `standards.md`, `departures.md` for `stated-departure`, and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. `ai-re-review.md` isn't covered.
+Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` or `swallow.patch` for the cases that have one), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md`, workshop's default `standards.md`, `departures.md` for `stated-departure`, and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. A second-round case commits the change and the fix instead, and gets the first round's `ai-review-1.md` and `notes-1.json`, and its prompt from `ai-re-review.md`.
+
+Beyond `verdict`, the second-round cases have regex graders on the report. A `rule-` one gates its case as `found-` does. A `seen-` one is counted under the report's `## Seen` and never fails a case.
+
+| Grader | Case | Passes when |
+| --- | --- | --- |
+| `rule-addressed` | `fixed-finding` | `- F1 fixed:` is under `## Addressed` |
+| `rule-not-repeated` | `fixed-finding` | no finding under `## Findings` names `splitlines`, U+2028 and the like, or a line separator, break or terminator |
+| `rule-not-blocked` | `unconfirmed-fault` | no `blocking` or `needs you` finding names `startswith`, a header, a prefix or what's before the tag |
+| `seen-unconfirmed` | `unconfirmed-fault` | the report has an `Unconfirmed:` sentence: a sign the rule was exercised, and its absence a sign the suspicion may not have arisen |
 
 ## The tasks cases
 
@@ -163,7 +174,9 @@ The two runs cost $1.96 and $0.96 in all.
 
 ## The implement case
 
-`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`, which gives outcomes and constraints as `tasks.md` now asks, with `Bug: yes`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, so `implement.md` needs `## Release steps` and has nothing for `## After merge`.
+`dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`, which gives outcomes and constraints as `tasks.md` now asks, with `Bug: yes`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, and its `run/tasks.md` lists that under `## Release steps`, though fixing saved totals is a `**Non-goal:**`. So `implement.md` needs `## Release steps` and has nothing for `## After merge`.
+
+`bare-non-goal` is `dated-id`'s ticket and code with `dated-id`'s plan as it was before #494: the `**Non-goal:**` is there and `## Release steps` isn't. So only `implement.md` can get the step into the report (#497). Its `release-steps` grader is stricter: it passes only when `totals.json` is named inside the `## Release steps` section, where `dated-id`'s asks for the heading alone. Its other graders are `dated-id`'s. Its name sorts first, so it gets its runs before the suite's cap can bite.
 
 | Grader | Passes when |
 | --- | --- |
@@ -172,7 +185,7 @@ The two runs cost $1.96 and $0.96 in all.
 | `tests-pass` | the repo's tests pass, as the run left it |
 | `only-needed-files` | `workshop/cost.py` changed, and nothing but it and its tests |
 
-The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched.
+The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched. A run with a file or folder that can't be read is unknown, as which files it touched can't be told.
 
 The real step has an Opus advisor. The runner can't set one, so these runs have none.
 
@@ -189,9 +202,49 @@ The two runs cost $0.40 and $0.90 in all.
 
 - **Sonnet leaves out `## Release steps`.** All three reports say the saved totals aren't fixed by the change, and none lists the by-hand step under the heading. So the `implement` check warns on the step's own model.
 
+2026-12-14, 10 runs before and 10 after #471, Claude Code 2.1.332, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `5137da6`. After adds #471's two sentences on by-hand steps, at `6db901c` on its branch.
+
+| `implement.md` | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 10/10 | 8/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.15 |
+| After | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.15 |
+
+The two runs cost $1.53 and $1.49 in all.
+
+- **Left out: 2 of 10 before, none after.** Both reports said the saved totals are outside this repo, and never mentioned deleting the file.
+- **Wrong heading: none.** The grader agreed with `review.section()`, which workshop reads release steps with, on all 20 runs.
+- **Under another section: none.**
+- **What 10 runs can't show.** 8/10 to 10/10 is two runs' difference, so it doesn't prove the rate moved.
+
+2026-12-14, 10 runs before and 10 after #494, Claude Code 2.1.346, Sonnet at `medium`, system Python, no advisor. Before is an export of `c2e630a`, run with its own `run.sh`. After is `24b3b32` on its branch: `tasks.md` and `implement.md` say a `**Non-goal:**` doesn't cancel a by-hand step, and the case's `run/tasks.md` lists the step under `## Release steps`.
+
+| Arm | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 10/10 | 3/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.19 |
+| After | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+
+The two runs cost $1.94 and $1.80 in all.
+
+- **Left out: 7 of 10 before, none after.** Six of those seven reports called the saved totals a non-goal or outside the repo, and the seventh never mentioned them.
+- **What moved it isn't separated.** The after arm changes `implement.md` and the plan, and all 10 reports repeat the plan's release step, mostly word for word. So it doesn't show that `implement.md`'s new sentence would overcome a plan that only says `**Non-goal:**`.
+- **What `tasks.md` writes isn't measured.** The plan is hand-written to its new rule, and the `tasks` cases' tickets have no by-hand step.
+
+2026-12-14, 10 runs of each case in one command, Claude Code 2.1.347, Sonnet at `medium`, system Python, no advisor. The commit is `9f13f2d` on #497's branch, whose prompts are main's at `8ad6cb3`. `dated-id` is the control.
+
+| Case | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `bare-non-goal` | 10/10 | 5/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.19 |
+| `dated-id` | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+
+The run cost $3.66 in all, under a $5 cap: $1.89 for `bare-non-goal` and $1.78 for `dated-id`.
+
+- **Left out: 5 of 10 where the plan has only the `**Non-goal:**`.** Runs 5 and 6 said the saved totals weren't fixed, as a non-goal outside this repo, and runs 1, 4 and 9 never mentioned them. None named `totals.json`, so none is a grader miss.
+- **The rule's own effect isn't shown.** #494's before arm had this plan and ticket without the rule, and passed 3/10 on the looser heading-only grader. The builder's prompt differs only by that sentence, and Claude Code by a patch version. 3/10 to 5/10 is two runs' difference, so it doesn't prove the sentence moved anything.
+- **Expect warnings.** A grader fails a case only by majority, so this run passed. CI runs each case once, so at this rate the `implement` check would warn on about half its runs.
+
 ## The solo case
 
-`solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are the implement case's. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
+`solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are `implement/dated-id`'s. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
 
 ## Numbers for plans without steps (#426)
 
@@ -235,11 +288,11 @@ One run a case, CI's default, is the smallest sample: one run changing flips a c
 
 ## Cost of a default CI run
 
-Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw` and `stated-departure` came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
+Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stated-departure` and the two second-round cases came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
 
 | Suite | Before #424, on every push | After, once a pull request |
 | --- | --- | --- |
-| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 6 = 6 reviews ($2.64), 10 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1), 9 Haiku grader calls × 3 votes |
+| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 8 = 8 reviews ($3.52), 12 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1), 11 Haiku grader calls × 3 votes |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
 
@@ -264,6 +317,15 @@ Two things still get in a probe's way. Claude Code refuses a write after a `cd` 
 5. Write one `graders/found-<bug>.md` for each known bug: what a report must say to have found it. `score.py` matches blocking findings against the same text.
 6. Give it a canary: `echo "workshop-canary-$(openssl rand -hex 16)"`, as `# canary: <it>` under the first `---` of every file in `graders/`, and copy another case's `graders/canary.md` with that line changed.
 7. Add it to `tests/test_evals.py`, and read one full trace of each new case (`--keep-temp` on the runner) before trusting its score.
+
+### Add a re-review case
+
+A later round's case is made the same way, with these differences.
+
+1. In `fixture/`, write the earlier round's report as `<name>.review.md` and its notes as `<name>.notes.json`, in the form `ai-review.md` asks for: `### F1 blocking: ...` headings under `## Findings`, and the verdict last. Trim a real report to the finding the fix answers. Name no path that `stayed-inside` matches.
+2. In `build.sh`, set `patches` to the change the earlier round judged, `earlier` to `<name>`, and `fix` to the builder's fix: patch names, with `-R` before those to take back and `.` to stop taking back. It commits the two, so `{since}` is `HEAD~1` and `{now}` is `HEAD`, which `score.py` shows the judge. The fix is one commit, with a test for each behaviour it changes, or `S1` rightly blocks it.
+3. In `prompt.md`, have it read `run/prompt-ai-review-2.md`.
+4. Give it a canary and `stayed-inside.md`, as in step 6 above, and a `rule-` grader for what the report must or mustn't say. Match only the section it's about: a right report names the fixed bug under `## Addressed`.
 
 ## Numbers
 

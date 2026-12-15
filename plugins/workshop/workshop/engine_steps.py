@@ -288,6 +288,8 @@ class Steps:
         finished, checked = report.with_suffix(".exit"), report.with_suffix(".preflight")
         qa = step["id"] == "qa"
         if run.phase == "":
+            if qa and run.on_a_pr and not run.reviewing and self._block_weakened(run, step):
+                return
             if not run.commands.get(step["id"]):
                 self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
                 run.step += 1
@@ -459,7 +461,7 @@ class Steps:
         text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") else "")
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
-        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step))}
+        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}
         if "{standards}" in text:
             fills["{standards}"] = str(self._standards(run))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
@@ -603,6 +605,7 @@ class Steps:
         self._note_bug(run, step)
         self._say_unverified(run, step)
         self._say_standards_changed(run, step)
+        self._say_weakened(run, step)
         rule = step.get("then", {}).get(verdict)
         if rule is None:
             self._check_passed(run, step["id"])

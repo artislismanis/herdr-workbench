@@ -54,7 +54,7 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
 
 
@@ -280,6 +280,14 @@ class PrepareBySize(unittest.TestCase):
             "S: 2 tickets, $0.25 each, 1 with tasks BLOCKED",
             "M: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
             "unsized: 1 tickets, $2.00 each, 0 with tasks BLOCKED",
+        ])
+
+    def test_drafted_tickets_are_shown_apart_from_talked_ones(self):
+        running = {"type": "step", "repo": "a", "key": "prep-3", "step": "draft-plan", "state": "running"}
+        events = [sized("1", "M"), spent("prep-1", "grill-plan", usd=4.0), sized("2", "M"), spent("prep-2", "draft-plan", usd=1.0), sized("3", "M"), running]
+        self.assertEqual(self.block(events), [
+            "M: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
+            "M, drafted: 2 tickets, $0.50 each, 0 with tasks BLOCKED",
         ])
 
     def test_an_unpriced_round_is_said(self):

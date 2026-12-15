@@ -45,4 +45,6 @@ Opens something on the person's screen. Run only when they ask: `talk`, `board`,
 
 ## Bringing a decision to the person
 
-Ask one question, as the five lines in `workshop/prompts/decision.md` of the workshop plugin: What, Why, Background, Bottom line, Ask, each under 15 words. Give the options from `choices`, recommended first, and name the command a yes would run, such as `workshop retry <repo>/<key> <note>`. Run it only after they answer.
+Ask one question, as the five lines in `workshop/prompts/decision.md` of the workshop plugin: What, Why, Background, Bottom line, Ask, each under 15 words. Give the options from `choices`, recommended first; `drop`, which `next` also offers, may follow them. Name the command a yes would run, such as `workshop retry <repo>/<key> <note>`. Run it only after they answer.
+
+The Ask is the only question in the message, and a yes or a pick answers it. Don't ask an open question, such as how something should behave, and then which option to take. Where the command needs their words, such as a retry note, write the note you recommend into it and say they can change it.

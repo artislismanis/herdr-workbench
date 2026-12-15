@@ -1,6 +1,6 @@
 """Scores the eval runner's result. For ai-review, finding by finding: recall, precision, severity (severity.md),
 noise, send-back rate and cost per review. For any other step, each grader's passes and cost per run, with no judge.
-implement's and solo's runs also get check.py's verdicts on the files they left.
+implement's and solo's runs also get check.py's verdicts on the files they left, and a copy of their report files under --out.
 Usage: score.py <aggregate-result.json> --out <folder> [--step NAME] [--effort E]
 
 A case run.sh reused (cache.py) keeps the score it got when it ran.
@@ -18,7 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from check import Unchecked, checker
+from check import Unchecked, checker, keep
+from render import rounds
 
 VERDICT = re.compile(r"^VERDICT: (PASS|CHANGES_NEEDED|NEEDS_YOU)\s*$", re.MULTILINE)
 CUT = re.compile("\\[\u2026\\d+ chars elided\u2026\\]")  # the runner cuts the middle out of a long file
@@ -93,14 +94,16 @@ def judge(report: str, bugs: dict[str, str], code: str) -> tuple[list[Finding], 
 
 
 def change(case: Path) -> str:
-    """A case's change, as its diff and then each changed file whole, from building it afresh."""
+    """A case's change, as its diff and then each changed file whole, from building it afresh. A later round's is
+    what that round judges: its last commit, the builder's fix."""
     with tempfile.TemporaryDirectory() as work:
         def said(*command: str) -> str:
             return subprocess.run(command, cwd=work, capture_output=True, text=True, check=True).stdout
 
         said("bash", str(case / "place-files.sh"))
-        files = "".join(f"\n=== {name}\n{(Path(work) / name).read_text(encoding='utf-8')}" for name in said("git", "diff", "--name-only").splitlines())
-        return said("git", "diff") + files
+        diff = ["git", "diff", *(["HEAD~1", "HEAD"] if rounds(Path(work) / "run", "ai-review") else [])]
+        files = "".join(f"\n=== {name}\n{(Path(work) / name).read_text(encoding='utf-8')}" for name in said(*diff, "--name-only").splitlines())
+        return said(*diff) + files
 
 
 def known(case: Path) -> dict[str, dict[str, Any]]:
@@ -296,7 +299,7 @@ def score(result: dict[str, Any], effort: str = "", ask: Judge = judge, code: Ca
         rated, voting, shows = severities(folder), votes(folder), code(folder)
         runs = [grade(run, bugs, rated, shows, ask, voting) for run in case["arms"]["with"]]
         report_only = "report-only" in tags(folder)
-        failed = failures(runs, lambda name: name.startswith(("found-", "tagged-")) or (name == "verdict" and not report_only))
+        failed = failures(runs, lambda name: name.startswith(("found-", "tagged-", "rule-")) or (name == "verdict" and not report_only))
         ours = {name: voting.get(name, 1) for name in bugs}
         cases.append({"name": case["name"], "report_only": report_only, **totals(runs), "failed": failed, "judges": judges(result, case, ours), "reviews": runs})
     everything = [r for case in cases for r in case["reviews"]]
@@ -385,9 +388,18 @@ def markdown(scored: dict[str, Any], title: str = "ai-review evals") -> str:
     for heading, found_lines in sections.items():
         if found_lines:
             lines += ["", f"## {heading}", "", *found_lines]
+    if seen := [line for case in scored["cases"] for line in sightings(case)]:
+        lines += ["", "## Seen", "", *seen]
     lines += reuses(scored["cases"])
     lines += judged(scored["cases"])
     return "\n".join(lines) + "\n"
+
+
+def sightings(case: dict[str, Any]) -> list[str]:
+    """How many graded reviews passed each of a case's `seen-` graders, which are shown and never fail it."""
+    usable = [run["passed"] for run in case["reviews"] if not run["unknown"]]
+    names = sorted({name for passed in usable for name in passed if name.startswith("seen-")})
+    return [f"- {case['name']}: {name} {sum(passed.get(name, False) for passed in usable)}/{len(usable)}" for name in names]
 
 
 def plain_run(run: dict[str, Any]) -> dict[str, Any]:
@@ -416,27 +428,30 @@ def plain_totals(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return {"runs": len(runs), "unknown": len(runs) - len(usable), "graders": graders, "cost_per_run_usd": cost}
 
 
-def checked(run: dict[str, Any], check: Callable[[dict[str, Any]], tuple[dict[str, bool], list[str]]]) -> dict[str, Any]:
-    """A run with what checking its files says, as graders of its own."""
+def checked(run: dict[str, Any], check: Callable[[dict[str, Any]], tuple[dict[str, bool], list[str]]], evidence: Path | None = None) -> dict[str, Any]:
+    """A run with what checking its files says, as graders of its own. Its report files are copied to `evidence`,
+    an unknown run's too, as they may say why."""
     done = plain_run(run)
-    if done["unknown"]:
-        return done
-    try:
-        passed, done["touched"] = check(run)
-        done["passed"] |= passed
-    except Unchecked as error:
-        done["unknown"] = str(error)
+    if not done["unknown"]:
+        try:
+            passed, done["touched"] = check(run)
+            done["passed"] |= passed
+        except Unchecked as error:
+            done["unknown"] = str(error)
+    if evidence:
+        keep(run, evidence)
     return done
 
 
-def score_plain(result: dict[str, Any], effort: str = "", inspect: Inspect | None = None) -> dict[str, Any]:
+def score_plain(result: dict[str, Any], effort: str = "", inspect: Inspect | None = None, out: Path | None = None) -> dict[str, Any]:
     cases = []
     for case in result["cases"]:
         if "reused" in case:
             cases.append(stored(case))
             continue
         check = inspect(Path(result["suite"]["root"]) / case["dir"]) if inspect else None
-        runs = [checked(run, check) if check else plain_run(run) for run in case["arms"]["with"]]
+        kept = out / "cases" / case["name"] / "runs" if out else None
+        runs = [checked(run, check, kept / str(number) if kept else None) if check else plain_run(run) for number, run in enumerate(case["arms"]["with"], 1)]
         failed = failures(runs, lambda name: name not in LEAKS and not name.startswith("seen-"))
         cases.append({"name": case["name"], **plain_totals(runs), "failed": failed, "judges": judges(result, case), "results": runs})
     everything = [r for case in cases for r in case["results"]]
@@ -488,7 +503,7 @@ def main(argv: list[str], ask: Judge = judge, code: Callable[[Path], str] = chan
         return 1
     judged = args.step == "ai-review"
     inspect = checker if args.step in ("implement", "solo") else None
-    scored = score(result, args.effort, ask, code) if judged else score_plain(result, args.effort, inspect)
+    scored = score(result, args.effort, ask, code) if judged else score_plain(result, args.effort, inspect, args.out)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "report.json").write_text(json.dumps(scored, indent=2) + "\n", encoding="utf-8")
     text = markdown(scored) if judged else plain_markdown(scored, f"{args.step} evals")

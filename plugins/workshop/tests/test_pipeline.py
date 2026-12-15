@@ -24,6 +24,12 @@ class Validate(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError, text):
             validate(raw)
 
+    def test_skips_lists_step_names(self):
+        raw = {"name": "x", "steps": [agent()]}
+        self.assertEqual(validate(raw | {"skips": ["proof"]})["skips"], ["proof"])
+        for skips in ("proof", [1], ["Proof"]):
+            self.rejects(raw | {"skips": skips}, "skips lists step names")
+
     def test_every_shipped_pipeline_loads_with_its_prompts(self):
         empty = tempfile.mkdtemp()
         names = sorted(f.stem for f in SHIPPED.glob("*.toml"))
@@ -59,6 +65,14 @@ class Validate(unittest.TestCase):
         self.assertEqual([s["id"] for s in steps], ["grill-plan", "queue"])
         self.assertEqual((steps[0]["model"], steps[0]["section"], steps[0]["label"], steps[0]["queues"]), ("sonnet", "Design", "designed", True))
         self.assertTrue(all(s["fresh"] and s["read_only"] and s["interactive"] for s in steps))
+
+    def test_a_draft_prepare_is_one_fresh_read_only_step_that_drafts_before_it_asks(self):
+        steps = load("prepare-draft")["steps"]
+        self.assertEqual([s["id"] for s in steps], ["draft-plan", "queue"])
+        self.assertEqual((steps[0]["section"], steps[0]["label"], steps[0]["queues"]), ("Design", "designed", True))
+        self.assertTrue(all(s["fresh"] and s["read_only"] for s in steps))
+        self.assertNotIn("AskUserQuestion", steps[0]["tools"])
+        self.assertIn("Ask nothing before it exists", prompt_text(steps[0]["prompt"]))
 
     def test_a_step_of_your_own_called_plan_takes_nothing_from_workshops(self):
         mine = {"prompt": "my-plan.md", "verdict": ["READY", "BLOCKED"]}
@@ -114,6 +128,7 @@ class Validate(unittest.TestCase):
             "requirements": ("opus", "medium", "", True),
             "design": ("opus", "medium", "", True),
             "grill-plan": ("sonnet", "medium", "", True),
+            "draft-plan": ("sonnet", "medium", "", True),
             "queue": ("opus", "medium", "", True),
             "sweep": ("sonnet", "medium", "", True),
             "fix-ci": ("sonnet", "medium", "opus", False),
@@ -332,6 +347,16 @@ class Prompts(unittest.TestCase):
         for words in ("`**Non-goal:**`", "`**Invariant:**`", "`**Limit:**`", "`(high confidence)`", "`(needs review)`"):
             self.assertIn(words, prompt_text("tasks.md"), words)
 
+    def test_a_by_hand_step_outlives_a_non_goal_even_with_a_method_of_your_own(self):
+        for name, words in (
+            ("tasks.md", ("list it under a `## Release steps` heading", "even when a code change for it is a `**Non-goal:**`")),
+            ("implement.md", ("A `**Non-goal:**` rules out a code change, never a by-hand step.",)),
+        ):
+            (self.mine / name).write_text("Do it our way.\n")
+            text = prompt_text(name)
+            for word in words:
+                self.assertIn(word, text, name)
+
     def test_the_plan_gives_outcomes_and_no_file_by_file_steps(self):
         text = prompt_text("tasks.md")
         for words in ("what done looks like", "the risks and unknowns", "steps only where order matters", "No file-by-file instructions"):
@@ -390,7 +415,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "premise-reset.md", "same-premise.md", "check-premise.md"}:  # the checks are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "premise-reset.md", "same-premise.md", "check-premise.md", "score.md"}:  # the checks and the scorers are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 

@@ -3,10 +3,12 @@ import itertools
 import json
 import os
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
-from workshop.pipeline import blocks  # noqa: E402
+from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
 
@@ -241,7 +243,7 @@ class ProbeWiring(unittest.TestCase):
     cfg = {"repos": {"a": {"path": "/a"}, "b": {"path": "/b"}}}
 
     def run_doctor(self, **kwargs):
-        with mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._try", side_effect=lambda name, *a: Result(name, True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run", return_value=Result("probe a", True)) as probed:
+        with mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._try", side_effect=lambda name, *a: Result(name, True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run", return_value=Result("probe a", True)) as probed:
             found = doctor(self.cfg, launch=False, **kwargs)
         return found, probed
 
@@ -253,7 +255,7 @@ class ProbeWiring(unittest.TestCase):
         self.assertEqual(self.run_doctor()[1].call_count, 0)
 
     def test_it_waits_for_the_tool_checks(self):
-        with mock.patch("workshop.doctor._tools", return_value=[Result("tool x", False)]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run") as probed:
+        with mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[Result("tool x", False)]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run") as probed:
             found = doctor(self.cfg, launch=False, probe=True)
         probed.assert_not_called()
         self.assertFalse(found[-1].ok)
@@ -535,6 +537,59 @@ class Prompts(unittest.TestCase):
             self.assertEqual((found.ok, found.note, len(loaded)), (False, "ticket from yours for this repo", 1))
             self.assertEqual(found.detail, "ticket: workshop has no step called securty, so define it with [step.securty]")
 
+    def checked(self, ticket):
+        """A repo's checks, where its ticket pipeline is this file."""
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        mine = tmp / "repos" / "r" / "pipelines"
+        mine.mkdir(parents=True)
+        (mine / "ticket.toml").write_text(ticket)
+        with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
+            return {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, False, [])}
+
+    def assert_fails_on(self, found, file):
+        """The pipelines check names the file and the line, and the checks after it still run."""
+        self.assertFalse(found["r pipelines"].ok)
+        self.assertIn(str(file), found["r pipelines"].detail)
+        self.assertIn("line 2", found["r pipelines"].detail)
+        self.assertLessEqual({"r pipeline steps", "r prompts", "r workflow", "r source"}, set(found))
+
+    def test_a_shipped_override_that_wont_parse_fails_its_check_alone(self):
+        found = self.checked("# mine\nsteps = \n")
+        self.assert_fails_on(found, "repos/r/pipelines/ticket.toml")
+        self.assertEqual((found["r pipeline steps"].ok, found["r pipeline steps"].note), (True, ""))
+
+    def test_a_repos_own_pipeline_that_wont_parse_fails_its_check(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        mine = tmp / ".workshop" / "pipelines"
+        mine.mkdir(parents=True)
+        for text in (b"# mine\nsteps = \n", b"# mine\n\xff"):  # bad TOML, then bad UTF-8
+            (mine / "mine.toml").write_bytes(text)
+            with mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
+                found = {r.name: r for r in _repo("r", {"path": str(tmp), "pipeline": "mine"}, {}, False, [])}
+            if b"\xff" in text:
+                self.assertIn(f"{mine / 'mine.toml'}: ", found["r pipelines"].detail)
+            else:
+                self.assert_fails_on(found, mine / "mine.toml")
+
+    def test_warns_of_a_shipped_step_your_pipeline_lacks(self):
+        found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\n')
+        warned = [r for r in found.values() if r.note.startswith("warning:") and "`proof`" in r.note]
+        self.assertEqual([(r.ok, "ticket pipeline has no" in r.note) for r in warned], [(True, True)])
+        ours = tomllib.loads((SHIPPED / "ticket.toml").read_text())["steps"]
+        self.assertIn(", ".join(f"`{s}`" for s in ours if s not in ("tasks", "implement", "qa", "ai-review", "open-pr")), warned[0].note)
+
+    def test_a_step_named_in_skips_is_not_warned_of(self):
+        found = self.checked('steps = ["tasks", "implement", "qa", "ai-review", "open-pr"]\nskips = ["proof", "pr-text", "ci", "copilot"]\n')
+        self.assertTrue(found["r pipelines"].ok, found["r pipelines"].detail)
+        self.assertEqual([r.note for r in found.values() if "pipeline has no" in r.note], [])
+
+    def test_a_pipeline_with_every_shipped_step_is_not_warned_of(self):
+        found = self.checked((SHIPPED / "ticket.toml").read_text())
+        self.assertTrue(found["r pipelines"].ok, found["r pipelines"].detail)
+        self.assertEqual([r.note for r in found.values() if "pipeline has no" in r.note], [])
+
 
 TOKEN = "agent-token-for-tests"
 BOTH = {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}
@@ -765,7 +820,7 @@ class TokenChecks(unittest.TestCase):
         path = Path(tempfile.mkdtemp()) / "token"
         path.write_text(TOKEN)
         shown = [Result("r launch", False, f"agent is blocked: {TOKEN}", f"saw {TOKEN}")]
-        with mock.patch("workshop.doctor._repo", return_value=shown), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
+        with mock.patch("workshop.doctor._repo", return_value=shown), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
             found = doctor({"github": {"agent_token_file": str(path)}, "repos": {"r": {}}}, token=TOKEN)
         self.assertIn("agent token file", [r.name for r in found])
         self.assertNotIn(TOKEN, repr(found))
@@ -880,7 +935,7 @@ class ClaudeSettings(unittest.TestCase):
     def test_doctor_checks_yours(self):
         config = Path(tempfile.mkdtemp())
         (config / "settings.json").write_text('{"model": "opusplan"}')
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)):
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)):
             found = {r.name: r for r in doctor({"repos": {}}, launch=False)}
         self.assertIn("opusplan", found["your Claude settings"].note)
 
@@ -966,9 +1021,83 @@ class Preflight(unittest.TestCase):
     def test_doctor_runs_it_even_without_a_launch(self):
         repo = Path(tempfile.mkdtemp())
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        with mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+        with mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
             found = doctor({"repos": {"r": {"path": str(repo), "commands": {"preflight": "exit 1"}}}}, launch=False)
         self.assertEqual([r.ok for r in found if r.name == "r preflight"], [False])
+
+
+class NameResolution(unittest.TestCase):
+    CFG = {"jira": {"base_url": "https://x.test"}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name) / "repo"
+        self.resolv = Path(tmp.name) / "resolv.conf"
+        self.resolv.write_text("# from tailscale\nnameserver 100.100.100.100\nnameserver 10.0.0.1\nsearch x.test\n")
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"], cwd=repo, check=True)
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+        self.cfg = self.CFG | {"repos": {name: {"path": str(repo), "source": name} for name in ("github", "jira")}}
+
+    def found(self, *down):
+        def lookup(host, *args):
+            if host in down:
+                raise socket.gaierror("Temporary failure in name resolution")
+            return []
+
+        source = mock.Mock(**{"ready.return_value": []})
+        with mock.patch("socket.getaddrinfo", side_effect=lookup), mock.patch("workshop.shell.RESOLV", self.resolv, create=True), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._try", side_effect=lambda name, *a: Result(name, True)), mock.patch("workshop.doctor.make_source", return_value=source):
+            return {r.name: r for r in doctor(self.cfg, launch=False)}
+
+    def assert_skipped(self, result, host):
+        self.assertEqual((result.ok, result.skipped, result.note), (True, True, f"skipped: DNS can't resolve {host}"))
+
+    def test_everything_resolving_runs_every_source_check(self):
+        found = self.found()
+        self.assertIn("name resolution", found)
+        self.assertTrue(found["name resolution"].ok)
+        for name in ("github source", "jira source"):
+            self.assertEqual((found[name].skipped, found[name].note.startswith("0 ready")), (False, True))
+
+    def test_a_malformed_host_counts_as_unresolved(self):
+        from workshop.shell import unresolved
+
+        self.assertEqual(unresolved(["x..test"]), ["x..test"])  # the real getaddrinfo, which raises before any lookup
+
+    def test_a_url_with_no_readable_host_leaves_nothing_to_check(self):
+        from workshop.shell import hosts
+
+        self.assertEqual(hosts({"jira": {"base_url": "https://[acme"}}), ["api.github.com"])
+
+    def test_only_github_failing_fails_once_and_skips_its_sources(self):
+        found = self.found("api.github.com")
+        self.assertIn("name resolution", found)
+        self.assertFalse(found["name resolution"].ok)
+        self.assertEqual(found["name resolution"].detail, f"DNS can't resolve api.github.com (nameservers in {self.resolv}: 100.100.100.100, 10.0.0.1)")
+        self.assert_skipped(found["github source"], "api.github.com")
+        self.assert_skipped(found["gh login"], "api.github.com")
+        self.assertFalse(found["jira source"].skipped)
+        self.assertFalse(found["herdr server"].skipped)
+
+    def test_both_failing_is_one_line_naming_both(self):
+        found = self.found("api.github.com", "x.test")
+        self.assertIn("api.github.com, x.test", found["name resolution"].detail)
+        self.assertEqual([name for name, r in found.items() if not r.ok and "DNS" in r.detail], ["name resolution"])
+        self.assert_skipped(found["github source"], "api.github.com")
+        self.assert_skipped(found["jira source"], "x.test")
+
+    def test_the_agent_token_checks_are_skipped_without_github(self):
+        with mock.patch("workshop.doctor.token_checks") as checked:
+            results = _repo("r", self.cfg["repos"]["github"], {}, False, [], "agent-token-for-tests", ["api.github.com"])
+        checked.assert_not_called()
+        self.assert_skipped(next(r for r in results if r.name == "r token checks"), "api.github.com")
+
+    def test_no_resolv_conf_says_none_are_listed(self):
+        from workshop.shell import dns_failure
+
+        missing = self.resolv.with_name("none")
+        self.assertEqual(dns_failure(["api.github.com"], missing), f"DNS can't resolve api.github.com (nameservers: none listed in {missing})")
 
 
 class KeptOnResume(unittest.TestCase):
