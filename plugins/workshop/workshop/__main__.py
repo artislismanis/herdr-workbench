@@ -292,7 +292,7 @@ def main(argv: list[str]) -> int:
                     if chosen is None:
                         return main([typed, argv[1], argv[2]])
                     return main([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])])
-                waited(root, lambda: print(engine.explain(engine.answer(run, argv[2]))))
+                waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
             case "merge-listed":
                 waited(root, lambda: print(merge_listed(engine, cfg, engine.store.find(argv[1]))))
             case "merge-after":

@@ -608,6 +608,15 @@ class JsonOutput(unittest.TestCase):
         engine.approve.assert_called_once()
         engine.answer.assert_not_called()
 
+    def test_answering_an_agent_step_looks_the_run_up_again_once_the_lock_is_held(self):
+        engine = mock.Mock()
+        before, after = a_run("1", status="waiting"), a_run("1", status="done")
+        engine.store.find.side_effect = [before, after]
+        with cli_patch("waited", side_effect=lambda root, work: work()):
+            code, _, _ = self.run_main("answer", "1", "go on", engine=engine)
+        self.assertEqual(code, 0)
+        engine.answer.assert_called_once_with(after, "go on")
+
     def test_needs_you_lists_what_the_board_does(self):
         engine = mock.Mock()
         engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
