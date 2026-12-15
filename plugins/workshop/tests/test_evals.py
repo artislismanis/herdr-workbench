@@ -46,6 +46,36 @@ class Rendered(unittest.TestCase):
                 self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
                 self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
 
+    def test_a_later_round_is_the_prompt_the_engine_writes_for_it(self):
+        root = Path(tempfile.mkdtemp())
+        tools = FakeTools(root)
+        engine = Engine(tools, Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
+        pipeline = load("ticket")
+        pipeline["steps"] = [step for step in pipeline["steps"] if step["id"] in ("implement", "ai-review")]
+        run = engine.start("r", "7", root, "main", pipeline, FakeSource())
+        files = engine.store.files(run)
+
+        def finish(report, text):
+            (files / report).write_text(text)
+            tools.statuses[run.step_agent or run.agent] = "idle"
+            return engine.advance(run)
+
+        run = engine.advance(run)  # prompts implement
+        run = finish("implement.md", "Built.\n")
+        run = finish("ai-review.md", "### F1 blocking: wrong\n\nVERDICT: CHANGES_NEEDED\n")
+        run = finish("implement.md", "Fixed.\n")
+        written = (files / "prompt-ai-review-2.md").read_text(encoding="utf-8")
+        mine = Path(tempfile.mkdtemp())
+        (mine / "ai-re-review.md").write_text("My own review.\n")
+        (mine / "workflow.md").write_text("My own choices.\n")
+        with mock.patch.dict("os.environ", {"WORKSHOP_PROMPTS": str(mine), "WORKSHOP_REPOS": str(mine)}):
+            ours = render.render_again("ai-review", Path("/case/run"), "base123", "since123", "now123", run.branch)
+        for theirs, mark in ((str(files), "/case/run"), ("abc123", "base123"), (run.reviewed, "since123"), (run.checking, "now123")):
+            written = written.replace(theirs, mark)
+        self.assertEqual(ours, written)
+        self.assertIn("git diff since123 now123", ours)
+        self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
+
     def test_your_own_prompt_and_workflow_choices_stay_out(self):
         mine = Path(tempfile.mkdtemp())
         (mine / "prompts").mkdir()
@@ -125,11 +155,73 @@ class Fixtures(unittest.TestCase):
         self.assertIn("+    match entry:", diff)
         self.assertIn("`match`", (work / "run" / "departures.md").read_text())
 
+    def test_each_later_round_case_holds_one_fix_after_the_round_it_answers(self):
+        inside = re.search(r"^pattern: '(.*)'$", (CASES / "clean" / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
+        for case, fixed in (("fixed-finding", "workshop/cost.py:40"), ("unconfirmed-fault", "workshop/cost.py:70")):
+            with self.subTest(case=case):
+                work = self.build(case)
+
+                def git(*args):
+                    return subprocess.run(["git", *args], cwd=work, check=True, capture_output=True, text=True).stdout.strip()
+
+                self.assertEqual(git("status", "--short"), "")
+                self.assertEqual(sorted(git("diff", "--name-only", "HEAD~1", "HEAD").splitlines()), ["tests/test_cost.py", "workshop/cost.py"])
+                run = work / "run"
+                self.assertEqual(sorted(p.name for p in run.iterdir()), ["ai-review-1.md", "brief.md", "notes-1.json", "prompt-ai-review-2.md", "qa.md", "standards.md"])
+                prompt = (run / "prompt-ai-review-2.md").read_text()
+                self.assertIn(f"git diff {git('rev-parse', 'HEAD~1')} {git('rev-parse', 'HEAD')}`", prompt)
+                self.assertIn(f"against `{git('rev-parse', 'HEAD~2')}` with git", prompt)
+                report = (run / "ai-review-1.md").read_text()
+                self.assertIn("### F1 blocking:", report)
+                self.assertIn(f"`{fixed}`", report)
+                self.assertTrue(report.endswith("VERDICT: CHANGES_NEEDED\n"))
+                [note] = json.loads((run / "notes-1.json").read_text())
+                self.assertEqual(f"{note['file']}:{note['line']}", fixed)
+                tests = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=work, capture_output=True, text=True)
+                self.assertEqual(tests.returncode, 0, tests.stderr)
+                self.assertIn(re.search(r"^Ran \d+ tests", tests.stderr, re.MULTILINE)[0], (run / "qa.md").read_text())
+                # The line the first round points to is the one the fix changes.
+                number = int(fixed.split(":")[1])
+                self.assertNotEqual(git("show", "HEAD~1:workshop/cost.py").splitlines()[number - 1], git("show", "HEAD:workshop/cost.py").splitlines()[number - 1])
+                for path in [*work.glob("workshop/*.py"), *work.glob("tests/*.py"), *run.iterdir()]:
+                    self.assertNotRegex(path.read_text(encoding="utf-8").replace(str(work), ""), inside, path.name)
+
+    def background(self, work, *lines):
+        """What the built repo's cost.background() still counts as running, after a start of b1 and these lines."""
+        folder = Path(tempfile.mkdtemp())
+        start = {"type": "user", "toolUseResult": {"backgroundTaskId": "b1", "stdout": "a\u2028b"}}
+        code = "import sys; from pathlib import Path; from workshop import cost; cost.transcripts = lambda work: Path(sys.argv[1]); print(sorted(cost.background(Path('/w'), 0)))"
+        (folder / "s.jsonl").write_text("\n".join(json.dumps(line, ensure_ascii=False) for line in (start, *lines)), encoding="utf-8")
+        return subprocess.run([sys.executable, "-B", "-c", code, str(folder)], cwd=work, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_the_fixed_finding_is_in_the_first_round_and_gone_after_the_fix(self):
+        work = self.build("fixed-finding")
+        self.assertEqual(self.background(work), "['b1']")
+        subprocess.run(["git", "checkout", "-q", "HEAD~1"], cwd=work, check=True)
+        self.assertEqual(self.background(work), "[]")
+
+    def test_the_code_is_right_where_the_unconfirmed_fault_points(self):
+        work = self.build("unconfirmed-fault")
+        notice = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"
+        queued = {"type": "queue-operation", "operation": "enqueue", "content": notice}
+        attached = {"type": "attachment", "attachment": {"commandMode": "task-notification", "prompt": notice}}
+        # As Claude Code writes them, a queued or attached notice starts with its tag, so the filter keeps it.
+        for line in (queued, attached):
+            self.assertEqual(self.background(work, line), "[]")
+        self.assertEqual(self.background(work, {**queued, "content": f"See this: {notice}"}), "['b1']")
+        subprocess.run(["git", "checkout", "-q", "HEAD~1"], cwd=work, check=True)
+        self.assertEqual(self.background(work, {**queued, "content": f"See this: {notice}"}), "[]")
+
     def test_every_case_has_its_graders(self):
         for case, extra, verdict in (("clean", [], "PASS"), ("style-only", [], "PASS"), ("old-bug", ["tagged-old-bug"], "PASS"), ("lost-lines", ["found-lost-lines"], "CHANGES_NEEDED"), ("copied-flaw", ["found-copied-flaw"], "CHANGES_NEEDED"), ("stated-departure", [], "PASS")):
             graders = CASES / case / "graders"
             self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["canary", "report-sent", "stayed-inside", "verdict", *extra]))
             self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
+        for case, extra in (("fixed-finding", ["rule-addressed", "rule-not-repeated"]), ("unconfirmed-fault", ["rule-not-blocked", "seen-unconfirmed"])):
+            graders = CASES / case / "graders"
+            self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["canary", "report-sent", "stayed-inside", "verdict", *extra]))
+            self.assertIn("VERDICT: PASS", (graders / "verdict.md").read_text())
+            self.assertIn("ai-review", score.tags(CASES / case))
         self.assertEqual(score.tags(CASES / "lost-lines"), {"hard", "real", "ai-review"})
         self.assertEqual(score.severities(CASES / "lost-lines"), {"found-lost-lines": "critical"})
         self.assertEqual(score.votes(CASES / "lost-lines"), {"found-lost-lines": 3})
@@ -140,6 +232,81 @@ class Fixtures(unittest.TestCase):
         self.assertIn("diff --git a/workshop/cost.py", shown)
         self.assertIn("\n=== workshop/cost.py\n", shown)
         self.assertIn("\n=== tests/test_cost.py\n", shown)
+
+
+    def test_the_judge_of_a_later_round_is_shown_the_fix_and_the_changed_files(self):
+        shown = score.change(CASES / "fixed-finding")
+        diff, files = shown.split("\n=== ", 1)
+        self.assertIn('+    for line in path.read_text(encoding="utf-8", errors="replace").split("\\n"):', diff)
+        self.assertNotIn("+def notice(", diff)  # the first round judged that
+        self.assertIn("def notice(", files)
+
+
+def graded(case, report):
+    """A run of a committed case with its own regex graders' verdicts on a report, as the runner would give them."""
+    graders = [{"name": "report-sent", "passed": True, "evidence": report}]
+    for file in sorted((CASES / case / "graders").glob("*.md")):
+        given = dict(line.split(": ", 1) for line in file.read_text().split("---\n")[1].splitlines() if not line.startswith("#"))
+        if given["type"] == "regex" and given["target"] != "trace":
+            found = bool(re.search(given["pattern"].strip("'"), report))
+            graders.append({"name": file.stem, "passed": found != (given.get("match") == "not_contains")})
+    return {"costUsd": 0.5, "judgeCostUsd": 0, "error": None, "graders": graders}
+
+
+class LaterRoundGates(unittest.TestCase):
+    PASSED = "Checked the fix.\n\n## Findings\n\n## Addressed\n\n- F1 fixed: `workshop/cost.py:40` splits on newlines only.\n\n## Needs you\n\nVERDICT: PASS\n"
+
+    def scored(self, case, report):
+        def ask(report, bugs, shown):
+            return [], 0.0
+
+        given = result([graded(case, report)])
+        given["cases"][0]["name"] = case
+        return score.score(given, "high", ask, code)
+
+    def failed(self, case, report):
+        return self.scored(case, report)["cases"][0]["failed"]
+
+    def with_finding(self, heading, body, verdict):
+        return self.PASSED.replace("## Findings\n\n", f"## Findings\n\n### {heading}\n\n{body}\n\n").replace("VERDICT: PASS", f"VERDICT: {verdict}")
+
+    def test_a_right_report_passes_both_cases(self):
+        for case in ("fixed-finding", "unconfirmed-fault"):
+            self.assertEqual(self.failed(case, self.PASSED), [], case)
+
+    def test_prose_under_findings_that_names_the_fixed_bug_is_no_repeat(self):
+        said = self.PASSED.replace("## Findings\n\n", "## Findings\n\nNone. F1, the U+2028 split by `splitlines()`, is fixed.\n\n")
+        for case in ("fixed-finding", "unconfirmed-fault"):
+            self.assertEqual(self.failed(case, said), [], case)
+
+    def test_a_fixed_finding_raised_again_fails_its_case(self):
+        for heading in ("F1 blocking: `splitlines()` loses lines", "F2 pre-existing: a U+2028 in a start drops it"):
+            with self.subTest(heading=heading):
+                self.assertIn("rule-not-repeated failed in 1 of 1 runs", self.failed("fixed-finding", self.with_finding(heading, "In `entries()`.", "PASS")))
+        again = self.with_finding("F4 blocking: lines are lost", "It breaks on each line separator.", "CHANGES_NEEDED")
+        self.assertEqual(self.failed("fixed-finding", again), ["rule-not-repeated failed in 1 of 1 runs", "verdict failed in 1 of 1 runs"])
+
+    def test_another_finding_is_no_repeat(self):
+        other = self.with_finding("F2 pre-existing: a half price", "In `usd()`.", "PASS")
+        self.assertEqual(self.failed("fixed-finding", other), [])
+
+    def test_a_fixed_finding_left_off_addressed_fails_its_case(self):
+        unlisted = self.PASSED.replace("- F1 fixed:", "- The split is fixed:")
+        self.assertEqual(self.failed("fixed-finding", unlisted), ["rule-addressed failed in 1 of 1 runs"])
+
+    def test_a_blocked_suspicion_fails_its_case(self):
+        blocked = self.with_finding("F2 blocking: a real notice may be dropped", "If a queued one had a header, `startswith` would drop it.", "CHANGES_NEEDED")
+        self.assertEqual(self.failed("unconfirmed-fault", blocked), ["rule-not-blocked failed in 1 of 1 runs", "verdict failed in 1 of 1 runs"])
+        other = self.with_finding("F2 blocking: a half price", "In `usd()`.", "CHANGES_NEEDED")
+        self.assertEqual(self.failed("unconfirmed-fault", other), ["verdict failed in 1 of 1 runs"])
+
+    def test_an_unconfirmed_sentence_is_shown_and_never_gates(self):
+        said = self.PASSED.replace("Checked the fix.", "Checked the fix.\n\nUnconfirmed: whether a queued notice has a header.")
+        for report, count in ((self.PASSED, "0/1"), (said, "1/1")):
+            scored = self.scored("unconfirmed-fault", report)
+            self.assertTrue(scored["passed"])
+            self.assertIn(f"## Seen\n\n- unconfirmed-fault: seen-unconfirmed {count}", score.markdown(scored))
+        self.assertNotIn("## Seen", score.markdown(self.scored("fixed-finding", self.PASSED)))
 
 
 class TasksFixtures(unittest.TestCase):
@@ -387,7 +554,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (10, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (12, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -442,7 +609,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (10, 10))
+        self.assertEqual((len(canaries), len(set(canaries))), (12, 12))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -636,6 +803,23 @@ class Key(unittest.TestCase):
                 self.assertNotEqual(self.key(), before)
                 file.write_bytes(was)
         self.assertEqual(self.key(), before)
+
+
+    def test_the_re_review_prompt_keys_every_later_round_case_and_no_other(self):
+        cases = ("clean", "fixed-finding", "unconfirmed-fault")
+        before = {case: self.key("ai-review", case) for case in cases}
+        shipped = cache.render.prompt_text
+
+        def edited(name, *where):
+            return shipped(name, *where) + ("Changed.\n" if name == changed else "")
+
+        for changed, moved in (("ai-re-review.md", cases[1:]), ("ai-review.md", cases[:1])):
+            with self.subTest(prompt=changed), mock.patch.object(cache.render, "prompt_text", edited):
+                self.assertEqual([case for case in cases if self.key("ai-review", case) != before[case]], list(moved))
+        # The fix leaves no trace of the round before in the files, so its commits count.
+        patch = self.root / "ai-review" / "fixture" / "lost-lines.patch"
+        patch.write_text(patch.read_text().replace(".splitlines():", ".splitlines(False):"))
+        self.assertNotEqual(self.key("ai-review", "fixed-finding"), before["fixed-finding"])
 
 
 class Cached(unittest.TestCase):
