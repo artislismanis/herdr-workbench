@@ -1127,6 +1127,13 @@ class NameResolution(unittest.TestCase):
         checked.assert_not_called()
         self.assert_skipped(next(r for r in results if r.name == "r token checks"), "api.github.com")
 
+    def test_the_marking_ready_check_is_skipped_without_github(self):
+        repo = self.cfg["repos"]["github"] | {"auto_approve": ["ticket"]}
+        with mock.patch("workshop.doctor.ready_merges") as checked, mock.patch("workshop.doctor.github_repo", return_value="o/r"):
+            results = _repo("r", repo, {}, False, [], missing=["api.github.com"])
+        checked.assert_not_called()
+        self.assert_skipped(next(r for r in results if r.name == "r marking ready"), "api.github.com")
+
     def test_no_resolv_conf_says_none_are_listed(self):
         from workshop.shell import dns_failure
 
