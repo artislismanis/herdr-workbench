@@ -443,7 +443,7 @@ class Steps:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
         if step.get("again"):
-            self._keep_disputed(run)
+            self._keep_disputed(run, step)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
             self._keep_departures(run)
         if step.get("again") and not run.on_a_pr:

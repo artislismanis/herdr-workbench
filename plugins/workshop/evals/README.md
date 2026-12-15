@@ -335,6 +335,8 @@ Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stat
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
 
+`security` came after #424 too: once a pull request, 2 runs ($0.88) and 3 Haiku grader calls × 3 votes.
+
 Before, a pull request paid that on every push that touched a suite. After, it pays once, unless the `evals` label asks again.
 
 ## One reviewer or two

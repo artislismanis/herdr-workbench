@@ -103,6 +103,15 @@ class Table(Case):
         self.assertIn(str(self.kept() / "disputed.md"), sent)
         self.assertNotIn("implement.md", sent)
 
+    def test_a_dispute_of_another_steps_finding_never_reaches_the_re_review(self):
+        run = self.to_proof()
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, run.step_agent, "implement", built() + "\n## Disputed\n\n- F1 from security: not reachable\n")
+        self.assertFalse((self.kept() / "disputed.md").exists())
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F2 blocking: Still\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish_agent(run, run.step_agent, "implement", built() + "\n## Disputed\n\n- F1 from security: not reachable\n- F2 from ai-review: the caller keeps them\n")
+        self.assertEqual(self.file("disputed.md"), "## Disputed\n\n- F2 from ai-review: the caller keeps them\n")
+
     def test_the_reviewer_gets_the_departures_without_the_verdicts(self):
         said = "\n## Departures\n\n- S3: a second parser, because the first can't stream.\n"
         run = self.to_proof(built() + said)

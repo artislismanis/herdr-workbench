@@ -278,7 +278,7 @@ Steps that aren't `fresh` share one agent, so they must agree on the model, the 
 
 Every agent starts trimmed, as each tool, connector and skill it doesn't use is input it pays for on every turn:
 
-- `tools` is the list the agent gets, passed as `--tools`. Workshop's read-only steps get Bash, Read, Write, the web and task tools, and no Edit, and a deny rule stops Write reaching the checkout while it still writes reports in the run's folder. `ai-review` keeps Edit, as reviewers test a finding by changing the code for a moment and workshop puts it back. A step with no `tools` gets Claude Code's default set, and a repo can change any step's list with `[step.<name>] tools = [...]`.
+- `tools` is the list the agent gets, passed as `--tools`. Workshop's read-only steps get Bash, Read, Write, the web and task tools, and no Edit, and a deny rule stops Write reaching the checkout while it still writes reports in the run's folder. `ai-review` and `security` keep Edit, as reviewers test a finding by changing the code for a moment and workshop puts it back. A step with no `tools` gets Claude Code's default set, and a repo can change any step's list with `[step.<name>] tools = [...]`.
 - Skills and slash commands are off (`--disable-slash-commands`), unless the step sets `skills = true`, a prompt it can get opens with a `/skill`, the repo has `.claude/skills` or `.claude/commands`, or a `workflow.md` applies. For the run's own agent that covers every prompt of every step that isn't `fresh`, and `self-review.md`.
 - Auto-memory is off, and `subagent_model` (default `sonnet`) is the model the agent's own sub-agents run on.
 

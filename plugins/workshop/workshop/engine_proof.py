@@ -216,9 +216,18 @@ class Proof:
         title = "Base: the change's test files over the base" if side == "base" else "Head: the change"
         return f"## {title}\n\n`{run.commands['test']}` with `TEST={run.proof_test}`: {ended}. The full output is in `{log}`.\n\n~~~~\n{tail}\n~~~~"
 
-    def _keep_disputed(self, run: Run) -> None:
-        """Copies out the findings the builder thinks are wrong."""
+    def _keep_disputed(self, run: Run, step: dict[str, Any]) -> None:
+        """Copies out the findings the builder thinks are wrong, less those it marks as another step's, as each reviewer numbers its own."""
         self._keep_section(run, "Disputed", DISPUTED)
+        kept = self.store.files(run) / DISPUTED
+        if not kept.exists():
+            return
+        others = re.compile(rf"^\s*[-*] +F\d+ +from +`?(?!{re.escape(step['id'])}\b)[a-z]")
+        heading, *lines = kept.read_text(encoding="utf-8").splitlines()
+        if mine := "\n".join(line for line in lines if not others.match(line)).strip():
+            kept.write_text(f"{heading}\n\n{mine}\n", encoding="utf-8")
+        else:
+            kept.unlink()
 
     def _keep_departures(self, run: Run) -> None:
         """Copies out the departures the builder listed, for the reviewer to weigh."""

@@ -22,6 +22,7 @@ import promote  # noqa: E402
 import render  # noqa: E402
 import score  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop import profiles  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.review import section  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -34,11 +35,12 @@ CASES = EVALS / "ai-review"
 
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
-        for name, shipped in (("ai-review", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo")):
+        # security is in no pipeline, so the engine runs it from a profile cell.
+        for name, shipped in (("ai-review", "ticket"), ("security", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo")):
             with self.subTest(step=name, pipeline=shipped):
                 root = Path(tempfile.mkdtemp())
                 engine = Engine(FakeTools(root), Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
-                pipeline = load(shipped)
+                pipeline = profiles.build("S-medium", profiles.shipped()["S-medium"]) if name == "security" else load(shipped)
                 at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == name)
                 run = engine.start("r", "7", root, "main", pipeline, FakeSource(), at=at)
                 files = engine.store.files(run)
