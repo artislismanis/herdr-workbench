@@ -23,11 +23,6 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       HAS_CREDENTIAL: ${{ secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
       CLAUDE_CODE_VERSION: 2.1.319
-      # Where Claude Code keeps Bash's temp files (cwd-<id>). The runner puts it inside each run's folder
-      # (<run>/tmp/claude-<uid>), where the sandbox refuses Bash a write, so Bash calls exited 1.
-      # /tmp/claude-<uid> should be writable. The run folders stay under TMPDIR, where
-      # keep-traces.sh looks for them.
-      CLAUDE_CODE_TMPDIR: /tmp
     steps:
       - name: Skip without a credential
         if: env.HAS_CREDENTIAL != 'true'

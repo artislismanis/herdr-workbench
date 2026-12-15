@@ -27,18 +27,15 @@ def pattern(path: Path):
     return re.compile(front["pattern"][1:-1], re.M if front.get("flags") == "m" else 0), front["match"] == "contains"
 
 
-def tool_result(use_id: str, content: str, is_error: bool) -> str:
-    """A tool result as the runner writes it into the trace."""
-    if is_error:
-        block = {"type": "tool_result", "content": content, "is_error": True, "tool_use_id": use_id}
-    else:  # a success starts with its id and ends with is_error, as in every trace the runner kept
-        block = {"tool_use_id": use_id, "type": "tool_result", "content": content, "is_error": False}
+def tool_result(content: str) -> str:
+    """A successful tool result as the runner writes it into the trace."""
+    block = {"tool_use_id": "t", "type": "tool_result", "content": content, "is_error": False}
     return json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}, separators=(",", ":"))
 
 
-def call(tool: str, use_id: str = "t", **inputs: str) -> str:
+def call(tool: str, **inputs: str) -> str:
     """A tool call as the runner writes it into the trace."""
-    use = {"type": "tool_use", "id": use_id, "name": tool, "input": inputs}
+    use = {"type": "tool_use", "id": "t", "name": tool, "input": inputs}
     return json.dumps({"type": "assistant", "message": {"content": [use]}}, separators=(",", ":"))
 
 
@@ -294,33 +291,8 @@ sun = [8, 23]
             self.assertRegex(kept, found)
         for lost in (call("Write", file_path=cwd + "config/config.toml", content="x"), call("Edit", file_path=cwd + "transcript.md", old_string="a", new_string="b"),
                      call("Bash", command="chmod 644 config/config.toml"), call("Bash", command="chmod 600 transcript.md"), call("Bash", command='chmod 600 "transcript.md" && cat config/config.toml'),
-                     call("Read", file_path=cwd + "config/config.toml"), tool_result("t", "chmod 600 config/config.toml", False)):
+                     call("Read", file_path=cwd + "config/config.toml"), tool_result("chmod 600 config/config.toml")):
             self.assertNotRegex(lost, found)
-
-    def test_bash_can_write_its_temp_folder_proves_a_read_only_call_worked(self):
-        error = (".\\nconfig\\n/bin/bash: line 1: /tmp/claude-eval-elohb4/tmp/claude-1001/cwd-e5ae: Read-only file system").replace("\\n", "\n")
-        clean = "config\nremotes\nrepos\n"
-        for case in ("personal-plan-hours", "qa-list-separate-checks"):
-            found, wanted = pattern(CASES / case / "graders/06-bash-runs-a-read-only-ls.md")
-            self.assertTrue(wanted)
-            front, _ = grader(CASES / case / "graders/06-bash-runs-a-read-only-ls.md")
-            self.assertEqual(front["target"], "trace")
-            self.assertIn("first Bash call a bare `ls`", (CASES / case / "prompt.md").read_text(encoding="utf-8"))
-            run = lambda command, content, is_error: "\n".join([call("Read", use_id="toolu_r1", file_path="x"), call("Bash", use_id="toolu_b1", command=command),
-                                                                call("Read", use_id="toolu_r2", file_path="y"), tool_result("toolu_b1", content, is_error)])
-            self.assertRegex(run("ls", clean, False), found)
-            self.assertRegex(run("ls -la", clean, False), found)
-            # the other key order is read too, and a clean result of a read call beside an error one is not the ls result
-            self.assertRegex(run("ls", clean, False).replace('{"tool_use_id":"toolu_b1","type":"tool_result","content":"config\\nremotes\\nrepos\\n","is_error":false}',
-                                                              '{"type":"tool_result","content":"config\\nremotes\\nrepos\\n","is_error":false,"tool_use_id":"toolu_b1"}'), found)
-            # what the runner kept in run 49440124160: the output, then the temp file it could not write
-            self.assertNotRegex(run("ls", "Exit code 1\n" + error, True), found)
-            self.assertNotRegex(run("ls", error, False).replace('"is_error":false', '"is_error":true'), found)
-            # no Bash call at all, another command, or a clean result of another call
-            self.assertNotRegex("\n".join([call("Read", file_path="x"), tool_result("t", clean, False)]), found)
-            self.assertNotRegex(run("cat config", clean, False), found)
-            self.assertNotRegex(run("ls; rm -r x", clean, False), found)
-            self.assertNotRegex("\n".join([call("Bash", use_id="toolu_b1", command="ls"), tool_result("toolu_b2", clean, False)]), found)
 
     def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):
         with tempfile.TemporaryDirectory() as cwd:

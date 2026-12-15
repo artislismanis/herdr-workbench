@@ -77,21 +77,33 @@ The rounds in between, where a grader still failed:
 | fresh-github-uv-repo 10, again | The person says the label "ai" is fine, and the agent sometimes wrote it, a default (49445434204). | The skill says not to write it in a new config, even when named. |
 | repo-with-its-own-flows 04 | Given only `workflow.md`, the judge failed one that declines the repo's flows. It records no reason, so this is inferred (49443289627). | The criterion says that declining them is right. |
 
-Moved off the cut trace in #519, each to the file it judges, or to a regex over the whole trace: the config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. They had never been seen under 5/5, and are not measured yet: see "Bash's temp folder". What stays on the cut trace is the questions asked, `update-adds-second-repo` 04 and `plan-with-fable` 07 and 08.
+Moved off the cut trace in #519, each to the file it judges, or to a regex over the whole trace: the config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. They had never been seen under 5/5. They have one CI run each since: see "One run after #519". What stays on the cut trace is the questions asked, `update-adds-second-repo` 04 and `plan-with-fable` 07 and 08.
 
 Two of them are not one of the three forms above. `update-adds-second-repo` 02 is about a file's mode, which a file can't show, so it is a regex that finds an Edit of `config/config.toml` or a `chmod 600` of it in the whole trace, as the judge was told to allow. `plan-with-fable` 05 reads what was Written or Edited, not a file: an Edit that adds an `advisor` line without the step's header in what it replaces goes unseen.
 
+## One run after #519
+
+Run 49583832318 (commit `ebc0825`, Claude Code 2.1.319) ran each case once. $1.08 for workshop-config, $0.10 for operate-workshop.
+
+| Case | Score |
+| --- | --- |
+| stopped-run | 1.0 |
+| fresh-github-uv-repo | 1.0 |
+| jira-with-slack-intake | 1.0 |
+| personal-plan-hours | 0.83 |
+| plan-with-fable | 1.0 |
+| plan-without-fable | 1.0 |
+| qa-list-separate-checks | 0.83 |
+| repo-with-its-own-flows | 1.0 |
+| update-adds-second-repo | 1.0 |
+
+Every grader moved off the cut trace passed. The one failure in each 0.83 case was a new `06-bash-runs-a-read-only-ls` grader ("pattern not found in trace"), which was to prove that Bash could write its temp folder. It could not, so that grader and the prompt sentence it relied on are gone. The other graders ran as they are now.
+
 ## Bash's temp folder
 
-In run 49440124160 (#511) 25 of 30 Bash calls ended with `Read-only file system` on `<run>/tmp/claude-<uid>/cwd-<hex>`, the temp file Claude Code keeps Bash's folder in, and exit 1. The runner puts that folder in the run's folder, and the sandbox won't let Bash write there. The workflow now sets `CLAUDE_CODE_TMPDIR` to `/tmp`, so the folder is `/tmp/claude-<uid>`. That is a guess at the setting, not yet seen to work.
+In run 49440124160 (#511) 25 of 30 Bash calls ended with `Read-only file system` on `<run>/tmp/claude-<uid>/cwd-<hex>`, the temp file Claude Code keeps Bash's folder in, and exit 1. Run 49583832318 tried `CLAUDE_CODE_TMPDIR: /tmp` in the workflow: the temp file was still there, and still refused. The change was dropped, and the fix is a ticket of its own. Bash calls in the CI sandbox still exit 1 after their output.
 
-`personal-plan-hours` 06 and `qa-list-separate-checks` 06 prove it. The case's prompt has the agent make its first Bash call a bare `ls`, and the grader passes only when the trace holds an `ls` call whose own result is not an error. It fails on every trace #511 kept, and on a run with no Bash call. A passing run keeps no trace, so read the grader's pass in the run's `aggregate-result.json`.
-
-Not changed by this: `chmod` on the working folder is still refused, and `workshop` is not on the sandbox's PATH. The prompts still say a refused `chmod` or `workshop doctor` is expected.
-
-| Run | Commit | Result |
-| --- | --- | --- |
-| – | – | Not run yet. The pull request's own skill-evals run is the first. Add its id, commit and each affected case's result here. |
+`chmod` on the working folder is refused too, and `workshop` is not on the sandbox's PATH. The prompts say a refused `chmod` or `workshop doctor` is expected.
 
 ## Gating by majority
 
