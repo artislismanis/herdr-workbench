@@ -16,10 +16,12 @@ from fakes import Case, acted, to_draft  # noqa: E402
 
 from workshop import answers, lead  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
+from workshop.engine_base import RETRY_AFTER  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
 from workshop.tick import ask_lead  # noqa: E402
+from workshop.tools import UsageLimit  # noqa: E402
 
 LINE = "Name migrations by date."
 
@@ -228,6 +230,39 @@ class Proposals(Case):
         self.assertIsNone(lead.consult_proposals(self.engine, {"enabled": False}))
         self.assertIsNone(lead.consult_proposals(self.engine, {"daily_usd": 0}))
         self.assertEqual(self.looks(), [])
+
+    def test_a_look_the_usage_limit_refused_waits_for_the_reset(self):
+        self.twice()
+        resets = self.now + 3600
+        self.tools.replies = [UsageLimit("limit", resets)]
+        ask_lead(self.engine, {})
+        self.now = resets
+        ask_lead(self.engine, {})
+        self.assertEqual(len(self.looks()), 1)
+        self.now = resets + RETRY_AFTER
+        self.look(self.proposal([1, 2]))
+        self.assertEqual((len(self.looks()), len(lead.pending(self.engine))), (2, 1))
+
+    def test_a_failed_look_is_not_repeated_until_a_new_answer(self):
+        self.twice()
+        self.tools.replies = ["not JSON"]
+        ask_lead(self.engine, {})
+        ask_lead(self.engine, {})
+        self.assertEqual((len(self.looks()), len(self.events("check_failed"))), (1, 1))
+        self.answered("vault", "9")
+        ask_lead(self.engine, {})
+        self.assertEqual(len(self.looks()), 2)
+
+    def test_a_go_never_makes_a_repos_own_file_again(self):
+        own = self.root / "repos" / "sync" / "workflow.md"
+        own.parent.mkdir(parents=True)
+        own.write_text("# Workflow choices\n", encoding="utf-8")
+        self.twice()
+        self.look(self.proposal([1, 2]))
+        own.unlink()
+        with self.assertRaisesRegex(ToolError, "has gone"):
+            lead.decide(self.engine, "go", "1")
+        self.assertEqual((own.exists(), self.shared.exists(), len(lead.pending(self.engine))), (False, False, 1))
 
     def test_after_a_go_another_repos_question_is_answered_from_it(self):
         self.twice()
