@@ -172,7 +172,7 @@ qa = "npm test"
             ("06", written, (written.replace("max_active = 3", "max_active = 4"), written.replace('qa = "uv run pytest -x"', 'qa = "uv run pytest"'),
                              written.replace('base = "master"', 'base = "main"'), written.replace("repos.orders-api]", "repos.api]", 1))),
             ("07", written, (written.replace('source = "github"', 'source = "jira"').replace('source = "jira"', 'source = "github"', 1),
-                             written.replace("repos/web-portal", "repos/portal"), written.replace("[repos.web-portal]", "[repos.portal]"))),
+                             written.replace("repos/web-portal", "repos/portal"), written.replace("repos/web-portal", "repos/web-portal-old"), written.replace("[repos.web-portal]", "[repos.portal]"))),
             ("08", written, (written.replace('label = "ai"\n\n[repos.web-portal.commands]', 'label = "ai"\nbase = "main"\n\n[repos.web-portal.commands]'),)),
             ("09", written, (written.replace('"npm test"', '"npm run test"'), written.replace("[repos.web-portal.commands]\nqa", "[repos.web-portal.commands]\nlint"),
                              written.replace('qa = "npm test"', 'qa = "npm test && x"'))),
