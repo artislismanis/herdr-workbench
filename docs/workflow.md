@@ -140,3 +140,5 @@ Agents work inside the team's repos, so they meet the repo's own guidance too: i
 - **Your exceptions** go in one `workflow.md` per repo, or one for all repos: keep a repo's stack tool, use your own review or prose skill. Workshop runs and your own sessions both follow it, and `workshop doctor` names the file in use.
 
 The workshop README's [Changing how a step works](../plugins/workshop/README.md#changing-how-a-step-works) has the file's locations, an example, and how your own skills relate to a repo's.
+
+What carries over between runs and repos, and why there's no separate memory store, is in [Memory across runs and repos](memory.md).
