@@ -35,6 +35,8 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
+| `workshop answers` | Every answer you've given a run, newest first: see [The lead agent](#the-lead-agent) |
+| `workshop decisions [go\|no <number>]` | The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](#the-lead-agent) |
 | `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note |
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
 | `workshop pass <key> [note]` | Accepts a stopped agent or command step and moves on |
@@ -497,6 +499,14 @@ A run that stops with its own question gets a look from the lead agent first, on
 
 Otherwise the question stays with you, and the detail on the board shows what the lead agent suggests. A question asked after the settings refused the agent a command lists the first line of each, as a yes can't lift a deny rule, and gets no look. Run what you agree to yourself, then answer, or answer with another way. Your answer goes to the agent in the message itself, with who gave it, as auto mode trusts a message and not a file. An agent never approves or merges a PR. It lists the PRs in `merges.md` and asks, and the card offers to approve and merge them. The head commit of each is recorded when workshop asks, and the card shows it. That runs `workshop merge-listed <[repo/]key>`, which approves each one and merges it as `M` does, only at that commit, then tells the agent what merged. A listed PR behind its base is brought up to date as for `M`, and the agent is told only once none is waiting for checks. Pressing the card again meanwhile changes nothing. Where a PR has moved since, or no commit was recorded, it isn't merged, and workshop asks you again about that one, once, at its head now. If it moves again, the agent is told instead. After you answer, a card asks whether to keep the answer as a standing decision. Most answers are for one run, so only a yes adds it to the repo's standing decisions, as the question and your words. `workshop keep <[repo/]key> <text>` does the same. Tidy the line by hand if it reads badly.
 
+### What it keeps, and what it proposes
+
+Each answer you give at a stop is kept once, with the question, the repo, the ticket, the date, what you did (`answer`, `approve`, `reject`, `pass`, `retry` or a ticket `comment`) and your words, or the act where you gave none. It's `answers.jsonl` in workshop's state folder (`~/.local/state/workshop`) on this machine, and `workshop answers` shows it. Workshop never syncs or shares it, so nothing in it crosses machines, and it's never read as instructions. It holds what you typed as you typed it, secrets too. What the lead agent or a rule does isn't kept, nor are answers given in an agent's pane, `merge-listed`, or your say on a proposal.
+
+When you've answered something new, the next `tick` gives the latest 50 answers to the lead agent, which proposes a one-line standing decision where alike answers recur, or one answer plainly holds beyond its ticket. You're notified, and `workshop status` counts what's waiting. `workshop decisions` shows each with the answers behind it and the file it goes into. `workshop decisions go <number>` writes it under `## Standing decisions`, and `no <number>` stops it being proposed again, from any repo. Nothing is written without your `go`, and a line that looks like a secret is never written. A proposal isn't asked where it cites no kept answer, or one ticket's answer with no reason it reaches further, or an answer behind an earlier proposal, or where the file already has the line.
+
+It goes into the `workflow.md` that the repo of the newest cited answer reads. Where that repo reads none, `go` creates `~/.config/workshop/workflow.md`, which every repo without its own reads. A decision reaches another repo only where that repo reads the same file.
+
 Some stops need no judgement, so a rule takes them before the run parks. Nothing is sent to you or the ticket: the run goes on, its log on the board shows `rule_retried`, the events log says which rule, and `workshop stats` counts them. Each rule works once for each step of a run, and no retry, yours or the lead agent's, gives it another go. Pane busy is the exception: each agent start gets its own tries.
 
 | Rule | The stop | What happens |
@@ -526,9 +536,9 @@ Gates and talks with you are never taken, bar a frozen talk under the quiet rule
 Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
 - It never answers a gate, or anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
-- One look per question, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
+- One look per question, one for proposals when there are new answers, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
-- `[lead] enabled = false` turns it off.
+- `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
 
 ### Talk to the lead
 
