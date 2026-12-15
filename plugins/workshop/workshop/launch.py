@@ -9,17 +9,17 @@ import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .backlog import SNAPSHOT, github_repo
 from .boardview import Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
-from .pipeline import load
-from .profiles import choose
+from .pipeline import PipelineError, load
+from .profiles import cell_for, choose, floor_in, raise_to
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
+from .sources import CLAIMS, CiSource, EditableSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .store import SIZING, Run, Store
 from .throttle import hours_of
 from .tools import Tools
@@ -200,24 +200,51 @@ def bad_watch(cfg: dict[str, Any]) -> str:
 def ticket_pipeline(name: str, repo: dict[str, Any]) -> dict[str, Any]:
     return load(repo.get("pipeline", "ticket"), Path(repo["path"]).expanduser(), name)
 
-def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
+class BadFloor(Park):
+    """A ticket's profile floor can't be used, so the ticket is held unclaimed."""
+
+def floor_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
+    """The floor the ticket's description asks for, read without its comments, so only those who can edit it set one. A repo's own pipeline has none."""
+    repo = cfg["repos"][name]
+    if "pipeline" in repo:
+        return ""
+    source = cast(EditableSource, make_source(name, repo, cfg.get("jira", {})))
+    try:
+        floor = floor_in(source.body(key))
+    except PipelineError as bad:
+        raise BadFloor(f"{key}: {bad}") from bad
+    if floor:
+        size = size_of(engine, cfg, name, key)[0]
+        # A floor can reach a cell the ticket's size never would, so a broken one must hold this ticket alone.
+        if raise_to(cell_for(size), floor) != cell_for(size):
+            try:
+                choose(repo, size, Path(repo["path"]).expanduser(), name, floor)
+            except PipelineError as bad:
+                raise BadFloor(f"{key}: profile-floor {floor}: {bad}") from bad
+    return floor
+
+def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None, floor: str | None = None, said: str = "") -> Run:
+    """A floor already read is passed in, or it's read here. `said` is printed once the ticket's cell is settled."""
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, decided, budget = "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
+    floor = floor_of(engine, cfg, name, key) if floor is None else floor
     if "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:
         size, by = size_of(engine, cfg, name, key)
-        cell, settings, pipeline, replaced = choose(repo, size, path, name)
+        cell, settings, pipeline, replaced = choose(repo, size, path, name, floor)
         decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
     if below is None and repo.get("stack") and (reason := source.guard(key)):
         below = stack_on(engine, repo, name, reason)
     base = below.branch if below else repo.get("base", "main")
+    if said:
+        print(said)
     run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
-    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, decided=decided)
+    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, decided=decided, floor=floor)
     return run
 
 def size_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:

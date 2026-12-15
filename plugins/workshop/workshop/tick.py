@@ -12,7 +12,7 @@ from .boardview import waiting as runs_waiting
 from .chat import CHAT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
+from .launch import PATIENCE, BadFloor, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
 from .merging import finish_merges
 from .pipeline import PipelineError
 from .remind import remind
@@ -513,8 +513,12 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                     print(f"{name}: nothing starts here, {broken}")
                     break
                 checked = True
-            print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
-            begin(engine, cfg, name, key, below=below)
+            try:  # here and not around begin, so one ticket's floor never stops the rest
+                floor = floor_of(engine, cfg, name, key)
+            except BadFloor as bad:
+                skipped[f"{name}/{key}"] = str(bad)
+                continue
+            begin(engine, cfg, name, key, below=below, floor=floor, said=f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
             if no_room(engine, cfg):
                 save_skipped(skipped)
                 return

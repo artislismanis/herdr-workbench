@@ -1,4 +1,4 @@
-"""The delivery profile table: what a ticket's size and risk choose, as data in profiles.toml, which a repo can replace a cell of."""
+"""The delivery profile table: what a ticket's size, risk and floor choose, as data in profiles.toml, which a repo can replace a cell of."""
 
 import re
 import tomllib
@@ -13,6 +13,7 @@ FILE = SHIPPED.parent / "profiles.toml"
 CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # until the risk is rated at prepare
+FLOOR = "profile-floor:"  # a line of a ticket's description
 
 
 def shipped() -> dict[str, dict[str, Any]]:
@@ -30,6 +31,30 @@ def overrides(repo: dict[str, Any]) -> dict[str, Any]:
 
 def cell_for(size: str, risk: str = RISK) -> str:
     return f"{size if size in SIZES else UNSIZED}-{risk}"
+
+
+def raise_to(cell: str, floor: str) -> str:
+    """The cell, raised on each axis to the floor's where the floor's is higher. No floor leaves it."""
+    if not floor:
+        return cell
+    (size, risk), (least_size, least_risk) = cell.split("-"), floor.split("-")
+    return f"{max(size, least_size, key=SIZES.index)}-{max(risk, least_risk, key=RISKS.index)}"
+
+
+def floor_in(text: str) -> str:
+    """The lowest cell a ticket's description asks for, or "" with no floor line. Only a whole line counts, alone or wrapped as code, so a mention in a sentence sets none. A line that names no cell raises."""
+    floor = ""
+    for written in text.splitlines():
+        line = written.strip()
+        for before, after in (("`", "`"), ("{{", "}}")):
+            if line.startswith(before) and line.endswith(after):
+                line = line.removeprefix(before).removesuffix(after).strip()
+        if not line.lower().startswith(FLOOR):
+            continue
+        if (asked := line[len(FLOOR) :].strip()) not in CELLS:
+            raise PipelineError(f"the line {written.strip()!r} names no cell: they are {', '.join(CELLS)}")
+        floor = raise_to(floor or asked, asked)
+    return floor
 
 
 def check(name: str, cell: Any) -> None:
@@ -91,9 +116,9 @@ def table(repo: dict[str, Any], path: Path | None = None, repo_name: str = "") -
     return {name: (cell, build(name, cell, path, repo_name), name in mine) for name, cell in cells.items()}
 
 
-def choose(repo: dict[str, Any], size: str, path: Path | None = None, repo_name: str = "") -> tuple[str, dict[str, Any], dict[str, Any], bool]:
-    """The cell a ticket of this size gets, built alone, so one bad cell only stops the tickets that reach it: its name, settings, pipeline and whether the repo replaced it."""
-    name = cell_for(size)
+def choose(repo: dict[str, Any], size: str, path: Path | None = None, repo_name: str = "", floor: str = "") -> tuple[str, dict[str, Any], dict[str, Any], bool]:
+    """The cell a ticket of this size and floor gets, built alone, so one bad cell only stops the tickets that reach it: its name, settings, pipeline and whether the repo replaced it."""
+    name = raise_to(cell_for(size), floor)
     mine = overrides(repo)
     cell = mine.get(name, shipped()[name])
     return name, cell, build(name, cell, path, repo_name), name in mine

@@ -516,6 +516,28 @@ class Profiles(unittest.TestCase):
     def rules(self, pipeline):
         return {(s["id"], v): r["max"] for s in pipeline["steps"] for v, r in s.get("then", {}).items() if r.get("goto") == "implement" and s["kind"] != "copilot"}
 
+    def test_a_floor_is_a_whole_line_of_its_own(self):
+        for text, floor in (
+            ("profile-floor: M-medium", "M-medium"),
+            ("Why.\r\n\r\n  profile-floor:S-high  \r\nMore.", "S-high"),
+            ("`profile-floor: M-low`", "M-low"),
+            ("{{profile-floor: L-low}}", "L-low"),
+            ("Profile-Floor: L-high", "L-high"),
+            ("profile-floor: L-low\nprofile-floor: S-high", "L-high"),
+            ("A ticket can ask for one, for example `profile-floor: M-medium`. The delivery then runs it.", ""),
+            ("Write profile-floor: M-medium in the ticket.", ""),
+            ("`profile-floor: M-medium` is how you ask.", ""),
+            ("", ""),
+        ):
+            with self.subTest(text):
+                self.assertEqual(profiles.floor_in(text), floor)
+
+    def test_a_floor_line_that_names_no_cell_raises(self):
+        for line in ("profile-floor: XL-high", "profile-floor: M-meduim", "profile-floor:", "profile-floor: M-medium please", "`profile-floor: m`"):
+            with self.subTest(line):
+                with self.assertRaisesRegex(PipelineError, "names no cell: they are S-low"):
+                    profiles.floor_in(f"Text.\n{line}\n")
+
     def test_the_table_has_nine_cells_that_all_load(self):
         self.assertEqual(tuple(profiles.shipped()), profiles.CELLS)
         for name in profiles.CELLS:

@@ -252,6 +252,7 @@ class Filling(unittest.TestCase):
         source.ready.return_value = ready
         source.guard.return_value = ""
         source.held.return_value = []
+        source.body.return_value = ""
         with (
             cli_patch("read_limits"),
             cli_patch("advance_all"),
@@ -263,7 +264,7 @@ class Filling(unittest.TestCase):
             cli_patch("make_source", return_value=source),
             mock.patch("workshop.tick.ticket_pipeline"),
             cli_patch("running", side_effect=lambda _: started),
-            cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None: started.append(key)),
+            cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None, **_: started.append(key)),
         ):
             cli.tick(engine, {"repos": repos or {"r": {}}, "max_active": max_active, "max_waiting": max_waiting})
         return started
@@ -286,6 +287,7 @@ class Filling(unittest.TestCase):
         source.ready.return_value = ["1", "2"]
         source.guard.return_value = ""
         source.held.return_value = []
+        source.body.return_value = ""
         repos = {name: {"path": str(tmp / name)} for name in ("broken", "fine")}
         printed = io.StringIO()
         with (
@@ -302,6 +304,34 @@ class Filling(unittest.TestCase):
         self.assertIn("line 2", said[0])
         self.assertNotIn("broken: starting", printed.getvalue())
         self.assertEqual([c.args[:2] for c in engine.start.call_args_list], [("fine", "1"), ("fine", "2")])
+
+    def test_a_floor_that_isnt_a_cell_holds_its_ticket_and_the_next_one_starts(self):
+        engine = mock.Mock()
+        engine.store.all.return_value = []
+        engine.store.read.return_value = {}
+        engine.store.exists.return_value = False
+        engine.store.sized.return_value = "S"
+        engine.in_order.side_effect = lambda repo, keys: keys
+        engine.throttle.hold_new.return_value = ""
+        source = mock.Mock()
+        source.ready.return_value = ["1", "2", "3"]
+        source.guard.return_value = ""
+        source.held.return_value = []
+        # 2's floor reaches a cell the repo broke, which its size alone never would.
+        source.body.side_effect = {"1": "profile-floor: XL-high", "2": "profile-floor: M-medium", "3": "Fine."}.get
+        skipped, printed = {}, io.StringIO()
+        with (
+            cli_patch("make_source", return_value=source),
+            cli_patch("running", return_value=[]),
+            cli_patch("save_skipped", side_effect=skipped.update),
+            contextlib.redirect_stdout(printed),
+        ):
+            cli.start_ready(engine, {"repos": {"r": {"path": "/x", "profiles": {"M-medium": {"rounds": 0}}}}, "max_active": 9})
+        self.assertEqual([c.args[:2] for c in engine.start.call_args_list], [("r", "3")])
+        self.assertEqual(list(skipped), ["r/1", "r/2"])
+        self.assertIn("'profile-floor: XL-high' names no cell: they are S-low", skipped["r/1"])
+        self.assertIn("profile-floor M-medium: profiles.M-medium: rounds", skipped["r/2"])
+        self.assertEqual(printed.getvalue().splitlines(), ["r: starting 3"])
 
     def test_a_full_pile_starts_nothing_until_it_clears(self):
         stopped = mock.Mock(status="parked", pr="u", preparing=False)

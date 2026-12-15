@@ -162,6 +162,7 @@ EVENTS = {
             "size": Field("`S`, `M` or `L`, empty if the ticket had none"),
             "sized_by": Field("`prepare` from the sized event, `label` from the ticket's size label, `default` with neither"),
             "decided": Field("`workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did"),
+            "floor": Field("the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed", "2026-12-15"),
         },
     ),
     "proof": Event(

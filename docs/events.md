@@ -442,6 +442,7 @@ A delivery was given its profile cell, which sets its steps, models, effort, rou
 | `size` | always |  | `S`, `M` or `L`, empty if the ticket had none |
 | `sized_by` | always |  | `prepare` from the sized event, `label` from the ticket's size label, `default` with neither |
 | `decided` | always |  | `workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did |
+| `floor` | always | 2026-12-15 | the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed |
 
 ## `proof`
 
