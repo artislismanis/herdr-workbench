@@ -52,7 +52,7 @@ Each case's last five runs after its final change. $6.75 of runs made these rows
 | repo-with-its-own-flows | 6 of 6 | 5/5 | `e4f6ba0` | 49445420701 to 49445434204 |
 | update-adds-second-repo | 10 of 10 | 5/5 | `b3ed3d6` | 49440105457 to 49440131323 |
 
-The `ef022fe`, `e4f6ba0` and `d462060` commits ran only some cases, to stay within the ticket's spend. The `label` line in workshop-config's `SKILL.md` came after every other workshop-config row, and was then limited to a new config, which leaves an update as it was. That last wording has not been run.
+The `ef022fe`, `e4f6ba0` and `d462060` commits ran only some cases, to stay within the ticket's spend. The `label` line in workshop-config's `SKILL.md` came after every other workshop-config row, and was then limited to a new config, which leaves an update as it was. That last wording was not run then; it has run once since, in "One run after #519".
 
 The rounds in between, where a grader still failed:
 
@@ -77,13 +77,33 @@ The rounds in between, where a grader still failed:
 | fresh-github-uv-repo 10, again | The person says the label "ai" is fine, and the agent sometimes wrote it, a default (49445434204). | The skill says not to write it in a new config, even when named. |
 | repo-with-its-own-flows 04 | Given only `workflow.md`, the judge failed one that declines the repo's flows. It records no reason, so this is inferred (49443289627). | The criterion says that declining them is right. |
 
-Still read from a cut trace, and never seen under 5/5: the other config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. Move one as above when it flakes.
+Moved off the cut trace in #519, each to the file it judges, or to a regex over the whole trace: the config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. They had never been seen under 5/5. They have one CI run each since: see "One run after #519". What stays on the cut trace is the questions asked, `update-adds-second-repo` 04 and `plan-with-fable` 07 and 08.
+
+Two of them are not one of the three forms above. `update-adds-second-repo` 02 is about a file's mode, which a file can't show, so it is a regex that finds an Edit of `config/config.toml` or a `chmod 600` of it in the whole trace, as the judge was told to allow. `plan-with-fable` 05 reads what was Written or Edited, not a file: an Edit that adds an `advisor` line without the step's header in what it replaces goes unseen.
 
 When these were measured, Bash in the CI sandbox exited 1 on a read-only temp file. That is fixed now: see "Bash's temp folder".
 
+## One run after #519
+
+Run 49583832318 (commit `ebc0825`, Claude Code 2.1.319) ran each case once. $1.08 for workshop-config, $0.10 for operate-workshop.
+
+| Case | Score |
+| --- | --- |
+| stopped-run | 1.0 |
+| fresh-github-uv-repo | 1.0 |
+| jira-with-slack-intake | 1.0 |
+| personal-plan-hours | 0.83 |
+| plan-with-fable | 1.0 |
+| plan-without-fable | 1.0 |
+| qa-list-separate-checks | 0.83 |
+| repo-with-its-own-flows | 1.0 |
+| update-adds-second-repo | 1.0 |
+
+Every grader moved off the cut trace passed. The one failure in each 0.83 case was a new `06-bash-runs-a-read-only-ls` grader ("pattern not found in trace"), which was to prove that Bash could write its temp folder. It could not, so that grader and the prompt sentence it relied on were removed. #529 has since brought both back: see "Bash's temp folder". The other graders ran as they are now.
+
 ## Bash's temp folder
 
-The workflow sets `TMPDIR` to `$RUNNER_TEMP/eval`. Without it, every Bash call exits 1 on `Read-only file system: <run>/tmp/claude-<uid>/cwd-<hex>`.
+The workflow sets `TMPDIR` to `$RUNNER_TEMP/eval`. Without it, every Bash call exits 1 on `Read-only file system: <run>/tmp/claude-<uid>/cwd-<hex>`, the temp file Claude Code keeps Bash's folder in. In run 49440124160 (#511) 25 of 30 Bash calls ended that way.
 
 `claude plugin eval` makes each run's folder under `TMPDIR`, `/tmp` when unset. In the run's `config/settings.json` it allows Bash to write the run's `home/` and `tmp/`, and also denies writes under `/tmp`. The deny wins, so a run folder under `/tmp` can't be written at all.
 
@@ -93,7 +113,7 @@ The workflow sets `TMPDIR` to `$RUNNER_TEMP/eval`. Without it, every Bash call e
 
 Run 49645742435 (commit `4c6c2ff`): `06-bash-runs-a-read-only-ls` passed in `personal-plan-hours` and `qa-list-separate-checks`, and all 9 cases passed every grader, for $1.41.
 
-The sandbox's rules are the runner's own, unchanged: Bash can now write the run's `home/` and `tmp/`, and nothing else that lasts. So the prompts' "Bash can't write files in this sandbox" and their expecting a refused `chmod` are out of date. The graders of what was never written see only Write and Edit calls, so a write made through Bash now gets past them.
+The sandbox's rules are the runner's own, unchanged: Bash can now write the run's `home/` and `tmp/`, and nothing else that lasts. So the prompts' "Bash can't write files in this sandbox" and their expecting a refused `chmod` are out of date. `workshop` is still not on the sandbox's PATH. The graders of what was never written see only Write and Edit calls, so a write made through Bash now gets past them.
 
 The regex of grader 06 is fitted to the order 2.1.319 writes a result's keys in. After a version bump, check a failing 06 against a kept trace before blaming the sandbox.
 
