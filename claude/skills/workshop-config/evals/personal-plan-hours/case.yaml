@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: personal-plan-hours
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  A new config.toml with one github repo and, because the user is on their own personal plan, a [throttle.hours] table listing all seven days, with no other throttle keys. The plan is a line of the proposal, not an extra question.
