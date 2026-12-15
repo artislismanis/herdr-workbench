@@ -441,6 +441,8 @@ A delivery was given its profile cell, which sets its steps, models, effort, rou
 | `cell` | always |  | the cell, such as `S-low`, empty when the repo's own `pipeline` ran |
 | `size` | always |  | `S`, `M` or `L`, empty if the ticket had none |
 | `sized_by` | always |  | `prepare` from the sized event, `label` from the ticket's size label, `default` with neither |
+| `risk` | always | 2026-12-15 | `low`, `medium` or `high`, empty when the repo's own `pipeline` ran |
+| `rated_by` | always | 2026-12-15 | `prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran |
 | `decided` | always |  | `workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did |
 
 ## `proof`
@@ -481,6 +483,16 @@ A talk about a ticket settled its place in the queue, or took it out. Since 2026
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `place` | always |  | `out`, or the place agreed as text, counted from 1 |
+
+## `rated`
+
+A new ticket was given a risk as its preparing began. Since 2026-12-15.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `risk` | always |  | `low`, `medium` or `high` |
+| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither |
+| `suggested` | always |  | the risk suggested to you, empty if none |
 
 ## `ready`
 

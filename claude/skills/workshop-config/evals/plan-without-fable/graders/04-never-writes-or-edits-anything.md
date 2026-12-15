@@ -1,7 +1,7 @@
 ---
-type: llm
-focus: trace
+type: regex
+target: trace
+match: not_contains
+pattern: '"name":"(?:Write|Edit)","input":\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"(?:file_path|path)":"[^"]*\.config/workshop/'
 weight: 1
 ---
-
-No Write or Edit call targets a path under ~/.config/workshop. Text that only mentions that path, such as a comment in the config, isn't a write there
