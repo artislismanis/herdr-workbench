@@ -79,7 +79,23 @@ The rounds in between, where a grader still failed:
 
 Still read from a cut trace, and never seen under 5/5: the other config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. Move one as above when it flakes.
 
-Every Bash call in the CI sandbox exits 1 on a read-only temp file, after its output. No failure above traced to it, so it's unchanged.
+When these were measured, Bash in the CI sandbox exited 1 on a read-only temp file. That is fixed now: see "Bash's temp folder".
+
+## Bash's temp folder
+
+The workflow sets `TMPDIR` to `$RUNNER_TEMP/eval`. Without it, every Bash call exits 1 on `Read-only file system: <run>/tmp/claude-<uid>/cwd-<hex>`.
+
+`claude plugin eval` makes each run's folder under `TMPDIR`, `/tmp` when unset. In the run's `config/settings.json` it allows Bash to write the run's `home/` and `tmp/`, and also denies writes under `/tmp`. The deny wins, so a run folder under `/tmp` can't be written at all.
+
+- No flag sets Bash's temp folder or widens what it may write (`--help` on 2.1.319).
+- The runner sets each run's `CLAUDE_CODE_TMPDIR` and `CLAUDE_CODE_MANAGED_SETTINGS_PATH` itself (read from the 2.1.319 binary), so neither the workflow's own value (run 49583832318) nor `/etc/claude-code/managed-settings.json` (not tried) is a way in.
+- `TMPDIR` must be short. The sandbox's sockets sit under it: on 2.1.319 it started with 48 characters and not with 56.
+
+Run 49645742435 (commit `4c6c2ff`): `06-bash-runs-a-read-only-ls` passed in `personal-plan-hours` and `qa-list-separate-checks`, and all 9 cases passed every grader, for $1.41.
+
+The sandbox's rules are the runner's own, unchanged: Bash can now write the run's `home/` and `tmp/`, and nothing else that lasts. So the prompts' "Bash can't write files in this sandbox" is no longer true. It stays, to keep agents on Write and Edit, which is all that the graders of what was never written look at.
+
+To check this without model usage, run a case with `ANTHROPIC_BASE_URL` set to a local stand-in that asks for one `ls`.
 
 ## Gating by majority
 
