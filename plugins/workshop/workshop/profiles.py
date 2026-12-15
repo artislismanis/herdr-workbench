@@ -48,7 +48,7 @@ def floor_in(text: str) -> str:
     for written in text.splitlines():
         line = written.strip()
         if fence:
-            if fence in line:
+            if line.startswith(fence) if fence[0] in "`~" else fence in line:  # only Jira's can close mid-line
                 fence = ""
             continue
         if opened := FENCE.match(line):
@@ -58,7 +58,9 @@ def floor_in(text: str) -> str:
             continue
         for before, after in (("`", "`"), ("{{", "}}")):
             if line.startswith(before) and line.endswith(after):
-                line = line.removeprefix(before).removesuffix(after).strip()
+                inner = line.removeprefix(before).removesuffix(after)
+                if before not in inner and after not in inner:  # one wrapper round the whole line, not two spans
+                    line = inner.strip()
         if not line.lower().startswith(FLOOR):
             continue
         if (asked := line[len(FLOOR) :].strip()) not in CELLS:

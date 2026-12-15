@@ -534,6 +534,10 @@ class Profiles(unittest.TestCase):
             ("{noformat}\nprofile-floor: L-high\n{noformat}", ""),
             ("```\nprofile-floor: L-high\n```\nprofile-floor: S-medium", "S-medium"),
             ("{code}x = 1{code}\nprofile-floor: M-low", "M-low"),
+            ('```\nprint("```")\nprofile-floor: L-high\n```', ""),
+            ('~~~\nprint("~~~")\nprofile-floor: L-high\n~~~', ""),
+            ("`profile-floor: M-medium` or `x`", ""),
+            ("{{profile-floor: M-medium}} and more {{x}}", ""),
         ):
             with self.subTest(text):
                 self.assertEqual(profiles.floor_in(text), floor)
