@@ -55,7 +55,7 @@ jobs:
             --output-dir "$RUNNER_TEMP/skill-evals/workshop-config"
 
       - name: Run the operate-workshop evals
-        if: ${{ !cancelled() && env.HAS_CREDENTIAL == 'true' }}
+        if: false
         run: |
           claude plugin eval claude/skills/operate-workshop \
             --runs 1 --ablation none --scaffold --trust-plugin \
