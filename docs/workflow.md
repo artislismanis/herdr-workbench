@@ -129,7 +129,7 @@ On a `fix` or an agent's question, a plain comment of your own on the ticket cou
 |---|---|---|
 | Enter on `a` | `workshop retry <key>`, or `workshop approve <key>` at a gate | `/ai retry` |
 | Words on `a` | `workshop retry <key> <note>`, or `workshop reject <key> <note>` at a gate | Any comment |
-| Not on the board | `workshop pass <key>` | `/ai pass` |
+| Not on the board, unless a fix stopped on someone else's push | `workshop pass <key>` | `/ai pass` |
 | `d` | `workshop drop <key> [reason]` | `/ai drop`, or close the ticket |
 
 Gates are the exception: they're answered only from the board or the terminal, never from the ticket.

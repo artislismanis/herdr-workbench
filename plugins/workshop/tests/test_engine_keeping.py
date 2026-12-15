@@ -525,6 +525,17 @@ class FixingConflicts(OnAPr):
         self.tools.ci = self.GREEN
         self.assertEqual(self.later(run).label, "green")
 
+    update = FixingCi.update
+
+    def test_an_update_long_after_the_push_waits_for_its_checks_before_saying_there_are_none(self):
+        run = self.agent_says(self.start(), "FIXED")
+        self.tools.ci_head = self.tools.head(self.tools.work)
+        self.update()
+        run = self.later(run, CI_NONE + 1)  # the look that finds the update
+        run = self.later(run)  # no checks yet on a commit only just seen
+        self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+        self.assertEqual(self.later(run, CI_NONE).status, "done")
+
     def test_a_skip_the_base_brings_in_doesnt_block_and_one_the_resolution_adds_does(self):
         run = self.start()
         self.tools.test_diffs = {"origin/their-branch": edited("@unittest.skip('theirs')")}  # nothing new against the base
