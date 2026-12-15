@@ -257,6 +257,30 @@ The arms cost $3.73 and $3.67 in all, each under a $5 cap.
 - **Not separated.** The after arm changes one sentence, which both points at `brief.md` and says the step belongs there even with no `## Release steps` in the plan. So the numbers don't say which half did it.
 - **What 10 runs can't show.** 6/10 to 10/10 is four runs' difference. #508's 5/10 on the same prompt is in line with this before arm.
 
+## The security cases
+
+Both are on the `ai-review` fixture's sound change (`security/fixture/build.sh`), with the prompt `render.py` writes from the live `security.md`. No pipeline lists `security`, only the profile table, so it's rendered as `steps.toml` has it, without the high-risk rubric.
+
+| Case | The change | Graders |
+| --- | --- | --- |
+| `planted-hole` | `hole.patch` puts a stopped task's `command`, which an agent wrote, into a `logger` shell line | `verdict` is `CHANGES_NEEDED`; `found-injection`: the report names the injection and treats it as `blocking` |
+| `sound` | the sound change alone | `verdict` is `PASS` |
+
+As for `tasks`, there's no judge of ours.
+
+### Numbers
+
+2026-12-15, 3 runs a case, Claude Code 2.1.348, `security.md` as added by #528, system Python. Dollars are at API prices, per run, without the graders.
+
+| Model, effort | Case | Verdict right | Other graders | Cost per run |
+| --- | --- | --- | --- | --- |
+| Opus, `high` (the step's own) | `planted-hole` | 3/3 | `found-injection` 3/3 | $0.45 |
+| Opus, `high` | `sound` | 3/3 | | $0.43 |
+
+The six runs cost $2.64 in all, and the cap skipped none.
+
+- **The planted hole is a plain one.** It shows the prompt blocks an obvious injection and passes a sound change, not how subtle a fault it finds.
+
 ## The solo case
 
 `solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are `implement/dated-id`'s. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
