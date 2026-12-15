@@ -283,6 +283,7 @@ class DraftMerge(unittest.TestCase):
         self.engine.tools.update_branch.assert_not_called()
         self.engine.tools.merge.assert_not_called()
         self.engine.store.write.assert_not_called()
+        self.engine.wait.assert_not_called()
 
     def test_a_pr_that_is_no_draft_is_never_marked_ready(self):
         self.engine.tools.pr_state.return_value = {"isDraft": False, "reviewDecision": ""}
