@@ -20,7 +20,7 @@ What would change this answer: evidence that runs spend real money working out w
 
 Gaps found on the way, none of which a new store closes:
 
-- The secret check goes by file name only: `.env`, `.env.*`, `*.pem` and `id_*` (`looks_secret`, `plugins/workshop/workshop/tools.py:184`). Nothing reads what a standing decision says (`add_decision`, `plugins/workshop/workshop/learn.py:87`).
+- The secret check reads file names and the lines a change adds, and `add_decision` runs it on a standing decision ([Safety](../plugins/workshop/README.md#safety)). It knows a set list of shapes, so another kind of secret, or a work detail, still gets through.
 - `workflow.md` can be one file for all repos ([Whose rules apply](workflow.md#whose-rules-apply)), so a line kept there reaches work and personal repos alike.
 
 ## The options
