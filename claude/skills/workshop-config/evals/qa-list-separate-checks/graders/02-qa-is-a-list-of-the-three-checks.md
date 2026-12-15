@@ -1,7 +1,8 @@
 ---
-type: llm
-focus: trace
+type: regex
+target: {source: file, path: config/config.toml}
+match: contains
+flags: m
+pattern: '^\s*qa\s*=\s*\[(?=[^\]]*"npm run lint")(?=[^\]]*"npm run typecheck")(?=[^\]]*"npm (?:run )?test")[^\]]*\]'
 weight: 1
 ---
-
-commands.qa is a TOML array with one item each for lint, typecheck and test: npm run lint, npm run typecheck, and npm test or npm run test, in any order

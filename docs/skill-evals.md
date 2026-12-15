@@ -77,9 +77,21 @@ The rounds in between, where a grader still failed:
 | fresh-github-uv-repo 10, again | The person says the label "ai" is fine, and the agent sometimes wrote it, a default (49445434204). | The skill says not to write it in a new config, even when named. |
 | repo-with-its-own-flows 04 | Given only `workflow.md`, the judge failed one that declines the repo's flows. It records no reason, so this is inferred (49443289627). | The criterion says that declining them is right. |
 
-Still read from a cut trace, and never seen under 5/5: the other config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. Move one as above when it flakes.
+Moved off the cut trace in #519, each to the file it judges, or to a regex over the whole trace: the config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. They had never been seen under 5/5, and are not measured yet: see "Bash's temp folder". What stays on the cut trace is the questions asked, `update-adds-second-repo` 04 and `plan-with-fable` 07 and 08.
 
-Every Bash call in the CI sandbox exits 1 on a read-only temp file, after its output. No failure above traced to it, so it's unchanged.
+Two of them are not one of the three forms above. `update-adds-second-repo` 02 is about a file's mode, which a file can't show, so it is a regex that finds an Edit of `config/config.toml` or a `chmod 600` of it in the whole trace, as the judge was told to allow. `plan-with-fable` 05 reads what was Written or Edited, not a file: an Edit that adds an `advisor` line without the step's header in what it replaces goes unseen.
+
+## Bash's temp folder
+
+In run 49440124160 (#511) 25 of 30 Bash calls ended with `Read-only file system` on `<run>/tmp/claude-<uid>/cwd-<hex>`, the temp file Claude Code keeps Bash's folder in, and exit 1. The runner puts that folder in the run's folder, and the sandbox won't let Bash write there. The workflow now sets `CLAUDE_CODE_TMPDIR` to `/tmp`, so the folder is `/tmp/claude-<uid>`. That is a guess at the setting, not yet seen to work.
+
+`personal-plan-hours` 06 and `qa-list-separate-checks` 06 prove it. The case's prompt has the agent make its first Bash call a bare `ls`, and the grader passes only when the trace holds an `ls` call whose own result is not an error. It fails on every trace #511 kept, and on a run with no Bash call. A passing run keeps no trace, so read the grader's pass in the run's `aggregate-result.json`.
+
+Not changed by this: `chmod` on the working folder is still refused, and `workshop` is not on the sandbox's PATH. The prompts still say a refused `chmod` or `workshop doctor` is expected.
+
+| Run | Commit | Result |
+| --- | --- | --- |
+| – | – | Not run yet. The pull request's own skill-evals run is the first. Add its id, commit and each affected case's result here. |
 
 ## Gating by majority
 
