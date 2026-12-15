@@ -2,12 +2,14 @@ import isolation  # noqa: F401
 import contextlib
 import fcntl
 import io
+import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -18,10 +20,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
-from workshop.pipeline import load  # noqa: E402
+from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
-from workshop.store import SIZING, Run, Store  # noqa: E402
+from workshop.store import SIZING, Run, Store, run_from  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 
 
@@ -704,6 +706,77 @@ class FollowUp(unittest.TestCase):
             with cli_patch("make_source", return_value=jira), self.assertRaises(KeyError):
                 cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         jira.hand_on_new.assert_not_called()
+
+class BeginByProfile(unittest.TestCase):
+    """A ticket delivery gets its steps, models, round cap and budget from the cell its size picks."""
+
+    def begin(self, repo=None, sized="", label="", cfg=None):
+        engine = mock.Mock()
+        engine.store.sized.return_value = sized
+        engine.store.exists.return_value = False
+        with cli_patch("make_source") as tickets, cli_patch("prepare_source") as prepared:
+            tickets.return_value.guard.return_value = ""
+            prepared.return_value.size.return_value = label
+            cli.begin(engine, {"repos": {"r": {"path": "/x", **(repo or {})}}, "review": {"copilot": True}, **(cfg or {})}, "r", "7")
+        return engine.start.call_args, engine.store.event.call_args
+
+    def steps(self, call):
+        return {s["id"]: s for s in call.args[4]["steps"]}
+
+    def test_an_s_ticket_gets_s_low(self):
+        call, event = self.begin(sized="S")
+        by = self.steps(call)
+        self.assertNotIn("copilot", by)
+        self.assertEqual((by["tasks"]["model"], by["tasks"]["effort"], by["implement"]["model"], by["implement"]["advisor"], by["ai-review"]["model"], by["ai-review"]["effort"]), ("sonnet", "medium", "sonnet", "", "opus", "high"))
+        self.assertEqual(by["ai-review"]["then"]["CHANGES_NEEDED"]["max"], 1)
+        self.assertEqual(call.kwargs["budget"], 5)
+        self.assertEqual(event.args[1:], ("profiled",))
+        self.assertEqual(event.kwargs, {"cell": "S-low", "size": "S", "sized_by": "prepare", "decided": "workshop"})
+
+    def test_no_size_gets_m_low_which_is_todays_ticket_pipeline_with_only_its_budget_new(self):
+        call, event = self.begin()
+        self.assertEqual(call.args[4], load("ticket"))
+        self.assertEqual(call.kwargs["budget"], 10)
+        self.assertEqual((event.kwargs["cell"], event.kwargs["size"], event.kwargs["sized_by"]), ("M-low", "", "default"))
+
+    def test_an_l_ticket_gets_l_low(self):
+        call, _ = self.begin(sized="L")
+        implement = self.steps(call)["implement"]
+        self.assertEqual((implement["model"], implement["effort"], call.kwargs["budget"]), ("opus", "medium", 20))
+
+    def test_the_size_label_stands_in_where_prepare_logged_none(self):
+        call, event = self.begin(label="S")
+        self.assertEqual((event.kwargs["cell"], event.kwargs["sized_by"], call.kwargs["budget"]), ("S-low", "label", 5))
+
+    def test_a_repo_override_changes_its_cell_and_leaves_the_others(self):
+        repo = {"profiles": {"S-low": {"rounds": 2, "max_usd": 7}}}
+        call, event = self.begin(repo, sized="S")
+        self.assertEqual((event.kwargs["decided"], call.kwargs["budget"]), ("repo", 7))
+        self.assertIn("copilot", self.steps(call))
+        call, event = self.begin(repo, sized="L")
+        self.assertEqual((event.kwargs["decided"], call.kwargs["budget"]), ("workshop", 20))
+
+    def test_a_repo_that_sets_a_pipeline_gets_it_and_none_of_the_table(self):
+        with cli_patch("load", return_value={"name": "mine", "steps": [{"id": "x", "kind": "draft_pr"}]}):
+            call, event = self.begin({"pipeline": "mine", "profiles": {"S-low": {"rounds": 0}}}, sized="S")
+        self.assertEqual((call.args[4]["name"], call.kwargs["budget"]), ("mine", 0.0))
+        self.assertEqual(event.kwargs, {"cell": "", "size": "", "sized_by": "", "decided": "pipeline"})
+
+    def test_a_repo_without_copilot_still_loses_the_copilot_step_whatever_the_cell_says(self):
+        call, _ = self.begin(sized="L", cfg={"review": {"copilot": False}})
+        self.assertNotIn("copilot", self.steps(call))
+        call, _ = self.begin(sized="L")
+        self.assertIn("copilot", self.steps(call))
+
+    def test_a_bad_cell_stops_a_ticket_that_reaches_it_before_the_claim(self):
+        with self.assertRaises(PipelineError):
+            self.begin({"profiles": {"S-low": {"rounds": 0}}}, sized="S")
+
+    def test_a_run_saved_before_profiles_still_loads_with_no_cell_budget(self):
+        saved = json.loads(json.dumps(asdict(cli.Run(repo="r", key="1", repo_path="/x", base="main", pipeline={"steps": []}))))
+        del saved["cell_usd"]
+        self.assertEqual(run_from(json.dumps(saved)).cell_usd, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

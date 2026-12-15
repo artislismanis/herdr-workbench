@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import copy
+import json
 import os
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import profiles  # noqa: E402
 from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
 
 
@@ -505,3 +507,105 @@ class StepLists(unittest.TestCase):
         (self.repo / ".workshop" / "prompts" / "ai-review.md").write_text("The team's.\n")
         self.assertTrue(prompt_text("ai-review.md", self.repo, "r").startswith("Just mine, here."))
         self.assertEqual((prompt_source("ai-review.md", self.repo, "r"), prompt_source("ai-review.md", self.repo, "other")), ("yours for this repo", "repo"))
+
+
+class Profiles(unittest.TestCase):
+    def cell(self, name):
+        return profiles.build(name, profiles.shipped()[name])
+
+    def rules(self, pipeline):
+        return {(s["id"], v): r["max"] for s in pipeline["steps"] for v, r in s.get("then", {}).items() if r.get("goto") == "implement" and s["kind"] != "copilot"}
+
+    def test_the_table_has_nine_cells_that_all_load(self):
+        self.assertEqual(tuple(profiles.shipped()), profiles.CELLS)
+        for name in profiles.CELLS:
+            with self.subTest(name):
+                self.cell(name)
+
+    def test_m_low_is_the_ticket_pipeline_as_it_is_today(self):
+        self.assertEqual(self.cell("M-low"), load("ticket"))
+
+    def test_s_low_is_light_but_keeps_the_review_on_opus_high(self):
+        found = self.cell("S-low")
+        by = {s["id"]: s for s in found["steps"]}
+        self.assertEqual([s["id"] for s in found["steps"]], [s["id"] for s in load("ticket")["steps"] if s["kind"] != "copilot"])
+        self.assertEqual([(by[i]["model"], by[i]["effort"]) for i in ("tasks", "implement", "ai-review")], [("sonnet", "medium"), ("sonnet", "medium"), ("opus", "high")])
+        self.assertFalse(by["implement"]["advisor"])
+        self.assertEqual(set(self.rules(found).values()), {1})
+
+    def test_the_round_cap_leaves_the_copilot_round_and_ci_reruns_alone(self):
+        found = self.cell("M-high")
+        self.assertEqual(set(self.rules(found).values()), {3})
+        by = {s["id"]: s for s in found["steps"]}
+        self.assertEqual(by["copilot"]["then"]["COMMENTS"]["max"], 1)
+        self.assertEqual(by["approve"]["then"]["REJECTED"]["max"], 2)
+
+    def test_the_high_cells_add_the_approve_gate_after_tasks(self):
+        for name in ("M-high", "L-high"):
+            ids = [s["id"] for s in load("ticket")["steps"]]
+            self.assertEqual([s["id"] for s in self.cell(name)["steps"]], ids[:1] + ["approve"] + ids[1:])
+
+    def test_l_low_builds_on_opus_medium(self):
+        by = {s["id"]: s for s in self.cell("L-low")["steps"]}
+        self.assertEqual((by["implement"]["model"], by["implement"]["effort"]), ("opus", "medium"))
+
+    def test_a_cell_that_is_wrong_fails_when_built(self):
+        for cell, text in (({"steps": ["tasks", "nope"]}, "no step called nope"), ({"step": {"tasks": {"effort": "max"}}}, "effort must be"), ({"rounds": 0}, "rounds"), ({"rounds": True}, "rounds"), ({"max_usd": -1}, "max_usd"), ({"max_usd": "5"}, "max_usd"), ({"pipeline": "Bad name"}, "pipeline name"), ({"pipeline": "none-such"}, "no pipeline called"), ({"prepare": "prepar"}, "no pipeline called prepar"), ({"extra": 1}, "takes only")):
+            with self.subTest(cell):
+                with self.assertRaisesRegex(PipelineError, text):
+                    profiles.build("S-low", cell)
+
+    def test_a_repos_override_replaces_one_whole_cell(self):
+        repo = {"profiles": {"S-low": {"rounds": 2, "max_usd": 7}}}
+        found = profiles.table(repo)
+        self.assertEqual([name for name, (_, _, replaced) in found.items() if replaced], ["S-low"])
+        self.assertEqual(found["S-low"][0], {"rounds": 2, "max_usd": 7})
+        self.assertIn("copilot", [s["id"] for s in found["S-low"][1]["steps"]])  # nothing of workshop's S-low is left
+        self.assertEqual(found["S-medium"][0], profiles.shipped()["S-medium"])
+
+    def test_a_cell_changes_a_repos_own_ticket_pipeline_and_keeps_what_it_added(self):
+        folder = Path(tempfile.mkdtemp())
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder / "none"), "WORKSHOP_REPOS": str(folder / "repos"), "WORKSHOP_PROMPTS": str(folder / "prompts")})
+        env.start()
+        self.addCleanup(env.stop)
+        repo = folder / "repo"
+        (repo / ".workshop" / "pipelines").mkdir(parents=True)
+        (repo / ".workshop" / "pipelines" / "ticket.toml").write_text('steps = ["tasks", "implement", "security", "qa", "open-pr", "copilot"]\n[step.security]\nkind = "agent"\nprompt = "tasks.md"\nfresh = true\n[step.qa.then]\nFAILED = { goto = "implement", max = 3 }\n')
+        base = load("ticket", repo, "r")
+        self.assertEqual(profiles.build("M-low", profiles.shipped()["M-low"], repo, "r"), base)
+        for name, want in (("S-low", ["tasks", "implement", "security", "qa", "open-pr"]), ("M-high", ["tasks", "approve", "implement", "security", "qa", "open-pr", "copilot"])):
+            with self.subTest(name):
+                self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], want)
+
+    def test_every_cell_takes_a_repos_ticket_pipeline_that_lacks_tasks_or_has_approve(self):
+        folder = Path(tempfile.mkdtemp())
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder / "none"), "WORKSHOP_REPOS": str(folder / "repos"), "WORKSHOP_PROMPTS": str(folder / "prompts")})
+        env.start()
+        self.addCleanup(env.stop)
+        repo = folder / "repo"
+        (repo / ".workshop" / "pipelines").mkdir(parents=True)
+        ticket = repo / ".workshop" / "pipelines" / "ticket.toml"
+        for steps, refused in ((["implement", "qa", "ai-review", "open-pr"], ("M-high", "L-high")), (["tasks", "approve", "implement", "open-pr"], ())):
+            ticket.write_text(f"steps = {json.dumps(steps)}\n")
+            for name in profiles.CELLS:
+                with self.subTest(name, steps=steps):
+                    if name in refused:  # the gate approves the tasks, so it's never silently left out
+                        with self.assertRaisesRegex(PipelineError, rf"insert approve after tasks.*profiles\.{name}\]"):
+                            profiles.build(name, profiles.shipped()[name], repo, "r")
+                    else:
+                        self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], steps)
+
+    def test_a_malformed_cell_is_a_pipeline_error_and_never_another(self):
+        for cell in ({"step": {"tasks": "x"}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": {"goto": "implement"}}}}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": 3}}}}, {"drop": "copilot"}, {"insert": {"approve": "nowhere"}}, {"steps": ["tasks"], "drop": ["tasks"]}):
+            with self.subTest(cell):
+                with self.assertRaises(PipelineError):
+                    profiles.build("S-low", cell)
+
+    def test_an_override_for_no_cell_is_refused(self):
+        with self.assertRaisesRegex(PipelineError, "isn't a cell"):
+            profiles.table({"profiles": {"XL-low": {}}})
+        with self.assertRaisesRegex(PipelineError, "a table"):
+            profiles.table({"profiles": "S-low"})
+
+    def test_a_ticket_with_no_size_gets_m_and_risk_stays_low(self):
+        self.assertEqual([profiles.cell_for(size) for size in ("S", "M", "L", "")], ["S-low", "M-low", "L-low", "M-low"])
