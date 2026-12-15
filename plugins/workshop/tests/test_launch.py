@@ -703,10 +703,6 @@ class FollowUp(unittest.TestCase):
                 cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         jira.hand_on_new.assert_not_called()
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class BeginByProfile(unittest.TestCase):
     """A ticket delivery gets its steps, models, round cap and budget from the cell its size picks."""
 
@@ -776,3 +772,7 @@ class BeginByProfile(unittest.TestCase):
         saved = json.loads(json.dumps(asdict(cli.Run(repo="r", key="1", repo_path="/x", base="main", pipeline={"steps": []}))))
         del saved["cell_usd"]
         self.assertEqual(run_from(json.dumps(saved)).cell_usd, 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

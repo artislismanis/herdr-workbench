@@ -10,7 +10,7 @@ from .pipeline import SHIPPED, SIZES, PipelineError, expand, raw, validate
 RISKS = ("low", "medium", "high")
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
-CELL_KEYS = {"prepare", "pipeline", "steps", "step", "rounds", "max_usd"}
+CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # until the risk is rated at prepare
 
@@ -44,8 +44,18 @@ def check(name: str, cell: Any) -> None:
         raise PipelineError(f"{where}: rounds is a whole number, 1 or more")
     if "max_usd" in cell and (isinstance(cell["max_usd"], bool) or not isinstance(cell["max_usd"], (int, float)) or not cell["max_usd"] >= 0):
         raise PipelineError(f"{where}: max_usd is a number, 0 or more")
-    if "step" in cell and not isinstance(cell["step"], dict):
-        raise PipelineError(f"{where}: step is a table of step settings")
+    if "drop" in cell and not (isinstance(cell["drop"], list) and all(isinstance(i, str) for i in cell["drop"])):
+        raise PipelineError(f"{where}: drop is a list of step ids")
+    if "insert" in cell and not (isinstance(cell["insert"], dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in cell["insert"].items())):
+        raise PipelineError(f"{where}: insert is a table of step = \"the step it goes after\"")
+    if "steps" in cell and ("drop" in cell or "insert" in cell):
+        raise PipelineError(f"{where}: steps replaces the list, so drop and insert can't go with it")
+    if "step" in cell and not (isinstance(cell["step"], dict) and all(isinstance(t, dict) for t in cell["step"].values())):
+        raise PipelineError(f"{where}: step is a table of step settings, a table for each step")
+
+
+def where_of(name: str) -> str:
+    return f"profiles.{name}"
 
 
 def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str = "") -> dict[str, Any]:
@@ -54,15 +64,21 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
     if cell.get("prepare", "none") != "none":
         raw(cell["prepare"], path, repo)  # a name no pipeline has fails here
     base = raw(cell.get("pipeline", "ticket"), path, repo)
+    steps = list(cell["steps"]) if "steps" in cell else [i for i in base["steps"] if not isinstance(i, str) or i not in cell.get("drop", [])]
+    for new, after in cell.get("insert", {}).items():
+        if after not in steps:
+            raise PipelineError(f"{where_of(name)}: insert {new} after {after}, which isn't a step of the pipeline")
+        steps.insert(steps.index(after) + 1, new)
     tables = base.get("step", {})
     mine = cell.get("step", {})
-    merged = {id: tables.get(id, {}) | mine.get(id, {}) for id in tables.keys() | mine.keys()}
-    pipeline = expand({k: v for k, v in base.items() if k != "step"} | {"steps": cell.get("steps", base["steps"])} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket"))
-    for step in pipeline["steps"]:
-        for rule in step.get("then", {}).values():
-            if rule.get("goto") == "implement" and step["kind"] != "copilot":
-                rule["max"] = cell.get("rounds", rule["max"])
-    return validate(pipeline)
+    merged = {id: tables.get(id, {}) | mine.get(id, {}) for id in tables.keys() | mine.keys() if id not in cell.get("drop", [])}
+    pipeline = validate(expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket")))
+    if "rounds" in cell:
+        for step in pipeline["steps"]:
+            for rule in step.get("then", {}).values():
+                if rule.get("goto") == "implement" and step["kind"] != "copilot":
+                    rule["max"] = cell["rounds"]
+    return pipeline
 
 
 def table(repo: dict[str, Any], path: Path | None = None, repo_name: str = "") -> dict[str, tuple[dict[str, Any], dict[str, Any], bool]]:

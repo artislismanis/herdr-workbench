@@ -173,6 +173,15 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 |---|---|
 | `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `proof`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for green checks on the draft and sends red back to `implement`, and `copilot` when `[review] copilot` is on |
 | `gated` | The same, with your approval after `tasks` |
+| `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort with no advisor. A repo opts in. There's no plan gate, so `gated` has no solo twin |
+| `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
+| `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR |
+| `fix-ci` | `fix-ci`, an agent finding why your PR's CI fails and fixing it, then `qa`, then `ci`, which pushes and watches the checks |
+| `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
+| `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
+| `sweep-learn` | The same, from the rounds that failed on the repo, which workshop gathers for it. It proposes guards and standing decisions |
+| `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L |
+| `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M |
 
 A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size picks, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review` or a failing CI can send the work back to `implement` (`rounds`), and the run's budget (`max_usd`). The copilot round, CI reruns and the approve gate's revisions keep their own limits. Risk isn't rated yet, so every ticket is low:
 
@@ -187,7 +196,7 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 
 The size is the one logged when the ticket was prepared. With none, it's the ticket's size label, and failing that M, so a ticket with no size runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, where the size came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
-A repo replaces a whole cell, not single keys, with a table named for it. A cell takes `pipeline` (what it starts from, default `ticket`), `steps`, `step` tables as a pipeline's `[step.<name>]` tables, `rounds`, `max_usd` and `prepare`, which doctor shows but nothing reads yet. The other eight cells stay workshop's. A cell with an unknown step, a bad effort, round count or budget fails `workshop doctor`, and a ticket that reaches it won't start.
+A repo replaces a whole cell, not single keys, with a table named for it. A cell takes `pipeline` (what it starts from, default `ticket`), `steps` (a whole new list), or `drop` and `insert` to change the pipeline's own list, `step` tables as a pipeline's `[step.<name>]` tables, `rounds`, `max_usd` and `prepare`, which doctor shows but nothing reads yet. The other eight cells stay workshop's. A cell with an unknown step, a bad effort, round count or budget fails `workshop doctor`, and a ticket that reaches it won't start.
 
 ```toml
 [repos.my-app.profiles.S-low]
@@ -195,15 +204,6 @@ rounds = 2
 max_usd = 6
 step.implement = { model = "sonnet", effort = "high" }
 ```
-| `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort with no advisor. A repo opts in. There's no plan gate, so `gated` has no solo twin |
-| `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
-| `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR |
-| `fix-ci` | `fix-ci`, an agent finding why your PR's CI fails and fixing it, then `qa`, then `ci`, which pushes and watches the checks |
-| `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
-| `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
-| `sweep-learn` | The same, from the rounds that failed on the repo, which workshop gathers for it. It proposes guards and standing decisions |
-| `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L |
-| `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M |
 
 `ticket_stage` names the stage the ticket itself stands for. It has no steps yet, so it leads the Workflow panel with the ticket, and it counts in the strip. Any step can set `stage`, and the Workflow panel groups by it. It's a free name, so use your own, and leave it out for a flat list. The shipped pipelines use Build, Test and Deploy, from [the AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
 

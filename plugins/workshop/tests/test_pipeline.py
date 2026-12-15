@@ -532,6 +532,26 @@ class Profiles(unittest.TestCase):
         self.assertIn("copilot", [s["id"] for s in found["S-low"][1]["steps"]])  # nothing of workshop's S-low is left
         self.assertEqual(found["S-medium"][0], profiles.shipped()["S-medium"])
 
+    def test_a_cell_changes_a_repos_own_ticket_pipeline_and_keeps_what_it_added(self):
+        folder = Path(tempfile.mkdtemp())
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder / "none"), "WORKSHOP_REPOS": str(folder / "repos"), "WORKSHOP_PROMPTS": str(folder / "prompts")})
+        env.start()
+        self.addCleanup(env.stop)
+        repo = folder / "repo"
+        (repo / ".workshop" / "pipelines").mkdir(parents=True)
+        (repo / ".workshop" / "pipelines" / "ticket.toml").write_text('steps = ["tasks", "implement", "security", "qa", "open-pr", "copilot"]\n[step.security]\nkind = "agent"\nprompt = "tasks.md"\nfresh = true\n[step.qa.then]\nFAILED = { goto = "implement", max = 3 }\n')
+        base = load("ticket", repo, "r")
+        self.assertEqual(profiles.build("M-low", profiles.shipped()["M-low"], repo, "r"), base)
+        for name, want in (("S-low", ["tasks", "implement", "security", "qa", "open-pr"]), ("M-high", ["tasks", "approve", "implement", "security", "qa", "open-pr", "copilot"])):
+            with self.subTest(name):
+                self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], want)
+
+    def test_a_malformed_cell_is_a_pipeline_error_and_never_another(self):
+        for cell in ({"step": {"tasks": "x"}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": {"goto": "implement"}}}}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": 3}}}}, {"drop": "copilot"}, {"insert": {"approve": "nowhere"}}, {"steps": ["tasks"], "drop": ["tasks"]}):
+            with self.subTest(cell):
+                with self.assertRaises(PipelineError):
+                    profiles.build("S-low", cell)
+
     def test_an_override_for_no_cell_is_refused(self):
         with self.assertRaisesRegex(PipelineError, "isn't a cell"):
             profiles.table({"profiles": {"XL-low": {}}})
