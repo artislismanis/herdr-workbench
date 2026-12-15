@@ -25,7 +25,7 @@ Gaps found on the way, none of which a new store closes:
 
 ## The options
 
-"Today" is Standing decisions, the learn sweep, `CLAUDE.md` and Claude Code's auto memory. herdr-workbench has no `CLAUDE.md` or `REVIEW.md` (`git ls-files | grep -E '(CLAUDE|REVIEW)\.md'` prints nothing). Its event log holds no `decision_kept` or `correction` event, and no `committed` event with a held or secret file.
+"Today" is Standing decisions, the learn sweep, `CLAUDE.md` and Claude Code's auto memory. When this was written, herdr-workbench had no `CLAUDE.md` or `REVIEW.md`. #538 has since added a root `CLAUDE.md`. Its event log holds no `decision_kept` or `correction` event, and no `committed` event with a held or secret file.
 
 | Option | What's remembered, who approves | Secrets: deny check on writes | Work and personal apart | Cost per run | Reviewable place | What a later step misses |
 | --- | --- | --- | --- | --- | --- | --- |
