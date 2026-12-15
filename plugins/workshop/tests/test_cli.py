@@ -29,6 +29,7 @@ def merging_engine(**more):
     engine = mock.Mock(**more)
     engine.store.read.return_value = {}
     engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
+    engine.tools.stale_below.return_value = None
     engine.clock.return_value = 1000.0
     engine.tools.required_checks.return_value = []
     return engine
@@ -406,6 +407,132 @@ class StackedMerge(unittest.TestCase):
             self.merge(pending, cancelled, head="def5678")
         with self.assertRaisesRegex(ToolError, "didn't merge .*: cancelled"):
             self.merge(pending, cancelled)
+
+class StackLayers(unittest.TestCase):
+    """What GitHub merges along with a stacked PR: each open one below it, compared with its own base."""
+
+    URL = "https://github.com/o/r/pull/3"
+
+    def below(self, position, behind=(), merged=()):
+        """PRs 1 to 3, bottom first, each on the one before, with PR 3 at position, or in no stack for None. behind is how far each branch is behind its base."""
+        layers = [{"number": n, "state": "closed" if n in merged else "open", "html_url": f"https://github.com/o/r/pull/{n}", "head": {"ref": f"layer{n}", "sha": f"sha{n}"}, "base": {"ref": "main" if n == 1 or n - 1 in merged else f"layer{n - 1}"}} for n in (1, 2, 3)]
+        slim = lambda layer: {key: layer[key] for key in ("number", "state")}  # noqa: E731  # the list's layers
+        other = {"number": 6, "open": True, "pull_requests": [{"number": 5, "state": "open"}]}
+        mine = {"number": 7, "open": True, "pull_requests": [slim(layer) for layer in layers[3 - position:]]} if position else None
+        stacks = [other, mine] if mine else [other]
+
+        def answer(*argv):
+            if argv[2] == "repos/o/r/stacks":
+                return [stacks]
+            if argv[2] == "repos/o/r/stacks/7":
+                return {"number": 7, "base": {"ref": "main"}, "pull_requests": layers}
+            head = argv[2].rsplit("...", 1)[1]
+            return {"behind_by": dict(behind).get(head, 0), "base_commit": {"sha": "base1"}}
+
+        with mock.patch("workshop.tools.run_json", side_effect=answer) as asked:
+            from workshop.tools import Tools
+            found = Tools.__new__(Tools).stale_below(self.URL)
+        return found, [c.args[2].removeprefix("repos/o/r/") for c in asked.call_args_list]
+
+    def test_the_bottom_of_a_stack_costs_one_read(self):
+        self.assertEqual(self.below(1), (None, ["stacks"]))
+
+    def test_a_pr_in_none_of_the_repos_stacks_is_in_no_stack(self):
+        self.assertEqual(self.below(None), (None, ["stacks"]))
+
+    def test_a_closed_stack_is_not_its_stack(self):
+        with mock.patch("workshop.tools.run_json", side_effect=lambda *argv: [[{"number": 7, "open": False, "pull_requests": [{"number": 1, "state": "open"}, {"number": 3, "state": "open"}]}]]) as asked:
+            from workshop.tools import Tools
+            self.assertIsNone(Tools.__new__(Tools).stale_below(self.URL))
+        self.assertEqual(asked.call_count, 1)
+
+    def test_each_layer_below_is_compared_with_its_own_base_and_not_the_pr_itself(self):
+        found, asked = self.below(3, behind={"sha3": 1})
+        self.assertIsNone(found)
+        self.assertEqual(asked, ["stacks", "stacks/7", "compare/main...sha1", "compare/layer1...sha2"])
+
+    def test_the_lowest_stale_layer_is_named(self):
+        found, _ = self.below(3, behind={"sha2": 2})
+        self.assertEqual(found, {"url": "https://github.com/o/r/pull/2", "branch": "layer1", "behind": 2})
+        self.assertEqual(self.below(3, behind={"sha1": 1, "sha2": 2})[0]["url"], "https://github.com/o/r/pull/1")
+
+    def test_a_merged_layer_is_skipped(self):
+        found, asked = self.below(3, behind={"sha1": 5, "sha2": 1}, merged=(1,))
+        self.assertEqual(found, {"url": "https://github.com/o/r/pull/2", "branch": "main", "behind": 1})
+        self.assertNotIn("compare/main...sha1", asked)
+
+class StaleLayer(unittest.TestCase):
+    """A two-layer stack, merged from the top. The reads are the real ones, so only GitHub is stood in for."""
+
+    BOTTOM, TOP = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+
+    def setUp(self):
+        from workshop.tools import Tools
+        self.engine = merging_engine(mark="[ai] ")
+        self.engine.store.all.return_value = []
+        self.engine.tools.checks.return_value = ("sha2", [])
+        self.engine.tools.open_threads.return_value = 0
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "reviewDecision": "APPROVED"}
+        self.engine.tools.against_base.return_value = {"behind": 0, "base": "sha1", "branch": "layer1", "mergeable": "MERGEABLE"}
+        self.engine.tools.stale_below.side_effect = lambda url: Tools.__new__(Tools).stale_below(url)
+        self.stack = True  # None: the PR is in no stack
+        self.behind = 0  # the bottom layer, behind main
+
+    def answer(self, *argv):
+        layers = [{"number": 1, "state": "open", "html_url": self.BOTTOM, "head": {"sha": "sha1"}, "base": {"ref": "main"}}, {"number": 2, "state": "open", "html_url": self.TOP, "head": {"sha": "sha2"}, "base": {"ref": "layer1"}}]
+        if argv[2] == "repos/o/r/stacks":
+            return [[] if self.stack is None else [{"number": 7, "open": True, "pull_requests": [{"number": 1, "state": "open"}, {"number": 2, "state": "open"}]}]]
+        if argv[2] == "repos/o/r/stacks/7":
+            return {"pull_requests": layers}
+        self.assertEqual(argv[2], "repos/o/r/compare/main...sha1")
+        return {"behind_by": self.behind, "base_commit": {"sha": "base1"}}
+
+    def merge(self):
+        with cli_patch("repo_of", return_value=("r", "9")), mock.patch("workshop.tools.run_json", side_effect=self.answer):
+            return cli.merge(self.engine, {"repos": {"r": {}}}, self.TOP, "sha2")
+
+    def untouched(self):
+        self.engine.tools.merge.assert_not_called()
+        self.engine.tools.update_branch.assert_not_called()
+        self.engine.store.write.assert_not_called()
+
+    def test_with_both_layers_up_to_date_it_merges_as_any_pr_does(self):
+        self.merge()
+        self.engine.tools.merge.assert_called_once_with(self.TOP, False, "sha2")
+        self.engine.tools.update_branch.assert_not_called()
+
+    def test_a_bottom_layer_behind_main_stops_the_merge_and_says_the_way_out(self):
+        self.behind = 2
+        with self.assertRaises(ToolError) as refused:
+            self.merge()
+        self.assertEqual(str(refused.exception), f"{self.TOP} isn't merged: {self.BOTTOM}, below it in the stack, is 2 commits behind main. M on it, or workshop merge {self.BOTTOM}, brings it up to date, then merges it and any below it once its checks pass. Then M here merges the rest.")
+        self.untouched()
+
+    def test_it_stops_before_the_prs_own_branch_is_updated(self):
+        self.behind = 1
+        self.engine.tools.against_base.return_value = {"behind": 1, "base": "sha1", "branch": "layer1", "mergeable": "MERGEABLE"}
+        with self.assertRaisesRegex(ToolError, "1 commit behind main"):
+            self.merge()
+        self.untouched()
+
+    def test_a_pr_on_anothers_branch_but_in_no_stack_merges_as_before(self):
+        self.stack, self.behind = None, 1
+        self.merge()
+        self.engine.tools.merge.assert_called_once_with(self.TOP, False, "sha2")
+
+    def test_a_listed_top_layer_is_not_merged_and_its_run_is_answered(self):
+        self.behind = 1
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder, run = Path(tmp.name), mock.Mock(key="DE-1")
+        (folder / "merges.md").write_text(f"{self.TOP}\n", encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({self.TOP: "sha2"}), encoding="utf-8")
+        self.engine.store.files.return_value = folder
+        with cli_patch("repo_of", return_value=("r", "9")), mock.patch("workshop.tools.run_json", side_effect=self.answer):
+            said = cli.merge_listed(self.engine, {"repos": {"r": {}}}, run)
+        self.assertIn(f"Not merged: {self.TOP}: {self.TOP} isn't merged: {self.BOTTOM}", said)
+        self.engine.answer.assert_called_once_with(run, said, who="Workshop, on the person's go,", where="with merge-listed")
+        self.untouched()
 
 class BoundMerge(unittest.TestCase):
     URL = "https://github.com/o/r/pull/9"

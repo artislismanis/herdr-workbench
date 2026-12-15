@@ -46,14 +46,19 @@ def key(step: str, case: str, model: str, effort: str, runs: int, version: str, 
 
         said("bash", str(folder / "place-files.sh"))
         branch = said("git", "branch", "--show-current").strip()
+        again = render.rounds(Path(work) / "run", step)
         built = {
             "tree": hashed(Path(work)),
             "committed": said("git", "ls-tree", "-r", "HEAD"),  # the same files, left uncommitted, are another diff
             "branch": branch,
         }
+        if again:  # a later round judges a diff between commits, so what the earlier ones held counts too
+            built["history"] = said("git", "log", "--format=%T")
+    place = (Path("/case/run"), "base")
+    prompt = render.render_again(step, *place, "since", "now", branch) if again else render.render(step, *place, branch)
     inputs = {
         # As rendered, so contract.md, the commit rules and the pipeline count, and not only the step's own file.
-        "prompt": render.render(step, Path("/case/run"), "base", branch),
+        "prompt": prompt,
         "case": hashed(folder),
         **built,
         "harness": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in HARNESS},

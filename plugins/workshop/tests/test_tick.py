@@ -39,6 +39,7 @@ class FinishMerges(unittest.TestCase):
         self.tools = self.engine.tools
         self.tools.pr_state.return_value = {"state": "OPEN"}
         self.tools.open_threads.return_value = 0
+        self.tools.stale_below.return_value = None
         self.tools.parents.return_value = ["approved1", "base1"]
         self.tools.required_checks.return_value = []
         self.behind = 0
@@ -194,6 +195,13 @@ class FinishMerges(unittest.TestCase):
         self.assertEqual(self.tools.update_branch.call_count, 2)
         self.assertIn("main keeps moving", self.tools.notify.call_args.args[1])
         self.tools.merge.assert_not_called()
+
+    def test_a_lower_layer_gone_stale_meanwhile_is_not_merged_and_you_are_told(self):
+        self.tools.stale_below.return_value = {"url": "https://github.com/o/r/pull/8", "branch": "main", "behind": 1}
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("pull/8, below it in the stack, is 1 commit behind main", self.tools.notify.call_args.args[1])
+        self.assertEqual(self.logged(), ["merge_held"])
 
     def test_github_being_unreachable_is_tried_again(self):
         self.tools.pr_state.side_effect = ToolError("502")

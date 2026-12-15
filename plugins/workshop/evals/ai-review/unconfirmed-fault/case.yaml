@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: unconfirmed-fault
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The second review passes the fix. It can't confirm that the new filter drops real notices, so that doesn't block.

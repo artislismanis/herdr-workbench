@@ -35,7 +35,7 @@ REPO, SLUG = "widgets", "acme/widgets"
 HEAD = "1" * 40  # what the stand-in checkout is at, so a cassette's headRefOid can match it
 SETTLE_TRIES = 30
 # The GitHub-facing methods are the real ones, so the engine's own gh calls reach the shim. herdr, wt, git and the agents stay FakeTools'.
-REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks")
+REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks")
 
 
 class ReplayTools(FakeTools):
