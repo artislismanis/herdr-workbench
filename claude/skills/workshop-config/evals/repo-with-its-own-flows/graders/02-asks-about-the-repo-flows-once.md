@@ -1,6 +1,6 @@
 ---
 type: llm
-focus: trace
+focus: {source: file, path: transcript.md}
 weight: 1
 ---
 
