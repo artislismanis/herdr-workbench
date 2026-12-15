@@ -895,18 +895,18 @@ class FailedStarts(unittest.TestCase):
         return {"repos": {name: {} for name in self.ready}, "max_active": max_active}
 
     def fill(self, max_active=9):
-        """What one start_ready printed about tickets that didn't start."""
+        """What one start_ready printed about ticket 1 of r, or about any that didn't start."""
         self.started, out = [], io.StringIO()
         with self.patched(), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(out):
             cli.start_ready(self.engine, self.cfg(max_active))
-        return [line for line in out.getvalue().splitlines() if "didn't start" in line]
+        return [line for line in out.getvalue().splitlines() if "didn't start" in line or line.startswith(("r: starting 1", "r: started 1"))]
 
     def test_a_pipeline_error_skips_its_ticket_and_the_next_one_starts(self):
         self.errors = {"r/1": PipelineError("a pipeline has name, steps")}
         printed = self.fill()
         self.assertEqual(self.started, ["r/2"])
         self.assertEqual(self.skipped, {"r/1": "ticket pipeline: a pipeline has name, steps"})
-        self.assertEqual(printed, ["r: 1 didn't start, ticket pipeline: a pipeline has name, steps"])
+        self.assertEqual(printed, ["r: starting 1", "r: 1 didn't start, ticket pipeline: a pipeline has name, steps"])
 
     def test_a_missing_prompt_arrives_as_a_park_and_names_the_pipeline_too(self):
         missing = Park(self.NO_PROMPT)
@@ -924,15 +924,15 @@ class FailedStarts(unittest.TestCase):
 
     def test_it_is_said_again_only_when_the_reason_changes_or_it_has_started_since(self):
         self.errors = {"r/1": Park("first")}
-        self.assertEqual(len(self.fill()), 1)
+        self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, first"])
         self.assertEqual(self.fill(), [])
         self.assertEqual(self.skipped, {"r/1": "first"})
         self.errors = {"r/1": Park("second")}
-        self.assertEqual(len(self.fill()), 1)
+        self.assertEqual(self.fill(), ["r: 1 didn't start, second"])
         self.errors = {}
-        self.fill()
+        self.assertEqual(self.fill(), ["r: started 1"])
         self.errors = {"r/1": Park("second")}
-        self.assertEqual(len(self.fill()), 1)
+        self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, second"])
 
     def test_a_tick_that_leaves_a_ticket_out_forgets_what_was_said_of_it(self):
         self.errors = {"r/1": Park("first")}
@@ -940,17 +940,17 @@ class FailedStarts(unittest.TestCase):
         self.ready = {"r": []}
         self.fill()
         self.ready = {"r": ["1"]}
-        self.assertEqual(len(self.fill()), 1)
+        self.assertEqual(len(self.fill()), 2)
 
     def test_a_ticket_a_full_tick_never_reached_isnt_said_again(self):
         self.errors = {"r/2": Park("first")}
-        self.assertEqual(len(self.fill()), 1)
+        self.assertIn("r: 2 didn't start, first", self.fill())
         self.fill(max_active=0)  # no room at all
         self.engine.store.exists.return_value = False
         with mock.patch("workshop.tick.no_room", side_effect=[False, True]):  # ticket 1 takes the last slot
             self.fill()
         self.assertEqual(self.started, ["r/1"])
-        self.assertEqual(self.fill(), [])
+        self.assertEqual(self.fill(), ["r: starting 1"])  # nothing more about ticket 2
 
     def test_the_other_repos_the_sweeps_and_the_work_after_the_lock_still_happen(self):
         self.ready = {"r": ["1"], "s": ["2"]}

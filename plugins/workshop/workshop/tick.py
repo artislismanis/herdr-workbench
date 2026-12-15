@@ -528,7 +528,8 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
             if broken:
                 skipped[ticket] = broken
                 continue
-            print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
+            if ticket not in said:  # one that failed last time is quiet until it starts or its reason changes
+                print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
             try:
                 begin(engine, cfg, name, key, below=below)
             except (Park, PipelineError) as failed:  # both come before the claim, so the next tick can just try again
@@ -536,7 +537,8 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                 if said.get(ticket) != failing[ticket]:
                     print(f"{name}: {key} didn't start, {failing[ticket]}")
                 continue
-            said.pop(ticket, None)
+            if said.pop(ticket, None):
+                print(f"{name}: started {key}")
             if no_room(engine, cfg):
                 save_skipped(skipped)
                 engine.store.write(UNSTARTED, said | failing)  # those this tick didn't reach keep theirs
