@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import copy
+import json
 import os
 import sys
 import tempfile
@@ -545,6 +546,24 @@ class Profiles(unittest.TestCase):
         for name, want in (("S-low", ["tasks", "implement", "security", "qa", "open-pr"]), ("M-high", ["tasks", "approve", "implement", "security", "qa", "open-pr", "copilot"])):
             with self.subTest(name):
                 self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], want)
+
+    def test_every_cell_takes_a_repos_ticket_pipeline_that_lacks_tasks_or_has_approve(self):
+        folder = Path(tempfile.mkdtemp())
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder / "none"), "WORKSHOP_REPOS": str(folder / "repos"), "WORKSHOP_PROMPTS": str(folder / "prompts")})
+        env.start()
+        self.addCleanup(env.stop)
+        repo = folder / "repo"
+        (repo / ".workshop" / "pipelines").mkdir(parents=True)
+        ticket = repo / ".workshop" / "pipelines" / "ticket.toml"
+        for steps, refused in ((["implement", "qa", "ai-review", "open-pr"], ("M-high", "L-high")), (["tasks", "approve", "implement", "open-pr"], ())):
+            ticket.write_text(f"steps = {json.dumps(steps)}\n")
+            for name in profiles.CELLS:
+                with self.subTest(name, steps=steps):
+                    if name in refused:  # the gate approves the tasks, so it's never silently left out
+                        with self.assertRaisesRegex(PipelineError, rf"insert approve after tasks.*profiles\.{name}\]"):
+                            profiles.build(name, profiles.shipped()[name], repo, "r")
+                    else:
+                        self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], steps)
 
     def test_a_malformed_cell_is_a_pipeline_error_and_never_another(self):
         for cell in ({"step": {"tasks": "x"}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": {"goto": "implement"}}}}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": 3}}}}, {"drop": "copilot"}, {"insert": {"approve": "nowhere"}}, {"steps": ["tasks"], "drop": ["tasks"]}):

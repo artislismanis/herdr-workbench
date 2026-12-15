@@ -5,7 +5,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .pipeline import SHIPPED, SIZES, PipelineError, expand, raw, validate
+from .pipeline import SHIPPED, SIZES, PipelineError, blocks, expand, raw, validate
 
 RISKS = ("low", "medium", "high")
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
@@ -66,11 +66,14 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
     base = raw(cell.get("pipeline", "ticket"), path, repo)
     steps = list(cell["steps"]) if "steps" in cell else [i for i in base["steps"] if not isinstance(i, str) or i not in cell.get("drop", [])]
     for new, after in cell.get("insert", {}).items():
+        if new in steps:  # the pipeline has it already, where it wants it
+            continue
         if after not in steps:
-            raise PipelineError(f"{where_of(name)}: insert {new} after {after}, which isn't a step of the pipeline")
+            raise PipelineError(f"{where_of(name)}: insert {new} after {after}, which isn't a step of the pipeline, so replace the cell with [repos.<name>.profiles.{name}]")
         steps.insert(steps.index(after) + 1, new)
     tables = base.get("step", {})
-    mine = cell.get("step", {})
+    # A repo's own pipeline may lack one of workshop's steps, and then the cell's settings for it have nothing to change.
+    mine = {id: table for id, table in cell.get("step", {}).items() if id in steps or id not in blocks()}
     merged = {id: tables.get(id, {}) | mine.get(id, {}) for id in tables.keys() | mine.keys() if id not in cell.get("drop", [])}
     pipeline = validate(expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket")))
     if "rounds" in cell:
