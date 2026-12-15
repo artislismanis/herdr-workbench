@@ -18,7 +18,7 @@ from typing import Any, Protocol
 from .chat import Chat
 from .prs import FAILING
 from .guard import Change, check
-from .pipeline import SECTIONS, SIZES, STAGES
+from .pipeline import RISKS, SECTIONS, SIZES, STAGES
 from .quarantine import label_for, refusal
 from .shell import ToolError, run, run_json
 from .tools import Tools
@@ -966,6 +966,9 @@ class PrepareSource:
     def _size_label(self, size: str) -> str:
         return self.names.get(SIZE_NAMES[size], f"size-{size.lower()}")
 
+    def _risk_label(self, risk: str) -> str:
+        return self.names.get(f"{risk}_risk", f"risk-{risk}")  # plain `medium` is size M's
+
     def guard(self, key: str) -> str:
         return "the ticket is closed." if self.ticket.closed(self._key(key)) else ""
 
@@ -982,17 +985,30 @@ class PrepareSource:
 
     def size(self, key: str) -> str:
         """The size the ticket is labelled, or none where it has no size label or several."""
-        found = self.ticket.labels(self._key(key))
-        held = [size for size in SIZES if self._size_label(size) in found]
-        return held[0] if len(held) == 1 else ""
+        return self._held(key, SIZES, self._size_label)
 
     def set_size(self, key: str, size: str) -> None:
+        self._set(key, size, SIZES, self._size_label)
+
+    def risk(self, key: str) -> str:
+        """The risk the ticket is labelled, or none, as with size."""
+        return self._held(key, RISKS, self._risk_label)
+
+    def set_risk(self, key: str, risk: str) -> None:
+        self._set(key, risk, RISKS, self._risk_label)
+
+    def _held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> str:
+        found = self.ticket.labels(self._key(key))
+        held = [choice for choice in choices if label(choice) in found]
+        return held[0] if len(held) == 1 else ""
+
+    def _set(self, key: str, value: str, choices: tuple[str, ...], label: Callable[[str], str]) -> None:
         ticket = self._key(key)
         found = self.ticket.labels(ticket)
-        for other in SIZES:
-            if other != size and self._size_label(other) in found:
-                self.ticket.untag(ticket, self._size_label(other))
-        self.ticket.tag(ticket, self._size_label(size))
+        for other in choices:
+            if other != value and label(other) in found:
+                self.ticket.untag(ticket, label(other))
+        self.ticket.tag(ticket, label(value))
 
     def in_queue(self, key: str) -> bool:
         """Whether the ticket carries the delivery label."""
@@ -1054,7 +1070,7 @@ class PrepareSource:
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
-        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES)]
+        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS)]
         return hand_on_new(self._key(key), repo, title, what, drop, **fields)
 
     def upstream(self, key: str) -> list[tuple[str, str]]:
