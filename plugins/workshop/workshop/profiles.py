@@ -14,7 +14,7 @@ CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds",
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # until the risk is rated at prepare
 FLOOR = "profile-floor:"  # a line of a ticket's description
-FENCE = re.compile(r"```|~~~|\{(code|noformat)\b[^}]*\}")  # opens or closes a code block, in Markdown or Jira's markup
+FENCE = re.compile(r"`{3,}|~{3,}|\{(code|noformat)\b[^}]*\}")  # opens or closes a code block, in Markdown or Jira's markup
 
 
 def shipped() -> dict[str, dict[str, Any]]:
@@ -48,7 +48,8 @@ def floor_in(text: str) -> str:
     for written in text.splitlines():
         line = written.strip()
         if fence:
-            if line.startswith(fence) if fence[0] in "`~" else fence in line:  # only Jira's can close mid-line
+            # Markdown's closes on a line of its own character, at least as long as the opener; Jira's can close mid-line.
+            if len(line) >= len(fence) and set(line) == {fence[0]} if fence[0] in "`~" else fence in line:
                 fence = ""
             continue
         if opened := FENCE.match(line):

@@ -536,6 +536,10 @@ class Profiles(unittest.TestCase):
             ("{code}x = 1{code}\nprofile-floor: M-low", "M-low"),
             ('```\nprint("```")\nprofile-floor: L-high\n```', ""),
             ('~~~\nprint("~~~")\nprofile-floor: L-high\n~~~', ""),
+            ("````\nx\n```\nprofile-floor: L-high\n````\nprofile-floor: S-medium", "S-medium"),
+            ("~~~~\nx\n~~~\nprofile-floor: L-high\n~~~~", ""),
+            ("```\n```python\nprofile-floor: L-high\n```", ""),
+            ("```\nx\n`````\nprofile-floor: M-low", "M-low"),
             ("`profile-floor: M-medium` or `x`", ""),
             ("{{profile-floor: M-medium}} and more {{x}}", ""),
         ):
