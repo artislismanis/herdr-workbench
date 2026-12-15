@@ -355,6 +355,11 @@ class Prompts(unittest.TestCase):
             for word in words:
                 self.assertIn(word, text, name)
 
+    def test_the_builder_reads_the_ticket_for_a_by_hand_step_the_plan_left_out(self):
+        text = prompt_text("implement.md")
+        for words in ("read the ticket in `{run}/brief.md`", "even when the task list has no `## Release steps`"):
+            self.assertIn(words, text, words)
+
     def test_the_plan_gives_outcomes_and_no_file_by_file_steps(self):
         text = prompt_text("tasks.md")
         for words in ("what done looks like", "the risks and unknowns", "steps only where order matters", "No file-by-file instructions"):
