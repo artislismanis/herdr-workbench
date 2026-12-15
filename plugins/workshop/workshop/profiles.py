@@ -104,11 +104,11 @@ def choose(repo: dict[str, Any], size: str, risk: str = RISK, path: Path | None 
 
 
 def preparing(repo: dict[str, Any], size: str, risk: str) -> str:
-    """The pipeline that prepares a new ticket, or none. It's what the cell's prepare names, with the repo's medium_pipeline or prepare_pipeline standing in for workshop's two. A repo with its own pipeline skips the table, so size alone decides, and so does a replaced cell that names none."""
+    """The pipeline that prepares a new ticket, or none. It's what the cell's prepare names, with the repo's medium_pipeline or prepare_pipeline standing in for workshop's two. A replaced cell that names none takes the shipped cell's own. A repo with its own pipeline skips the table, so size alone decides."""
     name = shipped()[cell_for(size)]["prepare"]
     if "pipeline" not in repo:
         cell_name, cell, _ = cell_of(repo, size, risk)
         check(cell_name, cell)
-        name = cell.get("prepare", name)
+        name = cell.get("prepare", shipped()[cell_name]["prepare"])
     stand_in = {"prepare-medium": "medium_pipeline", "prepare": "prepare_pipeline"}.get(name)
     return repo.get(stand_in, name) if stand_in else name

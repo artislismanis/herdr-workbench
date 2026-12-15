@@ -502,6 +502,19 @@ class PreparingBySize(Sized):
                 cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {"M-low": cell}}}}, "r/7", "M")
                 self.assertEqual(self.engine.start.call_args.args[4]["name"], name)
 
+    def test_a_replaced_high_risk_cell_with_no_prepare_keeps_the_shipped_one(self):
+        for size, cell, stage in (("S", {"rounds": 1}, ["grill-plan"]), ("M", {"max_usd": 40}, ["requirements"])):
+            with self.subTest(size):
+                cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {f"{size}-high": cell}}}}, "r/7", size, "high")
+                self.assertEqual(self.started(), stage)
+
+    def test_a_cell_with_no_talk_queues_an_m_ticket_with_no_small_estimate(self):
+        with mock.patch.object(PrepareSource, "fill_small_estimate") as estimate, contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {"M-low": {"prepare": "none"}}}}}, "r/7", "M"))
+        estimate.assert_not_called()
+        self.engine.start.assert_not_called()
+        self.assertTrue({"designed", "ai"} <= set(self.tagged()))
+
     def test_a_bad_cell_is_refused_before_any_label(self):
         with self.assertRaises(PipelineError):
             cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {"S-low": {"rounds": 0}}}}}, "r/7", "S")
@@ -826,6 +839,10 @@ class BeginByProfile(unittest.TestCase):
     def test_the_size_label_stands_in_where_prepare_logged_none(self):
         call, event = self.begin(label="S")
         self.assertEqual((event.kwargs["cell"], event.kwargs["sized_by"], call.kwargs["budget"]), ("S-low", "label", 5))
+
+    def test_the_risk_logged_at_prepare_wins_over_the_label(self):
+        _, event = self.begin(sized="L", rated="low", risk_label="high")
+        self.assertEqual((event.kwargs["cell"], event.kwargs["rated_by"]), ("L-low", "prepare"))
 
     def test_a_high_risk_l_ticket_gets_the_approve_gate_and_its_caps(self):
         call, event = self.begin(sized="L", rated="high")
