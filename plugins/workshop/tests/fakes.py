@@ -330,9 +330,12 @@ class FakeTools:
     def head(self, work):
         return self.heads[0]
 
-    def follow_pr(self, work, branch, base):
+    def follow_pr(self, work, branch, base, to=""):
         self.followed += 1
-        self.heads.pop(0)
+        if to:
+            self.heads[0] = to
+        else:
+            self.heads.pop(0)
 
     own = 0  # commits the branch holds past its base
 
@@ -418,8 +421,10 @@ class FakeTools:
     def update_branch(self, url, expected):
         self.updated = [*getattr(self, "updated", []), (url, expected)]
 
+    parented = {}  # each commit's parents, as GitHub would list them
+
     def parents(self, url, sha):
-        return []
+        return self.parented.get(sha, [])
 
     mergeable = "MERGEABLE"
     reviews_said, comments_said, threads_said = (), (), ()

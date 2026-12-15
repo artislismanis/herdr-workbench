@@ -5,9 +5,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, WATCH, check_lines, ci_state, unfinished
+from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UPDATES, WATCH, check_lines, ci_state, unfinished
 from .review import section
 from .rules import FLAKY
+from .shell import Offline, ToolError
 from .store import Run
 from .tools import Conflict
 
@@ -141,8 +142,11 @@ class Keeping:
             return
         head, checks = self.tools.checks(run.pr)
         self._note_checks(run, checks)
-        if head != self.tools.head(work):
-            raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
+        if head != (ours := self.tools.head(work)):
+            if not self._workshops_update(run.pr, ours, head):
+                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
+            self._move_to(run, work, head)
+            return
         state = ci_state(checks)
         deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
         if run.rerun_red and self._rerun_red(run, head, checks, deadline):
@@ -173,6 +177,27 @@ class Keeping:
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
             raise Park(f"CI still fails. See {report}.")
+
+    def _workshops_update(self, url: str, ours: str, head: str) -> bool:
+        """Whether head is ours with only workshop's own updates on top: each commit between has as parents exactly the head workshop updated and the base it merged in."""
+        made = self.store.read(UPDATES).get(url, [])
+        while made and head != ours:
+            parents = self.tools.parents(url, head)
+            if parents not in made:
+                return False
+            head = parents[0]
+        return head == ours
+
+    def _move_to(self, run: Run, work: Path, head: str) -> None:
+        """Brings the checkout to the PR's new head, so a later fix pushes on top of it, and waits for that commit's checks as after a push."""
+        try:
+            self.tools.follow_pr(work, run.branch, run.base, head)
+        except Offline:
+            raise
+        except ToolError as failed:
+            raise Park(f"Couldn't move {work} to the PR's head, {head[:7]}: {failed}") from failed
+        self._start_draft_ci(run, work)
+        run.started_at, run.watch_until = self.clock(), 0.0
 
     def _rerun_flaky(self, run: Run, step: dict[str, Any], checks: list[dict[str, str]], deadline: float) -> bool:
         """Where only checks the repo knows as flaky failed, they run once more before anyone looks for a cause. Whether the step goes on waiting."""
@@ -302,7 +327,7 @@ class Keeping:
         """Records what the last try left red. Once it was the third, why the run now stops, otherwise nothing."""
         if not (entry := self.watched(run.pr)) or not (tries := entry["pushes"].get(self._issue(run))):
             return ""
-        if tries[-1]["commit"] == head:
+        if tries[-1]["commit"] in (head, run.pushed):  # run.pushed too, as head may be an update on top of it
             tries[-1]["red"] = [c["name"] for c in checks if c["state"] in FAILED_CHECKS]
             self.keep_watched(run.pr, entry)
         return self._three_pushes(run, tries) if len(tries) >= PUSHES else ""
@@ -330,11 +355,15 @@ class Keeping:
                 self.store.event(run, "pushed")
             else:
                 self._push_fix(run, work)
-        # Some repos' CI skips drafts. Their ci command starts it, so a draft meets the bar a ready PR does.
-        if (start := run.commands.get("ci")) and (pushed or not run.fixing) and self.tools.pr_state(run.pr)["isDraft"]:
+        if pushed or not run.fixing:
+            self._start_draft_ci(run, work)
+        run.phase, run.started_at, run.watch_until = "pushed", self.clock(), 0.0
+
+    def _start_draft_ci(self, run: Run, work: Path) -> None:
+        """Some repos' CI skips drafts. Their ci command starts it, so a draft meets the bar a ready PR does."""
+        if (start := run.commands.get("ci")) and self.tools.pr_state(run.pr)["isDraft"]:
             self.tools.start_ci(start, work, run.branch)
             self.store.event(run, "ci_started")
-        run.phase, run.started_at, run.watch_until = "pushed", self.clock(), 0.0
 
     def _push_fix(self, run: Run, work: Path) -> None:
         """A fix's push counts against its issue on a watched PR, however the fix was started, and says how to undo it."""

@@ -35,9 +35,9 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
-| `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note |
+| `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that |
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
-| `workshop pass <key> [note]` | Accepts a stopped agent or command step and moves on |
+| `workshop pass <key> [note]` | Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on |
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |
 | `workshop tidy <key>` | Tries again to remove the worktree and workspace of a landed run that kept them, and says why if it still keeps them. If you removed the worktree yourself, it clears it from the run, a dropped one too |
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
@@ -543,7 +543,7 @@ A stopped run always has a way out: `a` or `d` on the board, or from the termina
 | Terminal | Your own ticket comment | Does |
 |---|---|---|
 | `workshop retry` | `/ai retry [note]`, or any plain comment | Runs the step again, with your note as guidance |
-| `workshop pass` | `/ai pass [note]` | Takes the step as good enough, even over a reviewer, and moves on. Parked or waiting agent and command steps only |
+| `workshop pass` | `/ai pass [note]` | Takes the step as good enough, even over a reviewer, and moves on. Parked or waiting agent and command steps, and a `ci` step that stopped while watching checks |
 | `workshop drop` | `/ai drop [reason]`, or close the ticket | Ends the run. It moves to Done lately as `dropped` |
 
 At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`, and so does answering with `workshop answer`.
@@ -563,6 +563,8 @@ A branch is an environment: a merge to `main` or `master` is prod, and to `dev` 
 A merge to preprod takes the run's worktree, moves the ticket to its `preprod` state, and keeps the ticket open. Each tick then checks whether the PR has reached prod, first by its merge commit, then, for repos that squash on the way, by whether its changes apply in reverse to prod's tree. A merge to prod lands the run and closes the ticket, and the run shows as `in prod`. On Jira, `moves` can name a status for `preprod`.
 
 `M` on the board merges your PR, from its row or its run, once you confirm. The question shows the head commit, and only that commit, or workshop's own update of it, merges: a push in between refuses it, and the board asks once more at the new head. It takes the first method the repo allows: squash, then a merge commit, then a rebase. It merges only an approved PR, unless the repo's table sets `merge = "admin"`. Then it merges with GitHub's admin override, and the card says so before you confirm. Either way it refuses while a check fails or still runs, or while a review thread is open, since the override skips the rules of GitHub. GitHub merges a stacked PR only through its async API, which `M` uses for one. `M` on a PR in a stack merges every PR below it too, one commit each. GitHub then moves the rest onto the base. Branch protection lets an admin through without asking. Where a ruleset blocks the merge, `M` asks GitHub to bypass it, which GitHub allows only on the bottom PR of a stack. However a PR merges, the event log records who merged it and whether it was approved. A merge with no approval shows in the recent events, and `workshop stats` counts them for each repo.
+
+**A fix run on the PR.** Where workshop updates a PR while a fix is watching its checks, the fix's `ci` step knows the update by its parents, the head workshop updated and the base it merged in. It moves its checkout to the new head, starts the `ci` command again on a draft, and watches that commit's checks. A head with anything else in it stops the run as someone else's push. There, the board offers to go on from the PR's head (`workshop answer`) or to pass the step (`workshop pass`). An update that lands before the fix has pushed isn't followed, so that push is refused.
 
 **Drafts.** A merge you ask for on a draft, with `workshop merge` or by approving a card's listed PRs (`merge-listed`), is your go to leave draft. Workshop marks the PR ready, then merges it or brings it up to date like any other. Some checks start only when a PR leaves draft, so an up-to-date one waits up to 90 seconds for them. Where one starts, the merge waits and the tick finishes it, as for an updated branch below, and it merges once the checks pass. Where none shows, it merges then. A draft behind its base doesn't get this wait, so such a check ran on the commit before the update. Where marking it ready fails, the merge stops there and says why, with no update and no wait for checks. A push since the commit you were shown is refused first, and the PR stays a draft. A refusal for any other reason, such as an open thread, comes after, so the PR has left draft by then.
 

@@ -99,7 +99,9 @@ The brief is five lines the agent writes for you: what, why, background, bottom 
 
 An agent's question has no options, only your answer. A sweep asks about its proposals one at a time, and nothing happens until you've answered them all. Your own words are guidance: the agent acts on them and everything goes ahead, and you're only asked again if it has a real question. In a `learn` sweep only what the agent changed or added is checked again after your guidance, and an approved proposal the agent changed is never dropped: if its rewrite isn't backed, the sweep stops and says why. One the rework added that you approve, and that isn't backed, is skipped, and the sweep lists it as left alone, with its reason. A skipped proposal isn't proposed again. If an approved one can't be done, the sweep says what it left alone and why.
 
-To treat a failed step as passed without running it again, use `workshop pass <key>`. It's a rare override, so it isn't on the board.
+To treat a failed step as passed without running it again, use `workshop pass <key>`. It's a rare override, so it's on the board only where a fix stopped on someone else's push.
+
+A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../plugins/workshop/README.md#deploy). Where someone else pushed, it stops, and you can have it go on from the PR's head or pass the step.
 
 After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Its worktree and branch stay too, for you to keep or remove. Prepare and sweeps hold no work, so dropping one removes its checkout, and the ticket is left as it was.
 
