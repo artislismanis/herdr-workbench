@@ -40,10 +40,10 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 
 ## Gotchas
 
-- Every paid eval case has `graders/canary.md` and `graders/stayed-inside.md`, and every grader file carries the case's own `# canary:` line. The committed cases share one `stayed-inside` pattern, and `StayedInside` in `tests/test_evals.py` checks that and their number. A held-out case also adds its folder to the pattern (`plugins/workshop/evals/README.md`, "Add a case from a real round" and "Held-out cases").
-- A hand-written `gh` read in `plugins/workshop/evals/free/` must have only keys and types that a real answer had. `Recorded` in `tests/test_free_lane.py` holds it to `evals/free/recorded/gh.json`, so a new kind of read needs a real recording there. A hand-written `null` passes that check whatever the real value was.
+- Every paid eval case has `graders/canary.md` and `graders/stayed-inside.md`, and every grader file carries the case's own `# canary:` line. The committed cases share one `stayed-inside` pattern, and `StayedInside` in `plugins/workshop/tests/test_evals.py` checks that and their number. A held-out case also adds its folder to the pattern (`plugins/workshop/evals/README.md`, "Add a case from a real round" and "Held-out cases").
+- A hand-written `gh` read in `plugins/workshop/evals/free/` must have only keys and types that a real answer had. `Recorded` in `plugins/workshop/tests/test_free_lane.py` holds it to `plugins/workshop/evals/free/recorded/gh.json`, so a new kind of read needs a real recording there. A hand-written `null` passes that check whatever the real value was.
 - A PR's own `gh` record doesn't say which stack it's in. The repo's `stacks` list does, and `stacks/{number}` gives each layer's own base (`stale_below` in `plugins/workshop/workshop/tools.py`).
-- Workshop comments as the person, so it marks its own comments, with `[ai]` by default (`PREFIX` in `engine_base.py`), to tell them from theirs. In the PR watch, the person's own comments start nothing (`plugins/workshop/README.md`, "Comments").
+- Workshop comments as the person, so it marks its own comments, with `[ai]` by default (`PREFIX` in `plugins/workshop/workshop/engine_base.py`), to tell them from theirs. In the PR watch, the person's own comments start nothing (`plugins/workshop/README.md`, "Comments").
 - A skill eval's `llm` grader with `focus: trace` sees only a run's first and last 12 messages. Grade a written file by its path, and use a `regex` over the trace for what must never happen (`docs/skill-evals.md`, "Writing a grader").
 
 ## Where things are
