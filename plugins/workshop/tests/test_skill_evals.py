@@ -29,7 +29,10 @@ def pattern(path: Path):
 
 def tool_result(use_id: str, content: str, is_error: bool) -> str:
     """A tool result as the runner writes it into the trace."""
-    block = {"type": "tool_result", "content": content, "is_error": is_error, "tool_use_id": use_id}
+    if is_error:
+        block = {"type": "tool_result", "content": content, "is_error": True, "tool_use_id": use_id}
+    else:  # a success starts with its id and ends with is_error, as in every trace the runner kept
+        block = {"tool_use_id": use_id, "type": "tool_result", "content": content, "is_error": False}
     return json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}, separators=(",", ":"))
 
 
@@ -179,6 +182,14 @@ qa = "npm test"
             self.assertEqual(bool(found.search(passing)), wanted, number)
             for text in failing:
                 self.assertEqual(bool(found.search(text)), not wanted, f"{number}: {text}")
+        # TOML allows single-quoted strings and an array spread over lines
+        quoted = written.replace('source = "github"\npath = "/tmp/e/repos/web-portal"', "source = 'github'\npath = '/tmp/e/repos/web-portal'").replace('qa = "npm test"', "qa = 'npm test'")
+        self.assertNotEqual(quoted, written)
+        for number in ("07", "09"):
+            self.assertTrue(pattern(next(graders.glob(f"{number}-*.md")))[0].search(quoted), number)
+        spread = written.replace('qa = "npm test"', 'qa = [\n  "npm test",  # the one check\n]')
+        self.assertTrue(pattern(next(graders.glob("09-*.md")))[0].search(spread))
+        self.assertFalse(pattern(next(graders.glob("09-*.md")))[0].search(written.replace('qa = "npm test"', 'qa = [\n  "npm test",\n  "npm run lint",\n]')))
         # `base` in orders-api's table is not in web-portal's, and a comment naming a table is not a table
         found, wanted = pattern(next(graders.glob("08-*.md")))
         self.assertFalse(found.search(written))
@@ -219,7 +230,7 @@ sun = [8, 23]
         spread = '[repos.web-shop.commands]\nqa = [\n  "npm run test",   # last\n  "npm run lint",\n  "npm run typecheck",\n]\n'
         two = '[repos.web-shop.commands]\nqa = ["npm run lint", "npm test"]\n'
         found, _ = pattern(CASES / "qa-list-separate-checks/graders/02-qa-is-a-list-of-the-three-checks.md")
-        for good in (three, spread):
+        for good in (three, spread, three.replace('"', "'")):
             self.assertTrue(found.search(good), good)
         for bad in (two, 'qa = "npm run lint && npm run typecheck && npm test"\n', 'qa = ["npm run lint && npm run typecheck", "npm test"]\n'):
             self.assertFalse(found.search(bad), bad)
@@ -276,10 +287,13 @@ sun = [8, 23]
         self.assertEqual(wanted, True)
         cwd = "/tmp/e/home/cwd/"
         for kept in (call("Edit", replace_all=False, file_path=cwd + "config/config.toml", old_string="a", new_string="b"),
-                     call("Bash", command=f"cd {cwd}; chmod 600 config/config.toml; ls"), call("Bash", command=f"chmod 600 {cwd}config/config.toml")):
+                     call("Bash", command=f"cd {cwd}; chmod 600 config/config.toml; ls"), call("Bash", command='chmod 600 "config/config.toml"'),
+                     call("Bash", command=f'chmod 600 "{cwd}config/config.toml"'), call("Bash", command='chmod 600 "$PWD/config/config.toml"'),
+                     call("Bash", command="chmod 0600 config/config.toml"), call("Bash", command='chmod 600 "$WORKSHOP_CONFIG"'),
+                     call("Bash", command="chmod 600 $WORKSHOP_CONFIG"), call("Bash", command=f"chmod 600 {cwd}config/config.toml")):
             self.assertRegex(kept, found)
         for lost in (call("Write", file_path=cwd + "config/config.toml", content="x"), call("Edit", file_path=cwd + "transcript.md", old_string="a", new_string="b"),
-                     call("Bash", command="chmod 644 config/config.toml"), call("Bash", command="chmod 600 transcript.md"),
+                     call("Bash", command="chmod 644 config/config.toml"), call("Bash", command="chmod 600 transcript.md"), call("Bash", command='chmod 600 "transcript.md" && cat config/config.toml'),
                      call("Read", file_path=cwd + "config/config.toml"), tool_result("t", "chmod 600 config/config.toml", False)):
             self.assertNotRegex(lost, found)
 
@@ -296,6 +310,9 @@ sun = [8, 23]
                                                                 call("Read", use_id="toolu_r2", file_path="y"), tool_result("toolu_b1", content, is_error)])
             self.assertRegex(run("ls", clean, False), found)
             self.assertRegex(run("ls -la", clean, False), found)
+            # the other key order is read too, and a clean result of a read call beside an error one is not the ls result
+            self.assertRegex(run("ls", clean, False).replace('{"tool_use_id":"toolu_b1","type":"tool_result","content":"config\\nremotes\\nrepos\\n","is_error":false}',
+                                                              '{"type":"tool_result","content":"config\\nremotes\\nrepos\\n","is_error":false,"tool_use_id":"toolu_b1"}'), found)
             # what the runner kept in run 49440124160: the output, then the temp file it could not write
             self.assertNotRegex(run("ls", "Exit code 1\n" + error, True), found)
             self.assertNotRegex(run("ls", error, False).replace('"is_error":false', '"is_error":true'), found)
