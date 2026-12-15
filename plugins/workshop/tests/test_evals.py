@@ -343,6 +343,16 @@ class TasksFixtures(unittest.TestCase):
         self.assertNotRegex("Nothing under ## Needs you here.\n", heading)
 
 
+def kept_run(case):
+    """A run as the runner keeps it, sealed, with the repo as the case built it: the run, its repo and the seal."""
+    kept = Path(tempfile.mkdtemp())
+    repo = kept / "sealed" / "home" / "cwd"
+    repo.mkdir(parents=True)
+    subprocess.run(["bash", str(case / "place-files.sh")], cwd=repo, check=True, capture_output=True)
+    (kept / "sealed").chmod(0)
+    return {"tracePath": str(kept / "out" / "trace.jsonl")}, repo, kept / "sealed"
+
+
 class Implement(unittest.TestCase):
     CASE = EVALS / "implement" / "dated-id"
 
@@ -350,13 +360,7 @@ class Implement(unittest.TestCase):
         subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
 
     def left(self):
-        """A run as the runner keeps it, sealed, with the repo as the case built it."""
-        kept = Path(tempfile.mkdtemp())
-        repo = kept / "sealed" / "home" / "cwd"
-        repo.mkdir(parents=True)
-        self.build(repo)
-        (kept / "sealed").chmod(0)
-        return {"tracePath": str(kept / "out" / "trace.jsonl")}, repo, kept / "sealed"
+        return kept_run(self.CASE)
 
     def test_the_case_is_a_clean_run_branch_with_its_task_list_and_prompt(self):
         for case in (self.CASE, BareNonGoal.CASE):
@@ -572,7 +576,8 @@ class Solo(unittest.TestCase):
     def test_the_case_plans_and_builds_from_the_ticket_with_no_task_list(self):
         work = Path(tempfile.mkdtemp())
         subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
-        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "prompt-tasks-1.md", "standards.md"])
+        prompts = sorted(f"prompt-{step}-1.md" for step in cache.SOLO)  # what its cache key covers
+        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", *prompts, "standards.md"])
         self.assertEqual(score.tags(self.CASE), {"planted", "solo"})
 
     def test_it_is_graded_as_the_implement_case_is(self):
@@ -684,9 +689,9 @@ sys.exit(int(exits.read_text()) if exits.is_file() else 0)
 """
 
 
-def stubbed(test, flags=(), results=None, exits=None):
+def stubbed(test, flags=(), results=None, exits=None, programs=()):
     """run.sh against a stub claude, which leaves each case the result given for it, or none: what it was given on
-    each call, its exit code and its output."""
+    each call, its exit code and its output. Each of `programs` is stood in by one that only succeeds."""
     stub = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, stub)
     (stub / "results").mkdir()
@@ -699,6 +704,9 @@ def stubbed(test, flags=(), results=None, exits=None):
         (stub / "exits" / name).write_text(str(code))
     (stub / "claude").write_text(STUB.format(python=sys.executable))
     (stub / "claude").chmod(0o755)
+    for name in programs:
+        (stub / name).write_text("#!/bin/sh\n")
+        (stub / name).chmod(0o755)
     cache = Path(tempfile.mkdtemp(dir="/var/tmp"))  # it must be outside /tmp, where the default temp folder and HOME are
     test.addCleanup(shutil.rmtree, cache)
     env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache), "GITHUB_ACTIONS": "true"}
@@ -839,6 +847,22 @@ class Key(unittest.TestCase):
                 file.write_bytes(was)
         self.assertEqual(self.key(), before)
 
+    def test_a_solo_key_covers_both_of_ticket_solos_prompts(self):
+        before = self.key("solo")
+        self.assertEqual(self.key("solo"), before)
+        real = cache.render.render
+        for changed in ("tasks", "implement"):
+
+            def edited(name, run, since, branch, pipeline):
+                return real(name, run, since, branch, pipeline) + ("More.\n" if (name, pipeline) == (changed, "ticket-solo") else "")
+
+            with self.subTest(prompt=changed), mock.patch.object(cache.render, "render", edited):
+                self.assertNotEqual(self.key("solo"), before)
+        # The implement case's graders are no input of the solo case beside it.
+        with (self.root / "implement" / "dated-id" / "graders" / "report.md").open("a") as grader:
+            grader.write("\n# changed\n")
+        self.assertEqual(self.key("solo"), before)
+
 
     def test_the_re_review_prompt_keys_every_later_round_case_and_no_other(self):
         cases = ("clean", "fixed-finding", "unconfirmed-fault")
@@ -941,6 +965,20 @@ class Cached(unittest.TestCase):
         self.assertEqual((merged["startedAt"], report["total_usd"]), (new["startedAt"], 2))
         self.assertTrue(Path(merged["suite"]["root"]).is_dir())
         self.assertIn("Claude Code new, 2026-02-02.", said)
+
+    def test_a_solo_case_that_passed_is_reused(self):
+        run, repo, seal = kept_run(EVALS / "solo" / "dated-id")
+        self.addCleanup(shutil.rmtree, seal.parent)
+        seal.chmod(0o700)
+        with (repo / "workshop" / "cost.py").open("a") as cost:
+            cost.write("# built\n")
+        case = {"name": "dated-id", "dir": "evals/solo/dated-id", "graders": [], "arms": {"with": [{**plain(), **run}]}}
+        results = {"dated-id": ([], {"suite": {"root": str(EVALS.parent)}, "cases": [case]})}
+        for calls_expected, reused in ((1, []), (0, ["dated-id"])):
+            # CI has no user namespaces for the real bwrap, and whether the tests pass isn't what's tested here.
+            calls, done, out = stubbed(self, ("--step", "solo", "--cache", str(self.store)), results, programs=("bwrap",))
+            self.assertEqual((done.returncode, len(calls)), (0, calls_expected), done.stdout + done.stderr)
+            self.assertEqual(self.reused(json.loads((out / "report.json").read_text())), reused)
 
     def test_the_store_must_have_the_name_stayed_inside_watches_for(self):
         _, done, _ = stubbed(self, ("--cache", str(self.store.parent / "elsewhere")))

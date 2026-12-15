@@ -76,7 +76,7 @@ It costs real usage: a subscription's limits, or API credit. Each case runs once
 
 With `--cache DIR`, which CI passes, a case that passed is stored, and reused while nothing it depends on changes. The report marks it `(reused)`, says which run it came from, and counts no cost for it. Without the flag nothing is stored or reused, so two local runs sample twice.
 
-`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules (for a later review round, `ai-re-review.md` and each commit's tree); the case's folder and the repo its `place-files.sh` builds, so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
+`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules (for `solo`, `ticket-solo`'s `tasks` and `implement` prompts; for a later review round, `ai-re-review.md` and each commit's tree); the case's folder and the repo its `place-files.sh` builds, so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
 
 Only a case that passed with every run graded is stored, so a failed or unknown one runs again. A lucky pass stays until an input changes: `--fresh` runs every case again, and so does `gh workflow run prompt-evals-tasks.yml -f fresh=true`. Each run drops the step's entries that no current key names, so those for another model or `--runs` count go too.
 

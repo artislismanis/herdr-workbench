@@ -20,6 +20,7 @@ import render
 HERE = Path(__file__).resolve().parent
 HARNESS = ("run.sh", "score.py", "check.py", "render.py", "merge.py", "severity.md", "cache.py")
 RESULT = "aggregate-result.json"
+SOLO = ("tasks", "implement")  # the prompts ticket-solo's one agent gets, which a solo case follows
 
 
 def hashed(folder: Path) -> dict[str, str]:
@@ -55,7 +56,14 @@ def key(step: str, case: str, model: str, effort: str, runs: int, version: str, 
         if again:  # a later round judges a diff between commits, so what the earlier ones held counts too
             built["history"] = said("git", "log", "--format=%T")
     place = (Path("/case/run"), "base")
-    prompt = render.render_again(step, *place, "since", "now", branch) if again else render.render(step, *place, branch)
+
+    def rendered(name: str, *pipeline: str) -> str:
+        return render.render(name, *place, branch, *pipeline)
+
+    if again:
+        prompt = render.render_again(step, *place, "since", "now", branch)
+    else:
+        prompt = [rendered(name, "ticket-solo") for name in SOLO] if step == "solo" else rendered(step)
     inputs = {
         # As rendered, so contract.md, the commit rules and the pipeline count, and not only the step's own file.
         "prompt": prompt,
