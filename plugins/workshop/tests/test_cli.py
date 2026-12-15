@@ -31,6 +31,7 @@ def merging_engine(**more):
     engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
     engine.tools.stale_below.return_value = None
     engine.clock.return_value = 1000.0
+    engine.tools.required_checks.return_value = []
     return engine
 
 
@@ -173,6 +174,16 @@ class StaleMerge(unittest.TestCase):
         self.engine.tools.update_branch.assert_not_called()
         self.engine.tools.merge.assert_not_called()
 
+    def test_a_second_go_merges_past_a_check_that_never_reran(self):
+        self.engine.store.read.return_value = {self.URL: {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": ["ci", "evals"], "since": 1000.0, "rounds": 1, "run": ""}}
+        self.engine.clock.return_value = 1400.0
+        self.engine.tools.checks.return_value = ("update12", [{"name": "ci", "state": "SUCCESS", "link": ""}])
+        self.engine.tools.parents.return_value = ["head1234", "base1"]
+        self.engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
+        self.merge()
+        self.engine.tools.merge.assert_called_once_with(self.URL, True, "update12")
+
+
 class BaseTools(unittest.TestCase):
     URL = "https://github.com/o/r/pull/9"
 
@@ -186,6 +197,24 @@ class BaseTools(unittest.TestCase):
                 self.tools().update_branch(self.URL, "abc1234")
             finally:
                 self.assertEqual(ran.call_args.args, ("gh", "api", "-X", "PUT", "repos/o/r/pulls/9/update-branch", "-f", "expected_head_sha=abc1234"))
+
+    def required(self, rules, branch):
+        with mock.patch("workshop.tools.run_json", side_effect=[rules, branch]) as ran:
+            found = self.tools().required_checks(self.URL, "release/2")
+        self.assertEqual([c.args[2] for c in ran.call_args_list], ["repos/o/r/rules/branches/release%2F2?per_page=100", "repos/o/r/branches/release%2F2"])
+        return found
+
+    def test_required_checks_come_from_rulesets_and_classic_protection(self):
+        rules = [{"type": "pull_request"}, {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci"}]}}]
+        classic = {"protected": True, "protection": {"required_status_checks": {"contexts": ["test"]}}}
+        self.assertEqual(self.required(rules, classic), ["ci", "test"])
+        self.assertEqual(self.required([], {"protected": False}), [])
+
+    def test_required_checks_that_cannot_be_told_are_an_error(self):
+        with self.assertRaises(KeyError):
+            self.required([], {"protected": True})
+        with mock.patch("workshop.tools.run_json", return_value=[{"type": "workflows"}]), self.assertRaisesRegex(ToolError, "whole workflows"):
+            self.tools().required_checks(self.URL, "main")
 
     def test_a_conflict_and_a_moved_head_are_told_apart(self):
         from workshop.tools import MergeConflict
