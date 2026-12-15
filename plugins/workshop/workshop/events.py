@@ -154,6 +154,16 @@ EVENTS = {
         },
     ),
     "quarantined": Event("2026-12-13", "A ticket failed `quarantine_after` runs in a row, so it was labelled to keep it from being run again.", {"runs": Field("how many failed in a row"), "reasons": Field("a list of why each one stopped, oldest first")}),
+    "profiled": Event(
+        "2026-12-15",
+        "A delivery was given its profile cell, which sets its steps, models, effort, round cap and budget.",
+        {
+            "cell": Field("the cell, such as `S-low`, empty when the repo's own `pipeline` ran"),
+            "size": Field("`S`, `M` or `L`, empty if the ticket had none"),
+            "sized_by": Field("`prepare` from the sized event, `label` from the ticket's size label, `default` with neither"),
+            "decided": Field("`workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did"),
+        },
+    ),
     "proof": Event(
         "2026-12-13",
         "The proof step checked the builder's acceptance criteria, and for a bug ran its regression test.",

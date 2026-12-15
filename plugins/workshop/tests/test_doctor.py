@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
@@ -1123,3 +1123,25 @@ class AgentAllow(unittest.TestCase):
         self.assertEqual(after, [rule for rule in before if "gh api" not in rule])
         self.assertIn("Bash(gh api graphql *)", before)
         self.assertIn("Bash(gh pr merge *)", after)
+
+
+class ProfileTable(unittest.TestCase):
+    def test_it_lists_the_nine_cells_and_marks_the_ones_the_repo_replaced(self):
+        found, cells = profiles("r", {"profiles": {"S-low": {"rounds": 2, "max_usd": 7}}}, None)
+        self.assertTrue(found.ok)
+        lines = found.note.splitlines()
+        self.assertEqual([line.split(":")[0] for line in lines], ["S-low (replaced)", "S-medium", "S-high", "M-low", "M-medium", "M-high", "L-low", "L-medium", "L-high"])
+        self.assertIn("rounds 2, $7", lines[0])
+        self.assertIn("$10", lines[3])
+        self.assertEqual(len(cells), 9)
+
+    def test_it_says_when_the_repos_own_pipeline_leaves_the_table_unused(self):
+        self.assertTrue(profiles("r", {"pipeline": "gated"}, None)[0].note.startswith("unused"))
+
+    def test_a_bad_override_fails_the_check_and_says_which_cell(self):
+        for repo, text in (({"profiles": {"S-low": {"max_usd": -1}}}, "profiles.S-low: max_usd"), ({"profiles": {"M-low": {"steps": ["nope"]}}}, "no step called nope"), ({"profiles": {"XL-low": {}}}, "XL-low")):
+            with self.subTest(repo):
+                found, cells = profiles("r", repo, None)
+                self.assertFalse(found.ok)
+                self.assertIn(text, found.detail)
+                self.assertEqual(cells, [])
