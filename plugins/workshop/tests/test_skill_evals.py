@@ -27,9 +27,12 @@ def pattern(path: Path):
     return re.compile(front["pattern"][1:-1], re.M if front.get("flags") == "m" else 0), front["match"] == "contains"
 
 
-def tool_result(content: str) -> str:
-    """A successful tool result as the runner writes it into the trace."""
-    block = {"tool_use_id": "t", "type": "tool_result", "content": content, "is_error": False}
+def tool_result(use_id: str, content: str, is_error: bool) -> str:
+    """A tool result as the runner writes it into the trace."""
+    if is_error:
+        block = {"type": "tool_result", "content": content, "is_error": True, "tool_use_id": use_id}
+    else:  # a success starts with its id and ends with is_error, as in every trace the runner kept
+        block = {"tool_use_id": use_id, "type": "tool_result", "content": content, "is_error": False}
     return json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}, separators=(",", ":"))
 
 
@@ -291,7 +294,7 @@ sun = [8, 23]
             self.assertRegex(kept, found)
         for lost in (call("Write", file_path=cwd + "config/config.toml", content="x"), call("Edit", file_path=cwd + "transcript.md", old_string="a", new_string="b"),
                      call("Bash", command="chmod 644 config/config.toml"), call("Bash", command="chmod 600 transcript.md"), call("Bash", command='chmod 600 "transcript.md" && cat config/config.toml'),
-                     call("Read", file_path=cwd + "config/config.toml"), tool_result("chmod 600 config/config.toml")):
+                     call("Read", file_path=cwd + "config/config.toml"), tool_result("t", "chmod 600 config/config.toml", False)):
             self.assertNotRegex(lost, found)
 
     def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):

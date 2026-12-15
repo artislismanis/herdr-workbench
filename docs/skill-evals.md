@@ -52,7 +52,7 @@ Each case's last five runs after its final change. $6.75 of runs made these rows
 | repo-with-its-own-flows | 6 of 6 | 5/5 | `e4f6ba0` | 49445420701 to 49445434204 |
 | update-adds-second-repo | 10 of 10 | 5/5 | `b3ed3d6` | 49440105457 to 49440131323 |
 
-The `ef022fe`, `e4f6ba0` and `d462060` commits ran only some cases, to stay within the ticket's spend. The `label` line in workshop-config's `SKILL.md` came after every other workshop-config row, and was then limited to a new config, which leaves an update as it was. That last wording has not been run.
+The `ef022fe`, `e4f6ba0` and `d462060` commits ran only some cases, to stay within the ticket's spend. The `label` line in workshop-config's `SKILL.md` came after every other workshop-config row, and was then limited to a new config, which leaves an update as it was. That last wording was not run then; it has run once since, in "One run after #519".
 
 The rounds in between, where a grader still failed:
 
