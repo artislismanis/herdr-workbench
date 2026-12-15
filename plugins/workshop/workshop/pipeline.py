@@ -15,6 +15,7 @@ EFFORT = "medium"  # for a step that sets none, so custom steps and ones worksho
 SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in the order they read
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
+RISKS = ("low", "medium", "high")  # how much could go wrong building it
 STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}

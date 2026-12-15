@@ -238,7 +238,14 @@ class Store:
 
     def sized(self, repo: str, key: str) -> str:
         """The size chosen at prepare, from the log, as a ticket's label can be changed by others."""
-        return next((e["size"] for e in reversed(self.history()) if e["type"] == "sized" and e["repo"] == repo and e["key"] == f"prep-{key}"), "")
+        return self._chosen(repo, key, "sized", "size")
+
+    def rated(self, repo: str, key: str) -> str:
+        """The risk chosen at prepare, from the log, as the size is."""
+        return self._chosen(repo, key, "rated", "risk")
+
+    def _chosen(self, repo: str, key: str, kind: str, field: str) -> str:
+        return next((e[field] for e in reversed(self.history()) if e["type"] == kind and e["repo"] == repo and e["key"] == f"prep-{key}"), "")
 
     def history(self) -> list[dict[str, Any]]:
         log = self.root / "events.jsonl"

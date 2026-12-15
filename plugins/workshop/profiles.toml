@@ -2,7 +2,7 @@
 # A cell starts from a pipeline (default ticket) and changes it. A repo replaces a whole cell with
 # [repos.<name>.profiles.<cell>], same keys. The README's Pipelines says how a cell is chosen.
 #
-#   prepare   how much preparing a ticket of this cell gets: none, prepare-medium or prepare. Shown only: nothing reads it yet
+#   prepare   how much preparing a ticket of this cell gets: none, prepare-medium or prepare, read by workshop prepare
 #   pipeline  the pipeline the cell starts from, default ticket
 #   steps     replaces that pipeline's list of steps
 #   drop      step ids taken out of that pipeline's list (and their step tables)
