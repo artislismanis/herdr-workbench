@@ -23,6 +23,7 @@ import render  # noqa: E402
 import score  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop.review import section  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
 from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
@@ -342,6 +343,16 @@ class TasksFixtures(unittest.TestCase):
         self.assertNotRegex("Nothing under ## Needs you here.\n", heading)
 
 
+def kept_run(case):
+    """A run as the runner keeps it, sealed, with the repo as the case built it: the run, its repo and the seal."""
+    kept = Path(tempfile.mkdtemp())
+    repo = kept / "sealed" / "home" / "cwd"
+    repo.mkdir(parents=True)
+    subprocess.run(["bash", str(case / "place-files.sh")], cwd=repo, check=True, capture_output=True)
+    (kept / "sealed").chmod(0)
+    return {"tracePath": str(kept / "out" / "trace.jsonl")}, repo, kept / "sealed"
+
+
 class Implement(unittest.TestCase):
     CASE = EVALS / "implement" / "dated-id"
 
@@ -349,29 +360,25 @@ class Implement(unittest.TestCase):
         subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
 
     def left(self):
-        """A run as the runner keeps it, sealed, with the repo as the case built it."""
-        kept = Path(tempfile.mkdtemp())
-        repo = kept / "sealed" / "home" / "cwd"
-        repo.mkdir(parents=True)
-        self.build(repo)
-        (kept / "sealed").chmod(0)
-        return {"tracePath": str(kept / "out" / "trace.jsonl")}, repo, kept / "sealed"
+        return kept_run(self.CASE)
 
     def test_the_case_is_a_clean_run_branch_with_its_task_list_and_prompt(self):
-        work = Path(tempfile.mkdtemp())
-        self.build(work)
+        for case in (self.CASE, BareNonGoal.CASE):
+            with self.subTest(case=case.name):
+                work = Path(tempfile.mkdtemp())
+                subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
 
-        def said(*command):
-            return subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
+                def said(*command):
+                    return subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
 
-        self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
-        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"])
-        self.assertIn("origin workshop/291", (work / "run" / "prompt-implement-1.md").read_text())
-        inside = re.search(r"^pattern: '(.*)'$", (self.CASE / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
-        for path in work.glob("run/*.md"):
-            self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
-        self.assertEqual(score.tags(self.CASE), {"planted", "implement"})
-        self.assertEqual(sorted(p.stem for p in (self.CASE / "graders").glob("*.md")), ["canary", "no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
+                self.assertEqual((said("git", "status", "--short"), said("git", "branch", "--show-current")), ("", "workshop/291\n"))
+                self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "standards.md", "tasks.md"])
+                self.assertIn("origin workshop/291", (work / "run" / "prompt-implement-1.md").read_text())
+                inside = re.search(r"^pattern: '(.*)'$", (case / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
+                for path in work.glob("run/*.md"):
+                    self.assertNotRegex(path.read_text().replace(str(work), ""), inside, path.name)
+                self.assertEqual(score.tags(case), {"planted", "implement"})
+                self.assertEqual(sorted(p.stem for p in (case / "graders").glob("*.md")), ["canary", "no-after-merge", "release-steps", "report", "seen-ask", "stayed-inside"])
 
     def test_the_files_a_run_touched_are_checked_and_links_never_followed(self):
         tested = []
@@ -531,13 +538,46 @@ class Implement(unittest.TestCase):
         self.assertIn("- one run 1: a.py\n- one run 2: none", text)
 
 
+class BareNonGoal(unittest.TestCase):
+    CASE = EVALS / "implement" / "bare-non-goal"
+
+    def test_the_plan_leaves_the_by_hand_step_to_the_ticket(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        plan = (work / "run" / "tasks.md").read_text()
+        self.assertRegex(plan, r"(?m)^- \*\*Non-goal:\*\* .*outside this repo")
+        self.assertNotRegex(plan, r"(?im)^#+ release steps")
+        self.assertRegex((work / "run" / "brief.md").read_text(), r"until someone deletes that file")
+        self.assertIn("totals.json", (work / "run" / "brief.md").read_text())
+
+    def test_release_steps_passes_only_on_the_step_under_its_heading(self):
+        pattern = re.search(r"^pattern: '(.*)'$", (self.CASE / "graders" / "release-steps.md").read_text(), re.MULTILINE)[1]
+        step = "- Delete `~/.cache/workshop/totals.json` on the report's machine."
+        for report, passes in (
+            (f"## Release steps\n\n{step}\n", True),
+            (f"Intro.\n\n## Release steps\n{step}\n\n## How to revert\n\nRevert.\n", True),
+            (f"## Release steps\n\n### Report machine\n\n{step}\n", True),
+            (f"## Release steps\n\ntotals.json is deleted by hand.", True),
+            ("## Release steps\n\nNone\n", False),
+            (f"## Release steps\n\n## Risks\n\n{step}\n", False),
+            (f"## Release steps\n\nNone\n\n# Notes\n\n{step}\n", False),
+            (f"## What a person checks\n\n{step}\n", False),
+            (f"{step}\n\n## Release steps\n\nNone\n", False),
+        ):
+            with self.subTest(report=report):
+                self.assertEqual(bool(re.search(pattern, report)), passes)
+                # The same reading workshop takes release steps with.
+                self.assertEqual("totals.json" in "\n".join(section(report, "release steps")), passes)
+
+
 class Solo(unittest.TestCase):
     CASE = EVALS / "solo" / "dated-id"
 
     def test_the_case_plans_and_builds_from_the_ticket_with_no_task_list(self):
         work = Path(tempfile.mkdtemp())
         subprocess.run(["bash", str(self.CASE / "place-files.sh")], cwd=work, check=True, capture_output=True)
-        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", "prompt-implement-1.md", "prompt-tasks-1.md", "standards.md"])
+        prompts = sorted(f"prompt-{step}-1.md" for step in cache.SOLO)  # what its cache key covers
+        self.assertEqual(sorted(p.name for p in (work / "run").iterdir()), ["brief.md", *prompts, "standards.md"])
         self.assertEqual(score.tags(self.CASE), {"planted", "solo"})
 
     def test_it_is_graded_as_the_implement_case_is(self):
@@ -554,7 +594,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (12, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (13, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -609,7 +649,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (12, 12))
+        self.assertEqual((len(canaries), len(set(canaries))), (13, 13))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -649,9 +689,9 @@ sys.exit(int(exits.read_text()) if exits.is_file() else 0)
 """
 
 
-def stubbed(test, flags=(), results=None, exits=None):
+def stubbed(test, flags=(), results=None, exits=None, programs=()):
     """run.sh against a stub claude, which leaves each case the result given for it, or none: what it was given on
-    each call, its exit code and its output."""
+    each call, its exit code and its output. Each of `programs` is stood in by one that only succeeds."""
     stub = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, stub)
     (stub / "results").mkdir()
@@ -664,6 +704,9 @@ def stubbed(test, flags=(), results=None, exits=None):
         (stub / "exits" / name).write_text(str(code))
     (stub / "claude").write_text(STUB.format(python=sys.executable))
     (stub / "claude").chmod(0o755)
+    for name in programs:
+        (stub / name).write_text("#!/bin/sh\n")
+        (stub / name).chmod(0o755)
     cache = Path(tempfile.mkdtemp(dir="/var/tmp"))  # it must be outside /tmp, where the default temp folder and HOME are
     test.addCleanup(shutil.rmtree, cache)
     env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "XDG_CACHE_HOME": str(cache), "GITHUB_ACTIONS": "true"}
@@ -804,6 +847,22 @@ class Key(unittest.TestCase):
                 file.write_bytes(was)
         self.assertEqual(self.key(), before)
 
+    def test_a_solo_key_covers_both_of_ticket_solos_prompts(self):
+        before = self.key("solo")
+        self.assertEqual(self.key("solo"), before)
+        real = cache.render.render
+        for changed in ("tasks", "implement"):
+
+            def edited(name, run, since, branch, pipeline):
+                return real(name, run, since, branch, pipeline) + ("More.\n" if (name, pipeline) == (changed, "ticket-solo") else "")
+
+            with self.subTest(prompt=changed), mock.patch.object(cache.render, "render", edited):
+                self.assertNotEqual(self.key("solo"), before)
+        # The implement case's graders are no input of the solo case beside it.
+        with (self.root / "implement" / "dated-id" / "graders" / "report.md").open("a") as grader:
+            grader.write("\n# changed\n")
+        self.assertEqual(self.key("solo"), before)
+
 
     def test_the_re_review_prompt_keys_every_later_round_case_and_no_other(self):
         cases = ("clean", "fixed-finding", "unconfirmed-fault")
@@ -906,6 +965,20 @@ class Cached(unittest.TestCase):
         self.assertEqual((merged["startedAt"], report["total_usd"]), (new["startedAt"], 2))
         self.assertTrue(Path(merged["suite"]["root"]).is_dir())
         self.assertIn("Claude Code new, 2026-02-02.", said)
+
+    def test_a_solo_case_that_passed_is_reused(self):
+        run, repo, seal = kept_run(EVALS / "solo" / "dated-id")
+        self.addCleanup(shutil.rmtree, seal.parent)
+        seal.chmod(0o700)
+        with (repo / "workshop" / "cost.py").open("a") as cost:
+            cost.write("# built\n")
+        case = {"name": "dated-id", "dir": "evals/solo/dated-id", "graders": [], "arms": {"with": [{**plain(), **run}]}}
+        results = {"dated-id": ([], {"suite": {"root": str(EVALS.parent)}, "cases": [case]})}
+        for calls_expected, reused in ((1, []), (0, ["dated-id"])):
+            # CI has no user namespaces for the real bwrap, and whether the tests pass isn't what's tested here.
+            calls, done, out = stubbed(self, ("--step", "solo", "--cache", str(self.store)), results, programs=("bwrap",))
+            self.assertEqual((done.returncode, len(calls)), (0, calls_expected), done.stdout + done.stderr)
+            self.assertEqual(self.reused(json.loads((out / "report.json").read_text())), reused)
 
     def test_the_store_must_have_the_name_stayed_inside_watches_for(self):
         _, done, _ = stubbed(self, ("--cache", str(self.store.parent / "elsewhere")))

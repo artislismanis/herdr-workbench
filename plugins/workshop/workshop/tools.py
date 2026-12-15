@@ -720,6 +720,20 @@ class Tools:
         found = self._compare(url, pr["baseRefName"], head)
         return {"behind": found["behind_by"], "base": found["base_commit"]["sha"], "branch": pr["baseRefName"], "mergeable": pr.get("mergeable") or "UNKNOWN"}
 
+    def required_checks(self, url: str, branch: str) -> list[str]:
+        """The names of the checks the base requires, by its rulesets and its classic protection. Raises where it can't tell, so that never reads as none.
+
+        Classic protection is read off the branch, which read access may see, unlike its /protection.
+        """
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
+        rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        if any(rule["type"] == "workflows" for rule in rules):
+            raise ToolError(f"{branch} requires whole workflows, whose checks can't be named before they start")
+        found = run_json("gh", "api", f"{path}/branches/{name}")
+        classic = found["protection"]["required_status_checks"]["contexts"] if found["protected"] else []
+        return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + classic
+
     def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         return run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(base)}...{head}")
@@ -1361,7 +1375,8 @@ class Tools:
     def start_ci(self, command: str, work: Path, branch: str) -> None:
         run("sh", "-c", command, cwd=work, env=os.environ | {"BRANCH": branch})
 
-    def mark_ready(self, work: Path, pr: str) -> None:
+    def mark_ready(self, work: Path | None, pr: str) -> None:
+        """work may be None where pr is a URL, which names its repo."""
         run("gh", "pr", "ready", pr, cwd=work)
 
     def mark_draft(self, work: Path, pr: str) -> None:
