@@ -242,6 +242,21 @@ The run cost $3.66 in all, under a $5 cap: $1.89 for `bare-non-goal` and $1.78 f
 - **The rule's own effect isn't shown.** #494's before arm had this plan and ticket without the rule, and passed 3/10 on the looser heading-only grader. The builder's prompt differs only by that sentence, and Claude Code by a patch version. 3/10 to 5/10 is two runs' difference, so it doesn't prove the sentence moved anything.
 - **Expect warnings.** A grader fails a case only by majority, so this run passed. CI runs each case once, so at this rate the `implement` check would warn on about half its runs.
 
+2026-12-15, 10 runs of each case before and 10 after #514, Claude Code 2.1.347, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `c863f72`, run fresh. After is `5ddd1b5` on its branch: `implement.md` tells the builder to read the ticket in `{run}/brief.md` for a by-hand step the task list left out.
+
+| Case, arm | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `bare-non-goal`, before | 10/10 | 6/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.19 |
+| `bare-non-goal`, after | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+| `dated-id`, before | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+| `dated-id`, after | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+
+The arms cost $3.73 and $3.67 in all, each under a $5 cap.
+
+- **Left out: 4 of 10 before, none after**, where the plan has only the `**Non-goal:**`. All ten after reports name `totals.json` under `## Release steps`.
+- **Not separated.** The after arm changes one sentence, which both points at `brief.md` and says the step belongs there even with no `## Release steps` in the plan. So the numbers don't say which half did it.
+- **What 10 runs can't show.** 6/10 to 10/10 is four runs' difference. #508's 5/10 on the same prompt is in line with this before arm.
+
 ## The solo case
 
 `solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are `implement/dated-id`'s. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
