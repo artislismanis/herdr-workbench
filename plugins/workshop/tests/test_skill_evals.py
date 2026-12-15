@@ -5,10 +5,13 @@ trace, and a focus on a written file, see all of it.
 """
 import json
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
-GRADERS = Path(__file__).resolve().parents[3] / "claude/skills/workshop-config/evals/plan-with-fable/graders"
+CASES = Path(__file__).resolve().parents[3] / "claude/skills/workshop-config/evals"
+GRADERS = CASES / "plan-with-fable/graders"
 
 
 def grader(path: Path) -> tuple[dict[str, str], str]:
@@ -51,6 +54,12 @@ class SkillEvalGraders(unittest.TestCase):
         self.assertEqual(len(named), 4)
         for name, (focus, file) in named.items():
             self.assertEqual(focus, file, name)
+
+    def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            subprocess.run(["bash", CASES / "fresh-github-uv-repo/place-files.sh"], cwd=cwd, check=True, capture_output=True)
+            for name in ("steps.toml", "config.example.toml", "README.md", "pipelines/prepare.toml"):
+                self.assertTrue((Path(cwd) / "plugin" / name).is_file(), name)
 
 
 if __name__ == "__main__":
