@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import learn  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 
 DAY = 86400
@@ -435,6 +436,14 @@ class Decisions(unittest.TestCase):
         self.path.write_text("# Mine\n\n## Standing decisions\n\n- Use dev.\n")
         learn.add_decision(self.path, "Ask first.")
         self.assertEqual(learn.decisions(self.path), "- Use dev.\n- Ask first.")
+
+    def test_a_line_that_holds_a_secret_is_refused_without_repeating_it(self):
+        text, token = "## Standing decisions\n\n- Use dev.\n", "ghp_" + "a1B2c3D4e5F6" * 3
+        self.path.write_text(text)
+        with self.assertRaisesRegex(ToolError, "looks like a GitHub token") as refused:
+            learn.add_decision(self.path, f"Sign in with {token}.")
+        self.assertNotIn(token, str(refused.exception))
+        self.assertEqual(self.path.read_text(), text)
 
     def test_a_wrapped_decision_goes_whole(self):
         self.path.write_text("## Standing decisions\n\n- Use dev\n\n  for tests.\n- Ask first.\n")

@@ -1,4 +1,4 @@
-"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only pipeline, review and store, as lead imports the engine and the engine imports this."""
+"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only leaks, pipeline, review and store, as lead imports the engine and the engine imports this."""
 
 import json
 import re
@@ -10,6 +10,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from . import leaks
 from .pipeline import prompt_dirs, prompt_source, workflow_source
 from .review import finding_blocks, findings, load_notes
 from .store import Run, Store
@@ -85,6 +86,8 @@ def _items(lines: list[str]) -> Iterator[tuple[range, str]]:
 
 
 def add_decision(workflow: Path, line: str) -> None:
+    if kind := leaks.kind_of(line):  # the file may be one every repo reads
+        raise leaks.SecretRefused(leaks.refusal(kind))
     head, mark, body, after = _section(workflow.read_text(encoding="utf-8"))
     if not mark:
         head, mark = head.rstrip() + "\n\n", DECISIONS
