@@ -181,8 +181,7 @@ class Reviews:
         return "ticket"
 
     def _size(self, run: Run) -> str:
-        """The size chosen at prepare, from the log, as a ticket's label can be changed by others."""
-        return next((e["size"] for e in reversed(self.store.history()) if e["type"] == "sized" and e["repo"] == run.repo and e["key"] == f"prep-{run.key}"), "")
+        return self.store.sized(run.repo, run.key)
 
     def _shadow(self, run: Run, step: str) -> None:
         """Logs what an automatic approval would decide here. Nothing acts on it, so a failure never stops the run."""

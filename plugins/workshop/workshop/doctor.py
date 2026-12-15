@@ -20,6 +20,7 @@ from .engine_base import PENDING, STOPS
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
+from .profiles import table
 from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
 from .quarantine import label_for, standing
 from .scoring import scorers
@@ -328,6 +329,20 @@ def pipelines(name: str, path: Path, named: list[str]) -> tuple[Result, list[dic
     return Result(f"{name} pipelines", not broken, "; ".join(broken), ", ".join(mine) or "workshop's own"), loaded
 
 
+def profiles(name: str, repo: dict[str, Any], path: Path) -> tuple[Result, list[dict[str, Any]]]:
+    """The nine cells of the delivery profile table as this repo gets them, the ones it replaced marked, and any cell that doesn't load."""
+    try:
+        cells = table(repo, path, name)
+    except (PipelineError, OSError) as stop:
+        return Result(f"{name} profiles", False, str(stop)), []
+    lines = []
+    for cell, (settings, pipeline, replaced) in cells.items():
+        agents = {step["id"]: f"{step.get('model', '-')} {step.get('effort', EFFORT)}" + (f" + {step['advisor']} advisor" if step.get("advisor") else "") for step in pipeline["steps"] if step["kind"] == "agent"}
+        lines.append(f"{cell}{' (replaced)' if replaced else ''}: {', '.join(f'{id} {agents[id]}' for id in ('tasks', 'implement', 'ai-review') if id in agents)}; rounds {settings.get('rounds', '-')}, ${settings.get('max_usd', 0):g}; prepare {settings.get('prepare', '-')}; steps {' '.join(step['id'] for step in pipeline['steps'])}")
+    unused = "unused, as this repo sets pipeline\n" if "pipeline" in repo else ""
+    return Result(f"{name} profiles", True, note=unused + "\n".join(lines)), [pipeline for _, pipeline, _ in cells.values()]
+
+
 def left_out(name: str, path: Path, named: list[str]) -> Result:
     """A pipeline of yours replaces workshop's whole, so a step workshop adds later never reaches it. Says which ones it lacks."""
     lacking = []
@@ -487,7 +502,9 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     found, loaded = pipelines(name, path, named)
     used += loaded
-    results += [found, left_out(name, path, named), prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
+    shown, cells = profiles(name, repo, path)
+    used += cells
+    results += [found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
     results.append(source_check(name, repo, jira, missing))
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))

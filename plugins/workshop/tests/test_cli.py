@@ -673,6 +673,24 @@ class JsonOutput(unittest.TestCase):
         with cli_patch("Engine", return_value=engine or mock.Mock()), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             return main(list(argv)), out.getvalue(), err.getvalue()
 
+    def test_answering_a_plan_gates_option_by_its_label_approves_it(self):
+        engine = mock.Mock()
+        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, status="waiting", step=1)
+        engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "reject")
+        code, _, _ = self.run_main("answer", "1", "accept it", engine=engine)
+        self.assertEqual(code, 0)
+        engine.approve.assert_called_once()
+        engine.answer.assert_not_called()
+
+    def test_answering_an_agent_step_looks_the_run_up_again_once_the_lock_is_held(self):
+        engine = mock.Mock()
+        before, after = a_run("1", status="waiting"), a_run("1", status="done")
+        engine.store.find.side_effect = [before, after]
+        with cli_patch("waited", side_effect=lambda root, work: work()):
+            code, _, _ = self.run_main("answer", "1", "go on", engine=engine)
+        self.assertEqual(code, 0)
+        engine.answer.assert_called_once_with(after, "go on")
+
     def test_needs_you_lists_what_the_board_does(self):
         engine = mock.Mock()
         engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
@@ -850,8 +868,13 @@ class Cli(unittest.TestCase):
 
     def test_a_repos_max_usd_beats_the_top_levels_and_0_turns_it_off(self):
         find = budget_for({"max_usd": 20, "repos": {"a": {}, "b": {"max_usd": 5.5}, "c": {"max_usd": 0}}})
-        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("a", "b", "c", "gone")], [20, 5.5, 0, 0])
-        self.assertEqual(budget_for({"repos": {"a": {}}})(SimpleNamespace(repo="a")), 0)
+        self.assertEqual([find(SimpleNamespace(repo=name, cell_usd=0.0)) for name in ("a", "b", "c", "gone")], [20, 5.5, 0, 0])
+        self.assertEqual(budget_for({"repos": {"a": {}}})(SimpleNamespace(repo="a", cell_usd=0.0)), 0)
+
+    def test_a_profile_cells_budget_applies_only_where_nothing_is_set(self):
+        find = budget_for({"repos": {"a": {}, "b": {"max_usd": 5.5}, "c": {"max_usd": 0}}})
+        self.assertEqual([find(SimpleNamespace(repo=name, cell_usd=10.0)) for name in ("a", "b", "c")], [10.0, 5.5, 0])
+        self.assertEqual(budget_for({"max_usd": 3, "repos": {"a": {}}})(SimpleNamespace(repo="a", cell_usd=10.0)), 3)
 
     def test_a_budget_stop_that_isnt_true_or_false_is_refused(self):
         for text in ('budget_stop = "no"\n[repos]\n', "budget_stop = 0\n[repos]\n", '[repos.r]\npath = "/"\nbudget_stop = 1\n'):
@@ -871,7 +894,7 @@ class Cli(unittest.TestCase):
 
     def test_a_repo_quarantines_after_3_unless_it_says_otherwise(self):
         find = quarantine_after_for({"repos": {"a": {}, "b": {"quarantine_after": 5}, "c": {"quarantine_after": 0}}})
-        self.assertEqual([find(SimpleNamespace(repo=name)) for name in ("a", "b", "c", "gone")], [3, 5, 0, 0])
+        self.assertEqual([find(SimpleNamespace(repo=name, cell_usd=0.0)) for name in ("a", "b", "c", "gone")], [3, 5, 0, 0])
 
     def test_a_repos_budget_stop_beats_the_top_levels_and_it_stops_by_default(self):
         find = budget_stops_for({"budget_stop": False, "repos": {"a": {}, "b": {"budget_stop": True}}})

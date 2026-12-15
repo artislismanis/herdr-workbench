@@ -91,6 +91,7 @@ class Run:
     decided: dict[str, str] = field(default_factory=dict)  # your answer to each proposal: do, skip or guide
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
+    cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
     over_budget: bool = False  # stopped for what it has spent, until you answer
     budget_from: float = 0.0  # what it had spent when you last let it carry on
     budget_told: bool = False  # you've had this allowance's 80% notice
@@ -234,6 +235,10 @@ class Store:
         line = {"at": at, "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
+
+    def sized(self, repo: str, key: str) -> str:
+        """The size chosen at prepare, from the log, as a ticket's label can be changed by others."""
+        return next((e["size"] for e in reversed(self.history()) if e["type"] == "sized" and e["repo"] == repo and e["key"] == f"prep-{key}"), "")
 
     def history(self) -> list[dict[str, Any]]:
         log = self.root / "events.jsonl"

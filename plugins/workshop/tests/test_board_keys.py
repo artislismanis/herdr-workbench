@@ -1346,6 +1346,22 @@ class Keys(unittest.TestCase):
         self.board.press(curses.KEY_DOWN)
         self.assertEqual(self.sent(), ("reject", "1", "n"))
 
+    def at_a_push_decision(self):
+        steps = [{"id": "fix-conflict", "kind": "agent"}, {"id": "ci", "kind": "ci"}]
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason="The conflict fix is ready"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("a"))
+
+    def test_push_it_on_the_board_sends_approve(self):
+        self.at_a_push_decision()
+        self.assertEqual(self.sent(), ("approve", "1"))
+
+    def test_words_at_a_push_decision_send_reject_with_them(self):
+        self.at_a_push_decision()
+        self.type_in("keep five")
+        self.assertEqual(self.sent(), ("reject", "1", "keep five"))
+
     def test_a_learned_proposals_card_shows_the_runs_it_comes_from(self):
         self.question()
         self.board.engine.proposal.return_value = "Why: It keeps failing.\nFrom: 11, 12, 13"

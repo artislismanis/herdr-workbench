@@ -35,7 +35,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
-| `workshop answer <key> <text>` | Answers an agent's question |
+| `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note |
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
 | `workshop pass <key> [note]` | Accepts a stopped agent or command step and moves on |
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |
@@ -183,6 +183,28 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L |
 | `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M |
 | `prepare-draft` | `draft-plan`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
+
+A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size picks, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review` or a failing CI can send the work back to `implement` (`rounds`), and the run's budget (`max_usd`). The copilot round, CI reruns and the approve gate's revisions keep their own limits. Risk isn't rated yet, so every ticket is low:
+
+| Cell | Steps | tasks / implement / ai-review | Rounds | `max_usd` |
+|---|---|---|---|---|
+| S-low | `ticket` without `copilot` | sonnet medium / sonnet medium, no advisor / opus high | 1 | 5 |
+| S-medium, S-high | `ticket` | opus high / sonnet medium + opus advisor / opus high | 2 | 8, 12 |
+| M-low, M-medium | `ticket`, as it is | the same | 2 | 10, 15 |
+| M-high | `ticket` + your approval after `tasks` | opus xhigh / opus medium / opus high | 3 | 25 |
+| L-low, L-medium | `ticket` | opus high / opus medium / opus high | 2, 3 | 20, 30 |
+| L-high | `ticket` + your approval after `tasks` | opus xhigh / opus high / opus high | 3 | 50 |
+
+The size is the one logged when the ticket was prepared. With none, it's the ticket's size label, and failing that M, so a ticket with no size runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, where the size came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
+
+A repo replaces a whole cell, not single keys, with a table named for it. A cell takes `pipeline` (what it starts from, default `ticket`), `steps` (a whole new list), or `drop` and `insert` to change the pipeline's own list, `step` tables as a pipeline's `[step.<name>]` tables, `rounds`, `max_usd` and `prepare`, which doctor shows but nothing reads yet. On your own `ticket` pipeline, a cell's settings for a workshop step you left out are skipped, and so is an `insert` of a step you already have. An `insert` after a step you don't have fails, so M-high and L-high need `tasks` or your own `approve`. The other eight cells stay workshop's. A cell with an unknown step, a bad effort, round count or budget fails `workshop doctor`, and a ticket that reaches it won't start.
+
+```toml
+[repos.my-app.profiles.S-low]
+rounds = 2
+max_usd = 6
+step.implement = { model = "sonnet", effort = "high" }
+```
 
 `ticket_stage` names the stage the ticket itself stands for. It has no steps yet, so it leads the Workflow panel with the ticket, and it counts in the strip. Any step can set `stage`, and the Workflow panel groups by it. It's a free name, so use your own, and leave it out for a flat list. The shipped pipelines use Build, Test and Deploy, from [the AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
 
@@ -631,7 +653,7 @@ Each agent step records its turns, tokens, minutes and API-equivalent dollars, r
 
 All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a line. [docs/events.md](../../docs/events.md) lists each event and its fields, and workshop refuses to log one that isn't there or lacks a field it must have. For your own questions, use `jq` or DuckDB, such as `duckdb -c "select type, count(*) from read_json_auto('~/.local/state/workshop/events.jsonl') group by 1"`. A new event goes in `workshop/events.py`, then `cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md` rewrites the page.
 
-`max_usd` in the config limits what one run spends, in the same dollars. It's off by default. Set it at the top level, or in a repo's table, which wins, with 0 turning it off for that repo. Each run counts from when it was claimed, so `--restart` and a new sweep or re-review start at nothing. Preparing, reviews and sweeps are runs too, and a ticket's preparing has a budget of its own. The lead agent's looks at a run count towards it. A [scorer's](#scorers) grades don't.
+`max_usd` in the config limits what one run spends, in the same dollars. Where it isn't set, a ticket delivery gets the budget of its profile cell (see Pipelines), and nothing else has one. Set it at the top level, or in a repo's table, which wins, with 0 turning it off for that repo. Either beats the cell's. Each run counts from when it was claimed, so `--restart` and a new sweep or re-review start at nothing. Preparing, reviews and sweeps are runs too, and a ticket's preparing has a budget of its own, which the table doesn't set. The lead agent's looks at a run count towards it. A [scorer's](#scorers) grades don't.
 
 - At 80% you get one notification with the spend by step, and the run carries on.
 - At 100% the run stops as `decide`, with the spend by step. `a` on the board offers to carry on with another `max_usd` or to run the step again, and `d` drops it. Raising `max_usd` applies to a run already going, from the next step it finishes.
