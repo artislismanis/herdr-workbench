@@ -43,6 +43,11 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           ln -s "$PWD/plugins/workshop/bin/workshop" "$HOME/.local/bin/workshop"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # The runner makes each run's folder under TMPDIR, and its sandbox refuses Bash any write
+          # under /tmp, even into that folder, so every Bash call exited 1. Keep the path short: the
+          # sandbox's sockets sit under it, and past about 50 characters it doesn't start.
+          mkdir -p "$RUNNER_TEMP/eval"
+          echo "TMPDIR=$RUNNER_TEMP/eval" >> "$GITHUB_ENV"
 
       - name: Run the workshop-config evals
         if: env.HAS_CREDENTIAL == 'true'
