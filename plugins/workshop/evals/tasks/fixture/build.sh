@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Builds one case's repo and run folder in the current directory: ai-review's base with what #283 merged,
-# so the code has no bug to find, all committed, and run/ with the case's ticket and the checkout's tasks prompt.
-# Usage: build.sh <clear|vague>
+# so the code has no bug to find, all committed, and run/ with the case's ticket and the checkout's prompt:
+# the tasks step's, or for requirements and grill-plan that talk's, on the ticket the two share (prepare.md).
+# Usage: build.sh <clear|vague|requirements|grill-plan>
 set -eu
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 review=$here/../../ai-review/fixture
 
 case "${1:-}" in
-  clear|vague) ;;
+  clear|vague) step=tasks brief=$here/../$1/brief.md ;;
+  requirements|grill-plan) step=$1 brief=$here/prepare.md ;;
   *) echo "build.sh: no case called '${1:-}'" >&2; exit 2 ;;
 esac
 
@@ -26,5 +28,5 @@ git add -- workshop tests README.md
 git commit -qm base
 
 mkdir -p run
-cp "$here/../$1/brief.md" run/brief.md
-python3 -B "$here/../../render.py" tasks "$PWD/run" "$(git rev-parse HEAD)"
+cp "$brief" run/brief.md
+python3 -B "$here/../../render.py" "$step" "$PWD/run" "$(git rev-parse HEAD)"
