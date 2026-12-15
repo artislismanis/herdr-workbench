@@ -57,6 +57,12 @@ class Text(unittest.TestCase):
         lines = texts(drill(run(status="done", landed="dropped", step=1), [], "", "", "/f", 80))
         self.assertTrue(any(t.startswith("◐ verify") for t in lines))
 
+    def test_a_wait_after_leaving_draft_doesnt_claim_the_branch_was_updated(self):
+        entry = {"approved": "abc1234def", "branch": "main"}
+        for extra, said in (({"ready": True}, "marked ready"), ({}, "brought up to date with main")):
+            lines = texts(drill(run(), [], "", "", "/f", 80, merging=entry | extra))
+            self.assertIn(f"Merging once checks pass at abc1234, {said}", lines)
+
     def test_a_merge_order_shows_in_the_detail(self):
         lines = texts(drill(run(merge_after="DE-1 has built in both targets."), [], "", "", "/f", 80))
         self.assertIn("Merge only after: DE-1 has built in both targets.", lines)
