@@ -76,7 +76,8 @@ GIT_DENIED = (
 )
 # The same behind a full path or a shell's -c. Each is anchored at its start, so an agent can still grep for these words.
 GIT_PATH = "/*/git *"
-GIT_SHELLS = tuple(f"{shell} *git *" for shell in ("sh -c", "bash -c", "bash -lc", "zsh -c"))
+SHELLS = ("sh -c", "bash -c", "bash -lc", "zsh -c")
+GIT_SHELLS = tuple(f"{shell} *git *" for shell in SHELLS)
 # One * takes in what GIT_DENIED needs two rules for, which keeps the list short.
 GIT_WRAPPED = (
     "push* --force*", "push* -f*", "push* --mirror*", "push* --delete*", "push* -d*", "push* :**", "branch* -D*", "commit* --no-verify*", "commit -n*",
@@ -299,6 +300,8 @@ def permission_mode() -> str:
 def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "") -> dict[str, Any]:
     """What every agent starts with: the deny list, and no MCP server its step didn't name."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
+    # Clearing a revert is yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
+    resets = [f"Bash({before}workshop reset-auto*)" for before in ("", "/*/", "python* -m ", *(f"{shell} *" for shell in SHELLS))]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     refs = (base, f"HEAD:{base}") if base else ()
     pushes = [
@@ -306,7 +309,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *pushes, *edits] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *pushes, *edits, *resets] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 

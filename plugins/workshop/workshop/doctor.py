@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .engine_base import PENDING, STOPS
+from . import autoapprove
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
@@ -464,6 +465,30 @@ def base_protected(name: str, found: str, base: str) -> Result:
     return Result(title, True, note=f"warning: {base} in {found} isn't protected, so the agent token can push to it and merge into it. Add a ruleset that requires a pull request and blocks force pushes")
 
 
+def ready_merges(name: str, found: str, base: str) -> Result:
+    """Asked with your login. With auto-merge on and one approval or none needed, marking a draft ready can be the step that merges it."""
+    title, branch = f"{name} marking ready", quote(base, safe="")
+    settings = _call(["gh", "api", f"repos/{found}"])
+    try:
+        if settings.returncode == 0 and json.loads(settings.stdout)["allow_auto_merge"] is False:
+            return Result(title, True)
+    except (ValueError, TypeError, KeyError):
+        pass  # a token without the rights gets no such field
+    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    classic = _call(["gh", "api", f"repos/{found}/branches/{branch}/protection"])
+    needed = [0]
+    try:
+        if rules.returncode == 0:
+            needed += [rule["parameters"]["required_approving_review_count"] for rule in json.loads(rules.stdout) if rule["type"] == "pull_request"]
+        if classic.returncode == 0:
+            needed.append((json.loads(classic.stdout).get("required_pull_request_reviews") or {}).get("required_approving_review_count", 0))
+        if max(needed) >= 2:
+            return Result(title, True)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass  # not understood is no proof of a second approval
+    return Result(title, True, note=f"warning: marking a draft ready may merge it in {found}, as auto_approve is on and doctor can't show that auto-merge is off or {base} needs two approvals")
+
+
 def classic_gaps(rule: dict[str, Any]) -> list[str]:
     """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
     kept = {
@@ -508,6 +533,11 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     results.append(source_check(name, repo, jira, missing))
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))
+    if autoapprove.on(name, repo):
+        if GITHUB_HOST in missing:
+            results.append(_skip(f"{name} marking ready", GITHUB_HOST))
+        elif slugged := github_repo(path):
+            results.append(ready_merges(name, slugged, base))
     if token:
         results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
     if launch:
@@ -605,6 +635,9 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(quarantined(cfg, runs))
     used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
+        if "auto_approve" in repo:
+            wrong = autoapprove.bad(name, repo)
+            results.append(Result(f"{name} auto_approve", not wrong, wrong))
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing)
     results += models(used, launch, token)
     results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
