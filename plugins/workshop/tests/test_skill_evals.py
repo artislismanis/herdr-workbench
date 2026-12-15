@@ -142,6 +142,9 @@ check_minutes = 10
             self.assertRegex(run("ls -la", clean, False), pattern)
             # what the runner kept in run 49440124160: the output, then the temp file it could not write
             self.assertNotRegex(run("ls", error, True), pattern)
+            # a failed call as 2.1.319 writes it, with tool_use_id last
+            self.assertNotRegex(call("Bash", use_id="toolu_b1", command="ls") + "\n" + '{"type":"tool_result","content":"' + error
+                                + '","is_error":true,"tool_use_id":"toolu_b1"}', pattern)
             self.assertNotRegex(run("cat config", clean, False), pattern)
             self.assertNotRegex(run("ls; rm -r x", clean, False), pattern)
             self.assertNotRegex(run("ls", clean, False, result_of="toolu_r1"), pattern)

@@ -93,9 +93,9 @@ The workflow sets `TMPDIR` to `$RUNNER_TEMP/eval`. Without it, every Bash call e
 
 Run 49645742435 (commit `4c6c2ff`): `06-bash-runs-a-read-only-ls` passed in `personal-plan-hours` and `qa-list-separate-checks`, and all 9 cases passed every grader, for $1.41.
 
-The sandbox's rules are the runner's own, unchanged: Bash can now write the run's `home/` and `tmp/`, and nothing else that lasts. So the prompts' "Bash can't write files in this sandbox" is no longer true. It stays, to keep agents on Write and Edit, which is all that the graders of what was never written look at.
+The sandbox's rules are the runner's own, unchanged: Bash can now write the run's `home/` and `tmp/`, and nothing else that lasts. So the prompts' "Bash can't write files in this sandbox" and their expecting a refused `chmod` are out of date. The graders of what was never written see only Write and Edit calls, so a write made through Bash now gets past them.
 
-To check this without model usage, run a case with `ANTHROPIC_BASE_URL` set to a local stand-in that asks for one `ls`.
+The regex of grader 06 is fitted to the order 2.1.319 writes a result's keys in. After a version bump, check a failing 06 against a kept trace before blaming the sandbox.
 
 ## Gating by majority
 
