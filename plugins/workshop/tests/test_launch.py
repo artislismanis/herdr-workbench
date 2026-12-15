@@ -903,7 +903,9 @@ class BeginByProfile(unittest.TestCase):
         self.assertEqual((event.kwargs["cell"], event.kwargs["size"], ids[ids.index("tasks") + 1]), ("M-high", "", "approve"))
 
     def test_a_floor_never_lowers_the_rated_risk(self):
-        _, event = self.begin(sized="S", rated="high", body="profile-floor: M-medium")
+        call, event = self.begin(sized="S", rated="high", body="profile-floor: M-medium")
+        ids = list(self.steps(call))
+        self.assertEqual(ids[ids.index("tasks") + 1], "approve")
         self.assertEqual((event.kwargs["cell"], event.kwargs["risk"], event.kwargs["rated_by"], event.kwargs["floor"]), ("M-high", "high", "prepare", "M-medium"))
 
     def test_a_floor_in_a_comment_sets_none(self):
