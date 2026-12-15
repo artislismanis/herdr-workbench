@@ -69,7 +69,7 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
         if new in steps:  # the pipeline has it already, where it wants it
             continue
         if after not in steps:
-            raise PipelineError(f"{where_of(name)}: insert {new} after {after}, which isn't a step of the pipeline, so replace the cell with [repos.<name>.profiles.{name}]")
+            raise PipelineError(f"{where_of(name)}: insert {new} after {after}, which isn't a step of the pipeline, so replace the cell with [repos.{repo or '<name>'}.profiles.{name}]")
         steps.insert(steps.index(after) + 1, new)
     tables = base.get("step", {})
     # A repo's own pipeline may lack one of workshop's steps, and then the cell's settings for it have nothing to change.
