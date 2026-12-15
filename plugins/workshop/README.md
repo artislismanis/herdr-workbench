@@ -35,7 +35,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
-| `workshop answer <key> <text>` | Answers an agent's question |
+| `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note |
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
 | `workshop pass <key> [note]` | Accepts a stopped agent or command step and moves on |
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |

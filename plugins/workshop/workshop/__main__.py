@@ -284,6 +284,14 @@ def main(argv: list[str]) -> int:
             case "reject":
                 waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), argv[2]))))
             case "answer":
+                run = engine.store.find(argv[1])
+                if run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
+                    # A stop that offers options: an option's label runs its command, and any other text is the typed answer.
+                    options, _, typed = engine.choices(run)
+                    chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
+                    if chosen is None:
+                        return main([typed, argv[1], argv[2]])
+                    return main([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])])
                 waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
             case "merge-listed":
                 waited(root, lambda: print(merge_listed(engine, cfg, engine.store.find(argv[1]))))
