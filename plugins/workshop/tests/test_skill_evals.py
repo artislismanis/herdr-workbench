@@ -21,9 +21,15 @@ def grader(path: Path) -> tuple[dict[str, str], str]:
     return dict(line.split(": ", 1) for line in front.splitlines()), body.strip()
 
 
-def call(tool: str, **inputs: str) -> str:
+def tool_result(use_id: str, content: str, is_error: bool) -> str:
+    """A tool result as the runner writes it into the trace."""
+    block = {"tool_use_id": use_id, "type": "tool_result", "content": content, "is_error": is_error}
+    return json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}, separators=(",", ":"))
+
+
+def call(tool: str, use_id: str = "t", **inputs: str) -> str:
     """A tool call as the runner writes it into the trace."""
-    use = {"type": "tool_use", "id": "t", "name": tool, "input": inputs}
+    use = {"type": "tool_use", "id": use_id, "name": tool, "input": inputs}
     return json.dumps({"type": "assistant", "message": {"content": [use]}}, separators=(",", ":"))
 
 
@@ -111,6 +117,34 @@ check_minutes = 10
             self.assertEqual(bool(found(passing)), wanted, name)
             for text in failing:
                 self.assertEqual(bool(found(text)), not wanted, f"{name}: {text}")
+
+    def test_the_workflow_keeps_the_run_folders_out_of_slash_tmp(self):
+        # the runner's sandbox denies writes under /tmp, the run's own folder included
+        workflow = (REPO / ".github/workflows/skill-evals.yml").read_text(encoding="utf-8")
+        setting = 'echo "TMPDIR=$RUNNER_TEMP/eval" >> "$GITHUB_ENV"'
+        self.assertIn(setting, workflow)
+        self.assertLess(workflow.index(setting), workflow.index("claude plugin eval claude/"))
+
+    def test_the_bash_grader_passes_only_a_read_only_call_that_worked(self):
+        clean = "config\nrepos"
+        error = "Exit code 1\n/bin/bash: line 1: /tmp/claude-eval-elohb4/tmp/claude-1001/cwd-e5ae: Read-only file system"
+
+        def run(command: str, content: str, is_error: bool, result_of: str = "toolu_b1") -> str:
+            return "\n".join([call("Bash", use_id="toolu_b1", command=command), call("Read", use_id="toolu_r1", file_path="x"),
+                              tool_result(result_of, content, is_error)])
+
+        for case in ("personal-plan-hours", "qa-list-separate-checks"):
+            front, _ = grader(CASES / case / "graders/06-bash-runs-a-read-only-ls.md")
+            self.assertEqual((front["type"], front["target"], front["match"]), ("regex", "trace", "contains"))
+            self.assertIn("first Bash call a bare `ls`", (CASES / case / "prompt.md").read_text(encoding="utf-8"))
+            pattern = re.compile(front["pattern"][1:-1])
+            self.assertRegex(run("ls", clean, False), pattern)
+            self.assertRegex(run("ls -la", clean, False), pattern)
+            # what the runner kept in run 49440124160: the output, then the temp file it could not write
+            self.assertNotRegex(run("ls", error, True), pattern)
+            self.assertNotRegex(run("cat config", clean, False), pattern)
+            self.assertNotRegex(run("ls; rm -r x", clean, False), pattern)
+            self.assertNotRegex(run("ls", clean, False, result_of="toolu_r1"), pattern)
 
     def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):
         with tempfile.TemporaryDirectory() as cwd:
