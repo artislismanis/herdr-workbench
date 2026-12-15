@@ -184,20 +184,24 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M, or a high-risk S |
 | `prepare-draft` | `draft-plan`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
 
-A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size and risk pick, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review` or a failing CI can send the work back to `implement` (`rounds`), and the run's budget (`max_usd`). The copilot round, CI reruns and the approve gate's revisions keep their own limits. Both are chosen when the ticket is [prepared](#backlog). Risk is how much could go wrong: changes to auth, data, migrations, rule files and public interfaces raise it. A ticket never rated is low:
+A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size and risk pick, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review`, `security` or a failing CI can send the work back to `implement` (`rounds`), and the run's budget (`max_usd`). The copilot round, CI reruns and the approve gate's revisions keep their own limits. Both are chosen when the ticket is [prepared](#backlog). Risk is how much could go wrong: changes to auth, data, migrations, rule files and public interfaces raise it. A ticket never rated is low:
 
 | Cell | Steps | tasks / implement / ai-review | Rounds | `max_usd` |
 |---|---|---|---|---|
 | S-low | `ticket` without `copilot` | sonnet medium / sonnet medium, no advisor / opus high | 1 | 5 |
-| S-medium, S-high | `ticket` | opus high / sonnet medium + opus advisor / opus high | 2 | 8, 12 |
-| M-low, M-medium | `ticket`, as it is | the same | 2 | 10, 15 |
-| M-high | `ticket` + your approval after `tasks` | opus xhigh / opus medium / opus high | 3 | 25 |
-| L-low, L-medium | `ticket` | opus high / opus medium / opus high | 2, 3 | 20, 30 |
-| L-high | `ticket` + your approval after `tasks` | opus xhigh / opus high / opus high | 3 | 50 |
+| S-medium, S-high | `ticket` + `security` | opus high / sonnet medium + opus advisor / opus high | 2 | 8, 12 |
+| M-low | `ticket`, as it is | the same | 2 | 10 |
+| M-medium | `ticket` + `security` | the same | 2 | 15 |
+| M-high | `ticket` + `security`, and your approval after `tasks` | opus xhigh / opus medium / opus high | 3 | 25 |
+| L-low | `ticket` | opus high / opus medium / opus high | 2 | 20 |
+| L-medium | `ticket` + `security` | opus high / opus medium / opus high | 3 | 30 |
+| L-high | `ticket` + `security`, and your approval after `tasks` | opus xhigh / opus high / opus high | 3 | 50 |
+
+`security` is a second reviewer, run after `ai-review` in every medium and high cell, on `opus` at `high`. It looks for security faults alone, marks each finding `blocking`, `note` or `pre-existing`, and sends the work back to `implement` for a `blocking` one. Its report is `security.md` in the run's folder. In the high cells, it and `ai-review` are also held to the [high-risk rubric](#changing-how-a-step-works).
 
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
-A repo replaces a whole cell, not single keys, with a table named for it. A cell takes `pipeline` (what it starts from, default `ticket`), `steps` (a whole new list), or `drop` and `insert` to change the pipeline's own list, `step` tables as a pipeline's `[step.<name>]` tables, `rounds`, `max_usd` and `prepare`. `prepare` is `none`, `prepare-medium`, `prepare` or a pipeline of your own, and says how a new ticket of the cell is prepared. A cell you replace without it keeps the `prepare` of workshop's cell of that size and risk. On your own `ticket` pipeline, a cell's settings for a workshop step you left out are skipped, and so is an `insert` of a step you already have. An `insert` after a step you don't have fails, so M-high and L-high need `tasks` or your own `approve`. The other eight cells stay workshop's. A cell with an unknown step, a bad effort, round count or budget fails `workshop doctor`, and a ticket that reaches it won't start.
+A repo replaces a whole cell, not single keys, with a table named for it. A cell takes `pipeline` (what it starts from, default `ticket`), `steps` (a whole new list), or `drop` and `insert` to change the pipeline's own list, `step` tables as a pipeline's `[step.<name>]` tables, `rounds`, `max_usd` and `prepare`. `prepare` is `none`, `prepare-medium`, `prepare` or a pipeline of your own, and says how a new ticket of the cell is prepared. A cell you replace without it keeps the `prepare` of workshop's cell of that size and risk. On your own `ticket` pipeline, a cell's settings for a workshop step you left out are skipped, and so is an `insert` of a step you already have. An `insert` after a step you don't have fails, so M-high and L-high need `tasks` or your own `approve`, and every medium and high cell needs `ai-review` or your own `security`. A replaced medium or high cell has `security` only where it lists it, and the rubric only where its `step` tables ask for it, with `rubric = "high-risk"`. The other eight cells stay workshop's. A cell with an unknown step, a bad effort, round count or budget fails `workshop doctor`, and a ticket that reaches it won't start.
 
 ```toml
 [repos.my-app.profiles.S-low]
@@ -255,13 +259,13 @@ A report whose verdict doesn't match its findings goes back to the reviewer once
 
 No third fix goes in on a theory that has failed twice. Each fix after a failed `qa`, CI or review states its premise, a line on what it believes is wrong. A fix counts as failed until the check that sent it passes. When the last two failed ones rest on the same premise, which a `sonnet` call judges, the next round may only run a diagnostic: the failing check with more output, a minimal repro or a probe. A second call checks that its output supports a new premise. If it does, the same agent fixes on that premise in the same round, and if not, the run stops for you with both premises and the output. A loop gets one diagnostic, and no limit on rounds changes. It starts again when you retry with a note, answer a question, reject at a gate or ask for rework. A bare retry or resume doesn't, and nor does the lead agent.
 
-Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `subagent_model` and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. Workshop's steps start with:
+Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `subagent_model`, `rubric` (`high-risk`, the stricter bar a reviewer is also held to) and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. Workshop's steps start with:
 
 | Step | Model | Effort | Advisor | Agent |
 |---|---|---|---|---|
 | `tasks` | `opus` | `high` | | shared |
 | `implement` | `sonnet` | `medium` | `opus` | fresh each round |
-| `ai-review` | `opus` | `high` | | fresh |
+| `ai-review`, `security` | `opus` | `high` | | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
 | `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
 | `grill-plan`, `draft-plan` | `sonnet` | `medium` | | fresh |
@@ -327,14 +331,14 @@ Write a pipeline with the shipped one's name, in one of the folders above. List 
 
 ```toml
 ticket_stage = "Plan and Design"
-steps = ["tasks", "implement", "qa", "proof", "ai-review", "security", "open-pr", "ci"]
+steps = ["tasks", "implement", "qa", "proof", "ai-review", "licences", "open-pr", "ci"]
 
 [step.ai-review]
 effort = "xhigh"
 
-[step.security]
+[step.licences]
 stage = "Test"
-prompt = "security.md"   # e.g. "Check for secrets, injection and unsafe dependencies", or /our-security-scan
+prompt = "licences.md"   # e.g. "Check the licence of each new dependency", or /our-licence-scan
 fresh = true
 read_only = true
 verdict = ["PASS", "CHANGES_NEEDED"]
@@ -343,7 +347,9 @@ then.CHANGES_NEEDED = { goto = "implement", max = 2 }
 
 A rule under `then` replaces workshop's for that verdict, and a step given new verdicts drops workshop's rules. A rule with `last` ends its route on that step, and the steps after it don't run: `{ goto = "qa", max = 1, last = "qa" }` jumps to `qa` and stops after it, and `{ last = "reply" }` alone ends the run there. A pipeline of another name is a new one, such as `steps = ["implement", "qa", "open-pr"]` for small fixes.
 
-A step that isn't one of workshop's is an agent step whose prompt only says what to do, in a `prompts/` folder above. Workshop adds the rest from the step's settings: where the brief and earlier steps' reports are, its report file (`security.md`, or `output`), the verdict line, that a read-only step edits nothing, what it may commit and push, and that it posts nothing. A `goto` back to an earlier step tells it which step sent the work back and where its report is, unless the rule names its own `prompt`. On the board the step sits under its `stage`, with its report and earlier rounds. A prompt that's in none of the folders stops the run before it starts, and `workshop doctor` names it.
+A step that isn't one of workshop's is an agent step whose prompt only says what to do, in a `prompts/` folder above. Workshop adds the rest from the step's settings: where the brief and earlier steps' reports are, its report file (`licences.md`, or `output`), the verdict line, that a read-only step edits nothing, what it may commit and push, and that it posts nothing. A `goto` back to an earlier step tells it which step sent the work back and where its report is, unless the rule names its own `prompt`. On the board the step sits under its `stage`, with its report and earlier rounds. A prompt that's in none of the folders stops the run before it starts, and `workshop doctor` names it.
+
+A `[step.<name>]` table under one of workshop's names changes workshop's step. So a `security` step of your own keeps the settings you set and gets the rest, such as its model, effort and tools, from workshop's. Its `prompts/security.md` replaces workshop's method, and workshop's rules for reporting go under it, not the ones above. Those ask for `PASS` or `CHANGES_NEEDED`, and for it to edit nothing. A table that makes it another `kind`, such as a `command`, is yours alone.
 
 ## Changing how a step works
 
@@ -385,6 +391,8 @@ The plan from `tasks` gives the goal and why, the constraints, what done looks l
 A builder may depart from the surrounding code, a standard or the plan, and lists each departure with its reason under `## Departures` in its report. For the plan, that's what it said, what was done instead and why. A departure that changes the scope or what done looks like isn't built: the builder asks first. The reviewer gets that section, and the PR text carries it. A reason can soften a code-quality finding, such as naming, structure or duplication, never a correctness, security, edge-case or test one. `workshop doctor` names the file each repo uses.
 
 **Replacing a step's whole method.** Put a file with its prompt's name, such as `ai-review.md`, in a `prompts/` folder above. It replaces workshop's method for that step, so it can be just `/our-review`, and the skill does the rest. A first line that's a skill command is typed as one, so the skill runs. A skill can hand work to a subagent. Workshop always adds its part underneath: where the agent reads and writes, the verdict, how to ask you, what it may commit and push, and that it doesn't post. Your file can't change those. To start from workshop's own, copy it from `workshop/prompts/`: only the part above `<!-- workshop -->` counts. Skill choices that aren't a whole method belong in `workflow.md`.
+
+**The high-risk rubric.** In the high cells, `ai-review` and `security` are also held to a stricter bar. It's the `## High risk` section of the repo's `REVIEW.md`, or where there's none, of workshop's [`rubric-high.md`](rubric-high.md). Like the standards, it's copied into the run's folder, as `rubric.md`, and read from `origin/<base>`, so a change can't relax the rubric it's judged by. Keep the section to what should block a risky change: reviewers in every cell read `REVIEW.md`, high risk or not.
 
 ## What an agent is kept from
 
