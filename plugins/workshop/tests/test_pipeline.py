@@ -497,7 +497,7 @@ class Profiles(unittest.TestCase):
     def test_s_low_is_light_but_keeps_the_review_on_opus_high(self):
         found = self.cell("S-low")
         by = {s["id"]: s for s in found["steps"]}
-        self.assertNotIn("copilot", by)
+        self.assertEqual([s["id"] for s in found["steps"]], [s["id"] for s in load("ticket")["steps"] if s["kind"] != "copilot"])
         self.assertEqual([(by[i]["model"], by[i]["effort"]) for i in ("tasks", "implement", "ai-review")], [("sonnet", "medium"), ("sonnet", "medium"), ("opus", "high")])
         self.assertFalse(by["implement"]["advisor"])
         self.assertEqual(set(self.rules(found).values()), {1})
@@ -511,14 +511,15 @@ class Profiles(unittest.TestCase):
 
     def test_the_high_cells_add_the_approve_gate_after_tasks(self):
         for name in ("M-high", "L-high"):
-            self.assertEqual([s["id"] for s in self.cell(name)["steps"][:3]], ["tasks", "approve", "implement"])
+            ids = [s["id"] for s in load("ticket")["steps"]]
+            self.assertEqual([s["id"] for s in self.cell(name)["steps"]], ids[:1] + ["approve"] + ids[1:])
 
     def test_l_low_builds_on_opus_medium(self):
         by = {s["id"]: s for s in self.cell("L-low")["steps"]}
         self.assertEqual((by["implement"]["model"], by["implement"]["effort"]), ("opus", "medium"))
 
     def test_a_cell_that_is_wrong_fails_when_built(self):
-        for cell, text in (({"steps": ["tasks", "nope"]}, "no step called nope"), ({"step": {"tasks": {"effort": "max"}}}, "effort must be"), ({"rounds": 0}, "rounds"), ({"rounds": True}, "rounds"), ({"max_usd": -1}, "max_usd"), ({"max_usd": "5"}, "max_usd"), ({"pipeline": "Bad name"}, "pipeline name"), ({"pipeline": "none-such"}, "no pipeline called"), ({"extra": 1}, "takes only")):
+        for cell, text in (({"steps": ["tasks", "nope"]}, "no step called nope"), ({"step": {"tasks": {"effort": "max"}}}, "effort must be"), ({"rounds": 0}, "rounds"), ({"rounds": True}, "rounds"), ({"max_usd": -1}, "max_usd"), ({"max_usd": "5"}, "max_usd"), ({"pipeline": "Bad name"}, "pipeline name"), ({"pipeline": "none-such"}, "no pipeline called"), ({"prepare": "prepar"}, "no pipeline called prepar"), ({"extra": 1}, "takes only")):
             with self.subTest(cell):
                 with self.assertRaisesRegex(PipelineError, text):
                     profiles.build("S-low", cell)

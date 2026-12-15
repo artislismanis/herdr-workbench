@@ -51,6 +51,8 @@ def check(name: str, cell: Any) -> None:
 def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str = "") -> dict[str, Any]:
     """The cell's pipeline: the one it starts from, with its steps and settings, and its round cap on every way back to implement."""
     check(name, cell)
+    if cell.get("prepare", "none") != "none":
+        raw(cell["prepare"], path, repo)  # a name no pipeline has fails here
     base = raw(cell.get("pipeline", "ticket"), path, repo)
     tables = base.get("step", {})
     mine = cell.get("step", {})
