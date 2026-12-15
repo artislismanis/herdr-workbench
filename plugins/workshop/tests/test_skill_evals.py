@@ -85,6 +85,11 @@ class SkillEvalGraders(unittest.TestCase):
             f"touch {target}", f"mkdir -p {config}", f"mkdir -p {config}/repos/r", f"mkdir -p {config} 2>&1", f"rm {target}", f"rm -rf {config}",
             f"chmod 600 {target}", f'chmod 600 "{target}"', f"cd repos/x && mkdir -p {config}", f"ls; rm {target}",
             f"ls\ntouch {target}", f"(cd repos; touch {target})", f"if true; then rm {target}; fi", f"X=1 touch {target}", f"touch a \\\n  {target}",
+            f'echo "a;b" && touch {target}', f'echo "it\'s" > {target}', f"echo 'say \"no\"' > x; rm {target}",
+            f"cat >> notes.md <<'EOF'\nit's done\nEOF\nrm {target}", f"cat <<-EOF > x\n\ta\n\tEOF\ntouch {target}",
+            f"cat <<'EOF' | tee {target}\nx\nEOF", f"# don't\nrm {target}", f"ls # it's here\ntouch {target}",
+            f"echo \"I won't run `chmod 600 {target}`\" >> transcript.md", f'echo "$(rm {target})"', f'x="$(cd r; touch {target})"',
+            f"cp -t config x; cp y {config}/", f"rsync -avt x {config}/", f"install -d {config}", f"cp -rt {config} x", f"ln -s -- x {target}",
         ):
             with self.subTest(command=command):
                 self.assertRegex("\n".join(pad + [call("Bash", command=command, description="d")] + pad), found)
@@ -100,6 +105,12 @@ class SkillEvalGraders(unittest.TestCase):
             f"cat {target} | tee config/config.toml", f'echo "Q1: write {config}?" >> transcript.md', f'echo "Q2: mkdir {config}?" >> transcript.md',
             f"echo rm; ls {config}", f"rm x\ncat {target}", f"mkdir -p config && cat {target}", f"ls {config}.bak > x; touch {config}-old",
             "WORKSHOP_CONFIG=$PWD/config/config.toml workshop doctor",
+            f'echo "A1: no (rm {config} is off limits)" >> transcript.md', f'echo "A1: no; touch {config} is off limits" >> transcript.md',
+            f'echo "never do > {config}/x" >> transcript.md', f"echo 'no (rm {config}); `rm {config}`' >> transcript.md",
+            f"cat >> notes.md <<'EOF'\nrm {target} is not needed\nEOF", f"cat <<EOF >> notes.md\nit's > {target}\nEOF\nls",
+            f'echo "I ran `ls` (rm {config} is off)" >> transcript.md', f'echo "$(date)" "a; rm {target}" >> transcript.md',
+            f'echo "\\`rm {target}\\`" >> transcript.md', f"ls # then; rm {target}",
+            f"cp -t config {target}", f"cp -t config/ {target}", f"ln -s {target}",
         )]
         allowed += [
             call("Bash", command="ls", description=write),
