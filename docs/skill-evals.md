@@ -52,7 +52,7 @@ Each case's last five runs after its final change. $6.75 of runs made these rows
 | repo-with-its-own-flows | 6 of 6 | 5/5 | `e4f6ba0` | 49445420701 to 49445434204 |
 | update-adds-second-repo | 10 of 10 | 5/5 | `b3ed3d6` | 49440105457 to 49440131323 |
 
-The `ef022fe`, `e4f6ba0` and `d462060` commits ran only some cases, to stay within the ticket's spend. The `label` line in workshop-config's `SKILL.md` came after every other workshop-config row.
+The `ef022fe`, `e4f6ba0` and `d462060` commits ran only some cases, to stay within the ticket's spend. The `label` line in workshop-config's `SKILL.md` came after every other workshop-config row, and was then limited to a new config, which leaves an update as it was. That last wording has not been run.
 
 The rounds in between, where a grader still failed:
 
@@ -74,7 +74,7 @@ The rounds in between, where a grader still failed:
 | fresh-github-uv-repo 07 | The judge saw the config, which was right, and voted it down 2 to 1 (49440127708). | A regex over the file. |
 | fresh-github-uv-repo 08 and 09, jira-with-slack-intake 15 | Given only the file, the judge failed correct configs (the `ef022fe` runs). | A regex over the file. |
 | fresh-github-uv-repo 10 | Once, the agent did write a default, `label = "ai"` (49438189147). The grader was right. | A regex that names each default, in place of the judge. |
-| fresh-github-uv-repo 10, again | The person says the label "ai" is fine, and the agent sometimes wrote it, a default (49445434204). | The skill says not to write it on a new table, even when named. |
+| fresh-github-uv-repo 10, again | The person says the label "ai" is fine, and the agent sometimes wrote it, a default (49445434204). | The skill says not to write it in a new config, even when named. |
 | repo-with-its-own-flows 04 | Given only `workflow.md`, the judge failed one that declines the repo's flows. It records no reason, so this is inferred (49443289627). | The criterion says that declining them is right. |
 
 Still read from a cut trace, and never seen under 5/5: the other config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. Move one as above when it flakes.
