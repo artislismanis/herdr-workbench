@@ -32,7 +32,7 @@ Per repo, repeat until the user has no more:
 | table name `[repos.<name>]` | none | Suggest the folder name. On Jira it must equal a label on the tickets (below) |
 | `path` | none | Must be a git checkout. Write it as `~/...` or absolute, never relative: the tick timer runs from elsewhere |
 | `source` | none | `github` (issues), `jira` or `markdown` (intent files). Suggest from where the team keeps tickets |
-| `label` | `ai` | The label that queues a ticket for delivery. Ask what the team will tolerate seeing on tickets |
+| `label` | `ai` | The label that queues a ticket for delivery. Ask what the team will tolerate seeing on tickets. On a new table, write it only if not `ai`, even when the person names `ai` |
 | `intents` | none | markdown only, and required: folder of `*.md` intents |
 | `skip_statuses` | `[]` | jira only: statuses never picked up, such as `["Backlog"]` |
 | `base` | `main` | Detect with `git -C <path> symbolic-ref --short refs/remotes/origin/HEAD`. Write it only if not `main` |
