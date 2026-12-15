@@ -197,6 +197,65 @@ class FinishMerges(unittest.TestCase):
         self.assertIn("main keeps moving", self.tools.notify.call_args.args[1])
         self.tools.merge.assert_not_called()
 
+    def ready_wait(self, run="", checks=None):
+        """A draft marked ready whose evals then started, waiting at the head it had."""
+        self.head, self.checks = "approved1", checks or self.GREEN + [{"name": "evals", "state": "SUCCESS", "link": ""}]
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"checks": ["ci", "evals"], "rounds": 0, "run": run, "ready": True}})
+
+    def test_a_ready_wait_merges_at_the_same_head_once_its_checks_pass(self):
+        self.ready_wait(checks=self.GREEN + [{"name": "evals", "state": "IN_PROGRESS", "link": ""}])
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.checks = self.GREEN + [{"name": "evals", "state": "SUCCESS", "link": ""}]
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "approved1")
+        self.tools.notify.assert_not_called()
+
+    def test_a_ready_wait_that_cant_end_in_a_merge_is_given_up(self):
+        for checks, now, head, logged, why in (
+            (self.RED, 1000.0 + CI_SETTLE, "approved1", "merge_held", "Checks failed after it was marked ready: ci."),
+            (self.RUNNING, 1000.0 + CI_MINUTES * 60, "approved1", "merge_held", f"{CI_MINUTES} minutes after it was marked ready."),
+            (self.GREEN, 1000.0 + CI_SETTLE, "pushed99", "merge_refused", "Someone pushed to it"),
+        ):
+            with self.subTest(why=why):
+                self.setUp()
+                self.ready_wait(checks=checks)
+                self.head, self.now = head, now
+                self.tools.parents.return_value = ["approved1", "someone-elses"]
+                self.assertEqual(self.finish(), {})
+                self.assertIn(why, self.tools.notify.call_args.args[1])
+                self.assertEqual(self.logged(), [logged])
+                self.tools.merge.assert_not_called()
+
+    def test_an_unapproved_ready_wait_doesnt_blame_an_update(self):
+        self.ready_wait()
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": ""}
+        self.assertEqual(self.finish({}), {})
+        self.assertNotIn("up to date", self.tools.notify.call_args.args[1])
+        self.assertIn("isn't approved", self.tools.notify.call_args.args[1])
+
+    def test_the_base_moving_during_a_ready_wait_turns_it_into_an_update_wait(self):
+        self.ready_wait()
+        self.behind = 1
+        entry = self.finish()[self.URL]
+        self.tools.update_branch.assert_called_once_with(self.URL, "approved1")
+        self.assertEqual((entry["approved"], entry["base"], entry["rounds"], "ready" in entry), ("approved1", "base2", 1, False))
+        self.tools.merge.assert_not_called()
+
+    def test_a_listed_ready_wait_is_merged_and_its_run_answered(self):
+        run = mock.Mock(key="DE-1", repo="r", landed="")
+        folder = Path(tempfile.mkdtemp())
+        self.engine.store.find, self.engine.store.files = mock.Mock(return_value=run), mock.Mock(return_value=folder)
+        self.engine.mark = "[ai] "
+        (folder / "merges.md").write_text(f"{self.URL}\n", encoding="utf-8")
+        (folder / "merge-heads.json").write_text('{"%s": "approved1"}' % self.URL, encoding="utf-8")
+        self.ready_wait(run="r/DE-1")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "approved1")
+        self.assertIn(f"Approved and merged: {self.URL}.", self.engine.answer.call_args.args[1])
+
     def test_a_lower_layer_gone_stale_meanwhile_is_not_merged_and_you_are_told(self):
         self.tools.stale_below.return_value = {"url": "https://github.com/o/r/pull/8", "branch": "main", "behind": 1}
         self.assertEqual(self.finish(), {})
@@ -281,6 +340,7 @@ class Filling(unittest.TestCase):
         engine.store.all.return_value = []
         engine.store.read.return_value = {}
         engine.store.exists.return_value = False
+        engine.store.rated.return_value = "low"
         engine.in_order.side_effect = lambda repo, keys: keys
         engine.throttle.hold_new.return_value = ""
         source = mock.Mock()
@@ -911,6 +971,7 @@ class FailedStarts(unittest.TestCase):
     def cells(self, cell):
         """Ticket 1 of r, sized S, gets this cell, and ticket 2, sized M, the shipped one. begin and choose are the real ones."""
         self.engine.store.sized = lambda _repo, key: {"1": "S", "2": "M"}[key]
+        self.engine.store.rated = lambda _repo, _key: "low"
         self.engine.store.event = mock.Mock()  # start is a stand-in, so there's no run to log
         source = mock.Mock()
         source.ready.return_value, source.guard.return_value, source.held.return_value = ["1", "2"], "", []

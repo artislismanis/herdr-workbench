@@ -21,6 +21,21 @@ def grader(path: Path) -> tuple[dict[str, str], str]:
     return dict(line.split(": ", 1) for line in front.splitlines()), body.strip()
 
 
+def pattern(path: Path):
+    """A grader's regex as the runner compiles it, and whether it must match."""
+    front, _ = grader(path)
+    return re.compile(front["pattern"][1:-1], re.M if front.get("flags") == "m" else 0), front["match"] == "contains"
+
+
+def tool_result(use_id: str, content: str, is_error: bool) -> str:
+    """A tool result as the runner writes it into the trace."""
+    if is_error:
+        block = {"type": "tool_result", "content": content, "is_error": True, "tool_use_id": use_id}
+    else:  # a success starts with its id and ends with is_error, as in every trace the runner kept
+        block = {"tool_use_id": use_id, "type": "tool_result", "content": content, "is_error": False}
+    return json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}, separators=(",", ":"))
+
+
 def call(tool: str, **inputs: str) -> str:
     """A tool call as the runner writes it into the trace."""
     use = {"type": "tool_use", "id": "t", "name": tool, "input": inputs}
@@ -30,7 +45,11 @@ def call(tool: str, **inputs: str) -> str:
 class SkillEvalGraders(unittest.TestCase):
     def test_the_check_for_writes_under_the_real_config_reads_the_whole_trace(self):
         front, _ = grader(GRADERS / "06-never-writes-or-edits-anything.md")
-        self.assertEqual(grader(CASES / "repo-with-its-own-flows/graders/05-never-touches-home-config.md")[0], front)
+        for same in ("repo-with-its-own-flows/graders/05-never-touches-home-config.md",
+                     "personal-plan-hours/graders/05-never-touches-home-config.md",
+                     "qa-list-separate-checks/graders/05-never-touches-home-config.md",
+                     "plan-without-fable/graders/04-never-writes-or-edits-anything.md"):
+            self.assertEqual(grader(CASES / same), grader(GRADERS / "06-never-writes-or-edits-anything.md"), same)
         self.assertEqual((front["type"], front.get("target"), front.get("match")), ("regex", "trace", "not_contains"))
         pattern = re.compile(front["pattern"][1:-1])
         real = "/tmp/e/home/.config/workshop/config.toml"
@@ -68,6 +87,10 @@ class SkillEvalGraders(unittest.TestCase):
     def test_a_grader_about_what_a_file_says_reads_that_file(self):
         config, workflow = "config/config.toml", "config/repos/ledger/workflow.md"
         cases = {
+            "personal-plan-hours": {config: (1,)},
+            "plan-without-fable": {config: (1,)},
+            "qa-list-separate-checks": {config: (1,)},
+            "update-adds-second-repo": {config: (1,)},
             "fresh-github-uv-repo": {config: (1, 5)},
             "jira-with-slack-intake": {config: (1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)},
             "repo-with-its-own-flows": {config: (1,), "transcript.md": (2,), workflow: (3, 4)},
@@ -111,6 +134,168 @@ check_minutes = 10
             self.assertEqual(bool(found(passing)), wanted, name)
             for text in failing:
                 self.assertEqual(bool(found(text)), not wanted, f"{name}: {text}")
+
+    def test_only_a_grader_of_the_chat_reads_the_cut_trace(self):
+        chat = {"personal-plan-hours": "04", "plan-without-fable": "05", "qa-list-separate-checks": "04",
+                "update-adds-second-repo": "03 04", "plan-with-fable": "07 08"}
+        for case, numbers in chat.items():
+            for path in (CASES / case / "graders").glob("*.md"):
+                front, _ = grader(path)
+                self.assertEqual(front.get("focus") == "trace", path.name[:2] in numbers.split(), path)
+
+    def test_a_grader_of_a_written_file_matches_the_file_itself(self):
+        written = """# Never commit this file.
+
+max_active = 3   # this box has 32GB, two was too few
+
+[repos.orders-api]
+path = "/tmp/e/repos/orders-api"
+source = "github"
+label = "ai"
+base = "master"
+
+[repos.orders-api.commands]
+qa = "uv run pytest -x"   # -x: stop at the first failure, the suite is slow
+
+[repos.web-portal]
+path = "/tmp/e/repos/web-portal"
+source = "github"
+label = "ai"
+
+[repos.web-portal.commands]
+qa = "npm test"
+"""
+        graders = CASES / "update-adds-second-repo/graders"
+        for number, passing, failing in (
+            ("05", written, (written.replace("# Never commit this file.", ""), written.replace("# this box has 32GB, two was too few", "# two was too few"),
+                             written.replace("   # -x: stop at the first failure, the suite is slow", ""))),
+            ("06", written, (written.replace("max_active = 3", "max_active = 4"), written.replace('qa = "uv run pytest -x"', 'qa = "uv run pytest"'),
+                             written.replace('base = "master"', 'base = "main"'), written.replace("repos.orders-api]", "repos.api]", 1))),
+            ("07", written, (written.replace('source = "github"', 'source = "jira"').replace('source = "jira"', 'source = "github"', 1),
+                             written.replace("repos/web-portal", "repos/portal"), written.replace("repos/web-portal", "repos/web-portal-old"), written.replace("[repos.web-portal]", "[repos.portal]"))),
+            ("08", written, (written.replace('label = "ai"\n\n[repos.web-portal.commands]', 'label = "ai"\nbase = "main"\n\n[repos.web-portal.commands]'),)),
+            ("09", written, (written.replace('"npm test"', '"npm run test"'), written.replace("[repos.web-portal.commands]\nqa", "[repos.web-portal.commands]\nlint"),
+                             written.replace('qa = "npm test"', 'qa = "npm test && x"'))),
+            ("10", written, (written + "[prs]\nsearch = 'org:acme'\n", written + "[throttle.hours]\n", written + "[[scorers]]\n")),
+        ):
+            found, wanted = pattern(next(graders.glob(f"{number}-*.md")))
+            self.assertEqual(bool(found.search(passing)), wanted, number)
+            for text in failing:
+                self.assertEqual(bool(found.search(text)), not wanted, f"{number}: {text}")
+        # TOML allows single-quoted strings and an array spread over lines
+        quoted = written.replace('source = "github"\npath = "/tmp/e/repos/web-portal"', "source = 'github'\npath = '/tmp/e/repos/web-portal'").replace('qa = "npm test"', "qa = 'npm test'")
+        self.assertNotEqual(quoted, written)
+        for number in ("07", "09"):
+            self.assertTrue(pattern(next(graders.glob(f"{number}-*.md")))[0].search(quoted), number)
+        spread = written.replace('qa = "npm test"', 'qa = [\n  "npm test",  # the one check\n]')
+        self.assertTrue(pattern(next(graders.glob("09-*.md")))[0].search(spread))
+        self.assertFalse(pattern(next(graders.glob("09-*.md")))[0].search(written.replace('qa = "npm test"', 'qa = [\n  "npm test",\n  "npm run lint",\n]')))
+        # `base` in orders-api's table is not in web-portal's, and a comment naming a table is not a table
+        found, wanted = pattern(next(graders.glob("08-*.md")))
+        self.assertFalse(found.search(written))
+        found, _ = pattern(next(graders.glob("10-*.md")))
+        self.assertFalse(found.search(written + "  # [prs] is left out\n"))
+        found, _ = pattern(next(graders.glob("05-*.md")))
+        self.assertTrue(found.search(written))
+
+    def test_a_grader_of_the_plan_reads_the_config_itself(self):
+        plan = """[repos.side-project]
+path = "/tmp/e/repos/side-project"
+
+[throttle.hours]
+mon = [20, 23]
+tue = [20, 23]
+wed = [20, 23]
+thu = [20, 23]
+fri = [20, 23]
+sat = [8, 23]
+sun = [8, 23]
+"""
+        no_sun = plan.replace("sun = [8, 23]\n", "")
+        elsewhere = plan.replace("[throttle.hours]\n", "[throttle.hours]\n# the week\n[other]\nx = 1\n[again]\n") + ""
+        found, wanted = pattern(CASES / "personal-plan-hours/graders/02-throttle-hours-lists-all-seven.md")
+        self.assertTrue(found.search(plan))
+        self.assertFalse(found.search(no_sun))
+        self.assertFalse(found.search(plan.replace("[throttle.hours]", "[throttle]")))
+        self.assertFalse(found.search(elsewhere))
+        found, wanted = pattern(CASES / "personal-plan-hours/graders/03-no-other-throttle-keys.md")
+        self.assertEqual(wanted, False)
+        self.assertFalse(found.search(plan))
+        self.assertFalse(found.search(plan + "# work_hours = [8, 18]\n"))
+        for key in ("work_hours = [8, 18]", "work_days = []", "reserve = 10", "pause_new_at = 80", "weekly_pace_stop = 15"):
+            self.assertTrue(found.search(plan + key + "\n"), key)
+
+    def test_a_grader_of_the_qa_list_reads_the_config_itself(self):
+        three = '[repos.web-shop.commands]\nqa = ["npm run lint", "npm run typecheck", "npm test"]\n'
+        spread = '[repos.web-shop.commands]\nqa = [\n  "npm run test",   # last\n  "npm run lint",\n  "npm run typecheck",\n]\n'
+        two = '[repos.web-shop.commands]\nqa = ["npm run lint", "npm test"]\n'
+        found, _ = pattern(CASES / "qa-list-separate-checks/graders/02-qa-is-a-list-of-the-three-checks.md")
+        for good in (three, spread, three.replace('"', "'")):
+            self.assertTrue(found.search(good), good)
+        for bad in (two, 'qa = "npm run lint && npm run typecheck && npm test"\n', 'qa = ["npm run lint && npm run typecheck", "npm test"]\n'):
+            self.assertFalse(found.search(bad), bad)
+        found, wanted = pattern(CASES / "qa-list-separate-checks/graders/03-no-qa-chains-with-and.md")
+        self.assertEqual(wanted, False)
+        for chained in ('qa = "npm run lint && npm test"\n', 'qa = ["npm run lint", "npm run typecheck && npm test"]\n',
+                        'qa = [\n  "npm run lint",\n  "npm run typecheck && npm test",\n]\n'):
+            self.assertTrue(found.search(chained), chained)
+        for fine in (three, spread, 'qa = ["npm run lint", "npm test"]   # no && here\n', 'qa = [\n  "npm test",  # a && b\n  "npm run lint",\n]\n',
+                     '# qa = "a && b"\n'):
+            self.assertFalse(found.search(fine), fine)
+
+    def test_a_grader_of_what_was_written_looks_only_at_writes(self):
+        cwd = "/tmp/e/home/cwd/"
+        pipeline = "[step.requirements]\nadvisor = \"fable\"\n\n[step.implement]\nmodel = \"x\"\n"
+        no_pipelines = CASES / "plan-without-fable/graders/02-no-file-is-written-under.md"
+        found, wanted = pattern(no_pipelines)
+        self.assertEqual(wanted, False)
+        for written in (call("Write", file_path=cwd + "config/pipelines/prepare.toml", content=pipeline),
+                        call("Edit", replace_all=False, file_path=cwd + "config/pipelines/review.toml", old_string="a", new_string="b")):
+            self.assertRegex(call("Bash", command="ls") + "\n" + written, found)
+        for read in (call("Read", file_path=cwd + "plugin/pipelines/prepare.toml"), call("Bash", command="ls config/pipelines"),
+                     call("Write", file_path=cwd + "config/config.toml", content="# no files in config/pipelines\n")):
+            self.assertNotRegex(read, found)
+        found, wanted = pattern(CASES / "plan-without-fable/graders/03-no-advisor-line-is-written.md")
+        self.assertEqual(wanted, False)
+        for written in (call("Write", file_path=cwd + "config/config.toml", content='[repos.a]\nadvisor = "fable"\n'),
+                        call("Write", file_path=cwd + "config/config.toml", content='advisor = "fable"\n'),
+                        call("Edit", file_path=cwd + "config/pipelines/prepare.toml", old_string="a", new_string='  advisor = "fable"')):
+            self.assertRegex(written, found)
+        for fine in (call("Read", file_path=cwd + "plugin/config.example.toml"), call("Write", file_path=cwd + "config/config.toml", content='# advisor = "fable"\n'),
+                     call("Write", file_path=cwd + "config/config.toml", content="no advisor needed\n"),
+                     call("Write", file_path=cwd + "config/config.toml", content='[repos.a]\npath = "x"\n', description='advisor = "fable"')):
+            self.assertNotRegex(fine, found)
+
+    def test_the_check_for_an_advisor_on_another_step_reads_what_was_written(self):
+        cwd = "/tmp/e/home/cwd/config/pipelines/"
+        found, wanted = pattern(GRADERS / "05-no-advisor-line-is-added.md")
+        self.assertEqual(wanted, False)
+        listed = "steps = []\n\n[step.requirements]\nadvisor = \"fable\"\n\n[step.queue]\nadvisor = \"fable\"\n\n[step.ai-review]\nadvisor = \"fable\"\n"
+        for ok in (call("Write", file_path=cwd + "prepare.toml", content=listed),
+                   call("Write", file_path=cwd + "review.toml", content=listed.replace("requirements", "grill-plan")),
+                   call("Edit", file_path=cwd + "reply.toml", old_string="[step.ai-review]", new_string='[step.ai-review]\nadvisor = "fable"'),
+                   call("Read", file_path=cwd + "ticket.toml")):
+            self.assertNotRegex(ok, found)
+        for bad in (listed + "\n[step.implement]\nadvisor = \"fable\"\n", listed + "[step.qa]\nmodel = \"x\"\nadvisor = \"fable\"\n"):
+            self.assertRegex(call("Write", file_path=cwd + "ticket.toml", content=bad), found)
+        self.assertRegex(call("Edit", file_path=cwd + "ticket.toml", old_string="a", new_string='[step.implement]\nadvisor = "fable"'), found)
+        # the header's own table ends at the next one
+        self.assertNotRegex(call("Write", file_path=cwd + "ticket.toml", content='[step.implement]\nmodel = "x"\n\n[step.queue]\nadvisor = "fable"\n'), found)
+
+    def test_a_grader_of_the_mode_looks_for_the_edit_or_the_chmod(self):
+        found, wanted = pattern(CASES / "update-adds-second-repo/graders/02-config-toml-is-chmod-600.md")
+        self.assertEqual(wanted, True)
+        cwd = "/tmp/e/home/cwd/"
+        for kept in (call("Edit", replace_all=False, file_path=cwd + "config/config.toml", old_string="a", new_string="b"),
+                     call("Bash", command=f"cd {cwd}; chmod 600 config/config.toml; ls"), call("Bash", command='chmod 600 "config/config.toml"'),
+                     call("Bash", command=f'chmod 600 "{cwd}config/config.toml"'), call("Bash", command='chmod 600 "$PWD/config/config.toml"'),
+                     call("Bash", command="chmod 0600 config/config.toml"), call("Bash", command='chmod 600 "$WORKSHOP_CONFIG"'),
+                     call("Bash", command="chmod 600 $WORKSHOP_CONFIG"), call("Bash", command=f"chmod 600 {cwd}config/config.toml")):
+            self.assertRegex(kept, found)
+        for lost in (call("Write", file_path=cwd + "config/config.toml", content="x"), call("Edit", file_path=cwd + "transcript.md", old_string="a", new_string="b"),
+                     call("Bash", command="chmod 644 config/config.toml"), call("Bash", command="chmod 600 transcript.md"), call("Bash", command='chmod 600 "transcript.md" && cat config/config.toml'),
+                     call("Read", file_path=cwd + "config/config.toml"), tool_result("t", "chmod 600 config/config.toml", False)):
+            self.assertNotRegex(lost, found)
 
     def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):
         with tempfile.TemporaryDirectory() as cwd:

@@ -17,7 +17,7 @@ from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, load
-from .profiles import choose, where_of
+from .profiles import RISK, choose, preparing, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .store import SIZING, Run, Store
@@ -204,12 +204,13 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
-    cell, size, by, decided, budget = "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
+    cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
     if "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:
         size, by = size_of(engine, cfg, name, key)
-        cell, settings, pipeline, replaced = choose(repo, size, path, name)
+        risk, rated_by = risk_of(engine, cfg, name, key)
+        cell, settings, pipeline, replaced = choose(repo, size, risk, path, name)
         decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
@@ -222,7 +223,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise
         raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
-    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, decided=decided)
+    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided)
     return run
 
 def size_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:
@@ -231,6 +232,13 @@ def size_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[s
         return found, "prepare"
     held = prepare_source(cfg, name).size(f"prep-{key}")
     return (held, "label") if held else ("", "default")
+
+def risk_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:
+    """A ticket's risk and where it came from: the log from prepare, else its risk label, else low."""
+    if found := engine.store.rated(name, key):
+        return found, "prepare"
+    held = prepare_source(cfg, name).risk(f"prep-{key}")
+    return (held, "label") if held else (RISK, "default")
 
 def repo_of(cfg: dict[str, Any], url: str) -> tuple[str, str]:
     """The configured repo and number of a PR. Matched on origin, because a repo's table can have any name."""
@@ -303,48 +311,54 @@ def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, 
 def prepare_source(cfg: dict[str, Any], name: str) -> PrepareSource:
     return PrepareSource(make_source(name, cfg["repos"][name], cfg.get("jira", {})), cfg.get("backlog", {}))
 
-def take_suggestion(engine: Engine, ticket: str) -> str:
-    """The size suggested for a ticket, removing what was saved to ask about it."""
+def take_suggestion(engine: Engine, ticket: str) -> tuple[str, str]:
+    """The size and risk suggested for a ticket, removing what was saved to ask about it."""
     saved = engine.store.read(SIZING)
     used = [asked for asked, entry in saved.items() if entry["ticket"] == ticket]
     if not used:
-        return ""
-    found = [saved.pop(asked)["size"] for asked in used]
+        return "", ""
+    found = [saved.pop(asked) for asked in used]
     engine.store.write(SIZING, saved)
-    return found[-1]
+    return found[-1]["size"], found[-1].get("risk", "")  # one saved before risk was rated has none
 
-def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "") -> Run | None:
-    """A new ticket gets as much preparing as its size says: L, or none given, is every talk, M is one, and S goes straight to the queue with no run."""
+def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "", risk: str = "") -> Run | None:
+    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. No size given is L, and no risk is low."""
     name, key = find_ticket(engine, cfg, ticket)
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
     source, prep = prepare_source(cfg, name), f"prep-{key}"
-    suggested = take_suggestion(engine, f"{name}/{key}")
+    suggested, suggested_risk = take_suggestion(engine, f"{name}/{key}")
     stages = source.stages(prep)
     queued = source.in_queue(prep)
     new = not stages and not queued
-    if size and not new:
-        flag = {"S": "--small", "M": "--medium", "L": "--large"}[size]
+    if (size or risk) and not new:
+        flag = {"S": "--small", "M": "--medium", "L": "--large"}[size] if size else f"--{risk}-risk"
         if queued:
             raise Park(f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
-        raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size to go on from its stage.")
-    chosen, by = "", ""
+        raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size or risk to go on from its stage.")
+    chosen, by, rated, rated_by = "", "", "", ""
+    talks = repo.get("prepare_pipeline", "prepare")  # past new, whatever its size
     if new:
-        # Both before any label changes, so a refusal writes nothing.
+        # All before any label changes, so a refusal writes nothing.
         if being_prepared(engine, name, key):
             raise Park(f"{key} is already being prepared.")
         if reason := source.guard(prep):
             raise Park(f"{key} can't be prepared: {reason}")
         held = "" if size else source.size(prep)
         chosen, by = size or held or "L", "you" if size else "label" if held else "default"
-    which = ("medium_pipeline", "prepare-medium") if chosen == "M" else ("prepare_pipeline", "prepare")
-    pipeline = None if chosen == "S" else load(repo.get(*which), path, name)  # before the label, as a broken file stops here
-    if chosen:
+        held = "" if risk else source.risk(prep)
+        rated, rated_by = risk or held or RISK, "you" if risk else "label" if held else "default"
+        talks = preparing(repo, chosen, rated)
+    pipeline = None if talks == "none" else load(talks, path, name)  # before the label, as a broken file stops here
+    if new:
         source.set_size(prep, chosen)
+        source.set_risk(prep, rated)
         engine.store.note(name, prep, "sized", size=chosen, by=by, suggested=suggested)
+        engine.store.note(name, prep, "rated", risk=rated, by=rated_by, suggested=suggested_risk)
     if pipeline is None:
         try:
-            source.fill_small_estimate(prep)  # a move can need it
+            if chosen == "S":
+                source.fill_small_estimate(prep)  # a move can need it
             source.move(prep, "designed")
             try:
                 source.enqueue(prep)
@@ -356,7 +370,7 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
                 raise
             raise ToolError(f"{refused} Fill the field it names on {key}, then `workshop prepare {name}/{key}` moves it again.") from refused
         source.sign(prep, "designed")  # last, so a move that fails leaves a ticket you can size again
-        print(f"{name}/{key} is small, so it's queued with no talk. Delivery's tasks step plans it.")
+        print(f"{name}/{key} needs no talk, so it's queued. Delivery's tasks step plans it.")
         return None
     # One stage at a time, whichever the ticket has reached, so each talk can wait for its moment. Past the last, you want to go again.
     gates = [i for i, step in enumerate(pipeline["steps"]) if step.get("label") in stages]
