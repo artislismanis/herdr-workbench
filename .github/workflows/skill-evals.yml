@@ -70,7 +70,7 @@ jobs:
         id: keep
         if: always() && env.HAS_CREDENTIAL == 'true'
         env:
-          KEEP_TRACES: ${{ failure() && '1' || '' }}
+          KEEP_TRACES: ${{ job.status == 'failure' && '1' || '' }}
         run: .github/keep-traces.sh "$RUNNER_TEMP/skill-evals" eval-report*.html
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
