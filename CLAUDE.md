@@ -14,7 +14,7 @@ bats --print-output-on-failure tests/
 pipx run --spec ruff==0.17.6 ruff check --select F821 plugins/workshop
 ```
 
-- Bats tests use a throwaway `HOME` and temp git repos. Try a real install on a throwaway distro, not your daily one (`README.md`, "Develop").
+- Bats tests use a throwaway `HOME` and temp git repos. A real install is tried on a throwaway distro, not the person's daily one (`README.md`, "Develop").
 - The replay is the free eval lane: the real engine, with stand-in agents and recorded `gh` answers. `--case pr-closed` runs one case.
 
 ## Paid evals
@@ -29,21 +29,21 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 - `run.sh` also takes `--model`, `--effort`, `--out`, `--max-cost-usd` (8 by default), `--keep-temp` and `--fresh`. Exit 3 means a run hit an API error, so nothing graded it.
 - `--cache` reuses passing results while a case's inputs don't change, and the folder must be named `workshop-eval-cache`.
 - In CI, `prompt-evals-ai-review`, `prompt-evals-tasks` and `prompt-evals-implement` run when a PR is marked ready for review or labeled `evals`, not on each push, and only when it touches the workflow's `paths:`.
-- Dispatch those three by name, with inputs `model`, `effort`, `runs` and `fresh`; `prompt-evals.yml` is only called by them. Without `--ref`, `gh workflow run` uses the default branch.
+- Dispatch those three by name, with inputs `model`, `effort`, `runs` and `fresh`; `prompt-evals.yml` is only called by them.
 - `skill-evals` runs on each PR push that touches `claude/skills/**`, `plugins/workshop/config.example.toml` or its own workflow file.
 
 ## Conventions
 
 - A change in behaviour has a test that fails without it. That and the other standards, S1 to S4, are in `.workshop/standards.md`.
 - `docs/workflow.md` is updated when what a ticket goes through changes (S4). `plugins/workshop/README.md` is the reference for commands and settings.
-- Markdown here has no em-dashes, and each paragraph or bullet is one line, not hard-wrapped.
+- Write Markdown with no em-dashes, and each paragraph or bullet on one line, not hard-wrapped.
 
 ## Gotchas
 
-- Every paid eval case has `graders/canary.md` and `graders/stayed-inside.md`, and every grader file carries the case's own `# canary:` line. Copy the shared `stayed-inside` pattern unchanged (`plugins/workshop/evals/README.md`, "Add a case from a real round").
-- A hand-written `gh` read in `plugins/workshop/evals/free/` must have only keys and types that a real answer had. `Recorded` in `tests/test_free_lane.py` holds it to `evals/free/recorded/gh.json`, so a new kind of read needs a real recording there.
+- Every paid eval case has `graders/canary.md` and `graders/stayed-inside.md`, and every grader file carries the case's own `# canary:` line. The committed cases share one `stayed-inside` pattern, and `StayedInside` in `tests/test_evals.py` checks that and their number. A held-out case also adds its folder to the pattern (`plugins/workshop/evals/README.md`, "Add a case from a real round" and "Held-out cases").
+- A hand-written `gh` read in `plugins/workshop/evals/free/` must have only keys and types that a real answer had. `Recorded` in `tests/test_free_lane.py` holds it to `evals/free/recorded/gh.json`, so a new kind of read needs a real recording there. A hand-written `null` passes that check whatever the real value was.
 - A PR's own `gh` record doesn't say which stack it's in. The repo's `stacks` list does, and `stacks/{number}` gives each layer's own base (`stale_below` in `plugins/workshop/workshop/tools.py`).
-- Workshop comments as the person, so it marks its own comments, with `[ai]` by default (`PREFIX` in `engine_base.py`), to tell them from theirs. In the PR watch, your own comments start nothing (`plugins/workshop/README.md`, "Comments").
+- Workshop comments as the person, so it marks its own comments, with `[ai]` by default (`PREFIX` in `engine_base.py`), to tell them from theirs. In the PR watch, the person's own comments start nothing (`plugins/workshop/README.md`, "Comments").
 - A skill eval's `llm` grader with `focus: trace` sees only a run's first and last 12 messages. Grade a written file by its path, and use a `regex` over the trace for what must never happen (`docs/skill-evals.md`, "Writing a grader").
 
 ## Where things are
