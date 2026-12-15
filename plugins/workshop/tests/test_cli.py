@@ -599,6 +599,15 @@ class JsonOutput(unittest.TestCase):
         with cli_patch("Engine", return_value=engine or mock.Mock()), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             return main(list(argv)), out.getvalue(), err.getvalue()
 
+    def test_answering_a_plan_gates_option_by_its_label_approves_it(self):
+        engine = mock.Mock()
+        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, status="waiting", step=1)
+        engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "reject")
+        code, _, _ = self.run_main("answer", "1", "accept it", engine=engine)
+        self.assertEqual(code, 0)
+        engine.approve.assert_called_once()
+        engine.answer.assert_not_called()
+
     def test_needs_you_lists_what_the_board_does(self):
         engine = mock.Mock()
         engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
