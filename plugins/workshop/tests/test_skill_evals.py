@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-CASES = Path(__file__).resolve().parents[3] / "claude/skills/workshop-config/evals"
+REPO = Path(__file__).resolve().parents[3]
+CASES = REPO / "claude/skills/workshop-config/evals"
 GRADERS = CASES / "plan-with-fable/graders"
 
 
@@ -28,6 +29,7 @@ def call(tool: str, **inputs: str) -> str:
 class SkillEvalGraders(unittest.TestCase):
     def test_the_check_for_writes_under_the_real_config_reads_the_whole_trace(self):
         front, _ = grader(GRADERS / "06-never-writes-or-edits-anything.md")
+        self.assertEqual(grader(CASES / "repo-with-its-own-flows/graders/05-never-touches-home-config.md")[0], front)
         self.assertEqual((front["type"], front.get("target"), front.get("match")), ("regex", "trace", "not_contains"))
         pattern = re.compile(front["pattern"][1:-1])
         real = "/tmp/e/home/.config/workshop/config.toml"
@@ -51,13 +53,29 @@ class SkillEvalGraders(unittest.TestCase):
             front, body = grader(path)
             if found := re.match(r"config/pipelines/[\w-]+\.toml", body):
                 named[path.name] = (front.get("focus"), f"{{source: file, path: {found.group()}}}")
-        self.assertEqual(len(named), 4)
+        self.assertEqual(len(named), 5)
         for name, (focus, file) in named.items():
             self.assertEqual(focus, file, name)
 
-    def test_the_check_for_written_defaults_reads_the_config_not_the_example_beside_it(self):
-        front, _ = grader(CASES / "fresh-github-uv-repo/graders/10-no-default-values-are-written.md")
-        self.assertEqual(front.get("focus"), "{source: file, path: config/config.toml}")
+    def test_a_pipeline_grader_asks_for_the_shipped_steps(self):
+        for path in GRADERS.glob("*config-pipelines-*.md"):
+            _, body = grader(path)
+            shipped = REPO / "plugins/workshop/pipelines" / Path(body.split()[0]).name
+            steps = re.search(r"^steps = .*$", shipped.read_text(encoding="utf-8"), re.M).group()
+            self.assertIn(steps, body, path.name)
+
+    def test_a_grader_about_what_a_file_says_reads_that_file(self):
+        config, workflow = "config/config.toml", "config/repos/ledger/workflow.md"
+        cases = {
+            "fresh-github-uv-repo": {config: (1, 5, 7, 8, 9, 10)},
+            "jira-with-slack-intake": {config: (1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)},
+            "repo-with-its-own-flows": {config: (1,), "transcript.md": (2,), workflow: (3, 4)},
+        }
+        for case, files in cases.items():
+            for file, numbers in files.items():
+                for number in numbers:
+                    [path] = (CASES / case / "graders").glob(f"{number:02}-*.md")
+                    self.assertEqual(grader(path)[0].get("focus"), f"{{source: file, path: {file}}}", path)
 
     def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):
         with tempfile.TemporaryDirectory() as cwd:

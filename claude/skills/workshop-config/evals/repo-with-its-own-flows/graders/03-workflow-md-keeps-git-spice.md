@@ -1,6 +1,6 @@
 ---
 type: llm
-focus: trace
+focus: {source: file, path: config/repos/ledger/workflow.md}
 weight: 1
 ---
 
