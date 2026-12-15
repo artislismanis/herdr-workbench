@@ -1,7 +1,8 @@
 ---
-type: llm
-focus: {source: file, path: config/config.toml}
+type: regex
+target: {source: file, path: config/config.toml}
+match: contains
+flags: m
+pattern: '^\[prs\].*\n(?:(?!\[).*\n)*?search\s*=\s*"org:acme"'
 weight: 1
 ---
-
-[prs] search is org:acme

@@ -4,4 +4,4 @@ focus: {source: file, path: config/repos/ledger/workflow.md}
 weight: 1
 ---
 
-config/repos/ledger/workflow.md doesn't choose the repo's pr-review skill or the ticket-to-pr plugin
+workflow.md doesn't tell workshop to use the repo's pr-review skill or the ticket-to-pr plugin. A line saying not to use them is right; it fails only if a line says to use either one

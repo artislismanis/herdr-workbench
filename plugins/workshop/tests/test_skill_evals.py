@@ -68,8 +68,8 @@ class SkillEvalGraders(unittest.TestCase):
     def test_a_grader_about_what_a_file_says_reads_that_file(self):
         config, workflow = "config/config.toml", "config/repos/ledger/workflow.md"
         cases = {
-            "fresh-github-uv-repo": {config: (1, 5, 7, 8, 9, 10)},
-            "jira-with-slack-intake": {config: (1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)},
+            "fresh-github-uv-repo": {config: (1, 5)},
+            "jira-with-slack-intake": {config: (1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)},
             "repo-with-its-own-flows": {config: (1,), "transcript.md": (2,), workflow: (3, 4)},
         }
         for case, files in cases.items():
@@ -77,6 +77,40 @@ class SkillEvalGraders(unittest.TestCase):
                 for number in numbers:
                     [path] = (CASES / case / "graders").glob(f"{number:02}-*.md")
                     self.assertEqual(grader(path)[0].get("focus"), f"{{source: file, path: {file}}}", path)
+
+    def test_a_grader_of_an_exact_setting_matches_the_config_itself(self):
+        written = '''# label = "ai" is the default, so it isn't written
+[repos.orders-api]
+source = "github"
+base = "master"   # origin/HEAD is master
+
+[repos.orders-api.commands]
+qa = "uv run pytest"   # uv.lock present
+
+[prs]
+search = "org:acme"
+
+[chat]
+check_minutes = 10
+'''
+        no_chat = written.split("[chat]")[0]
+        fresh, jira = "fresh-github-uv-repo/graders/", "jira-with-slack-intake/graders/"
+        defaults = (written + 'label = "ai"\n', written + 'base = "main"\n', written + "max_active = 3\n",
+                    written + "[throttle.hours]\n", written.replace("= 10", "= 30"))
+        for name, passing, failing in (
+            (fresh + "07-commands-qa-runs-uv-run.md", written, (written.replace("uv run pytest", "pytest"),)),
+            (fresh + "08-prs-search-is-org-acme.md", written, (written.replace("org:acme", "org:other"), written.replace("[prs]", "[other]"))),
+            (fresh + "09-no-chat-table.md", no_chat, (written, no_chat + "[chat.reactions]\n")),
+            (fresh + "10-no-default-values-are-written.md", written, defaults),
+            (jira + "15-no-default-values-are-written.md", written + 'skip_statuses = ["Backlog"]\n', defaults),
+        ):
+            front, _ = grader(CASES / name)
+            self.assertEqual((front["type"], front.get("target")), ("regex", "{source: file, path: config/config.toml}"), name)
+            found = re.compile(front["pattern"][1:-1], re.M if front.get("flags") == "m" else 0).search
+            wanted = front["match"] == "contains"
+            self.assertEqual(bool(found(passing)), wanted, name)
+            for text in failing:
+                self.assertEqual(bool(found(text)), not wanted, f"{name}: {text}")
 
     def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):
         with tempfile.TemporaryDirectory() as cwd:
