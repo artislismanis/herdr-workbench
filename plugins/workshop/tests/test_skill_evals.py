@@ -55,6 +55,10 @@ class SkillEvalGraders(unittest.TestCase):
         for name, (focus, file) in named.items():
             self.assertEqual(focus, file, name)
 
+    def test_the_check_for_written_defaults_reads_the_config_not_the_example_beside_it(self):
+        front, _ = grader(CASES / "fresh-github-uv-repo/graders/10-no-default-values-are-written.md")
+        self.assertEqual(front.get("focus"), "{source: file, path: config/config.toml}")
+
     def test_the_fresh_setup_case_brings_the_plugin_files_the_skill_reads(self):
         with tempfile.TemporaryDirectory() as cwd:
             subprocess.run(["bash", CASES / "fresh-github-uv-repo/place-files.sh"], cwd=cwd, check=True, capture_output=True)
