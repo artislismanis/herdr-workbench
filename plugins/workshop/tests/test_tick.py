@@ -37,7 +37,7 @@ class FinishMerges(unittest.TestCase):
         self.engine.store = Store(Path(tmp.name))
         self.engine.clock.side_effect = lambda: self.now
         self.tools = self.engine.tools
-        self.tools.pr_state.return_value = {"state": "OPEN"}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False}
         self.tools.open_threads.return_value = 0
         self.tools.stale_below.return_value = None
         self.tools.parents.return_value = ["approved1", "base1"]
@@ -85,7 +85,7 @@ class FinishMerges(unittest.TestCase):
         self.assertEqual(self.logged(), ["merge_held"])
 
     def test_an_approval_the_update_dismissed_is_asked_for_again(self):
-        self.tools.pr_state.return_value = {"state": "OPEN", "reviewDecision": ""}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": ""}
         self.assertEqual(self.finish({}), {})
         self.tools.merge.assert_not_called()
         self.assertIn("Approve it again on GitHub", self.tools.notify.call_args.args[1])

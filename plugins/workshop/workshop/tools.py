@@ -1361,7 +1361,8 @@ class Tools:
     def start_ci(self, command: str, work: Path, branch: str) -> None:
         run("sh", "-c", command, cwd=work, env=os.environ | {"BRANCH": branch})
 
-    def mark_ready(self, work: Path, pr: str) -> None:
+    def mark_ready(self, work: Path | None, pr: str) -> None:
+        """work may be None where pr is a URL, which names its repo."""
         run("gh", "pr", "ready", pr, cwd=work)
 
     def mark_draft(self, work: Path, pr: str) -> None:

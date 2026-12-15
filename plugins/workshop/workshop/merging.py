@@ -39,6 +39,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
 
     Only the commit at sha, the one you were shown, or workshop's own update of it. Without sha, the one its checks are read at here.
     A PR behind its base isn't merged: its branch is brought up to date, and this says Updating. run is the run whose listed PR this is.
+    Your go is also the go to leave draft, so a draft is marked ready before anything else is asked of it.
     """
     repo = repo_of(cfg, url)[0]
     head, checks = engine.tools.checks(url)
@@ -49,8 +50,14 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         raise head_moved(engine, repo, url, sha, head)
     if pending and (head == pending["from"] or ci_state(checks) != "failed" and not settled(engine, pending, checks)):
         return Updating(f"{url} is being brought up to date with {pending['branch']}. It merges once its checks pass.")
+    pr = engine.tools.pr_state(url)
+    if pr["isDraft"]:  # here, as GitHub refuses a draft only at the merge itself, after any update and its checks
+        try:
+            engine.tools.mark_ready(None, url)
+        except ToolError as failed:  # the same class, so the tick still tries an Offline one again
+            raise type(failed)(f"{url} is a draft and couldn't be marked ready, so it isn't merged: {failed}") from failed
     admin = cfg["repos"][repo].get("merge") == "admin"
-    if not admin and engine.tools.pr_state(url)["reviewDecision"] != "APPROVED":
+    if not admin and pr["reviewDecision"] != "APPROVED":
         if pending:
             raise ToolError(f"{url} isn't approved: bringing it up to date may have dismissed the approval. Approve it again on GitHub, then merge.")
         raise ToolError(f'{url} isn\'t approved. merge = "admin" in its repo\'s table merges it without.')
