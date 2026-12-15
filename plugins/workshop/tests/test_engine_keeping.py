@@ -1,4 +1,6 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import json
 import os
 import sys
@@ -10,7 +12,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import cost, lead, rules  # noqa: E402
-from workshop.__main__ import check_approvals  # noqa: E402
+from workshop.__main__ import check_approvals, main  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
@@ -509,6 +512,39 @@ class FixingConflicts(OnAPr):
         run = self.agent_says(self.start(), "FIXED")
         self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
         self.assertIn("The conflict fix is ready", run.reason)
+
+    def answered(self, run, text):
+        """`workshop answer`, run through the CLI's main against this engine."""
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root / "xdg")}), cli_patch("Engine", return_value=self.engine), contextlib.redirect_stdout(io.StringIO()):
+            (self.root / "config.toml").write_text("[repos]\n", encoding="utf-8")
+            code = main(["answer", run.key, text])
+        self.assertEqual(code, 0)
+        return self.engine.store.find(run.key)
+
+    def waiting_for_your_go(self):
+        self.tools.pr = {"isDraft": False}
+        return self.agent_says(self.start(), "FIXED")
+
+    def test_answering_push_it_pushes_the_conflict_fix_once(self):
+        run = self.answered(self.waiting_for_your_go(), " push IT ")
+        self.assertEqual(self.tools.pushes, 1)
+        self.assertNotEqual(run.status, "waiting")
+        self.assertEqual(acted(self.engine), [("approve", "ci")])
+
+    def test_any_other_answer_at_that_stop_sends_the_fix_back_and_pushes_nothing(self):
+        for text in ("push", "yes"):
+            with self.subTest(text=text):
+                self.setUp()
+                run = self.answered(self.waiting_for_your_go(), text)
+                self.assertEqual((self.tools.pushes, run.current["id"]), (0, "fix-conflict"))
+                self.assertIn(text, (self.engine.store.files(run) / "feedback.md").read_text())
+                self.assertEqual(acted(self.engine), [("reject", "ci")])
+
+    def test_the_engines_own_answer_never_pushes_at_a_stop_that_offers_options(self):
+        run = self.waiting_for_your_go()
+        with self.assertRaisesRegex(KeyError, "isn't waiting for an answer"):
+            self.engine.answer(run, "Push it", who="The lead agent", person=False)
+        self.assertEqual(self.tools.pushes, 0)
 
     def test_a_repo_with_no_ci_ends_once_its_clear_none_is_coming(self):
         run = self.agent_says(self.start(), "FIXED")
