@@ -14,7 +14,7 @@ Research for ticket 362, on herdr-workbench's recorded runs up to 2026-12-15 21:
 | Cost per run | Nothing is added. No measurement here shows what a store would save |
 | Reviewable place | Repo files change in a PR. A store outside the repo changes unseen |
 
-Compression is the one option with a measurable saving: at most about 16% by cutting long tool results, and 7% for handovers if they were removed altogether. But a later turn used a name from the cut part of 22% of those results, and a summary of the handovers dropped a name that 27 of 53 review findings cited. These proxies can't show whether a review or fix would then miss something. A paid check could: see [Paid check](#paid-check).
+Compression is the one option with a measurable saving: at most about 16% by cutting long tool results, and 7% for handovers if they were removed altogether. But a later turn used a name from the cut part of 22% of those results, and a summary of the handovers dropped a name that 26 of 51 review findings cited. These proxies can't show whether a review or fix would then miss something. A paid check could: see [Paid check](#paid-check).
 
 What would change this answer: evidence that runs spend real money working out what an earlier run knew. Nothing records that today, so its cost is **unknown**.
 
@@ -29,11 +29,11 @@ Gaps found on the way, none of which a new store closes:
 
 | Option | What's remembered, who approves | Secrets: deny check on writes | Work and personal apart | Cost per run | Reviewable place | What a later step misses |
 | --- | --- | --- | --- | --- | --- | --- |
-| Today: repo files and `workflow.md` | Standing decisions on your yes (`keep`, `plugins/workshop/workshop/__main__.py:99`). Learn guards on your go, then a PR ([README](../plugins/workshop/README.md#maintain)) | By file name at commit only (`tools.py:1200`, `:1221`). None on content | Per repo, unless the one shared `workflow.md` is used | No store. The lead agent's looks averaged $0.24 over 29, the 3 sweep rounds $1.47 in all (`measure.py`) | Yes for repo files. `workflow.md` under `~/.config` isn't in a PR | n/a: compresses nothing |
-| Today: Claude Code auto memory | Claude decides, with no approval ([docs](https://code.claude.com/docs/en/memory)). Off for workshop's agents (`tools.py:328`, checked at `doctor.py:185`). A delivered worktree drops the switch (`tools.py:319`) | None documented ([docs](https://code.claude.com/docs/en/memory)) | One directory per git repo, shared by its worktrees, local to the machine ([docs](https://code.claude.com/docs/en/memory)) | $0 for agents, as it's off. In your own sessions: **unknown**, not measured | Plain files under `~/.claude/projects/`, not in a PR | n/a: compresses nothing |
-| Planned `~/agent-vault` | **Unknown**: no design found (`ls -d ~/agent-vault`: no such directory) | **Unknown**, same reason | The ticket says one per machine, work and personal apart. How is **unknown** | **Unknown** | **Unknown** | **Unknown** |
-| MCP memory server ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)), on paper | The agent writes entities and relations through 9 tools. No approval step documented | None in the server. A `PreToolUse` hook can match its tools and deny a call ([hooks](https://code.claude.com/docs/en/hooks)), which you'd have to write | One file, set by `MEMORY_FILE_PATH`. Separation means one path for each side ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | **Unknown**: tool definitions and reads add input, not run. A step must name the server, or `mcp__*` is denied and `--strict-mcp-config` set (`tools.py:309`, `:327`) | A JSONL file, not in a PR ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | n/a: compresses nothing |
-| Compression: summarised handovers | Nothing across runs, so no approval: it only rewrites a run's handovers (`handover.py`) | No new store, so no write to check (`handover.py`) | Stays in the run's folder (`handover.py` reads one run at a time) | Saves at most 7.2% (`measure.py`). The summarising call isn't counted | The summary would be a run file, not in a PR (`handover.py`) | 27 of 53 findings cited a name only in the dropped part (estimate) |
+| Today: repo files and `workflow.md` | Standing decisions on your yes (`keep`, `plugins/workshop/workshop/__main__.py:99`). Learn guards on your go, then a PR ([README](../plugins/workshop/README.md#maintain)) | By file name at commit only (`tools.py:1200`, `:1221`). None on content | Per repo, unless the one shared `workflow.md` is used (`plugins/workshop/workshop/pipeline.py:56`, [README](../plugins/workshop/README.md#changing-how-a-step-works)) | No store. The lead agent's looks averaged $0.24 over 29, the 3 sweep rounds $1.47 in all (`measure.py`) | Yes for repo files. `workflow.md` under `~/.config` isn't in a PR (`pipeline.py:56`) | n/a: compresses nothing |
+| Today: Claude Code auto memory | Claude decides, with no approval ([docs](https://code.claude.com/docs/en/memory)). Off for workshop's agents (`tools.py:328`, checked at `doctor.py:185`). A delivered worktree drops the switch (`tools.py:319`) | None documented ([docs](https://code.claude.com/docs/en/memory)) | One directory per git repo, shared by its worktrees, local to the machine ([docs](https://code.claude.com/docs/en/memory)) | $0 for agents, as it's off. In your own sessions: **unknown**, not measured | Plain files under `~/.claude/projects/`, not in a PR ([docs](https://code.claude.com/docs/en/memory)) | n/a: compresses nothing |
+| Planned `~/agent-vault` | **Unknown**: no design found (`ls -d ~/agent-vault`: no such directory) | **Unknown**, same reason | The ticket says one per machine, work and personal apart. How is **unknown** | **Unknown**: no design found | **Unknown**: no design found | n/a: compresses nothing |
+| MCP memory server ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)), on paper | The agent writes entities and relations through 9 tools. No approval step documented ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | None in the server. A `PreToolUse` hook can match its tools and deny a call ([hooks](https://code.claude.com/docs/en/hooks)), which you'd have to write | One file, set by `MEMORY_FILE_PATH`. Separation means one path for each side ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | **Unknown**: tool definitions and reads add input, not run. A step must name the server, or `mcp__*` is denied and `--strict-mcp-config` set (`tools.py:309`, `:327`) | A JSONL file, not in a PR ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | n/a: compresses nothing |
+| Compression: summarised handovers | Nothing across runs, so no approval: it only rewrites a run's handovers (`handover.py`) | No new store, so no write to check (`handover.py`) | Stays in the run's folder (`handover.py` reads one run at a time) | Saves at most 7.2% (`measure.py`). The summarising call isn't counted | The summary would be a run file, not in a PR (`handover.py`) | 26 of 51 findings cited a name only in the dropped part (estimate) |
 | Compression: cut long tool results, or a tool that does | Nothing across runs, so no approval: it only shortens what one session reads (`trace.py`) | No new store, so no write to check (`trace.py`) | Stays in the session (`trace.py`) | Saves at most about 15.6% (`trace.py`) | None: the cut happens inside a session (`trace.py`) | A later turn used a dropped name in 22% of cut results (estimate) |
 
 No specific compression tool was tried, so what any one of them does is **unknown**.
@@ -50,8 +50,8 @@ No specific compression tool was tried, so what any one of them does is **unknow
 | `pr-text` | 126 | $19.88 | $0.16 | 6 | 0.29M |
 
 - `tokens_in` is nearly all cache. Over 619 rounds ($434.87) that could be split, fresh input was about 0%, cache writes 48M tokens (49% of the money), cache reads 732M (24%), and output 27%. 7 more rounds didn't solve, as they likely mixed models.
-- A handover (a step's prompt and every run file it names) is about 5,300 tokens at the median and 6,100 at the mean, over 743 prompts, counting 4 bytes a token.
-- Writing that once and reading it on every later turn comes to $33.43 of $463.15: **7.2% at most**. It's high, as it counts the instructions and the files a step writes. Halving handovers would save under 4%.
+- A handover (a step's prompt and every run file it names) is about 5,300 tokens at the median and 6,100 at the mean, over 741 prompts, counting 4 bytes a token.
+- Writing that once and reading it on every later turn comes to $33.38 of $463.15: **7.2% at most**. It's high, as it counts the instructions and the files a step writes. Halving handovers would save under 4%.
 - So most spend is context that builds up within a step, plus output. Summarising handovers can't reach it.
 
 ## What compression would lose
@@ -67,9 +67,9 @@ Both are estimates from kept files. A miss that left no trace can't show in eith
 | `implement` | 191 | $128.81 | 1889 | 27% | 159 | $22.17 (17.2%) |
 | All steps | 627 | $527.29 | 5215 | 22% | 477 | $82.03 (15.6%), $0.13 a session |
 
-Spend here is priced from the transcripts, so it differs from the event log's. The saving ignores what it costs to fetch a dropped part again. The loss counts names only, and a name the agent knew from elsewhere counts too.
+Spend here is priced from the transcripts, so it differs from the event log's. A session counts under its first prompt's step, so the later work of a run's own agent, such as self-review talk, counts under `tasks`. The saving ignores what it costs to fetch a dropped part again. The loss counts names only, and a name the agent knew from elsewhere counts too.
 
-**Summarised handovers** (`handover.py`, 53 `blocking` and `needs you` findings from 29 runs). The rule: a summary keeps headings, table rows and the first sentence of each paragraph or bullet, which is 59% of the ticket, plan and builder's report. 52 findings quoted a name from those files, and 27 quoted one that only the dropped part held. The reviewer may also have seen it in the code. Cut the same way, a review report itself loses 300 of the 1,058 names its findings quote, which is what the fix would be handed.
+**Summarised handovers** (`handover.py`, 51 `blocking` and `needs you` findings from 28 runs). The rule: a summary keeps headings, table rows and the first sentence of each paragraph or bullet, which is 59% of the ticket, plan and builder's report. 50 findings quoted a name from those files, and 26 quoted one that only the dropped part held. The reviewer may also have seen it in the code. Cut the same way, a review report itself loses 284 of the 1,025 names its findings quote, which is what the fix would be handed.
 
 ## Paid check
 
@@ -88,19 +88,21 @@ Not run. Prices use the recorded mean of $0.74 an `ai-review` round, and eval ca
 
 ## Reproduce
 
-Save each block under its name and run it with `python3` from the repo root. They read `~/.local/state/workshop/` and, for `trace.py`, the transcripts under `~/.claude/projects/`. They only read, and print totals. Figures move if those files are removed, and `handover.py` and the handover sizes also take in later runs.
+Save each block under its name and run it with `python3` from the repo root. They read `~/.local/state/workshop/` and, for `trace.py`, the transcripts under `~/.claude/projects/`. They only read, and print totals. All three stop at 2026-12-15 21:00 UTC, so figures move only if those files are removed or rewritten.
 
 `measure.py`:
 
 ```python
 import json, re, sys, statistics as st
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 sys.path.insert(0, "plugins/workshop")
 from workshop.cost import RATES
 HOME = Path.home()
 STATE = HOME / ".local/state/workshop"
 UNTIL = "2026-12-15T21:00:00Z"
+END = datetime.fromisoformat(UNTIL).timestamp()
 ev = [json.loads(l) for l in (STATE / "events.jsonl").open()]
 spent = [e for e in ev if e["type"] == "spent" and e["repo"] == "herdr-workbench" and e["at"] < UNTIL]
 runs = {e["key"] for e in spent}
@@ -130,11 +132,12 @@ print("setup n", len(s), "median", st.median(s))
 # handovers: each prompt plus every run-folder file it names
 sizes = defaultdict(list)
 for run in (STATE / "runs").glob("herdr-workbench--*"):
-    if not run.is_dir(): continue
+    if not run.is_dir() or run.name == "herdr-workbench--362": continue
     for p in run.glob("prompt-*.md"):
+        if p.stat().st_mtime > END: continue
         text = p.read_text(errors="replace")
         names = set(re.findall(re.escape(str(run)) + r"/([\w.-]+\.(?:md|json))", text))
-        total = p.stat().st_size + sum((run/f).stat().st_size for f in names if (run/f).is_file())
+        total = p.stat().st_size + sum((run/f).stat().st_size for f in names if (run/f).is_file() and (run/f).stat().st_mtime <= END)
         sizes[re.sub(r"prompt-(.*)-\d+", r"\1", p.stem)].append(total/4)
 allh = [x for v in sizes.values() for x in v]
 print("== handover tokens (bytes/4): prompts", len(allh), "median", round(st.median(allh)), "mean", round(st.mean(allh)))
@@ -216,6 +219,7 @@ for k, v in sorted(steps.items(), key=lambda x: -x[1]["usd"])[:6] + [("all", tot
 
 ```python
 import re
+from datetime import datetime
 from pathlib import Path
 FINDING = re.compile(r"^### (F\d+) (blocking|needs you)\b.*?(?=^##|\Z)", re.M | re.S)
 def terms(s): return {t for t in re.findall(r"`([^`\n]{4,})`", s)}
@@ -228,11 +232,13 @@ def summary(s):
         elif not line.strip(): start = True
         elif start or item: keep.append(re.split(r"(?<=[.?!]) ", line)[0]); start = False
     return "\n".join(keep)
+END = datetime.fromisoformat("2026-12-15T21:00:00Z").timestamp()
+def old(p): return p.is_file() and p.stat().st_mtime <= END
 seen, rows, sizes = set(), [], [0, 0]
 for run in sorted((Path.home() / ".local/state/workshop/runs").glob("herdr-workbench--*")):
-    hand = "".join((run/f).read_text() for f in ("brief.md", "tasks.md", "implement.md") if (run/f).is_file())
+    hand = "".join((run/f).read_text() for f in ("brief.md", "tasks.md", "implement.md") if old(run/f))
     short = summary(hand); sizes[0] += len(hand); sizes[1] += len(short)
-    for report in sorted(run.glob("ai-review*.md")):
+    for report in sorted(filter(old, run.glob("ai-review*.md"))):
         body = report.read_text()
         for f in FINDING.finditer(body):
             key = (run.name, f.group(0))
