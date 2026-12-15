@@ -407,6 +407,11 @@ class FakeTools:
     def against_base(self, url, head):
         return {"behind": self.stale, "base": "base1", "branch": "main", "mergeable": self.mergeable}
 
+    required = ()  # the checks the base requires
+
+    def required_checks(self, url, branch):
+        return list(self.required)
+
     def stale_below(self, url):
         return None
 
