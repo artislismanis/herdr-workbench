@@ -28,7 +28,7 @@ CHECK_TIMEOUT = 240  # the check runs inside a tick, so this is the longest it h
 CHECK_TOOLS = ["Read", "Grep", "Glob"]
 CHECK_ROOM = 60_000  # characters of the diff the check is given
 CHECK_LINE = re.compile(r"(F\d+) \| (KEEP|DROP) \| (\S.*)")
-CHECKED = "checked.json"  # the findings this round's check dropped, and why
+CHECKED = "checked.json"  # the findings this round's check dropped, and why. Read through _review_files, as each reviewer has its own
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
 CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
 WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
@@ -110,7 +110,19 @@ def template_headings(work: Path) -> list[str]:
 
 def _sorts_findings(step: dict[str, Any]) -> bool:
     """A delivery's review, which marks each finding by kind. A PR review has its own labels, and a run begun before the kinds has no NEEDS_YOU."""
-    return step.get("prompt") == "ai-review.md" and "NEEDS_YOU" in step.get("verdict", [])
+    if step.get("prompt") == "ai-review.md":
+        return "NEEDS_YOU" in step.get("verdict", [])
+    return _is_security(step)
+
+
+def _is_security(step: dict[str, Any]) -> bool:
+    """Workshop's own security step. A repo's own may use the same prompt name, and there's no knowing the shape of its report."""
+    return step.get("id") == "security" and step.get("prompt") == "security.md" and not step.get("own")
+
+
+def _review_files(step: dict[str, Any]) -> tuple[str, str]:
+    """A reviewer's line notes, and the findings the check dropped. Not `checked-*` for security's, which would count as a copy of the other's."""
+    return ("security-notes.json", "security-checked.json") if _is_security(step) else ("notes.json", CHECKED)
 
 
 def _same_json(found: str | None, wrote: str) -> bool:

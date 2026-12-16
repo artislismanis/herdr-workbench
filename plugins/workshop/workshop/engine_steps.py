@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import findings as ledger, learn, rules
-from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
@@ -414,15 +414,16 @@ class Steps:
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             self._release_keys(run)  # first, so the rounds show what it freed
             learn.gather(self.store, run, self.clock())
-        if run.on_a_pr or step.get("again"):  # a later round writes over the notes, and a re-review starts from them
-            self._keep_earlier(self.store.files(run) / "notes.json")
+        notes, checked = _review_files(step)
+        if run.on_a_pr or step.get("again") or _is_security(step):  # a later round writes over the notes, and a re-review starts from them
+            self._keep_earlier(self.store.files(run) / notes)
         if run.on_a_pr and run.step == 0:  # the first step drafts the replies, and the steps after it build on them
             self._keep_earlier(self.store.files(run) / "replies.json")
             self._keep_earlier(self.store.files(run) / PR_BODY)
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
         if _sorts_findings(step):
-            self._keep_earlier(self.store.files(run) / CHECKED)
+            self._keep_earlier(self.store.files(run) / checked)
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
         if not step.get("read_only"):
@@ -568,7 +569,7 @@ class Steps:
             return
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
+            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's {self._verdict_rule(step)}. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
@@ -649,19 +650,30 @@ class Steps:
         said = review_report(report.read_text(encoding="utf-8", errors="replace"))
         if said["findings"] is None or said["verdict"] not in step["verdict"]:
             return ""
-        kinds = {f["kind"] for f in said["findings"]}
-        wanted = "NEEDS_YOU" if "needs you" in kinds else "CHANGES_NEEDED" if "blocking" in kinds else "PASS"
+        wanted = self._called_for(step, said["findings"])
         if wanted == said["verdict"]:
             return ""
         run.loops[asked] = 1
         return wanted
+
+    def _called_for(self, step: dict[str, Any], found: list[dict[str, str]]) -> str:
+        """The verdict these findings call for. A step with no NEEDS_YOU sends a `needs you` back as blocking."""
+        kinds = {f["kind"] for f in found}
+        if "needs you" in kinds and "NEEDS_YOU" in step["verdict"]:
+            return "NEEDS_YOU"
+        return "CHANGES_NEEDED" if kinds & {"needs you", "blocking"} else "PASS"
+
+    def _verdict_rule(self, step: dict[str, Any]) -> str:
+        first = "`NEEDS_YOU` where any finding is `needs you`, else " if "NEEDS_YOU" in step["verdict"] else ""
+        return f"{first}`CHANGES_NEEDED` where any is `blocking`, else `PASS`"
 
     def _check_blocking(self, run: Run, step: dict[str, Any]) -> str:
         """Checks a review's new blocking findings against the code before they send work back, and moves the ones the code already handles out of its findings. Says what to tell the reviewer, if its verdict no longer fits."""
         report = self._report(run, step)
         if not _sorts_findings(step) or not report.exists():
             return ""
-        saved = self.store.files(run) / CHECKED
+        notes, checked_name = _review_files(step)
+        saved = self.store.files(run) / checked_name
         dropped = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []
         before = report.read_text(encoding="utf-8", errors="replace")
         text = drop_findings(before, dropped)  # again, as the reviewer may have written over it
@@ -685,16 +697,15 @@ class Steps:
             repeats = []
         if not (gone or repeats) or (left := findings(text)) is None:  # not the same as none left
             return ""
-        kinds = {f["kind"] for f in left}
-        wanted = "NEEDS_YOU" if "needs you" in kinds else "PASS"
-        if "blocking" in kinds or said["verdict"] == wanted:
+        wanted = self._called_for(step, left)
+        if wanted == "CHANGES_NEEDED" or said["verdict"] == wanted:
             return ""
         listed = "\n".join(f"- {d['id']}: {d['reason']}" for d in [*repeats, *gone])
         checked = "Workshop checked your blocking findings against the code and dropped these" if not repeats else "Workshop dropped these findings, as an earlier round settled them or the code already handles them"
         return (
             f"{checked}, which are now under `## Checked and dropped` in `{report}`:\n{listed}\n"
             f"Don't raise them again. With the findings you have left, the verdict is `VERDICT: {wanted}`: write it, with the sections that verdict needs, keep the rest as it is, "
-            f"and take the dropped findings' notes out of `{self.store.files(run) / 'notes.json'}`."
+            f"and take the dropped findings' notes out of `{self.store.files(run) / notes}`."
         )
 
     def _drop_handled(self, run: Run, step: dict[str, Any], report: Path, text: str, found: list[dict[str, str]]) -> list[dict[str, Any]]:
@@ -717,7 +728,7 @@ class Steps:
     def _repeats(self, run: Run, step: dict[str, Any], text: str) -> list[dict[str, Any]]:
         """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id."""
         known = ledger.load(self.store.files(run) / ledger.FILE)
-        again = [(f, entry) for f in findings(text) or [] if (entry := known.get(f["id"])) and entry["outcome"] in ledger.SETTLED and entry["settled"] < self._round(run, step)]
+        again = [(f, entry) for f in findings(text) or [] if (entry := known.get(ledger.key(step["id"], f["id"]))) and entry["outcome"] in ledger.SETTLED and entry["settled"] < self._round(run, step)]
         if not again:
             return []
         work, blocks_of = Path(run.worktree), finding_blocks(text)
@@ -746,7 +757,7 @@ class Steps:
         round_, tree = self._round(run, step), run.checking or run.reviewed
         if report.exists():
             text = report.read_text(encoding="utf-8", errors="replace")
-            saved = self.store.files(run) / CHECKED
+            saved = self.store.files(run) / _review_files(step)[1]
             dropped = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []
             events = self.store.events(run)
             since = max((i for i, e in enumerate(events) if e["type"] == "step" and e["step"] == step["id"] and e["state"] == "running"), default=0)
@@ -754,7 +765,7 @@ class Steps:
             tree = tree or self.tools.snapshot(Path(run.worktree))
             ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat")])
         if how:
-            ledger.finish(known, how, reason, round_, tree)
+            ledger.finish(known, how, reason, round_, tree, step["id"])
         self._log_findings(run, known)
 
     def _close_findings(self, run: Run, reason: str) -> None:

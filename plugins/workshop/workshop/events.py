@@ -82,7 +82,7 @@ EVENTS = {
     "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
     "finding": Event(
         "2026-12-13",
-        "A finding of a delivery's ai-review got its outcome. Once a finding in each claim.",
+        "A finding of a delivery's `ai-review` or `security` step got its outcome. Once a finding in each claim.",
         {
             "step": Field("the review step's id"),
             "id": Field("the finding's id, such as `F1`"),
