@@ -20,6 +20,7 @@ It prints a row a case, writes it to `report.md` under `--out`, and exits 1 if a
 | `verdict-contract` | a report with no `VERDICT:` line stops the run, and so does `BLOCKED`, before anything is built |
 | `ask-contract` | `ask.md` holds the run on its question, and your answer reaches the same agent |
 | `pr-closed` | a PR closed on GitHub ends its delivery and stops the fix running on it, and the ticket isn't moved to merged |
+| `finding-test` | a review's blocking finding with a test goes red at the code the review read, green once the rework lands it in the checkout, then passes re-review and opens the draft PR |
 | `merge-listed` | `workshop merge-listed` approves and merges what a run listed, leaves a merged PR alone, and doesn't merge one with failed checks. It does approve that one first, as the code does today |
 
 A case never needs credentials or network. One that would is a paid case. The driver holds each to that: the environment is emptied, `PATH` holds the shim, and any other command or connection fails the case, as does a `gh` call with no recording.
@@ -29,7 +30,7 @@ A case never needs credentials or network. One that would is a paid case. The dr
 A case is a folder under `free/` with two files. It has no `case.yaml` or `prompt.md`, so the paid runner never picks it up.
 
 - `case.json`: `about`, and `actions` in order.
-  - `{"start": "DE-1", "agent": {...}}` starts a run and lets it go until it stops. `agent` gives each step's stand-in a list of rounds: each prompt of that step writes the next round's files into the run folder, and `null` leaves it working. `pipeline` names another pipeline than `ticket`, `steps` keeps only those of it, and `fix` starts a CI fix on that PR's link.
+  - `{"start": "DE-1", "agent": {...}}` starts a run and lets it go until it stops. `agent` gives each step's stand-in a list of rounds: each prompt of that step writes the next round's files into the run folder, and `null` leaves it working. `pipeline` names another pipeline than `ticket`, `steps` keeps only those of it, and `fix` starts a CI fix on that PR's link. `commands` sets the repo's commands, and `exits` lists the exit code each run of one ends with, in turn. A round's file named `checkout/<path>` is written into the worktree, not the run folder.
   - `{"answer": "DE-1", "text": "..."}`, `{"merge_listed": "DE-1"}` and `{"tick": true}`, which lands finished runs.
   - `{"expect": {...}}`: under `runs`, by key, any of `status`, `landed`, `step`, `reason`, `ask`, `steps`, `moves`, `said` (ticket comments), `prompted` and `files`. `gh` lists calls by how they start, with how many `times` each was made. `gh_order` lists calls that must come in that order.
 - `gh.json`: `calls`, each with `argv`, `stdout` (text or JSON) and, where needed, `stderr` and `code`. Several answers to one call are given in order, and the last repeats. An argument over 200 characters is kept as its `sha256:`.

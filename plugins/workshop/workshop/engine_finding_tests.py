@@ -47,8 +47,8 @@ class FindingTests:
     def _hand_on_tests(self, run: Run, step: dict[str, Any], verdict: str) -> None:
         """Keeps the tests of the blocking findings a review ends with, so a dropped or closed one hands on none. An open one keeps its last."""
         folder = self.store.files(run)
-        if verdict == "PASS":
-            self._forget_tests(run)
+        if verdict == "PASS":  # the runs' report stays, as what showed the fix
+            (folder / RECORD).unlink(missing_ok=True)
         if verdict != "CHANGES_NEEDED" or not self._wants_tests(run):
             return
         text = self._report(run, step).read_text(encoding="utf-8", errors="replace")

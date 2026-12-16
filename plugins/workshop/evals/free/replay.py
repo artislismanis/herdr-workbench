@@ -35,7 +35,7 @@ REPO, SLUG = "widgets", "acme/widgets"
 HEAD = "1" * 40  # what the stand-in checkout is at, so a cassette's headRefOid can match it
 SETTLE_TRIES = 30
 # The GitHub-facing methods are the real ones, so the engine's own gh calls reach the shim. herdr, wt, git and the agents stay FakeTools'.
-REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks")
+REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks", "read_file")
 
 
 class ReplayTools(FakeTools):
@@ -47,6 +47,7 @@ class ReplayTools(FakeTools):
         self.scripts: dict[str, dict[str, list[Any]]] = {}  # by ticket key, then step
         self.doing: dict[str, tuple[Path, str]] = {}  # by agent: the run folder and step of its last step prompt
         self.said: dict[str, list[str]] = {}  # by ticket key
+        self.exits: list[int] = []  # what each of the repo's commands ends with, in turn
 
     def prompt(self, name: str, text: str) -> None:
         super().prompt(name, text)
@@ -60,8 +61,16 @@ class ReplayTools(FakeTools):
         if files is None:  # still working
             return
         for file, content in files.items():
-            (folder / file).write_text(content, encoding="utf-8")
+            path = self.work / file.removeprefix("checkout/") if file.startswith("checkout/") else folder / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
         self.statuses[name] = "idle"
+
+    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, *rest: Any, **how: Any) -> int:
+        pid = super().start_command(command, work, output, finished, *rest, **how)
+        output.write_text(f"ran {command}\n", encoding="utf-8")
+        finished.write_text(f"{self.exits.pop(0)}\n", encoding="utf-8")  # a command the case didn't script breaks it
+        return pid
 
 
 for _name in REAL:
@@ -140,10 +149,11 @@ class Case:
         key, url = action["start"], action.get("fix", "")
         self.sources[key] = FakeSource()
         self.tools.scripts[key] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
+        self.tools.exits = list(action.get("exits", []))
         pipeline = load("fix-ci" if url else action.get("pipeline", "ticket"))
         if only := action.get("steps"):
             pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] in only]}
-        self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url)))
+        self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url), commands=action.get("commands")))
 
     def act(self, action: dict[str, Any], log: Path) -> list[str]:
         """What a failed expectation says. Every other action only moves the case on."""
@@ -191,6 +201,13 @@ class Case:
                         found = path.read_text(encoding="utf-8") if path.exists() else None
                         if (found is not None) if holds is None else (found is None or holds not in found):
                             wrong.append(f"{key} {name}: wanted {'no file' if holds is None else repr(holds)}, got {found!r}")
+                    continue
+                if what == "checkout":  # what workshop would commit
+                    for name, holds in want.items():
+                        path = self.tools.work / name
+                        found = path.read_text(encoding="utf-8") if path.is_file() else None
+                        if found is None or holds not in found:
+                            wrong.append(f"{key} checkout {name}: wanted {holds!r}, got {found!r}")
                     continue
                 found = self.seen(key, what)
                 if what == "reason":
