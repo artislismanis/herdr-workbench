@@ -21,7 +21,8 @@ report = "tasks"
 then.REJECTED = { goto = "tasks", max = 2, prompt = "revise.md" }
 
 # Writes tests from the plan's done lines before the build, and keeps them in the run's folder, where the run's
-# other agents are refused. Nothing runs them yet, and no shipped pipeline or profile cell has this step.
+# other agents are refused. proof runs them against the build. The M and L profile cells at medium and high risk have
+# this step, after the approve gate where they have one (profiles.toml). No shipped pipeline file lists it.
 # Its verdict is never only READY, so a second round writes the tests again, even on an unchanged tree.
 [step.acceptance-tests]
 stage = "Build"
