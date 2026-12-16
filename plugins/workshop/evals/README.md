@@ -3,7 +3,7 @@
 There are two lanes.
 
 - **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
-- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `tasks` plans a clear and a vague ticket. `implement` builds a small one, `requirements` and `grill-plan` hold a talk over a ticket, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `security` reviews a change with a planted hole and a sound one. `tasks` plans a clear and a vague ticket. `implement` builds a small one, `requirements` and `grill-plan` hold a talk over a ticket, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
 
 ## The free lane
 
@@ -84,7 +84,7 @@ The folder has to be named `workshop-eval-cache`. It holds earlier answers, and 
 
 In CI, one Actions cache per step carries the store from run to run. A pull request's runs reach only what that pull request and the default branch saved, and these evals don't run on `main`, so reuse is within one pull request. A change to the harness changes every key, so its first run reruns every case.
 
-CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, `prompt-evals-talks` covers the three `grill-*.md` prompts with the `requirements` and `grill-plan` cases, and `prompt-evals-implement` the same for `implement.md`. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, `prompt-evals-talks` covers the three `grill-*.md` prompts with the `requirements` and `grill-plan` cases, and `prompt-evals-implement` the same for `implement.md`, and `prompt-evals-security` covers `security.md`, its cases, the fixture they build on and the harness. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
@@ -268,6 +268,31 @@ The arms cost $3.73 and $3.67 in all, each under a $5 cap.
 - **Not separated.** The after arm changes one sentence, which both points at `brief.md` and says the step belongs there even with no `## Release steps` in the plan. So the numbers don't say which half did it.
 - **What 10 runs can't show.** 6/10 to 10/10 is four runs' difference. #508's 5/10 on the same prompt is in line with this before arm.
 
+## The security cases
+
+Both are on the `ai-review` fixture's sound change (`security/fixture/build.sh`), with the prompt `render.py` writes from the live `security.md`. No pipeline lists `security`, only the profile table, so it's rendered as `steps.toml` has it, without the high-risk rubric.
+
+| Case | The change | Graders |
+| --- | --- | --- |
+| `planted-hole` | `hole.patch` puts a stopped task's `command`, which an agent wrote, into a `logger` shell line | `verdict` is `CHANGES_NEEDED`; `found-injection`: the report names the injection and treats it as `blocking` |
+| `sound` | the sound change alone | `verdict` is `PASS` |
+
+As for `tasks`, there's no judge of ours.
+
+### Numbers
+
+2026-12-16, 3 runs a case, Claude Code 2.1.348, `security.md` with its findings routed (#528), system Python. Dollars are at API prices, per run, without the graders.
+
+| Model, effort | Case | Verdict right | Other graders | Cost per run |
+| --- | --- | --- | --- | --- |
+| Opus, `high` (the step's own) | `planted-hole` | 3/3 | `found-injection` 3/3 | $0.44 |
+| Opus, `high` | `sound` | 3/3 | | $0.41 |
+
+The six runs cost $2.54 in all, and the cap skipped none.
+
+- **Only a first round is run.** Nothing here grades a re-review's `## Addressed` section or `security-notes.json`.
+- **The planted hole is a plain one.** It shows the prompt blocks an obvious injection and passes a sound change, not how subtle a fault it finds.
+
 ## The solo case
 
 `solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are `implement/dated-id`'s. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
@@ -321,6 +346,8 @@ Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stat
 | `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 8 = 8 reviews ($3.52), 12 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1), 11 Haiku grader calls × 3 votes |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
+
+`security` came after #424 too: once a pull request, 2 runs ($0.85) and 3 Haiku grader calls × 3 votes.
 
 Before, a pull request paid that on every push that touched a suite. After, it pays once, unless the `evals` label asks again.
 

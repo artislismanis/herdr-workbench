@@ -28,8 +28,8 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 
 - `run.sh` also takes `--model`, `--effort`, `--out`, `--max-cost-usd` (8 by default), `--keep-temp` and `--fresh`. Exit 3 means a run hit an API error, so nothing graded it.
 - `--cache` reuses passing results while a case's inputs don't change, and the folder must be named `workshop-eval-cache`.
-- In CI, `prompt-evals-ai-review`, `prompt-evals-tasks` and `prompt-evals-implement` run when a PR is marked ready for review or labeled `evals`, not on each push, and only when it touches the workflow's `paths:`.
-- Dispatch those three by name, with inputs `model`, `effort`, `runs` and `fresh`; `prompt-evals.yml` is only called by them.
+- In CI, `prompt-evals-ai-review`, `prompt-evals-security`, `prompt-evals-tasks` and `prompt-evals-implement` run when a PR is marked ready for review or labeled `evals`, not on each push, and only when it touches the workflow's `paths:`.
+- Dispatch those four by name, with inputs `model`, `effort`, `runs` and `fresh`; `prompt-evals.yml` is only called by them.
 - `skill-evals` runs on each PR push that touches `claude/skills/**`, `plugins/workshop/config.example.toml` or its own workflow file.
 
 ## Conventions
@@ -49,5 +49,5 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 ## Where things are
 
 - `plugins/workshop/`: the plugin. `workshop/` is the Python, `workshop/prompts/` the step prompts, `steps.toml` the step definitions, `pipelines/*.toml` the pipelines, `tests/` the unit tests.
-- `plugins/workshop/evals/`: `free/` is the replay lane; `ai-review/`, `tasks/`, `implement/` and `solo/` hold paid cases.
+- `plugins/workshop/evals/`: `free/` is the replay lane; `ai-review/`, `security/`, `tasks/`, `implement/` and `solo/` hold paid cases.
 - `claude/`: the rule and skills the installer copies. `bin/`, `lib/`, `herdr/`, `hunk/`, `worktrunk/`, `plannotator/` and `pins` are the workbench itself, and `tests/*.bats` tests it.
