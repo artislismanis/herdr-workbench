@@ -429,11 +429,16 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
             found.append((run.repo, run.key, "question", seen))
         elif stop := lead.consult_stopped(engine, run, settings):
             found.append((run.repo, run.key, "stop", stop))
+    if proposed := lead.consult_proposals(engine, settings):
+        found.append(("", "", "decisions", proposed))
     return found
 
 def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None) -> None:
     """Applies what the lead agent found, only where the run still asks the same thing: you may have answered meanwhile."""
     for repo, key, kind, found in consult_lead(engine, cfg) if consulted is None else consulted:
+        if kind == "decisions":
+            lead.settle_proposals(engine, found)
+            continue
         run = engine.store.load(repo, key)
         if kind == "question" and lead.question(run) == found["question"]:
             lead.settle(engine, run, found)
