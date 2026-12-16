@@ -65,7 +65,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 | `status` | `runs`, `held`, `skipped` | `runs`: the run fields. `skipped`: ticket to reason |
 | `needs-you` | `runs` | The run fields, `next` (what to do) and `choices` |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
-| `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless its source failed) |
+| `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](#several-sources), `ready` still lists what the others have |
 | `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `sent_back`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings`, `corrections`, `scores` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share`. `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`, each a name to `scored`, `passed`, `pass_share`, `mean_score` |
 
 `choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures, the findings' outcomes and the scores only. Shadow verdicts, outcomes by month, cache writes, setup tokens, the cost split and prepare cost by size are text only.
@@ -538,6 +538,12 @@ Your yes to the design moves the ticket to `designed`, such as Refined, but only
 
 When a run stops on a question or a problem, the ticket moves to `blocked`. Comment on it with what's missing, and the next `tick` hands that to the agent and carries on. That needs the schedule on, or a manual `workshop tick`. A merged PR moves the ticket to `merged`, and on GitHub closes the issue.
 
+### Several sources
+
+A repo takes one `source`, or lists several as `[[repos.<name>.sources]]` tables, never both. Each names its `provider` (`github`, `jira` or `markdown`), and takes what that kind takes on its own, such as `intents`, `label` and `skip_statuses`, falling back to the repo's. A ticket's key is then `<prefix>:<the source's own key>`, such as `gh:301` or `md:dark-mode`, and its branch `workshop/gh-301`. The prefix is `gh`, `jira` or `md` unless the entry sets `prefix`, which two Markdown folders need. Type the whole key to `start` or `prepare` it. An intent file's bare name still finds it, and a bare number or Jira key is refused, as it doesn't say which source. A source's `pipeline` replaces the repo's `pipeline` and profile table for its tickets.
+
+A source that can't be read doesn't stop the others starting work or showing on the board: `status`, the board and `list --json` say why, and `doctor` checks each on its own line. A sweep and `prepare <idea>` file into the first source listed. A sweep stops while any source can't be read, as it might propose a ticket you already have, and so does a talk's queueing, which would otherwise lose that source's places. A bare key is a different ticket from a prefixed one, so finish or drop a repo's runs before you switch it between `source` and `sources`.
+
 ## Board
 
 `prefix+shift+b` opens the board in a `workshop` workspace at the top of the list, or goes back to it if it's open. Quitting closes that workspace. Opening it costs no tokens or API calls: it reads run files, the event log and the backlog snapshot, and shows how old the snapshot is. After a notification that something needs you, it opens on Now with that item picked. A click on the notification does nothing, so its text names the key.
@@ -675,7 +681,7 @@ A sweep is a run in its own read-only checkout. It proposes tickets to create, c
 
 ## Backlog
 
-Each `tick` and `workshop refresh` saves open tickets to `~/.local/state/workshop/board.json`, sorted by label: none is `new`, then `planned`, `designed`, and the delivery label is `queued`. `[backlog]` renames the first two, the [size labels](#backlog) with `small`, `medium` and `large`, and the risk labels with `low_risk`, `medium_risk` and `high_risk`. Claimed tickets leave the list. On Jira the repo's label sets the scope, so a ticket without it doesn't show. A source that fails keeps its last good list and records the error. Polling makes API calls but uses no tokens.
+Each `tick` and `workshop refresh` saves open tickets to `~/.local/state/workshop/board.json`, sorted by label: none is `new`, then `planned`, `designed`, and the delivery label is `queued`. `[backlog]` renames the first two, the [size labels](#backlog) with `small`, `medium` and `large`, and the risk labels with `low_risk`, `medium_risk` and `high_risk`. Claimed tickets leave the list. On Jira the repo's label sets the scope, so a ticket without it doesn't show. A source that fails keeps its last good list and records the error, also where it's one of [several](#several-sources). Polling makes API calls but uses no tokens.
 
 `p` on the Backlog tab, or `workshop prepare <key>`, starts Prepare, which gets a ticket ready before you queue it. Give it an idea instead of a ticket key and it creates the ticket from your words first, using the first sentence as the title. With several repos, the key asks which one first, and the command takes `repo/` in front. It runs in its own read-only checkout, shows on the Delivery tab, and takes no `max_active` slot.
 
