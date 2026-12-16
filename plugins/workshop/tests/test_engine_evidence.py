@@ -54,6 +54,13 @@ class AppEvidence(Case):
         self.assertIn(str(self.kept() / "app-evidence.md"), self.tools.prompts[-1][1])
         self.assertEqual([(e["step"], e["by"]) for e in self.events(run, "sent_back")], [("implement", "evidence")])
 
+    def test_each_round_starts_with_no_captures(self):
+        run = self.finish(self.to_evidence(), said(MISSING, "NOT_SHOWN"), ("old.png",))
+        run = self.finish_agent(run, run.step_agent, "implement", "done")
+        self.assertFalse((self.kept() / "captures" / "old.png").exists())
+        run = self.finish(run)
+        self.assertIn("Captures from the app: 1 in", self.engine.handover(run))
+
     def test_a_cells_rounds_caps_the_send_backs(self):
         built_cell = profiles.build("M-low", {"insert": {"evidence": "proof"}, "rounds": 1})
         pipeline = built_cell | {"steps": [s for s in built_cell["steps"] if s["id"] in ("tasks", "implement", "proof", "evidence")]}
