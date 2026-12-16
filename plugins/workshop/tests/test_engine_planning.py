@@ -547,6 +547,16 @@ class Learning(unittest.TestCase):
         self.assertEqual((run.landed, run.left_alone, len(self.logged("decision_kept"))), ("swept", [], 1))
         self.ticket.create.assert_not_called()
 
+    def test_a_decision_that_holds_a_secret_is_left_alone_and_never_shown(self):
+        path, token = self.workflow(), "ghp_" + "a1B2c3D4e5F6" * 3
+        run = self.swept({**self.DECISION, "line": f"Sign in with {token}."})
+        self.assertIn("looks to hold a GitHub token", run.reason)
+        self.assertNotIn(token, run.reason + self.engine.proposal(run))
+        run = self.engine.approve(run)
+        self.assertEqual((run.landed, path.read_text(), self.logged("decision_kept")), ("swept", self.CHOICES, []))
+        self.assertIn("the decision holds what looks like a GitHub token", run.left_alone[0])
+        self.assertNotIn(token, str(run.left_alone) + str(self.logged("left_alone")))
+
     def test_it_says_when_every_repo_reads_the_file(self):
         path = self.workflow(".")
         self.assertIn(f"Into: {path}, which every repo reads", self.engine.proposal(self.swept(self.DECISION)))

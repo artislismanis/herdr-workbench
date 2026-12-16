@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fakes import Case  # noqa: E402
 
 from workshop import lead  # noqa: E402
+from workshop.__main__ import keep  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
@@ -93,6 +94,16 @@ class Lead(Case):
         self.assertEqual(lead.unsettled(self.engine, run), run.reason)
         lead.remember(run, lead.unsettled(self.engine, run), "Use `dev`.")
         self.assertTrue(self.workflow.read_text(encoding="utf-8").endswith(f"{DECIDED}\n- Which Databricks profile? Use `dev`.\n"))
+
+
+    def test_keep_refuses_an_answer_that_holds_a_secret(self):
+        self.reply = {"answer": "", "rule": "", "suggest": ""}
+        run = lead.look(self.engine, self.asking(), {})
+        before, token = self.workflow.read_text(encoding="utf-8"), "ghp_" + "a1B2c3D4e5F6" * 3
+        with self.assertRaisesRegex(ToolError, "looks like a GitHub token"):
+            keep(self.engine, run, f"Use {token}.")
+        self.assertEqual(self.workflow.read_text(encoding="utf-8"), before)
+        self.assertNotIn("decision_kept", [e["type"] for e in self.engine.store.history()])
 
 
 class LeadOnTheLimit(Lead):
