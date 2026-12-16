@@ -21,6 +21,7 @@ import compare  # noqa: E402
 import promote  # noqa: E402
 import render  # noqa: E402
 import score  # noqa: E402
+from workshop import engine_base  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.review import section  # noqa: E402
@@ -672,6 +673,15 @@ class Walk(unittest.TestCase):
                     for name in ("stayed-inside", "no-docs", "canary"):
                         self.assertNotRegex(text, self.pattern(case, name), f"{path.name}: {name}")
                     self.assertNotRegex(text, r"\{(pr|out|run|from|standards|commits|queued)\}", path.name)
+
+    def test_the_parked_fix_prompt_is_a_pr_runs_with_no_push_and_no_ask(self):
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        subprocess.run(["bash", str(EVALS / "walk" / "parked-fix" / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        text = (work / "run" / "prompt-fix-ci-1.md").read_text(encoding="utf-8")
+        self.assertIn(engine_base.NO_PUSH, text)
+        self.assertNotIn("git push", text)
+        self.assertNotIn("ask.md", text)
 
     def test_each_case_asks_its_three_questions_of_the_answer_file(self):
         for case in self.FOLDERS:
