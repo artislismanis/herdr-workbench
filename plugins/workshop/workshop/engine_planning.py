@@ -9,7 +9,7 @@ from typing import Any
 from . import leaks, learn
 from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
-from .pipeline import prompt_dirs, workflow_source
+from .pipeline import workflow_source
 from .review import decisions
 from .sources import Source
 from .store import SNAPSHOT, Run
@@ -199,8 +199,8 @@ class Planning:
     def _what(self, run: Run, found: dict[str, Any]) -> str:
         name = self._ticket_name(run, str(found.get("key", "")))
         line = found.get("line", "")
-        if not found.get("remove") and (kind := leaks.kind_of(str(line))):  # asked about and noted, so never shown
-            line = f"(not shown, as it looks to hold {kind})"
+        if not found.get("remove"):  # asked about and noted, so never shown
+            line = learn.masked(str(line))
         decision = f"{'Remove' if found.get('remove') else 'Add'} the standing decision: {line}"  # in full, as it's what your yes writes
         return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
 
@@ -219,13 +219,12 @@ class Planning:
         return "\n".join([*([f"Overview: {overview}"] if overview else []), *(f"{label}: {text}" for label, text in lines if text)])
 
     def _into(self, run: Run) -> str:
-        """The file a standing decision goes into, which your yes covers."""
+        """Where this sweep's decision would go."""
         repo = Path(run.repo_path)
         workflow = workflow_source(repo, run.repo)
         if workflow is None:
             return "no workflow.md, so you'd add it by hand"
-        shared = dict(prompt_dirs(repo, run.repo))["yours"].parent / "workflow.md"
-        return f"{workflow}{', which every repo reads' if workflow == shared else ''}"
+        return learn.into(workflow, learn.shared_workflow(repo, run.repo))
 
     def _decide(self, run: Run, found: dict[str, Any]) -> None:
         """Written to the workflow.md in use, and only a line you've said yes to: after your guidance the agent rewrites items you aren't shown. No file is made for the repo, as it would hide the shared one."""

@@ -225,9 +225,29 @@ class Proof:
         title = title or ("Base: the change's test files over the base" if side == "base" else "Head: the change")
         return f"## {title}\n\n`{run.commands['test']}` with `TEST={run.proof_test}`: {ended}. The full output is in `{log}`.\n\n~~~~\n{tail}\n~~~~"
 
-    def _keep_disputed(self, run: Run) -> None:
-        """Copies out the findings the builder thinks are wrong."""
+    def _keep_disputed(self, run: Run, step: dict[str, Any]) -> None:
+        """Copies out the findings the builder thinks are wrong, less those that name another step of the pipeline, as each reviewer numbers its own.
+
+        Anything that doesn't clearly name another step is kept: a dispute the reviewer didn't need costs it a read, and one it never saw stays open for good.
+        """
         self._keep_section(run, "Disputed", DISPUTED)
+        kept = self.store.files(run) / DISPUTED
+        others = "|".join(re.escape(s["id"]) for s in run.pipeline["steps"] if s["id"] != step["id"])
+        if not kept.exists() or not others:
+            return
+        named = re.compile(rf"[-*] +F\d+ +from +`?(?:{others})(?![\w-])", re.IGNORECASE)
+        heading, *lines = kept.read_text(encoding="utf-8").splitlines()
+        mine: list[str] = []
+        dropping = False
+        for line in lines:
+            if line and not line[0].isspace():  # an indented line goes where its bullet went
+                dropping = bool(named.match(line))
+            if not dropping:
+                mine.append(line)
+        if left := "\n".join(mine).strip():
+            kept.write_text(f"{heading}\n\n{left}\n", encoding="utf-8")
+        else:
+            kept.unlink()
 
     def _keep_departures(self, run: Run) -> None:
         """Copies out the departures the builder listed, for the reviewer to weigh."""

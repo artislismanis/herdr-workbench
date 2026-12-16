@@ -176,6 +176,11 @@ def run_from(text: str) -> Run:
     return Run(**{name: value for name, value in json.loads(text).items() if name in known})
 
 
+def now() -> str:
+    """The time, as every log writes it."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -231,8 +236,7 @@ class Store:
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
         check(kind, fields)  # before the file is opened, so a refused event writes nothing
-        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        line = {"at": at, "type": kind, "repo": repo, "key": key, **fields}
+        line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
 
