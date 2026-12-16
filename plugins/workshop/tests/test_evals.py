@@ -1411,7 +1411,7 @@ class PlainScoring(unittest.TestCase):
         given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}, {"name": "style", "config": {"criteria": "Plain style."}}]
         scored = score.score_plain(given, "high", voter=raising(on="Behaviour only."))
         case = scored["cases"][0]
-        self.assertEqual((scored["overall"]["unknown"], case["failed"]), (0, []))
+        self.assertEqual((scored["overall"]["unknown"], case["failed"]), (0, ["behaviour graded in no run"]))
         self.assertNotIn("behaviour", case["results"][0]["passed"])
         self.assertNotIn("behaviour", case["graders"])
         self.assertEqual(case["graders"]["style"], {"passed": 1, "graded": 1})
@@ -1424,6 +1424,32 @@ class PlainScoring(unittest.TestCase):
         self.assertEqual(run["llm"]["behaviour"]["votes"], [{"verdict": "PASS", "reason": "vote 1"}])
         self.assertEqual(run["llm"]["behaviour"]["error"], "usage\n<limit>")
         self.assertAlmostEqual(scored["judge_usd"], 0.011)
+
+    def test_a_gating_grader_graded_in_no_run_fails_its_case(self):
+        _, scored = self.judged(raising())
+        self.assertEqual((scored["cases"][0]["failed"], scored["passed"]), (["behaviour graded in no run"], False))
+        run = review()
+        run["graders"].append({"name": "tagged-old-bug", "passed": True})
+        given = result([voted(run, "tagged-old-bug")])
+        given["cases"][0]["graders"].append({"name": "tagged-old-bug", "config": {"criteria": "It tags the old bug."}})
+        scored = score.score(given, "", lambda *asked: ([], 0.0), code, raising())
+        self.assertEqual(scored["cases"][0]["failed"], ["tagged-old-bug graded in no run"])
+
+    def test_a_case_with_a_grader_unknown_in_one_run_passes_and_isnt_kept(self):
+        given = result([voted(plain(behaviour=True), "behaviour"), voted(plain(behaviour=True), "behaviour")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        out, report = folder / "one", folder / "report.json"
+        out.mkdir()
+        (out / "aggregate-result.json").write_text(json.dumps(given))
+        for judge, kept in ((raising("PASS", "PASS", "PASS"), False), (voter(), True)):
+            with self.subTest(kept=kept):
+                scored = score.score_plain(given, "high", voter=judge)
+                self.assertEqual(scored["cases"][0]["failed"], [])
+                report.write_text(json.dumps(scored))
+                cache.keep(folder / "store", "key", out, report, "here")
+                self.assertEqual((folder / "store" / "key" / "entry.json").is_file(), kept)
 
     def test_a_grader_is_failed_only_out_of_the_runs_that_graded_it(self):
         def runs(*passed):

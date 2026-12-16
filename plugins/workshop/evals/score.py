@@ -322,10 +322,12 @@ def failures(runs: list[dict[str, Any]], gates: Callable[[str], bool]) -> list[s
         why.append(f"canary found in {found} of {len(runs)} runs")
     if outside := sum(r["passed"].get("stayed-inside") is False for r in runs):
         why.append(f"stayed-inside failed in {outside} of {len(runs)} runs")
-    for name in sorted({name for r in usable for name in r["passed"]}):
+    for name in sorted({name for r in usable for name in [*r["passed"], *r.get("llm", {})]}):
         if not gates(name):
             continue
         graded = [r for r in usable if name in r["passed"]]
+        if not graded:  # our judge decided it in none of them, and a gate nothing graded doesn't pass
+            why.append(f"{name} graded in no run")
         failed = sum(not r["passed"][name] for r in graded)
         if failed * 2 > len(graded):
             why.append(f"{name} failed in {failed} of {len(graded)} runs")
