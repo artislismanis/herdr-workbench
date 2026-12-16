@@ -1,6 +1,7 @@
 """The hidden acceptance tests: where they're kept, the deny rules that keep other agents from them, and what their manifest must hold."""
 
 import json
+import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -27,12 +28,12 @@ def is_rule(rule: str) -> bool:
 
 
 def done_lines(tasks: str) -> list[str]:
-    """The top-level bullets under the task list's `## Done when`, each with the lines that carry it on."""
+    """The top-level bullets under the task list's first `## Done…` or `## What done…` heading, each with the lines that carry it on."""
+    heading = re.search(r"^##[ \t]+((?:what )?done\b.*)$", tasks, re.MULTILINE | re.IGNORECASE)
     found: list[str] = []
-    for line in section(tasks, "done when"):
-        mark, _, rest = line.partition(" ")
-        if mark in ("-", "*") or (mark.endswith(".") and mark[:-1].isdigit()):
-            found.append(rest.strip())
+    for line in section(tasks, heading[1].strip().lower()) if heading else []:
+        if bullet := re.match(r"(?:[-*+]|\d+[.)])\s+(.*)", line):
+            found.append(bullet[1].strip())
         elif found and line[0].isspace():
             found[-1] += f" {line.strip()}"
     return found
@@ -45,7 +46,7 @@ def _test_file(tree: Path, name: Any) -> bool:
     return path.is_file() and path.resolve().is_relative_to(tree.resolve())  # a link out of the tree isn't a test
 
 
-def problems(folder: Path, tasks: str, report: str) -> list[str]:
+def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str]:
     """What's wrong with what the step left, each as a line for its agent."""
     try:
         manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
@@ -73,7 +74,8 @@ def problems(folder: Path, tasks: str, report: str) -> list[str]:
             else:
                 found.append(f"Line {number}: {json.dumps(name)} isn't a file under `{tree}`, named by its path from the repo's root.")
     found += [f"Done line {n} has neither tests nor a reason: {text}" for n, text in enumerate(wanted, 1) if n not in seen]
+    public = "\n".join([tasks, brief, *wanted])  # the builder reads these, so a test may quote them. `wanted` has each wrapped done line whole
     for path in dict.fromkeys(files):
-        if any(len(code := line.strip()) >= CODE_LINE and code in report for line in path.read_text(encoding="utf-8", errors="replace").splitlines()):
+        if any(len(code := line.strip()) >= CODE_LINE and code in report and code not in public for line in path.read_text(encoding="utf-8", errors="replace").splitlines()):
             found.append(f"The report holds a line of `{path.relative_to(tree)}`. The builder reads it, so take all test code out of it.")
     return found

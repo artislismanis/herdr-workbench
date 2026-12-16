@@ -58,8 +58,8 @@ class Steps:
         if re.findall(r"^VERDICT: ([A-Z_]+)\s*$", said, re.MULTILINE)[-1:] == ["BLOCKED"]:
             return []
         files = self.store.files(run)
-        tasks = files / "tasks.md"
-        return hidden.problems(files / hidden.FOLDER, tasks.read_text(encoding="utf-8", errors="replace") if tasks.exists() else "", said)
+        tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
+        return hidden.problems(files / hidden.FOLDER, tasks, said, brief)
 
     def _keeps_skills(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether this agent starts with skills, which `--disable-slash-commands` takes away. Any prompt it can get that opens with one, a step, a repo or a workflow that relies on them keeps them."""

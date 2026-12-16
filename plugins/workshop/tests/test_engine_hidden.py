@@ -143,6 +143,23 @@ class Problems(Case):
         (folder / "manifest.json").write_text(entries if isinstance(entries, str) else json.dumps({"lines": entries}), encoding="utf-8")
         return hidden.problems(folder, tasks, "")
 
+    def test_a_test_may_quote_what_the_builder_reads_anyway(self):
+        folder = self.root / "hidden-tests"
+        (folder / "tree").mkdir(parents=True)
+        (folder / "manifest.json").write_text(json.dumps({"lines": [{"line": 1, "files": ["t.py"], "test": "t"}, {"line": 2, "reason": "r"}]}), encoding="utf-8")
+        ticket = "A locked account stays locked for a day."
+        for line in ("A locked account is refused (high confidence).", "A locked account is refused (high confidence). It stays locked after a restart.", ticket):
+            with self.subTest(line=line):
+                (folder / "tree" / "t.py").write_text(f'''"""\n{line}\n"""\n''', encoding="utf-8")
+                self.assertEqual(hidden.problems(folder, TASKS, f"1. {line} Has tests.\n", ticket), [])
+
+    def test_done_lines_are_read_under_the_headings_and_bullets_plans_use(self):
+        for heading in ("Done when", "Done looks like", "What done looks like", "Done looks like, and the test that shows each part"):
+            with self.subTest(heading=heading):
+                self.assertEqual(hidden.done_lines(f"## {heading}\n\n- a\n+ b\n  - nested\n* c\n1. d\n2) e\n\n## Risks\n\n- no\n"), ["a", "b - nested", "c", "d", "e"])
+        self.assertEqual(hidden.done_lines("## Risks\n\n- no\n"), [])
+        self.assertIn("Done line 1 has neither", self.found([{"line": 2, "reason": "r"}], tasks="## Done looks like\n\n- a\n- b\n")[0])
+
     def test_what_a_manifest_must_hold(self):
         good = {"line": 2, "reason": "Wording."}
         one = lambda **entry: [{"line": 1} | entry, good]  # noqa: E731
