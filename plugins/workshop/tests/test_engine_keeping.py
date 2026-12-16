@@ -1765,6 +1765,13 @@ class Stacked(Case):
         self.assertEqual(self.listed("repo--DE-0"), [])
         self.assertIn("The design.", (self.engine.store.files(self.engine.store.load("repo", "DE-1")) / "brief.md").read_text(encoding="utf-8"))
 
+    def test_joining_a_record_leaves_out_the_tickets_below_it(self):
+        self.below(key="DE-00", branch="workshop/de-00")
+        self.below(below="DE-00")
+        workstreams.split(self.engine.store, "repo", [("DE-7", ""), ("DE-0", "DE-7")], "The design.")
+        self.engine.start("repo", "DE-1", self.root, "workshop/de-0", to_draft(), self.source, below="DE-0")
+        self.assertEqual(self.listed("repo--DE-7"), [("repo/DE-7", ""), ("repo/DE-0", "repo/DE-7"), ("repo/DE-1", "repo/DE-0")])
+
     def test_a_stacked_start_of_a_listed_part_adds_nothing(self):
         workstreams.split(self.engine.store, "repo", [("DE-0", ""), ("DE-1", "DE-0")], "The design.")
         before = self.listed("repo--DE-0")

@@ -45,9 +45,9 @@ def stacked(store: Store, run: Run) -> None:
     if _find(store, _ref(run.repo, key))[0]:
         return
     layers = [layer.key for layer in store.stacked_on(run)] or [run.below]
-    name, record = next((found for layer in layers if (found := _find(store, _ref(run.repo, layer)))[0]), (f"{run.repo}--{layers[-1]}", {}))
+    start, name, record = next(((n, *found) for n, layer in enumerate(layers) if (found := _find(store, _ref(run.repo, layer)))[0]), (len(layers) - 1, f"{run.repo}--{layers[-1]}", {}))
     listed = {t.get("ticket") for t in record.get("tickets", [])}
-    chain = [_ref(run.repo, layer) for layer in [*reversed(layers), key]]
+    chain = [_ref(run.repo, layer) for layer in [*reversed(layers[: start + 1]), key]]  # nothing below a record's layer joins it
     _write(store, name, [(ref, chain[n - 1] if n else "") for n, ref in enumerate(chain) if ref not in listed])
 
 
