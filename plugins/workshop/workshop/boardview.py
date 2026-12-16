@@ -49,7 +49,7 @@ TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
 COMPANIONS = ("notes.json", "replies.json", "proposals.json")  # what the last agent writes beside its report, round by round
-FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "ask.md": "the open question", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
+FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "security-notes.json": "line notes", "ask.md": "the open question", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
@@ -845,7 +845,7 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
     return " " + ("  " if not in_stage else "└ " if last else "├ ")
 
 
-STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack"}  # written by or for that step, beside its report
+STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security"}  # written by or for that step, beside its report
 SELF_REVIEW_FILES = ("rework-plan.md", "pr-context.md")  # your review after the last step writes these
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
 

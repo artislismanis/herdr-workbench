@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import findings as findings_ledger, lead, profiles  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
+from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
 from workshop.cost import figures  # noqa: E402
@@ -798,6 +799,10 @@ class SecurityFindings(unittest.TestCase):
         (self.files() / "rework.md").write_text("Change it.\n")
         self.run = self.engine.rework(self.run)
         self.assertEqual([(self.files() / n).read_text() for n in ("notes.json", "security-notes.json")], ["[]\n", "[]\n"])
+
+    def test_the_board_lists_securitys_files_under_its_step(self):
+        for name in ("security-notes.json", "security-notes-1.json", "security-checked.json"):
+            self.assertEqual(home_step(str(self.files() / name), self.run, []), 2, name)
 
     def test_securitys_earlier_notes_are_kept_for_a_round_that_stopped(self):
         self.tools.replies = ["F1 | KEEP | real"]

@@ -698,7 +698,7 @@ class Steps:
         if not (gone or repeats) or (left := findings(text)) is None:  # not the same as none left
             return ""
         wanted = self._called_for(step, left)
-        if wanted == "CHANGES_NEEDED" or said["verdict"] == wanted:
+        if any(f["kind"] == "blocking" for f in left) or wanted == "CHANGES_NEEDED" or said["verdict"] == wanted:
             return ""
         listed = "\n".join(f"- {d['id']}: {d['reason']}" for d in [*repeats, *gone])
         checked = "Workshop checked your blocking findings against the code and dropped these" if not repeats else "Workshop dropped these findings, as an earlier round settled them or the code already handles them"
