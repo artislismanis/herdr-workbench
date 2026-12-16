@@ -91,7 +91,7 @@ def estimating(choices: list[str]) -> str:
     """The design decides how many PRs there are and how big each is, so its talk agrees both."""
     parts = (
         "\n\nOne ticket builds one PR. Where the design needs more than one, agree the split with them, and write each PR in build order "
-        "as a line that is exactly `PR:` and its title" + (", then ` | ` and its size from the choices below" if choices else "") + ", just before the `QUEUE:` line. "
+        "as a line that is exactly `PR:` and its title" + ", then ` | ` and its size" + (" from the choices below" if choices else ", S, M or L") + ", just before the `QUEUE:` line. "
         "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` lines. "
         "Where a PR needs none of the code of the PRs before it, end its line with ` | alone`: its ticket has no blocker, so it starts at once, beside the rest."
     )
@@ -198,6 +198,12 @@ def part(line: str) -> tuple[str, str, bool]:
     """A `PR:` line of a design: its title, then its size and `alone`, in either order and both optional."""
     name, *rest = [field.strip() for field in line.split(" | ")]
     return name, next((field for field in rest if field != "alone"), ""), "alone" in rest
+
+
+def size_named(choice: str) -> str:
+    """S, M or L for the size on a `PR:` line, such as `M` or `Small (3 Days)`, else "". An X-Small or X-Large falls to its nearest end."""
+    found = re.fullmatch(r"(?:(?:\d*x+|extra)[- ]?(s|small|l|large)|(s|small|m|medium|l|large))(?:\s*[(:].*|\s+[-–]\s.*)?", choice, re.IGNORECASE)
+    return (found[1] or found[2])[0].upper() if found else ""
 
 
 def ci_state(checks: list[dict[str, str]]) -> str:

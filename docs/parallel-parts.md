@@ -28,7 +28,6 @@ The gaps:
 - A part has at most one blocker, so dependencies can't be a general graph.
 - Nothing reviews the parts together as one change.
 - Nothing bounds a split ticket's total budget, or how many `max_active` slots its parts take. The parts are queued right behind the original, so with the default of 2, one ticket can fill both.
-- A part doesn't get its own size. `add_part` copies the original's labels, size and risk included, and the size on a `PR:` line only reaches Jira's estimate field, which `size_of` doesn't read. So each part of an L ticket is profiled L.
 
 ## How parts are chosen
 
