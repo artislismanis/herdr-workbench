@@ -12,11 +12,23 @@ CAPTURES = "captures"  # in the run's folder, so never in the worktree or git
 COLUMNS = ["#", "criterion", "status", "capture", "what was seen"]
 NOT_VISIBLE = "not visible in the app"
 STATUSES = {"shown": "PASS", "notshown": "NOT_SHOWN", "couldntrun": "COULD_NOT_RUN", "couldnotrun": "COULD_NOT_RUN"}
+NO_VISIBLE_PART = re.compile(r"^[-*\s]*\**Visible in the app\**\s*:\**\s*no\b", re.IGNORECASE | re.MULTILINE)
+LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "uv.lock", "poetry.lock", "Pipfile.lock", "pylock.toml", "requirements.txt", "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum"}
 
 
 def wanted(tasks: str, built: str) -> list[str]:
     """The criteria to check: the plan's done lines, or the builder's rows where the plan has none."""
     return done_lines(tasks) or [row["criterion"] or row["line"] for row in criteria(built) or []]
+
+
+def no_visible_part(tasks: str) -> bool:
+    """Whether the task list says `Visible in the app: no`. A missing line says nothing, so it isn't no."""
+    return bool(NO_VISIBLE_PART.search(tasks))
+
+
+def lockfiles(paths: list[str]) -> list[str]:
+    """The lockfiles among what git status names, at any depth. A rename names both."""
+    return [path for found in paths for path in found.split(" -> ") if Path(path.strip('"')).name in LOCKFILES]
 
 
 def _rows(report: str) -> list[dict[str, str]] | None:
@@ -28,6 +40,11 @@ def _rows(report: str) -> list[dict[str, str]] | None:
         number, _, status, capture = [*cells, "", "", "", ""][:4]
         rows.append({"line": line, "number": number.strip("*`#. "), "status": re.sub(r"[^a-z]", "", status.lower()), "capture": capture})
     return rows
+
+
+def nothing_shown(report: str) -> bool:
+    """Whether the report has no rows at all. Ask only of one with no problems, where that means every criterion is listed as not visible."""
+    return not _rows(report)
 
 
 def not_visible(report: str) -> list[int]:

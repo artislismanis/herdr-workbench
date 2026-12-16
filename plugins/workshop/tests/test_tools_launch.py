@@ -103,9 +103,9 @@ class Saw(unittest.TestCase):
 
 
 class Started(unittest.TestCase):
-    def start(self, step, **kwargs):
+    def start(self, step, mark="", **kwargs):
         work = repo()
-        launch = launch_profile(step, work, skills=False)
+        launch = launch_profile(step, work, skills=False, mark=mark)
         with mock.patch("workshop.tools.run") as called:
             called.side_effect = lambda *a, **k: str(work / ".git") if a[0] == "git" else ""
             Tools("tok").start_agent("a", "p1", Path("/runs/x"), work=work, launch=launch, flag=(flag := flag_file()), **kwargs)
@@ -121,6 +121,11 @@ class Started(unittest.TestCase):
             self.assertEqual(settings["autoMemoryEnabled"], False)
             self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", **token_env("tok")})
             self.assertIn(f"Edit(/{work}/**)", settings["permissions"]["deny"])
+
+    def test_the_step_mark_is_for_the_started_agent_and_never_kept(self):
+        _, flag, local, _ = self.start(blocks()["evidence"], mark="/runs/x")
+        self.assertEqual(flag["env"]["WORKSHOP_STEP_MARK"], "/runs/x")
+        self.assertNotIn("WORKSHOP_STEP_MARK", local["env"])
 
     def test_a_builder_after_a_read_only_round_is_not_locked_out_of_the_code(self):
         _, _, local, work = self.start(blocks()["tasks"])
