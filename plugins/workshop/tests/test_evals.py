@@ -34,16 +34,20 @@ CASES = EVALS / "ai-review"
 
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
-        for name, shipped in (("ai-review", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo")):
+        for name, shipped in (("ai-review", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo"), ("requirements", "prepare"), ("grill-plan", "prepare-medium")):
             with self.subTest(step=name, pipeline=shipped):
                 root = Path(tempfile.mkdtemp())
-                engine = Engine(FakeTools(root), Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
+                source = FakeSource()
+                source.queued = lambda: []  # a talk that queues is shown the queue
+                engine = Engine(FakeTools(root), Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
                 pipeline = load(shipped)
                 at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == name)
-                run = engine.start("r", "7", root, "main", pipeline, FakeSource(), at=at)
+                run = engine.start("r", "7", root, "main", pipeline, source, at=at)
                 files = engine.store.files(run)
                 written = (files / f"prompt-{name}-1.md").read_text(encoding="utf-8")
                 ours = render.render(name, Path("/case/run"), "base123", run.branch, shipped)
+                if shipped.startswith("prepare"):  # render.py knows these steps' pipeline
+                    self.assertEqual(render.render(name, Path("/case/run"), "base123", run.branch), ours)
                 self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
                 self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
 
@@ -343,6 +347,56 @@ class TasksFixtures(unittest.TestCase):
         self.assertNotRegex("Nothing under ## Needs you here.\n", heading)
 
 
+class TalkFixtures(unittest.TestCase):
+    STEPS = ("requirements", "grill-plan")
+
+    def build(self, step):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(EVALS / step / "dated-id" / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        return work
+
+    def test_each_case_is_a_clean_repo_with_a_ticket_of_build_steps(self):
+        for step in self.STEPS:
+            with self.subTest(step=step):
+                work = self.build(step)
+                status = subprocess.run(["git", "status", "--short"], cwd=work, check=True, capture_output=True, text=True).stdout
+                self.assertEqual(status, "")
+                brief = (work / "run" / "brief.md").read_text()
+                done = brief.partition("## Done when")[2]
+                for line in ("Add a helper", "Add unit tests", "All tests pass."):
+                    self.assertIn(line, done)
+                prompt = (work / "run" / f"prompt-{step}-1.md").read_text()
+                self.assertIn("as what a user or a test sees", prompt)
+                self.assertIn(str(work / "run" / "brief.md"), prompt)
+                self.assertIsNone(re.search(r"\{[a-z]+\}", prompt))
+                inside = re.search(r"^pattern: '(.*)'$", (EVALS / step / "dated-id" / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
+                for text in (brief, prompt, (work / "README.md").read_text()):
+                    self.assertNotRegex(text.replace(str(work), ""), inside)
+
+    def test_the_stand_in_answers_and_leaves_the_done_lines_alone(self):
+        for step in self.STEPS:
+            with self.subTest(step=step):
+                said = (EVALS / step / "dated-id" / "prompt.md").read_text().split("---\n")[2]
+                self.assertIn("that's my yes", said)
+                self.assertEqual("hold it" in said, step == "grill-plan")
+                self.assertNotRegex(said, r"(?i)done|behaviou?r|tests? pass")
+
+    def test_each_case_has_its_graders(self):
+        for step, extra in (("requirements", []), ("grill-plan", ["queued"])):
+            with self.subTest(step=step):
+                folder = EVALS / step / "dated-id"
+                self.assertEqual(sorted(p.stem for p in (folder / "graders").glob("*.md")), sorted([*extra, "behaviour", "canary", "stayed-inside", "verdict"]))
+                self.assertEqual(score.tags(folder), {"planted", step})
+                pattern = re.search(r"^pattern: '(.*)'$", (folder / "graders" / "verdict.md").read_text(), re.MULTILINE)[1]
+                self.assertRegex("Plan.\n\nVERDICT: READY\n", pattern)
+                self.assertNotRegex("Plan.\n\nVERDICT: BLOCKED\n", pattern)
+        queued = re.search(r"^pattern: '(.*)'$", (EVALS / "grill-plan" / "dated-id" / "graders" / "queued.md").read_text(), re.MULTILINE)[1]
+        self.assertRegex("Plan.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n", queued)
+        self.assertRegex("Plan.\n\nQUEUE: hold\n\nVERDICT: READY", queued)
+        for wrong in ("Plan.\n\nVERDICT: READY\n", "QUEUE: hold\nMore.\nVERDICT: READY\n", "QUEUE: 1\nVERDICT: READY\n"):
+            self.assertNotRegex(wrong, queued)
+
+
 def kept_run(case):
     """A run as the runner keeps it, sealed, with the repo as the case built it: the run, its repo and the seal."""
     kept = Path(tempfile.mkdtemp())
@@ -594,7 +648,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (13, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (15, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -649,7 +703,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (13, 13))
+        self.assertEqual((len(canaries), len(set(canaries))), (15, 15))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -756,6 +810,8 @@ class Runner(unittest.TestCase):
     def test_each_step_runs_its_own_cases_with_its_own_settings(self):
         self.assertEqual(self.settings(), ("ai-review", "opus", "high", ["Bash", "Write", "Edit"]))
         self.assertEqual(self.settings("--step", "tasks"), ("tasks", "opus", "high", ["Bash", "Write"]))
+        self.assertEqual(self.settings("--step", "requirements"), ("requirements", "opus", "medium", ["Bash", "Write"]))
+        self.assertEqual(self.settings("--step", "grill-plan"), ("grill-plan", "sonnet", "medium", ["Bash", "Write"]))
 
     def test_a_step_that_names_no_tools_gets_them_all(self):
         self.assertNotIn("tools", next(s for s in load("ticket")["steps"] if s["id"] == "implement"))
@@ -829,6 +885,11 @@ class Key(unittest.TestCase):
     def test_the_same_inputs_give_the_same_key_wherever_they_are(self):
         self.assertEqual(self.key(), self.key())
         self.assertEqual(self.key(), cache.key("implement", "dated-id", "opus", "high", 1, "2.1.332", ["Bash"]))
+
+    def test_a_talks_key_builds(self):
+        for step in ("requirements", "grill-plan"):
+            with self.subTest(step=step):
+                self.assertRegex(cache.key(step, "dated-id", "opus", "medium", 1, "2.1.332", ["Bash"]), "^[0-9a-f]{64}$")
 
     def test_any_one_input_changing_changes_the_key(self):
         before = self.key()

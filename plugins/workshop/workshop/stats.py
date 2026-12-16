@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from statistics import median
 from typing import Any
@@ -177,35 +177,45 @@ def _outcome(after: list[dict[str, Any]], step: str, head: str) -> str:
     return ""
 
 
+def shadow_verdicts(events: list[dict[str, Any]]) -> Iterator[tuple[str, str, dict[str, Any], str]]:
+    """The first verdict at each gate and at handover of each claim, once you've acted on it: repo, key, event, and `matched`, `false`, `missed` or `restacked`."""
+    for (repo, key), attempts in claims(events).items():
+        for attempt in attempts:
+            seen = set()
+            for n, e in enumerate(attempt):
+                if e["type"] != "shadow" or e["step"] in seen:
+                    continue
+                seen.add(e["step"])
+                outcome = _outcome(attempt[n + 1 :], e["step"], e.get("head", ""))
+                if outcome == "restacked":
+                    yield repo, key, e, outcome
+                elif outcome:
+                    passed, changed = e["verdict"] == "passes", outcome == "changed"
+                    yield repo, key, e, "false" if passed and changed else "missed" if not passed and not changed else "matched"
+
+
 def _shadow(events: list[dict[str, Any]]) -> list[str]:
     """The shadow verdict beside what you did, from the first at each gate and the first handover of each claim."""
     judged: dict[str, dict[str, Counter[str]]] = {"handovers": defaultdict(Counter), "gates": defaultdict(Counter)}
     false, saved, restacked = [], Counter(), 0
-    for (repo, key), attempts in claims(events).items():
+    for attempts in claims(events).values():
         for attempt in attempts:
             latest: dict[str, str] = {}
-            seen = set()
-            for n, e in enumerate(attempt):
+            for e in attempt:
                 if e["type"] == "intervened":
                     # An approval or self-review that a passing verdict would have saved you.
                     step = e["step"] if e["what"] == "approve" else "handover" if e["what"] == "self-review" else ""
                     if latest.get(step) == "passes":
                         saved[f"{e['what']} at {e['step']}" if e["step"] else e["what"]] += 1
-                if e["type"] != "shadow":
-                    continue
-                latest[e["step"]] = e["verdict"]
-                if e["step"] in seen:
-                    continue
-                seen.add(e["step"])
-                outcome = _outcome(attempt[n + 1 :], e["step"], e.get("head", ""))
-                if outcome == "restacked":
-                    restacked += 1
-                elif outcome:
-                    passed, changed = e["verdict"] == "passes", outcome == "changed"
-                    found = "false" if passed and changed else "missed" if not passed and not changed else "matched"
-                    judged["handovers" if e["step"] == "handover" else "gates"][e["source"]].update(["judged", found])
-                    if found == "false":
-                        false.append(f"  {repo}/{key} at {e['step']} ({e['source']})")
+                elif e["type"] == "shadow":
+                    latest[e["step"]] = e["verdict"]
+    for repo, key, e, found in shadow_verdicts(events):
+        if found == "restacked":
+            restacked += 1
+            continue
+        judged["handovers" if e["step"] == "handover" else "gates"][e["source"]].update(["judged", found])
+        if found == "false":
+            false.append(f"  {repo}/{key} at {e['step']} ({e['source']})")
     lines = []
     if any(judged.values()):
         lines += ["Shadow false approvals, passed and then changed by you:", *false] if false else ["Shadow false approvals: none"]

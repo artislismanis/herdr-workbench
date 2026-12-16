@@ -1,12 +1,14 @@
 import isolation  # noqa: F401
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.shell import ToolError  # noqa: E402
-from workshop.tools import Tools  # noqa: E402
+from workshop.tools import Conflict, Tools  # noqa: E402
 
 
 def decision(given: str, *states: str) -> str:
@@ -101,6 +103,62 @@ class Rerun(unittest.TestCase):
             with mock.patch("workshop.tools.run") as called, self.assertRaises(ToolError):
                 Tools().rerun_checks(Path("/w"), [self.RUN + "5/job/6", link])
             called.assert_not_called()
+
+
+class FollowPr(unittest.TestCase):
+    def test_it_stops_at_the_commit_asked_for_though_the_branch_has_moved_past_it(self):
+        root = Path(tempfile.mkdtemp())
+        git = lambda *args, at=root / "work": subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=at, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        git("init", "-q", "--bare", "-b", "main", "origin", at=root)
+        git("clone", "-q", "origin", "work", at=root)
+        made = []
+        for message in ("first", "second", "third"):
+            git("commit", "-q", "--allow-empty", "-m", message)
+            made.append(git("rev-parse", "HEAD"))
+        git("push", "-q", "origin", "HEAD:main", "HEAD:topic")
+        git("reset", "-q", "--keep", made[0])
+        Tools().follow_pr(root / "work", "topic", "main", made[1])
+        self.assertEqual(git("rev-parse", "HEAD"), made[1])
+
+
+class MergeIn(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp())
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.test")
+        self.start = self.commit("a.txt", "one")
+        self.git("checkout", "-q", "-b", "theirs")
+        self.theirs = self.commit("a.txt", "theirs")
+        self.git("checkout", "-q", "main")
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.work, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, text):
+        (self.work / name).write_text(text)
+        self.git("add", name)
+        self.git("commit", "-q", "-m", text)
+        return self.git("rev-parse", "HEAD")
+
+    def test_undo_leaves_out_the_merge_of_what_was_pushed_already(self):
+        fix = self.commit("b.txt", "fix")
+        Tools().merge_in(self.work, self.theirs)
+        self.assertEqual((self.work / "a.txt").read_text(), "theirs")
+        self.assertEqual(Tools().undo(self.work, self.theirs), [f"git revert {fix[:12]}"])
+
+    def test_a_conflict_leaves_the_checkout_as_it_was(self):
+        fix = self.commit("a.txt", "fix")
+        with self.assertRaisesRegex(Conflict, "a.txt"):
+            Tools().merge_in(self.work, self.theirs)
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain"), Tools().merging(self.work)), (fix, "", False))
+
+    def test_a_merge_already_in_progress_is_left_alone(self):
+        self.commit("a.txt", "fix")
+        subprocess.run(["git", "merge", "theirs"], cwd=self.work, capture_output=True)
+        with self.assertRaisesRegex(Conflict, "already in progress"):
+            Tools().merge_in(self.work, self.theirs)
+        self.assertTrue(Tools().merging(self.work))
 
 
 if __name__ == "__main__":

@@ -16,8 +16,8 @@ from .boardview import Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
-from .pipeline import load
-from .profiles import RISK, choose, preparing
+from .pipeline import PipelineError, config_path, load, state_root
+from .profiles import RISK, choose, preparing, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .store import SIZING, Run, Store
@@ -33,14 +33,8 @@ TITLE = 72
 
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 
-def config_path() -> Path:
-    return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
-
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
-
-def state_root() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "workshop"
 
 def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]:
     """Yours, and a repo's can differ. The defaults assume nothing about how a team claims reviews."""
@@ -217,7 +211,12 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     if below is None and repo.get("stack") and (reason := source.guard(key)):
         below = stack_on(engine, repo, name, reason)
     base = below.branch if below else repo.get("base", "main")
-    run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
+    try:
+        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
+    except Park as parked:
+        if not (cell and isinstance(parked.__cause__, PipelineError)):
+            raise
+        raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
     engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided)
     return run
 

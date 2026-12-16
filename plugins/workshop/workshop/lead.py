@@ -10,7 +10,7 @@ from . import answers, leaks, learn
 from .engine import CHANGED, REFUSED, REVIEW_CALL, STOPS, Engine
 from .learn import add_decision, decisions
 from .pipeline import workflow_source
-from .engine_base import RETRY_AFTER
+from .engine_base import MOVED, RETRY_AFTER, UNMERGED
 from .shell import ToolError
 from .store import Run
 from .tools import UsageLimit
@@ -23,7 +23,7 @@ TAIL = 8_000  # characters from the end of a stopped step's report, where the fa
 PROPOSED = "lead-proposals.json"  # the standing decisions it proposed, and how you answered them
 RECENT, PART = 50, 600  # the answers a proposing look reads, and the characters of each question or answer
 # Stops only a person can clear, and loops that ran out of rounds: a retry would hand those a fresh set.
-PERSON = ("Rejected at", "is waiting for an answer in its pane", "someone else has pushed", "is checked out in", "changed tracked files", "still says", "failed twice on one premise", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", REVIEW_CALL, "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", "preflight failed", "preflight didn't finish", CHANGED)
+PERSON = ("Rejected at", "is waiting for an answer in its pane", MOVED, UNMERGED, "is checked out in", "changed tracked files", "still says", "failed twice on one premise", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", REVIEW_CALL, "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", "preflight failed", "preflight didn't finish", CHANGED)
 
 ASK = """You are the lead engineer on a team. An agent building a change stopped to ask a person a question. Answer it only if the person's standing decisions, or the repo's own CLAUDE.md, already settle it. Otherwise leave it for the person, with the answer you'd suggest.
 
