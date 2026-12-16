@@ -861,6 +861,14 @@ class BeginByProfile(unittest.TestCase):
         self.assertEqual((self.steps(call)["ai-review"]["then"]["CHANGES_NEEDED"]["max"], call.kwargs["budget"]), (3, 50))
         self.assertEqual((event.kwargs["cell"], event.kwargs["risk"], event.kwargs["rated_by"]), ("L-high", "high", "prepare"))
 
+    def test_a_high_risk_l_ticket_gets_security_and_the_rubric_and_a_low_one_neither(self):
+        call, _ = self.begin(sized="L", rated="high")
+        self.assertEqual([i for i, s in self.steps(call).items() if s.get("rubric") == "high-risk"], ["ai-review", "security"])
+        for size in ("S", "M"):
+            call, _ = self.begin(sized=size)
+            self.assertNotIn("security", self.steps(call))
+            self.assertEqual([i for i, s in self.steps(call).items() if "rubric" in s], [])
+
     def test_a_medium_risk_m_ticket_gets_m_medium(self):
         call, event = self.begin(sized="M", rated="medium")
         self.assertEqual((event.kwargs["cell"], call.kwargs["budget"]), ("M-medium", 15))

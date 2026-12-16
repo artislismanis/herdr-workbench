@@ -73,6 +73,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
             run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
+            run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
