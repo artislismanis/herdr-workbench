@@ -82,10 +82,6 @@ class HiddenTests(unittest.TestCase):
             self.assertFalse(set(self.RULES) & set(deny))
             self.assertIn(f"Edit(/{work}/**)", deny)
 
-    def test_a_handover_keeps_them_refused_and_nothing_else_of_the_step(self):
-        launch = launch_profile(blocks()["tasks"], WORK, skills=False, hidden_tests=self.FOLDER)
-        self.assertEqual(launch.handed_over().settings["permissions"], {"deny": self.RULES})
-
     def test_without_the_step_the_settings_are_as_they_were(self):
         flag, local = self.start("implement", None, repo())
         for deny in (flag, json.loads(local)["permissions"]["deny"]):

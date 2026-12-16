@@ -1,8 +1,10 @@
 import isolation  # noqa: F401
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -52,6 +54,18 @@ class Written(Case):
         run = self.finish(run)
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
 
+    def test_the_prompt_names_each_test_command_and_no_other_prompt_is_filled(self):
+        folder = self.root / "mine"
+        folder.mkdir()
+        (folder / "implement.md").write_text("Say f'{test}'.\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(folder)}):
+            run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["tasks", "acceptance-tests", "implement"]}, "x")), self.source, commands={"test": ["pytest $TEST", "bats t"]})
+            run = self.finish_agent(run, "ws-de-1", "tasks", TASKS + "VERDICT: READY\n")
+            self.assertIn("as `$TEST`: `pytest $TEST` then `bats t`", self.tools.prompts[-1][1])
+            self.leave(GOOD)
+            self.finish(run)
+        self.assertIn("Say f'{test}'.", self.tools.prompts[-1][1])
+
     def test_only_the_other_agents_are_refused_the_folder(self):
         run = self.writing()
         writer = run.step_agent
@@ -74,6 +88,9 @@ class Written(Case):
         self.assertEqual(self.tools.prompts[-1][0], "ws-de-1")
         [launch] = self.tools.kept_launches[kept:]
         self.assertLessEqual(set(hidden.deny_rules(self.kept() / "hidden-tests")), set(launch.settings["permissions"]["deny"]))
+        # Mid-run, so it keeps what the builder launched with, unlike a handover's.
+        self.assertIs(launch.settings["autoMemoryEnabled"], False)
+        self.assertIn(f"Edit(/{self.tools.work}/**)", launch.settings["permissions"]["deny"])
 
     def test_a_done_line_left_out_is_said_once_then_stops_the_run(self):
         run = self.writing()

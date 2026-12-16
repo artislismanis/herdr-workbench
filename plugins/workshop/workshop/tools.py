@@ -345,10 +345,8 @@ class Launch(NamedTuple):
     settings: dict[str, Any]
 
     def handed_over(self) -> "Launch":
-        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch. The hidden tests stay kept from it, as a resumed builder reads that file too."""
-        kept = [rule for rule in self.settings.get("permissions", {}).get("deny", []) if hidden.is_rule(rule)]
-        settings = {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")}
-        return Launch(self.args, settings | ({"permissions": {"deny": kept}} if kept else {}))
+        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch."""
+        return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")})
 
 
 def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None) -> Launch:

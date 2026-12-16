@@ -457,7 +457,7 @@ class Steps:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
             elif hidden.in_pipeline(run.pipeline):
-                self._keep_lead(run)  # their writer's launch left the local settings without the rule a resume needs
+                self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
         if step.get("again"):
             self._keep_disputed(run)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
@@ -483,7 +483,10 @@ class Steps:
         text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") else "")
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
-        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane, "{test}": f"`{run.commands['test']}`" if run.commands.get("test") else "none is set"}
+        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}
+        if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
+            command = run.commands.get("test")
+            fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
         if "{standards}" in text:
             fills["{standards}"] = str(self._standards(run))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
@@ -844,14 +847,14 @@ class Steps:
         """The first step the run's own agent ran. A pipeline whose steps are all fresh has none, so it gets what planning gets, not your default."""
         return next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), None) or blocks()["tasks"]
 
-    def _keep_lead(self, run: Run) -> None:
-        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. Only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
+    def _keep_lead(self, run: Run, handover: bool = True) -> None:
+        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. At handover only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
         step = self._lead_step(run)
         self._restore_settings(run)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step)).handed_over()
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch))
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step))
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch))
 
     def _reworked(self, run: Run) -> str:
         """The agent still holds the talk from before the rework, so it hears what landed and what to read again."""
