@@ -1,5 +1,7 @@
 import isolation  # noqa: F401
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -101,6 +103,22 @@ class Rerun(unittest.TestCase):
             with mock.patch("workshop.tools.run") as called, self.assertRaises(ToolError):
                 Tools().rerun_checks(Path("/w"), [self.RUN + "5/job/6", link])
             called.assert_not_called()
+
+
+class FollowPr(unittest.TestCase):
+    def test_it_stops_at_the_commit_asked_for_though_the_branch_has_moved_past_it(self):
+        root = Path(tempfile.mkdtemp())
+        git = lambda *args, at=root / "work": subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=at, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        git("init", "-q", "--bare", "-b", "main", "origin", at=root)
+        git("clone", "-q", "origin", "work", at=root)
+        made = []
+        for message in ("first", "second", "third"):
+            git("commit", "-q", "--allow-empty", "-m", message)
+            made.append(git("rev-parse", "HEAD"))
+        git("push", "-q", "origin", "HEAD:main", "HEAD:topic")
+        git("reset", "-q", "--keep", made[0])
+        Tools().follow_pr(root / "work", "topic", "main", made[1])
+        self.assertEqual(git("rev-parse", "HEAD"), made[1])
 
 
 if __name__ == "__main__":

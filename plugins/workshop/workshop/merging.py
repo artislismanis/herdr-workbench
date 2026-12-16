@@ -10,7 +10,7 @@ from typing import Any
 
 from . import tools
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_RERUN_WINDOW, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, listed_prs, merge_heads, unfinished
+from .engine_base import CI_MINUTES, CI_RERUN_WINDOW, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, listed_prs, merge_heads, unfinished
 from .launch import repo_of
 from .shell import Offline, ToolError
 from .store import Run
@@ -159,6 +159,8 @@ def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str
         raise
     except tools.MergeConflict:
         raise ToolError(conflict) from None
+    made = engine.store.read(UPDATES)
+    engine.store.write(UPDATES, made | {url: [*made.get(url, []), [head, gap["base"]]]})
     approved = pending["approved"] if pending else head
     found = pending["checks"] if pending else [c["name"] for c in checks]
     wait_for(engine, url, {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run})
