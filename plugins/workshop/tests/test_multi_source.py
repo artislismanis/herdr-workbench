@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop.backlog import poll  # noqa: E402
 from workshop.doctor import source_checks  # noqa: E402
 from workshop.engine import Engine, Park  # noqa: E402
+from workshop.launch import queue_held  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import GitHubSource, Item, JiraSource, MultiSource, PrepareSource, SweepSource, Ticket, bad_sources, make_source  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -106,7 +108,7 @@ class Several(unittest.TestCase):
     def test_a_list_that_cant_be_used_says_why(self):
         both = self.repo | {"source": "github"}
         twice = self.repo | {"sources": [{"provider": "github"}, {"provider": "markdown", "prefix": "gh", "intents": "/x"}]}
-        for repo, why in ((both, "not both"), (twice, "twice"), ({"sources": []}, "list of tables"), ({"sources": [{"provider": "sentry"}]}, "provider"), ({"sources": [{"provider": "github", "prefix": "a-b"}]}, "prefix"), ({"sources": [{"provider": "markdown"}]}, "intents")):
+        for repo, why in ((both, "not both"), (twice, "twice"), ({"sources": []}, "list of tables"), ({"sources": [{"provider": "sentry"}]}, "provider"), ({"sources": [{"provider": ["github"]}]}, "provider"), ({"sources": [{"provider": {}}]}, "provider"), ({"sources": [{"provider": "github", "prefix": "a-b"}]}, "prefix"), ({"sources": [{"provider": "markdown"}]}, "intents")):
             with self.subTest(why):
                 self.assertIn(why, bad_sources("r", repo))
                 self.assertIn(why, source_checks("r", repo, {})[0].detail)
@@ -167,14 +169,65 @@ class Several(unittest.TestCase):
         with self.assertRaisesRegex(Park, "neither a ticket key nor new"):
             self.engine._hand_on(runs["gh:7"], PrepareSource(mock.Mock(), {}), ["abc:12 | Do it."])
 
-    def test_a_jira_tickets_estimate_and_follow_up_reach_jira_by_its_own_key(self):
+    def test_list_shows_what_it_can_read_and_says_which_source_failed(self):
+        self.github["ready"].side_effect = ToolError("no network")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            cli.show_list(self.cfg, False)
+        self.assertEqual((out.getvalue(), err.getvalue()), ("r md:dark-mode\n", "r/gh: no network\n"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.show_list(self.cfg, True)
+        self.assertEqual(json.loads(out.getvalue())["repos"]["r"], {"ready": ["md:dark-mode"], "error": "gh: no network"})
+
+    def test_a_source_whose_held_tickets_cant_be_read_is_reported(self):
+        self.github["held"].side_effect = ToolError("no network")
+        self.assertEqual(queue_held(self.cfg), {"r/gh": "no network"})
+
+    def test_releasing_a_quarantine_reads_the_label_of_the_tickets_own_source(self):
+        runs, _ = self.start_ready()
+        self.github["labels"].return_value = ["ai-quarantined"]
+        with mock.patch.object(GitHubSource, "untag") as untag:
+            for run in runs.values():
+                self.engine._release_quarantine(run, "success")
+        untag.assert_called_once_with("7", "ai-quarantined")
+        self.assertEqual(sorted(e["key"] for e in self.engine.store.history() if e["type"] == "released"), ["gh:7", "md:dark-mode"])
+
+    def jira_and_github(self):
         jira = {"base_url": "https://j.test", "email": "a@j.test", "token": "t"}
-        source = MultiSource("r", {"path": str(self.root), "sources": [{"provider": "github"}, {"provider": "jira"}]}, jira)
+        return MultiSource("r", {"path": str(self.root), "sources": [{"provider": "github"}, {"provider": "jira"}]}, jira)
+
+    def test_a_jira_tickets_estimate_and_follow_up_reach_jira_by_its_own_key(self):
+        source = self.jira_and_github()
         with mock.patch.object(JiraSource, "estimate_choices", return_value=["S"]) as choices, mock.patch.object(JiraSource, "hand_on_new", return_value="AB-2") as new:
             self.assertEqual(PrepareSource(source, {}).estimate_choices("prep-jira:AB-1"), ["S"])
             self.assertEqual(source.hand_on_new("jira:AB-1", "", "t", "w", []), "jira:AB-2")
         choices.assert_called_once_with("AB-1")
         self.assertEqual(new.call_args.args[0], "AB-1")
+
+    def test_a_jira_tickets_blockers_and_parts_come_back_with_its_prefix(self):
+        source = self.jira_and_github()
+        with mock.patch.object(JiraSource, "upstream", return_value=[("AB-2", "Do first")]) as upstream, mock.patch.object(JiraSource, "add_part", return_value="AB-3") as add_part:
+            self.assertEqual(source.upstream("jira:AB-1"), [("jira:AB-2", "Do first")])
+            self.assertEqual(source.add_part("jira:AB-1", "jira:AB-2", "t", "b"), "jira:AB-3")
+        upstream.assert_called_once_with("AB-1")
+        add_part.assert_called_once_with("AB-1", "AB-2", "t", "b")
+
+    def test_status_and_title_calls_reach_the_tickets_source_by_its_own_key(self):
+        source = self.jira_and_github()
+        returns = {"at": True, "retitle": None, "take": None, "forward": None}
+        jira = {name: mock.patch.object(JiraSource, name, return_value=value).start() for name, value in returns.items()}
+        self.assertTrue(source.at("jira:AB-1", "queued"))
+        with mock.patch.object(GitHubSource, "timeline", return_value=[{"to": "Done"}]) as timeline:  # only GitHub has one
+            self.assertEqual(source.timeline("gh:7"), [{"to": "Done"}])
+        timeline.assert_called_once_with("7")
+        source.retitle("jira:AB-1", "New")
+        source.take("jira:AB-1")
+        source.forward("jira:AB-1", "merged")
+        jira["at"].assert_called_once_with("AB-1", "queued")
+        jira["retitle"].assert_called_once_with("AB-1", "New")
+        jira["take"].assert_called_once_with("AB-1")
+        jira["forward"].assert_called_once_with("AB-1", "merged")
 
     def test_a_sweep_that_cant_see_every_source_stops(self):
         sweep = SweepSource(make_source("r", self.repo, {}), "docs", [])

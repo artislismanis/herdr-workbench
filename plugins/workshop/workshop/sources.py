@@ -1218,7 +1218,7 @@ def bad_sources(name: str, repo: dict[str, Any]) -> str:
         return f"repos.{name}.sources must be a list of tables"
     seen: set[str] = set()
     for entry in entries:
-        if entry.get("provider") not in PREFIXES:
+        if not isinstance(entry.get("provider"), str) or entry["provider"] not in PREFIXES:  # a list or table can't be looked up
             return f"repos.{name}.sources takes provider {', '.join(PREFIXES)}"
         prefix = _prefix(entry)
         # No hyphen, so the first one in a branch's name always ends the prefix and two sources never share a branch.
