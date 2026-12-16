@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import answers, cost, lead, merging, rules, tick  # noqa: E402
+from workshop import answers, cost, lead, merging, rules, tick, workstreams  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
@@ -1729,6 +1729,29 @@ class Stacked(Case):
             setattr(run, name, value)
         self.engine.save(run)
         return run
+
+    def listed(self, name):
+        return [(t["ticket"], t["after"]) for t in self.engine.store.read(f"workstreams/{name}/record.json").get("tickets", [])]
+
+    def test_a_stacked_start_records_the_stack_under_its_bottom_layer_before_the_brief(self):
+        self.below(key="DE-00", branch="workshop/de-00")
+        self.below(below="DE-00")
+        self.source.upstream = lambda key: []
+        self.engine.start("repo", "DE-1", self.root, "workshop/de-0", to_draft(), self.source, below="DE-0")
+        self.assertEqual(self.listed("repo--DE-00"), [("repo/DE-00", ""), ("repo/DE-0", "repo/DE-00"), ("repo/DE-1", "repo/DE-0")])
+
+    def test_a_stacked_start_joins_the_record_of_the_ticket_below(self):
+        workstreams.split(self.engine.store, "repo", [("DE-7", ""), ("DE-0", "DE-7")], "The design.")
+        self.start()
+        self.assertEqual(self.listed("repo--DE-7")[-1], ("repo/DE-1", "repo/DE-0"))
+        self.assertEqual(self.listed("repo--DE-0"), [])
+        self.assertIn("The design.", (self.engine.store.files(self.engine.store.load("repo", "DE-1")) / "brief.md").read_text(encoding="utf-8"))
+
+    def test_a_stacked_start_of_a_listed_part_adds_nothing(self):
+        workstreams.split(self.engine.store, "repo", [("DE-0", ""), ("DE-1", "DE-0")], "The design.")
+        before = self.listed("repo--DE-0")
+        self.start()
+        self.assertEqual((self.listed("repo--DE-0"), [p.name for p in (self.engine.store.root / "workstreams").iterdir()]), (before, ["repo--DE-0"]))
 
     def test_it_starts_on_the_branch_below_with_that_blocker_let_through(self):
         run = self.start()

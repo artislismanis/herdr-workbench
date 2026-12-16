@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, prs
+from . import cost, hidden, leaks, prs, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -359,7 +359,7 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
         elif not number:  # config.toml sits in a folder that holds more than your settings
             files.append(Path(os.path.abspath(config_path())))
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
-    folders += [state / "agent-settings", state / "lead"]
+    folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER]
     files.append(state / "events.jsonl")
     return list(dict.fromkeys([
         *(f"Edit(/{folder}/**)" for folder in folders),
