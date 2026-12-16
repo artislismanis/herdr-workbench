@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from . import learn
+from . import leaks, learn
 from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, estimating, part
 from .outcomes import merged_prs
 from .pipeline import prompt_dirs, workflow_source
@@ -172,7 +172,10 @@ class Planning:
 
     def _what(self, run: Run, found: dict[str, Any]) -> str:
         name = self._ticket_name(run, str(found.get("key", "")))
-        decision = f"{'Remove' if found.get('remove') else 'Add'} the standing decision: {found.get('line', '')}"  # in full, as it's what your yes writes
+        line = found.get("line", "")
+        if not found.get("remove") and (kind := leaks.kind_of(str(line))):  # asked about and noted, so never shown
+            line = f"(not shown, as it looks to hold {kind})"
+        decision = f"{'Remove' if found.get('remove') else 'Add'} the standing decision: {line}"  # in full, as it's what your yes writes
         return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
 
     def _ticket_name(self, run: Run, key: str) -> str:
@@ -203,7 +206,9 @@ class Planning:
         workflow = workflow_source(Path(run.repo_path), run.repo)
         line, remove = learn.bare(found["line"]), bool(found.get("remove"))
         by_hand = f"{'delete' if remove else 'add'} `- {line}` under {learn.DECISIONS} in {workflow or 'a workflow.md'} by hand"
-        if workflow is None:
+        if not remove and (kind := leaks.kind_of(line)):  # first, as the other reasons quote the line
+            why = leaks.refusal(kind)
+        elif workflow is None:
             why = f"there's no workflow.md, so {by_hand}"
         elif _agreed_as(found) not in run.agreed:
             why = f"you haven't said yes to this line, so if you want it, {by_hand}"

@@ -1,6 +1,7 @@
 """Merging a PR on your go: only the commit you were shown, and only with checks that ran against the base's head.
 
-A PR behind its base has the base merged into it first. Its checks can take an hour, so the merge waits in MERGING and the tick finishes it.
+A PR behind its base has the base merged into it first. A draft marked ready may start checks of its own.
+Checks can take an hour, so either way the merge waits in MERGING and the tick finishes it. A wait for the second kind has "ready" set.
 A PR below it in a GitHub stack that's behind stops the merge, as workshop updates only the one you named.
 """
 
@@ -9,14 +10,14 @@ from typing import Any
 
 from . import tools
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_RERUN_WINDOW, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, listed_prs, merge_heads, unfinished
+from .engine_base import CI_MINUTES, CI_RERUN_WINDOW, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, listed_prs, merge_heads, unfinished
 from .launch import repo_of
 from .shell import Offline, ToolError
 from .store import Run
 
 
 class Updating(str):
-    """What a merge says where it merged nothing yet, as the branch is being brought up to date."""
+    """What a merge says where it merged nothing yet, as it waits for checks: on a branch brought up to date, or started by leaving draft."""
 
 
 def head_moved(engine: Engine, repo: str, url: str, approved: str, head: str) -> tools.HeadMoved:
@@ -40,6 +41,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     Only the commit at sha, the one you were shown, or workshop's own update of it. Without sha, the one its checks are read at here.
     A PR behind its base isn't merged: its branch is brought up to date, and this says Updating. run is the run whose listed PR this is.
     Your go is also the go to leave draft, so a draft is marked ready before anything else is asked of it.
+    Where that starts checks, this says Updating too.
     """
     repo = repo_of(cfg, url)[0]
     head, checks = engine.tools.checks(url)
@@ -48,8 +50,10 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     pending = held if held and (updated or head == held["from"]) else None  # else someone pushed, so this is a new go
     if sha and not names(sha, head) and not (pending and names(sha, pending["approved"])):
         raise head_moved(engine, repo, url, sha, head)
-    if pending and (head == pending["from"] or ci_state(checks) != "failed" and not settled(engine, repo, url, pending, checks)):
-        return Updating(f"{url} is being brought up to date with {pending['branch']}. It merges once its checks pass.")
+    ready = bool(pending and pending.get("ready"))
+    if pending and (not ready and head == pending["from"] or ci_state(checks) != "failed" and not settled(engine, repo, url, pending, checks)):
+        doing = "waiting for the checks that leaving draft started" if ready else f"being brought up to date with {pending['branch']}"
+        return Updating(f"{url} is {doing}. It merges once its checks pass.")
     pr = engine.tools.pr_state(url)
     if pr["isDraft"]:  # here, as GitHub refuses a draft only at the merge itself, after any update and its checks
         try:
@@ -58,7 +62,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             raise type(failed)(f"{url} is a draft and couldn't be marked ready, so it isn't merged: {failed}") from failed
     admin = cfg["repos"][repo].get("merge") == "admin"
     if not admin and pr["reviewDecision"] != "APPROVED":
-        if pending:
+        if pending and not ready:
             raise ToolError(f"{url} isn't approved: bringing it up to date may have dismissed the approval. Approve it again on GitHub, then merge.")
         raise ToolError(f'{url} isn\'t approved. merge = "admin" in its repo\'s table merges it without.')
     # Admin override skips GitHub's own rules, so these stand in for them.
@@ -75,6 +79,11 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         way = f"M on it, or workshop merge {lower}, brings it up to date, then merges it and any below it once its checks pass. Then M here merges the rest."
         raise ToolError(f"{url} isn't merged: {lower}, below it in the stack, is {count} commit{'s' * (count > 1)} behind {stale['branch']}. {way}")
     gap = engine.tools.against_base(url, head)
+    if pr["isDraft"] and not gap["behind"]:  # the checks above were read before it left draft
+        if started := ready_checks(engine, repo, url, head, checks):
+            wait_for(engine, url, {"approved": head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": [c["name"] for c in started], "since": engine.clock(), "rounds": 0, "run": run or (held or {}).get("run", ""), "ready": True})
+            return Updating(f"Marked #{url.rsplit('/', 1)[-1]} ready, which started checks. It merges once they pass.")
+        gap = engine.tools.against_base(url, head)  # the base can move during that wait
     if gap["behind"]:
         return update(engine, repo, url, head, checks, gap, pending, run or (held or {}).get("run", ""))
     try:
@@ -91,6 +100,22 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
 
 def names(sha: str, head: str) -> bool:
     return sha == head or len(sha) >= 7 and head.startswith(sha)
+
+
+def ready_checks(engine: Engine, repo: str, url: str, head: str, before: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The PR's checks once leaving draft starts one, or none where nothing shows within CI_SETTLE.
+
+    One has started where a name is new, or a check is running or failed again. before had neither, as the merge would have been refused.
+    """
+    known = {c["name"] for c in before}
+    for _ in range(CI_SETTLE // READY_POLL):  # counted, not timed, so it ends whatever the clock says
+        engine.wait(READY_POLL)
+        now, checks = engine.tools.checks(url)
+        if now != head:
+            raise head_moved(engine, repo, url, head, now)
+        if ci_state(checks) in ("failed", "pending") or {c["name"] for c in checks} - known:
+            return checks
+    return []
 
 
 def carries(engine: Engine, url: str, pending: dict[str, Any], head: str) -> bool:
@@ -134,12 +159,17 @@ def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str
         raise
     except tools.MergeConflict:
         raise ToolError(conflict) from None
+    made = engine.store.read(UPDATES)
+    engine.store.write(UPDATES, made | {url: [*made.get(url, []), [head, gap["base"]]]})
     approved = pending["approved"] if pending else head
     found = pending["checks"] if pending else [c["name"] for c in checks]
-    entry = {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run}
-    engine.store.write(MERGING, engine.store.read(MERGING) | {url: entry})
+    wait_for(engine, url, {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run})
     engine.store.note(repo, key_of(engine, url), "merge_updated", pr=url, approved=approved, base=gap["base"])
     return Updating(f"Brought #{url.rsplit('/', 1)[-1]} up to date with {branch}. It merges once its checks pass.")
+
+
+def wait_for(engine: Engine, url: str, entry: dict[str, Any]) -> None:
+    engine.store.write(MERGING, engine.store.read(MERGING) | {url: entry})
 
 
 def drop(engine: Engine, url: str) -> None:
@@ -231,7 +261,7 @@ def asked_again(run: Run, moved: dict[str, str], heads: dict[str, Any], done: li
 
 
 def finish_merges(engine: Engine, cfg: dict[str, Any]) -> None:
-    """Moves on each merge that waits for an updated branch's checks. You're told of any that ends unmerged."""
+    """Moves on each merge that waits for checks. You're told of any that ends unmerged."""
     for url in list(engine.store.read(MERGING)):
         if not (pending := engine.store.read(MERGING).get(url)):
             continue
@@ -261,10 +291,10 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         drop(engine, url)
         if listed:
             tell_run(engine, cfg, url, listed)
-    elif head == pending["from"]:
+    elif head == pending["from"] and not pending.get("ready"):
         if waited >= CI_SETTLE:
             give_up(engine, cfg, url, pending, f"GitHub didn't bring its branch up to date with {pending['branch']}.")
-    elif not updated:
+    elif head != pending["from"] and not updated:
         drop(engine, url)
         engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"Someone pushed to it while it waited for its checks: {url}")
         if listed:
@@ -273,10 +303,12 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
             log_refusal(engine, repo_of(cfg, url)[0], tools.HeadMoved(url, pending["approved"], head))
     elif ci_state(checks) == "failed":
         red = ", ".join(c["name"] for c in checks if c["state"] in FAILED_CHECKS)
-        give_up(engine, cfg, url, pending, f"Checks failed once it was up to date with {pending['branch']}: {red}.")
+        when = "after it was marked ready" if pending.get("ready") else f"once it was up to date with {pending['branch']}"
+        give_up(engine, cfg, url, pending, f"Checks failed {when}: {red}.")
     elif not settled(engine, repo_of(cfg, url)[0], url, pending, checks):
         if waited >= CI_MINUTES * 60:
-            give_up(engine, cfg, url, pending, f"Its checks hadn't finished {CI_MINUTES} minutes after it was brought up to date.")
+            since = "marked ready" if pending.get("ready") else "brought up to date"
+            give_up(engine, cfg, url, pending, f"Its checks hadn't finished {CI_MINUTES} minutes after it was {since}.")
     elif listed:
         tell_run(engine, cfg, url, listed)
     else:

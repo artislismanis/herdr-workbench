@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import lead, outcomes, sizing, tools
+from . import autoapprove, lead, outcomes, risk, sizing, tools
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import Work, full_pile, heading, waiting
@@ -25,7 +25,7 @@ from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import FOLLOW_UP_FIELDS, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_liveness, bad_queue, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
 from .merging import merge, merge_listed
-from .pipeline import PipelineError, load
+from .pipeline import RISKS, PipelineError, load
 from .remind import remind
 from .review import needs_you
 from .schedule import schedule
@@ -43,8 +43,9 @@ from .usage import sample
 # Commands that print JSON on --json. Only these take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
 JSON_COMMANDS = {"status", "needs-you", "explain", "list", "stats"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
+RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
 
 
 def merge_after(engine: Engine, run: Run, order: str) -> str:
@@ -65,23 +66,25 @@ def take_me_to(engine: Engine, run: Run) -> None:
 
 
 def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> None:
-    """Saves what the board needs to ask a ticket's size, under the words it asked with. The model is only read from where no label says."""
+    """Saves what the board needs to ask a ticket's size and risk, under the words it asked with. The model is only read for what no label says."""
     name, key = find_ticket(engine, cfg, asked)
     source, prep = prepare_source(cfg, name), f"prep-{key}"
-    new = not source.stages(prep) and not source.in_queue(prep)  # past new, there's no size to ask
-    entry = {"ticket": f"{name}/{key}", "size": "", "why": "", "label": False, "ask": new}
+    new = not source.stages(prep) and not source.in_queue(prep)  # past new, there's nothing to ask
+    entry = {"ticket": f"{name}/{key}", "size": "", "why": "", "label": False, "risk": "", "risk_why": "", "risk_label": False, "ask": new}
     if new:
         if being_prepared(engine, name, key):
             raise Park(f"{key} is already being prepared.")
-        if held := source.size(prep):
-            entry |= {"size": held, "label": True}
-        else:
+        reads = (("size", sizing, source.size, "why", "label"), ("risk", risk, source.risk, "risk_why", "risk_label"))
+        for step, reader, held_of, why, labelled in reads:
+            if held := held_of(prep):
+                entry |= {step: held, labelled: True}
+                continue
             try:
-                answer = engine.tools.claude(sizing.prompt(source.get(prep)), sizing.MODEL, [])
-                engine.store.note(name, prep, "spent", step="size", **{k: v for k, v in answer.items() if k != "result"})
-                entry["size"], entry["why"] = sizing.parse(answer["result"])
+                answer = engine.tools.claude(reader.prompt(source.get(prep)), sizing.MODEL, [])
+                engine.store.note(name, prep, "spent", step=step, **{k: v for k, v in answer.items() if k != "result"})
+                entry[step], entry[why] = reader.parse(answer["result"])
             except STOPS as failed:  # you can still choose without a suggestion
-                print(f"size: {failed}")
+                print(f"{step}: {failed}")
     waited(root, lambda: engine.store.write(SIZING, engine.store.read(SIZING) | {asked: entry}))
 
 
@@ -253,7 +256,8 @@ def main(argv: list[str]) -> int:
                 waited(root, lambda: print(engine.explain(engine.claim(engine.store.find(argv[1])))))
             case "prepare":
                 size = next((size for flag, size in SIZE_FLAGS.items() if flag in argv[2:]), "")
-                waited(root, lambda: (run := begin_prepare(engine, cfg, argv[1], size)) and take_me_to(engine, run))
+                level = next((level for flag, level in RISK_FLAGS.items() if flag in argv[2:]), "")
+                waited(root, lambda: (run := begin_prepare(engine, cfg, argv[1], size, level)) and take_me_to(engine, run))
             case "size":
                 size_ticket(engine, cfg, argv[1], root)
             case "sample":
@@ -315,7 +319,12 @@ def main(argv: list[str]) -> int:
                 print(schedule(argv[1:]))
             case "stats":
                 history = engine.store.history()
-                print(json.dumps(stats_data(history, work_of(cfg)), indent=2) if as_json else stats(history, work_of(cfg)))
+                if as_json:
+                    print(json.dumps(stats_data(history, work_of(cfg)), indent=2))
+                else:
+                    print("\n".join([stats(history, work_of(cfg)), *autoapprove.lines(history, cfg, time.time())]))
+            case "reset-auto":
+                print(autoapprove.reset(engine.store, cfg, argv[1], argv[2]))
             case "refresh":
                 read_limits(engine)
                 warm_tickets(engine)

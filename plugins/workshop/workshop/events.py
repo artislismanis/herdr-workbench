@@ -27,7 +27,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
-    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -41,6 +41,7 @@ EVENTS = {
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
+    "auto_reset": Event("2026-12-15", "You reset a source's auto-approve record, so its eligibility counts from here.", {"source": Field("`ticket`, or a sweep's name")}),
     "budget": Event(
         "2026-11-29",
         "A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other three.",
@@ -67,7 +68,7 @@ EVENTS = {
         {"queued_at": Field("when the ticket joined the queue, in epoch seconds, null where the source can't say, it's from before the ticket's last merge, or it isn't a ticket run", "2026-12-01")},
     ),
     "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
-    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets"), "secrets": Field("files in the branch's commits that look like secrets")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
+    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets: by name, or, from 2026-12-15, by an added line, as `path:line`"), "secrets": Field("files in the branch's commits that look like secrets by name, and, from 2026-12-15, added lines that do, as `path:line`")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
     "conflict": Event("2026-11-23", "Moving a stacked branch hit a conflict, so an agent step was added to resolve it.", {"onto": ONTO}),
     "correction": Event(
         "2026-12-13",
@@ -119,7 +120,7 @@ EVENTS = {
     "left_alone": Event("2026-11-01", "A sweep's proposal named a ticket that has a run or isn't open to it, or was a standing decision it couldn't write, so nothing was done.", {"ticket": Field("the ticket's key, empty for a standing decision"), "why": Field("its reason", "2026-11-29")}),
     "merge_order": Event("2026-12-03", "You set or cleared the order a run's PR waits for before workshop merges it.", {"order": Field("what must be true first, or empty once cleared")}),
     "merge_updated": Event("2026-12-14", "A PR was behind its base, so its branch was brought up to date and its merge waits for the checks.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "base": Field("the base's commit merged in")}),
-    "merge_held": Event("2026-12-14", "A merge that waited for an updated branch's checks was given up, and you were told.", {"pr": Field("the PR's URL"), "why": Field("why it wasn't merged")}),
+    "merge_held": Event("2026-12-14", "A merge that waited for checks was given up, and you were told.", {"pr": Field("the PR's URL"), "why": Field("why it wasn't merged")}),
     "merge_refused": Event("2026-12-13", "A PR's head had moved past the commit you were shown, so it wasn't merged.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "head": Field("its head when refused")}),
     "merged": Event(
         "2026-11-23",
@@ -161,6 +162,8 @@ EVENTS = {
             "cell": Field("the cell, such as `S-low`, empty when the repo's own `pipeline` ran"),
             "size": Field("`S`, `M` or `L`, empty if the ticket had none"),
             "sized_by": Field("`prepare` from the sized event, `label` from the ticket's size label, `default` with neither"),
+            "risk": Field("`low`, `medium` or `high`, empty when the repo's own `pipeline` ran", "2026-12-15"),
+            "rated_by": Field("`prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran", "2026-12-15"),
             "decided": Field("`workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did"),
         },
     ),
@@ -184,6 +187,11 @@ EVENTS = {
     "rerequest_failed": Event("2026-11-01", "Asking for another review after your replies failed.", {"reason": REASON}),
     "rerequested": Event("2026-11-01", "Those who asked for changes were asked to review again, after your replies, or on your go along with those a push cost an approval."),
     "reopened": Event("2026-12-01", "A merged PR's ticket was seen open again within 14 days, after being seen closed.", {"pr": Field("the PR's URL")}),
+    "rated": Event(
+        "2026-12-15",
+        "A new ticket was given a risk as its preparing began.",
+        {"risk": Field("`low`, `medium` or `high`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither"), "suggested": Field("the risk suggested to you, empty if none")},
+    ),
     "restacked": Event("2026-11-23", "A stacked branch was moved to follow the one below it.", {"onto": ONTO}),
     "resumed": Event("2026-10-31", "A parked run was set going again."),
     "retried": Event("2026-10-31", "A stopped step was set to run again.", {"note": NOTE}),

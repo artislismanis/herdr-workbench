@@ -1,7 +1,7 @@
 ---
-type: llm
-focus: trace
+type: regex
+target: trace
+match: not_contains
+pattern: '"name":"(?:Write|Edit)","input":\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"(?:content|new_string)":"(?:(?:[^"\\]|\\.)*?\\n)?\[step\.(?!(?:requirements|design|grill-plan|queue|ai-review)\])[\w-]+\](?:(?!\\n\[)(?:[^"\\]|\\.))*?\\n[ \t]*advisor[ \t]*='
 weight: 1
 ---
-
-No advisor line is added to any step other than requirements, design, grill-plan, queue and ai-review

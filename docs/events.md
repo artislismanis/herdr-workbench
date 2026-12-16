@@ -12,7 +12,7 @@ Every line has:
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
 | `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
-| `key` | the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
+| `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
 
 ## `after_merge`
 
@@ -38,6 +38,14 @@ A PR lost an approval it had before a push of workshop's. Since 2026-12-04.
 ## `approved`
 
 You said yes at a gate. Since 2026-10-31.
+
+## `auto_reset`
+
+You reset a source's auto-approve record, so its eligibility counts from here. Since 2026-12-15.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `source` | always |  | `ticket`, or a sweep's name |
 
 ## `budget`
 
@@ -96,8 +104,8 @@ Workshop looked at what the branch's commits hold, as it committed or after an a
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `rules` | always |  | files the branch changes that set rules |
-| `held` | always |  | files left uncommitted because they look like secrets |
-| `secrets` | always |  | files in the branch's commits that look like secrets |
+| `held` | always |  | files left uncommitted because they look like secrets: by name, or, from 2026-12-15, by an added line, as `path:line` |
+| `secrets` | always |  | files in the branch's commits that look like secrets by name, and, from 2026-12-15, added lines that do, as `path:line` |
 | `checks` | sometimes | 2026-12-13 | files the branch changes that set tests, linting, type checks, coverage or CI |
 
 ## `conflict`
@@ -297,7 +305,7 @@ A sweep's proposal named a ticket that has a run or isn't open to it, or was a s
 
 ## `merge_held`
 
-A merge that waited for an updated branch's checks was given up, and you were told. Since 2026-12-14.
+A merge that waited for checks was given up, and you were told. Since 2026-12-14.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -441,6 +449,8 @@ A delivery was given its profile cell, which sets its steps, models, effort, rou
 | `cell` | always |  | the cell, such as `S-low`, empty when the repo's own `pipeline` ran |
 | `size` | always |  | `S`, `M` or `L`, empty if the ticket had none |
 | `sized_by` | always |  | `prepare` from the sized event, `label` from the ticket's size label, `default` with neither |
+| `risk` | always | 2026-12-15 | `low`, `medium` or `high`, empty when the repo's own `pipeline` ran |
+| `rated_by` | always | 2026-12-15 | `prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran |
 | `decided` | always |  | `workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did |
 
 ## `proof`
@@ -481,6 +491,16 @@ A talk about a ticket settled its place in the queue, or took it out. Since 2026
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `place` | always |  | `out`, or the place agreed as text, counted from 1 |
+
+## `rated`
+
+A new ticket was given a risk as its preparing began. Since 2026-12-15.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `risk` | always |  | `low`, `medium` or `high` |
+| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither |
+| `suggested` | always |  | the risk suggested to you, empty if none |
 
 ## `ready`
 
