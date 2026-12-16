@@ -339,6 +339,7 @@ class FixingCi(OnAPr):
 
     def test_a_pr_workshop_delivered_is_fixed_in_its_checkout_which_stays(self):
         delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=str(self.root / "delivered"), branch="workshop/7", pr=self.URL, status="done")
+        (self.root / "delivered").mkdir()
         self.engine.store.save(delivery)
         run = self.agent_says(self.start(), "FIXED")
         self.assertEqual((run.worktree, run.branch, run.pane, self.tools.worktrees), (str(self.root / "delivered"), "workshop/7", "p2", 0))
@@ -504,6 +505,90 @@ class StopOnMerge(OnAPr):
         self.start()
         self.engine._end_fixes(self.URL, "merged")
         self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.engine.store.load("r", "7").worktree), ([], [], str(self.root / "delivered")))
+
+class GoneCheckout(OnAPr):
+    """A delivery's record still names a checkout that has been removed, and a fix on its PR makes its own."""
+
+    FIXES = (("ci-7", "fix-ci"), ("conflict-7", "fix-conflict"))
+
+    def deliver(self):
+        self.gone = str(self.root / "delivered")
+        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=self.gone, branch="workshop/7", pr=self.URL, status="done"))
+
+    def start(self, key, pipeline, restart=False):
+        return self.engine.start("r", key, self.root, "main", load(pipeline), self.source, pr=self.URL, fixing=True, resolving=key.startswith("conflict"), restart=restart)
+
+    def recovered(self, run, pipeline):
+        self.assertEqual((run.status, run.phase, run.current["id"], run.worktree, run.branch), ("running", "prompted", pipeline, str(self.tools.work), "their-branch"), run.reason)
+        self.assertTrue(Path(run.worktree).is_dir())
+
+    def went(self):
+        return [e["path"] for e in self.engine.store.history() if e["type"] == "worktree_gone"]
+
+    def test_a_fix_doesnt_take_a_checkout_that_has_gone(self):
+        for key, pipeline in self.FIXES:
+            with self.subTest(pipeline):
+                self.setUp()
+                self.deliver()
+                self.recovered(self.start(key, pipeline), pipeline)
+
+    def test_a_checkout_removed_under_a_fix_is_made_again(self):
+        for key, pipeline in self.FIXES:
+            with self.subTest(pipeline):
+                self.setUp()
+                self.deliver()
+                Path(self.gone).mkdir()
+                run = self.start(key, pipeline)
+                Path(self.gone).rmdir()
+                self.tools.statuses[run.agent] = "gone"
+                self.recovered(self.engine.advance(run), pipeline)
+                self.assertEqual(self.went(), [self.gone])
+
+    def test_a_fix_run_again_after_one_that_ended_makes_the_checkout_again(self):
+        for key, pipeline in self.FIXES:
+            with self.subTest(pipeline):
+                self.setUp()
+                self.deliver()
+                self.engine.store.save(Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=load(pipeline), worktree=self.gone, branch="workshop/7", pr=self.URL, fixing=True, status="done"))
+                self.recovered(self.start(key, pipeline, restart=True), pipeline)
+                self.assertEqual(self.went(), [self.gone])
+
+    def test_a_retry_of_a_fix_parked_on_a_checkout_that_has_gone_makes_it_again(self):
+        for key, pipeline in self.FIXES:
+            with self.subTest(pipeline):
+                self.setUp()
+                self.deliver()
+                parked = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=load(pipeline), worktree=self.gone, branch="workshop/7", pr=self.URL, fixing=True, status="parked")
+                self.engine.store.save(parked)
+                self.recovered(self.engine.retry(parked), pipeline)
+                self.assertEqual(self.went(), [self.gone])
+
+    def test_a_checkout_removed_under_a_pr_review_is_made_again(self):
+        self.deliver()
+        self.tools.work.mkdir()
+        delivery = self.engine.store.load("r", "7")
+        delivery.worktree = str(self.tools.work)  # `wt switch pr:<N>` gives a review the delivery's checkout
+        self.engine.store.save(delivery)
+        run = self.engine.start("r", "pr-7", self.root, "main", load("review"), self.source, pr=self.URL)
+        self.assertEqual((run.reviewing, run.worktree), (True, str(self.tools.work)), run.reason)
+        self.tools.work.rmdir()
+        self.tools.statuses[run.agent] = "gone"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, run.worktree), ("running", "prompted", str(self.tools.work)), run.reason)
+        self.assertTrue(self.tools.work.is_dir())
+        self.assertEqual(self.went(), [str(self.tools.work)])
+
+    def test_a_pane_another_run_records_stays_open(self):
+        self.deliver()
+        Path(self.gone).mkdir()
+        run = self.start(*self.FIXES[0])
+        delivery = self.engine.store.load("r", "7")
+        delivery.pane = run.pane
+        self.engine.store.save(delivery)
+        Path(self.gone).rmdir()
+        self.tools.statuses[run.agent] = "gone"
+        self.engine.advance(run)
+        self.assertNotIn(delivery.pane, self.tools.closed)
 
 class FixingConflicts(OnAPr):
 

@@ -9,17 +9,17 @@ import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .backlog import SNAPSHOT, github_repo
 from .boardview import Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
-from .pipeline import PipelineError, load
-from .profiles import RISK, choose, preparing, where_of
+from .pipeline import PipelineError, config_path, load, state_root
+from .profiles import RISK, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
+from .sources import CLAIMS, CiSource, EditableSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .store import SIZING, Run, Store
 from .throttle import hours_of
 from .tools import Tools
@@ -33,14 +33,8 @@ TITLE = 72
 
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 
-def config_path() -> Path:
-    return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
-
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
-
-def state_root() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "workshop"
 
 def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]:
     """Yours, and a repo's can differ. The defaults assume nothing about how a team claims reviews."""
@@ -200,17 +194,45 @@ def bad_watch(cfg: dict[str, Any]) -> str:
 def ticket_pipeline(name: str, repo: dict[str, Any]) -> dict[str, Any]:
     return load(repo.get("pipeline", "ticket"), Path(repo["path"]).expanduser(), name)
 
-def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
+class BadFloor(Park):
+    """A ticket's profile floor can't be used, so the ticket is held unclaimed."""
+
+def floor_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
+    """The floor the ticket's description asks for, read without its comments, so only those who can edit it set one. A repo's own pipeline has none."""
+    repo = cfg["repos"][name]
+    if "pipeline" in repo:
+        return ""
+    source = cast(EditableSource, make_source(name, repo, cfg.get("jira", {})))
+    try:
+        floor = floor_in(source.body(key))
+    except PipelineError as bad:
+        raise BadFloor(str(bad)) from bad
+    if floor:
+        size, risk = size_of(engine, cfg, name, key)[0], risk_of(engine, cfg, name, key)[0]
+        # A floor can reach a cell the ticket's size and risk never would, so a broken one must hold this ticket alone.
+        if raise_to(cell_for(size, risk), floor) != cell_for(size, risk):
+            try:
+                choose(repo, size, risk=risk, path=Path(repo["path"]).expanduser(), repo_name=name, floor=floor)
+            except PipelineError as bad:
+                raise BadFloor(f"profile-floor {floor}: {bad}") from bad
+    return floor
+
+def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None, floor: str | None = None) -> Run:
+    """A floor already read is passed in, or it's read here."""
     repo = cfg["repos"][name]
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
+    try:
+        floor = floor_of(engine, cfg, name, key) if floor is None else floor
+    except BadFloor as bad:
+        raise Park(f"{key}: {bad}") from bad
     if "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:
         size, by = size_of(engine, cfg, name, key)
         risk, rated_by = risk_of(engine, cfg, name, key)
-        cell, settings, pipeline, replaced = choose(repo, size, risk, path, name)
+        cell, settings, pipeline, replaced = choose(repo, size, risk, path, name, floor)
         decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
@@ -223,7 +245,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise
         raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
-    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided)
+    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
     return run
 
 def size_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:

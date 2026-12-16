@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_learn import DAY, FINDING, a_run, failed_rounds, found, log, put  # noqa: E402
 from workshop import lead, learn  # noqa: E402
 from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
+from workshop.engine_base import blocked_by, check_overlap, owned_files, part, size_named  # noqa: E402
+from workshop.launch import size_of  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Item, MarkdownSource, PrepareSource, SweepSource  # noqa: E402
@@ -983,6 +985,7 @@ class Prepare(unittest.TestCase):
             return str(8 + len(filed) - 1)
 
         self.ticket.add_part = add_part
+        self.source.estimate_choices = lambda key: ["Small (3 Days)", "X-Small (1 Day)"]
         self.source.set_estimate = lambda key, value: sized.append((key, value))
         self.ticket.label, self.ticket.queue = "ai", ["3"]
         return filed, sized
@@ -998,7 +1001,102 @@ class Prepare(unittest.TestCase):
 
     def test_the_design_talk_agrees_how_the_work_splits_into_prs(self):
         self.agree(self.start())
-        self.assertIn("exactly `PR:` and its title", self.tools.prompts[-1][1])
+        self.assertIn("exactly `PR:` and its title, then ` | ` and its size, S, M or L,", self.tools.prompts[-1][1])
+        self.assertIn("exactly `OWNS:`, the PR's number, then its files, or folders ending in `/`", self.tools.prompts[-1][1])
+
+    def test_with_an_estimate_field_each_pr_takes_one_of_its_choices(self):
+        self.source.estimate_choices = lambda key: ["Small (3 Days)"]
+        self.agree(self.start())
+        self.assertIn("exactly `PR:` and its title, then ` | ` and its size from the choices below,", self.tools.prompts[-1][1])
+        self.assertNotIn("S, M or L", self.tools.prompts[-1][1])
+
+    def labelling(self, **splitting):
+        """A split whose tickets each hold their own labels, each part filed with a copy of the original's, as add_part does."""
+        filed, _ = self.splitting(**splitting)
+        held = {"7": ["size-l", "risk-high"]}
+        add_part = self.ticket.add_part
+
+        def copying(*args):
+            key = add_part(*args)
+            held[key] = list(held["7"])
+            return key
+
+        self.ticket.add_part = copying
+        self.ticket.labels = lambda key: held.setdefault(key, [])
+        self.ticket.tag = lambda key, label: held.setdefault(key, []).append(label)
+        self.ticket.untag = lambda key, label: held[key].remove(label)
+        return filed, held
+
+    def sizes(self, held, key):
+        return [label for label in held[key] if label.startswith("size-")]
+
+    def test_a_part_is_labelled_its_own_size_and_delivery_profiles_it_by_that(self):
+        _, held = self.labelling()
+        self.engine.store.note("r", "prep-7", "sized", size="L", by="you", suggested="")
+        self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual(self.sizes(held, "8"), ["size-s"])
+        self.assertIn("risk-high", held["8"])
+        self.assertEqual(self.sizes(held, "7"), ["size-l"])
+        with mock.patch("workshop.launch.prepare_source", return_value=self.source):
+            self.assertEqual(size_of(self.engine, {}, "r", "8"), ("S", "label"))
+
+    def test_a_part_with_no_size_or_an_unknown_one_keeps_the_copied_label(self):
+        _, held = self.labelling()
+        self.design("### How\n\nIn three.\n\nPR: Tests\nPR: Docs\nPR: Pins | 5\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual((self.sizes(held, "8"), self.sizes(held, "9")), (["size-l"], ["size-l"]))
+
+    def test_a_size_write_that_fails_resumes_and_sizes_the_part_it_filed(self):
+        filed, held = self.labelling()
+        tag = self.ticket.tag
+
+        def failing(key, label):
+            if label.startswith("size-"):
+                raise ToolError("Jira down")
+            tag(key, label)
+
+        self.ticket.tag = failing
+        run = self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual(run.status, "parked")
+        self.ticket.tag = tag
+        self.engine.resume(run)
+        self.assertEqual((len(filed), self.sizes(held, "8")), (1, ["size-s"]))
+
+    def test_a_part_size_the_estimate_refuses_names_its_line_and_is_set_once_fixed(self):
+        filed, held = self.labelling()
+        estimates = []
+
+        def set_estimate(key, value):
+            if value == "Smal":
+                raise ValueError("'Smal' isn't a choice")
+            estimates.append((key, value))
+
+        self.source.set_estimate = set_estimate
+        run = self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | Smal\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual(run.status, "parked")
+        self.assertIn("Fix that `PR:` line in the report", run.reason)
+        report = self.engine.store.files(run) / "design.md"
+        report.write_text(report.read_text().replace("Smal", "Small"))
+        self.engine.resume(run)
+        self.assertEqual((len(filed), estimates, self.sizes(held, "8")), (1, [("8", "Small")], ["size-s"]))
+
+    def test_an_estimate_field_with_no_choices_takes_no_part_size_and_still_labels_it(self):
+        filed, held = self.labelling()
+        estimates = []
+
+        def set_estimate(key, value):
+            estimates.append((key, value))
+            raise ValueError(f"{value!r} isn't a choice")
+
+        self.source.estimate_choices = lambda key: []
+        self.source.set_estimate = set_estimate
+        run = self.design("### How\n\nIn two.\n\nPR: Tests | S\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertNotEqual(run.status, "parked", run.reason)
+        self.assertEqual((len(filed), estimates, self.sizes(held, "8")), (1, [], ["size-s"]))
+
+    def test_an_estimate_choice_reads_as_the_nearest_size(self):
+        read = {"Small (3 Days)": "S", "X-Small (1 Day)": "S", "XS": "S", "Medium": "M", "Medium (1 Week)": "M", "Large": "L", "X-Large": "L", "XXL": "L",
+                "Extra Large - a month": "L", "s": "S", "m": "M", "L": "L", "small": "S", "": "", "5": "", "Huge": "", "Small/Medium": "", "X-Medium": "", "Spike": ""}
+        self.assertEqual({choice: size_named(choice) for choice in read}, read)
 
     def test_a_design_of_several_prs_files_a_ticket_for_each_after_the_first(self):
         filed, sized = self.splitting()
@@ -1027,6 +1125,86 @@ class Prepare(unittest.TestCase):
         self.ticket.add_part = lambda original, blocker, title, body: filed.append((original, blocker, title, body)) or "9"
         run = self.engine.resume(run)
         self.assertEqual([(blocker, title) for _, blocker, title, _ in filed], [("7", "Pin the libraries"), ("8", "Explain the policy")])
+
+    def refused(self, report):
+        """The design talk's yes on `report`: the run, and whether it left the ticket as the requirements talk did."""
+        run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2))
+        before = (list(self.ticket.reports), self.ticket.text)
+        run = self.agree(run, "design", report)
+        return run, (self.ticket.reports, self.ticket.text) == before
+
+    def owning(self, prs, *owns):
+        lines = "".join(f"PR: {name}\n" for name in prs) + "".join(f"OWNS: {line}\n" for line in owns)
+        return f"### How\n\nIn parts.\n\n{lines}QUEUE: hold\nVERDICT: READY\n"
+
+    def test_parallel_parts_that_share_a_path_stop_before_any_write(self):
+        for paths, shared in ((("src/a.py", "src/a.py"), "src/a.py"), (("src/", "src/a.py"), "src/a.py")):
+            with self.subTest(paths=paths):
+                self.setUp()
+                filed, sized = self.splitting()
+                handed, _ = self.handing()
+                report = self.owning(["One | Small (3 Days)", "Two | alone"], f"1 {paths[0]}", f"2 {paths[1]}")
+                run, untouched = self.refused(report.replace("QUEUE:", "HANDOFF: 9 | Do B.\nQUEUE:"))
+                self.assertEqual(run.status, "parked")
+                self.assertIn(f"PR 1 and PR 2 both own `{shared}`", run.reason)
+                self.assertIn("drop ` | alone` from one of them, then retry", run.reason)
+                self.assertEqual((filed, sized, handed, untouched), ([], [], [], True))
+                self.assertFalse(any((self.engine.store.files(run) / name).exists() for name in ("parts.json", "handoffs.json")))
+
+    def test_only_parts_that_can_run_at_once_must_not_share_a_path(self):
+        chain = [part(name) for name in ("One", "Two", "Three")]
+        forked = [part(name) for name in ("One", "Two | alone", "Three")]
+        self.assertEqual([blocked_by(forked, n) for n in (1, 2, 3)], [0, 0, 1])
+        check_overlap(chain, {1: ["x"], 2: ["y"], 3: ["x", "y"]})  # 3 waits on 1 through 2
+        check_overlap(forked, {1: ["x"], 3: ["x"]})
+        for pair in ((1, 2), (2, 3)):
+            with self.subTest(pair=pair), self.assertRaisesRegex(Park, f"PR {pair[0]} and PR {pair[1]} both own `x`"):
+                check_overlap(forked, {n: ["x"] for n in pair})
+
+    def test_a_path_covers_only_itself_and_a_folder_what_is_under_it(self):
+        two = [part("One"), part("Two | alone")]
+        for first, second in (("a/b", "a/bc.py"), ("a/b/", "a/bc.py"), ("a/b", "a/b/c.py")):
+            with self.subTest(first=first, second=second):
+                check_overlap(two, owned_files([f" 1 {first}", f" 2 {second}"], 2))
+        for first, second in (("./x.py", "x.py"), ("`x.py`,", "y.py, x.py"), ("a/b/c.py", "a/")):
+            with self.subTest(first=first, second=second), self.assertRaises(Park):
+                check_overlap(two, owned_files([f" 1 {first}", f" 2 {second}"], 2))
+        self.assertEqual(owned_files([" 1 a.py", " 1 b/"], 2), {1: ["a.py", "b/"]})
+
+    def test_a_malformed_owns_line_in_a_split_stops_and_names_it(self):
+        for line in (" 3 a.py", " a.py", " 2", "", " 2 src/*.py", " 2 a?.py", " 2 a[1].py"):
+            with self.subTest(line=line), self.assertRaises(Park) as stopped:
+                owned_files([line], 2)
+            self.assertIn(f"`OWNS:{line}`", str(stopped.exception))
+        filed, _ = self.splitting()
+        run, untouched = self.refused(self.owning(["One", "Two"], "2"))
+        self.assertEqual((run.status, filed, untouched), ("parked", [], True))
+
+    def test_one_pr_takes_any_owns_line_off_the_ticket_unchecked(self):
+        for prs in ([], ["The whole thing"]):
+            with self.subTest(prs=prs):
+                self.setUp()
+                run = self.design(self.owning(prs, "1 src/*.py", ""))
+                self.assertNotEqual(run.status, "parked", run.reason)
+                self.assertNotIn("OWNS", self.ticket.text)
+                self.assertNotIn("src/", self.ticket.text)
+
+    def test_each_parts_files_reach_its_ticket(self):
+        filed, _ = self.splitting()
+        self.design(self.owning(["One", "Two", "Three"], "1 a.py b/", "2 c.py"))
+        self.assertIn("It plans to change `c.py`, and may find it needs other files.", filed[0][3])
+        self.assertNotIn("plans to change", filed[1][3])
+        self.assertIn("### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: `a.py`, `b/`.", self.ticket.text)
+        self.assertNotIn("OWNS", self.ticket.text)
+
+    def test_a_split_with_files_resumes_without_filing_twice(self):
+        filed, _ = self.splitting(fail_on=2)
+        run = self.design(self.owning(["One", "Two", "Three"], "1 a.py", "3 a.py"))
+        self.assertEqual(run.status, "parked")
+        self.ticket.add_part = lambda original, blocker, title, body: filed.append((original, blocker, title, body)) or "9"
+        run = self.engine.resume(run)
+        self.assertEqual([title for _, _, title, _ in filed], ["Two", "Three"])
+        self.assertIn("It plans to change `a.py`", filed[1][3])
 
     def handing(self):
         handed, filed = [], []
@@ -1089,6 +1267,15 @@ class Prepare(unittest.TestCase):
         self.ticket.label, self.ticket.queue = "ai", ["3"]
         self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
         self.assertIn("1. 3:", self.tools.prompts[-1][1])
+
+    def test_the_queue_talk_is_not_asked_for_a_split(self):
+        self.source.estimate_choices = lambda key: ["Small (3 Days)"]
+        self.ticket.label, self.ticket.queue = "ai", ["3"]
+        self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn("1. 3:", prompt)
+        for asked in ("`PR:`", "`OWNS:`", "`ESTIMATE:`"):
+            self.assertNotIn(asked, prompt)
 
     def queue_talk(self, answer):
         self.ticket.label, self.ticket.queue, self.ticket.tags = "ai", ["3", "7", "4"], ["ai"]

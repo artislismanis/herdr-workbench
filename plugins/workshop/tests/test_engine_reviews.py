@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -722,6 +723,17 @@ class Replies(unittest.TestCase):
 
     def start(self, restart=False, commands=None):
         return self.engine.start("r", "reply-7", self.root, "main", load("reply"), self.source, restart=restart, commands=commands, pr=self.URL, replying=True)
+
+    def test_a_checkout_shared_with_the_delivery_and_removed_is_made_again(self):
+        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=load("reply"), worktree=str(self.tools.work), branch="their-branch", pr=self.URL, status="done"))
+        self.tools.work.mkdir()
+        run = self.start()
+        shutil.rmtree(self.tools.work)
+        self.tools.statuses[run.agent] = "gone"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, run.worktree), ("running", "prompted", str(self.tools.work)), run.reason)
+        self.assertTrue(self.tools.work.is_dir())
+        self.assertEqual([e["path"] for e in self.engine.store.history() if e["type"] == "worktree_gone"], [str(self.tools.work)])
 
     def test_a_second_reply_keeps_what_people_said_the_first_time(self):
         self.finished()

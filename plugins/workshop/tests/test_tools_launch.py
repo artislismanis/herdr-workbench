@@ -58,6 +58,37 @@ class Profile(unittest.TestCase):
         self.assertEqual(launch_profile({"subagent_model": "haiku"}, WORK, skills=True).settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
 
 
+class HiddenTests(unittest.TestCase):
+    FOLDER = Path("/runs/x/hidden-tests")
+    RULES = [f"Read(//runs/x/hidden-tests/**)", f"Edit(//runs/x/hidden-tests/**)"]
+
+    def start(self, step, hidden_tests, work, before=None):
+        launch = launch_profile(blocks()[step], work, skills=False, hidden_tests=hidden_tests)
+        with mock.patch("workshop.tools.run") as called:
+            called.side_effect = lambda *a, **k: str(work / ".git") if a[0] == "git" else ""
+            Tools().start_agent("a", "p1", Path("/runs/x"), work=work, launch=launch, before=before, flag=(flag := flag_file()))
+        return json.loads(flag.read_text())["permissions"]["deny"], (work / ".claude" / "settings.local.json").read_text()
+
+    def test_a_builder_is_refused_them_at_launch_and_on_a_resume(self):
+        flag, local = self.start("implement", self.FOLDER, repo())
+        for deny in (flag, json.loads(local)["permissions"]["deny"]):
+            self.assertLessEqual(set(self.RULES), set(deny))
+
+    def test_their_writer_is_not_refused_them_even_after_a_builder(self):
+        work = repo()
+        _, left = self.start("implement", self.FOLDER, work)
+        flag, local = self.start("acceptance-tests", None, work, before=left)
+        for deny in (flag, json.loads(local)["permissions"]["deny"]):
+            self.assertFalse(set(self.RULES) & set(deny))
+            self.assertIn(f"Edit(/{work}/**)", deny)
+
+    def test_without_the_step_the_settings_are_as_they_were(self):
+        flag, local = self.start("implement", None, repo())
+        for deny in (flag, json.loads(local)["permissions"]["deny"]):
+            self.assertFalse([rule for rule in deny if "hidden-tests" in rule])
+        self.assertNotIn("permissions", launch_profile(blocks()["implement"], WORK, skills=False).settings)
+
+
 class Started(unittest.TestCase):
     def start(self, step, **kwargs):
         work = repo()

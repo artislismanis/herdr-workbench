@@ -21,6 +21,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
+from workshop.launch import budget_for  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
@@ -800,13 +801,15 @@ class FollowUp(unittest.TestCase):
 class BeginByProfile(unittest.TestCase):
     """A ticket delivery gets its steps, models, round cap and budget from the cell its size picks."""
 
-    def begin(self, repo=None, sized="", label="", cfg=None, rated="", risk_label=""):
-        engine = mock.Mock()
+    def begin(self, repo=None, sized="", label="", cfg=None, body="", comments="", engine=None, rated="", risk_label=""):
+        engine = engine or mock.Mock()
         engine.store.sized.return_value = sized
         engine.store.rated.return_value = rated
         engine.store.exists.return_value = False
         with cli_patch("make_source") as tickets, cli_patch("prepare_source") as prepared:
             tickets.return_value.guard.return_value = ""
+            tickets.return_value.body.return_value = body
+            tickets.return_value.get.return_value.body = "\n\n".join([body, comments])
             prepared.return_value.size.return_value = label
             prepared.return_value.risk.return_value = risk_label
             cli.begin(engine, {"repos": {"r": {"path": "/x", **(repo or {})}}, "review": {"copilot": True}, **(cfg or {})}, "r", "7")
@@ -823,7 +826,7 @@ class BeginByProfile(unittest.TestCase):
         self.assertEqual(by["ai-review"]["then"]["CHANGES_NEEDED"]["max"], 1)
         self.assertEqual(call.kwargs["budget"], 5)
         self.assertEqual(event.args[1:], ("profiled",))
-        self.assertEqual(event.kwargs, {"cell": "S-low", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "default", "decided": "workshop"})
+        self.assertEqual(event.kwargs, {"cell": "S-low", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "default", "decided": "workshop", "floor": ""})
 
     def test_no_size_gets_m_low_which_is_todays_ticket_pipeline_with_only_its_budget_new(self):
         call, event = self.begin()
@@ -869,9 +872,9 @@ class BeginByProfile(unittest.TestCase):
 
     def test_a_repo_that_sets_a_pipeline_gets_it_and_none_of_the_table(self):
         with cli_patch("load", return_value={"name": "mine", "steps": [{"id": "x", "kind": "draft_pr"}]}):
-            call, event = self.begin({"pipeline": "mine", "profiles": {"S-low": {"rounds": 0}}}, sized="S")
+            call, event = self.begin({"pipeline": "mine", "profiles": {"S-low": {"rounds": 0}}}, sized="S", body="profile-floor: XL-high")
         self.assertEqual((call.args[4]["name"], call.kwargs["budget"]), ("mine", 0.0))
-        self.assertEqual(event.kwargs, {"cell": "", "size": "", "sized_by": "", "risk": "", "rated_by": "", "decided": "pipeline"})
+        self.assertEqual(event.kwargs, {"cell": "", "size": "", "sized_by": "", "risk": "", "rated_by": "", "decided": "pipeline", "floor": ""})
 
     def test_a_repo_without_copilot_still_loses_the_copilot_step_whatever_the_cell_says(self):
         call, _ = self.begin(sized="L", cfg={"review": {"copilot": False}})
@@ -882,6 +885,50 @@ class BeginByProfile(unittest.TestCase):
     def test_a_bad_cell_stops_a_ticket_that_reaches_it_before_the_claim(self):
         with self.assertRaises(PipelineError):
             self.begin({"profiles": {"S-low": {"rounds": 0}}}, sized="S")
+
+    def test_a_floor_raises_a_small_ticket_to_its_cell(self):
+        call, event = self.begin(sized="S", body="Do it.\n\nprofile-floor: M-medium\n")
+        self.assertEqual((call.kwargs["budget"], self.steps(call)["ai-review"]["then"]["CHANGES_NEEDED"]["max"]), (15, 2))
+        self.assertEqual(event.kwargs, {"cell": "M-medium", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "default", "decided": "workshop", "floor": "M-medium"})
+
+    def test_a_floor_below_the_tickets_cell_changes_nothing(self):
+        call, event = self.begin(sized="L", body="profile-floor: S-low")
+        self.assertEqual((event.kwargs["cell"], event.kwargs["floor"], call.kwargs["budget"]), ("L-low", "S-low", 20))
+
+    def test_a_floor_raises_each_axis_on_its_own(self):
+        _, event = self.begin(sized="L", body="profile-floor: M-medium")
+        self.assertEqual(event.kwargs["cell"], "L-medium")
+        call, event = self.begin(body="profile-floor: S-high")
+        ids = list(self.steps(call))
+        self.assertEqual((event.kwargs["cell"], event.kwargs["size"], ids[ids.index("tasks") + 1]), ("M-high", "", "approve"))
+
+    def test_a_floor_never_lowers_the_rated_risk(self):
+        call, event = self.begin(sized="S", rated="high", body="profile-floor: M-medium")
+        ids = list(self.steps(call))
+        self.assertEqual(ids[ids.index("tasks") + 1], "approve")
+        self.assertEqual((event.kwargs["cell"], event.kwargs["risk"], event.kwargs["rated_by"], event.kwargs["floor"]), ("M-high", "high", "prepare", "M-medium"))
+
+    def test_a_floor_in_a_comment_sets_none(self):
+        _, event = self.begin(sized="S", comments="sam: profile-floor: L-high\nprofile-floor: L-high")
+        self.assertEqual((event.kwargs["cell"], event.kwargs["floor"]), ("S-low", ""))
+
+    def test_a_floor_on_a_replaced_cell_runs_the_repos_and_a_set_max_usd_still_beats_it(self):
+        repo = {"profiles": {"M-medium": {"max_usd": 99}}}
+        call, event = self.begin(repo, sized="S", body="profile-floor: M-medium")
+        self.assertEqual((event.kwargs["decided"], call.kwargs["budget"]), ("repo", 99))
+        run = cli.Run(repo="r", key="7", repo_path="/x", base="main", pipeline={"steps": []}, cell_usd=call.kwargs["budget"])
+        self.assertEqual(budget_for({"repos": {"r": {"max_usd": 3}}})(run), 3)
+        self.assertEqual(budget_for({"max_usd": 4, "repos": {"r": {}}})(run), 4)
+
+    def test_a_floor_keeps_copilot_off_where_the_repo_has_none(self):
+        call, _ = self.begin(sized="S", body="profile-floor: L-high", cfg={"review": {"copilot": False}})
+        self.assertNotIn("copilot", self.steps(call))
+
+    def test_a_floor_that_isnt_a_cell_refuses_the_start_unclaimed(self):
+        engine = mock.Mock()
+        with self.assertRaisesRegex(Park, "7: the line 'profile-floor: M-meduim' names no cell: they are S-low, .*L-high"):
+            self.begin(body="profile-floor: M-meduim", engine=engine)
+        engine.start.assert_not_called()
 
     def test_a_run_saved_before_profiles_still_loads_with_no_cell_budget(self):
         saved = json.loads(json.dumps(asdict(cli.Run(repo="r", key="1", repo_path="/x", base="main", pipeline={"steps": []}))))
