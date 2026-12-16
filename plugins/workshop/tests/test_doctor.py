@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
@@ -797,6 +797,40 @@ class TokenChecks(unittest.TestCase):
         found, _ = self.asked(check, refused, refused)
         self.assertIn("warning: can't tell", found.note)
 
+    def test_marking_ready_warns_where_it_could_merge(self):
+        check = lambda: ready_merges("r", "o/r", "main")  # noqa: E731
+        auto = done(out=json.dumps({"allow_auto_merge": True}))
+        needs = lambda count: done(out=json.dumps([{"type": "pull_request", "parameters": {"required_approving_review_count": count}}]))  # noqa: E731
+        unprotected = done(1, err="gh: Branch not protected (HTTP 404)")
+        found, calls = self.asked(check, auto, needs(1), unprotected)
+        self.assertEqual((found.ok, calls[0].kwargs["env"]["GH_TOKEN"]), (True, "yours"))
+        self.assertIn("warning: marking a draft ready may merge it", found.note)
+        for answers in ((done(out=json.dumps({"allow_auto_merge": False})),), (auto, needs(2), unprotected), (auto, done(out="[]"), done(out=json.dumps({"required_pull_request_reviews": {"required_approving_review_count": 2}})))):
+            found, calls = self.asked(check, *answers)
+            self.assertEqual((found.note, len(calls)), ("", len(answers)))
+        refused = done(1, err="gh: Forbidden (HTTP 403)")
+        for answers in ((refused, refused, refused), (done(out="{}"), done(out="not json"), refused)):
+            found, _ = self.asked(check, *answers)
+            self.assertIn("warning", found.note)
+
+    def test_only_a_repo_with_auto_approve_on_is_asked_about_merging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            passed = Result("p", True)
+            for repo, times in (({"path": tmp}, 0), ({"path": tmp, "auto_approve": []}, 0), ({"path": tmp, "auto_approve": ["ticket"]}, 1)):
+                with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.ready_merges", return_value=passed) as asked:
+                    _repo("r", repo, {}, False, [])
+                self.assertEqual(asked.call_count, times, repo)
+            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=""), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None):
+                found = {r.name: r.note for r in _repo("r", {"path": tmp, "auto_approve": ["ticket"]}, {}, False, [])}
+            self.assertIn("no GitHub origin", found["r marking ready"])
+
+    def test_a_wrong_auto_approve_fails(self):
+        for value, ok in ((["ticket", "docs"], True), ("ticket", False), (["made-up"], False)):
+            with mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
+                found = {r.name: r.ok for r in doctor({"repos": {"r": {"auto_approve": value}}}, False)}
+            self.assertEqual(found["r auto_approve"], ok, value)
+
     def test_the_token_file_warns_where_others_can_read_it(self):
         path = Path(tempfile.mkdtemp()) / "token"
         path.write_text(TOKEN)
@@ -1092,6 +1126,13 @@ class NameResolution(unittest.TestCase):
             results = _repo("r", self.cfg["repos"]["github"], {}, False, [], "agent-token-for-tests", ["api.github.com"])
         checked.assert_not_called()
         self.assert_skipped(next(r for r in results if r.name == "r token checks"), "api.github.com")
+
+    def test_the_marking_ready_check_is_skipped_without_github(self):
+        repo = self.cfg["repos"]["github"] | {"auto_approve": ["ticket"]}
+        with mock.patch("workshop.doctor.ready_merges") as checked, mock.patch("workshop.doctor.github_repo", return_value="o/r"):
+            results = _repo("r", repo, {}, False, [], missing=["api.github.com"])
+        checked.assert_not_called()
+        self.assert_skipped(next(r for r in results if r.name == "r marking ready"), "api.github.com")
 
     def test_no_resolv_conf_says_none_are_listed(self):
         from workshop.shell import dns_failure
