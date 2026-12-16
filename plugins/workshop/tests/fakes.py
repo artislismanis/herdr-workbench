@@ -587,6 +587,8 @@ class FakeTools:
         return self.open_already
 
     def push(self, work, branch):
+        if self.tips.get(branch) in self.absent:
+            raise ToolError("git push failed: non-fast-forward")
         self.pushes += 1
 
     def current_branch(self, work):
