@@ -1736,9 +1736,27 @@ class Stacked(Case):
     def test_a_stacked_start_records_the_stack_under_its_bottom_layer_before_the_brief(self):
         self.below(key="DE-00", branch="workshop/de-00")
         self.below(below="DE-00")
-        self.source.upstream = lambda key: []
         self.engine.start("repo", "DE-1", self.root, "workshop/de-0", to_draft(), self.source, below="DE-0")
         self.assertEqual(self.listed("repo--DE-00"), [("repo/DE-00", ""), ("repo/DE-0", "repo/DE-00"), ("repo/DE-1", "repo/DE-0")])
+
+    def test_a_stack_never_split_keeps_what_the_tickets_before_agreed(self):
+        class Upstream(FakeSource):
+            def upstream(self, key):
+                return [("DE-0", "Edges go to DE-1.")]
+
+        self.source = Upstream()
+        self.engine.source_for = lambda run: self.source
+        run = self.start()
+        self.assertEqual(self.listed("repo--DE-0"), [("repo/DE-0", ""), ("repo/DE-1", "repo/DE-0")])
+        self.assertEqual(
+            (self.engine.store.files(run) / "brief.md").read_text(encoding="utf-8"),
+            "# DE-1: Title\n\nBody\n"
+            "\n## Where this branch starts\n\nThis branch starts from `workshop/de-0`, the branch of DE-0, whose PR hasn't merged yet. "
+            "Build only this ticket's part, on top of it. Where the ticket says to wait for DE-0 to merge, or to start from another branch, ignore that: "
+            "workshop keeps this branch on top of DE-0, and moves it onto the base once that PR merges.\n"
+            "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"
+            "\n### DE-0\n\nEdges go to DE-1.\n",
+        )
 
     def test_a_stacked_start_joins_the_record_of_the_ticket_below(self):
         workstreams.split(self.engine.store, "repo", [("DE-7", ""), ("DE-0", "DE-7")], "The design.")

@@ -1303,6 +1303,7 @@ class Prepare(unittest.TestCase):
         self.ticket.upstream = lambda key: [("7", design)]
         brief = self.brief()
         self.assertEqual(brief.count("In three PRs."), 1)
+        self.assertNotIn("## The design this ticket comes from", brief)
         self.assertNotIn("What the tickets before it agreed", brief)
 
     def test_what_the_record_does_not_cover_stays_agreed_upstream(self):
