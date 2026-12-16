@@ -1,33 +1,33 @@
 # Peak context against findings, qa failures and rounds
 
-**The data does not support handing over to a fresh agent past a set share, so file no follow-up ticket yet.** Tickets whose `implement` step held more context were blocked in review far more often: 32 of 45 in the top third against 12 of 45 in the bottom third. But peak context moves almost in step with diff size (rank correlation 0.83), and with diff size held constant the link is near zero and could be either sign. This history can't tell a full context from a big ticket, shows no peak where quality drops, and says nothing about what a handover would change.
+**The data does not support handing over to a fresh agent past a set share, so file no follow-up ticket yet.** Tickets whose `implement` step held more context were blocked in review far more often: 32 of 45 in the top third against 11 of 44 in the bottom third. But peak context moves almost in step with diff size (rank correlation 0.83), and with diff size held constant the link is near zero and could be either sign. This history can't tell a full context from a big ticket, shows no peak where quality drops, and says nothing about what a handover would change.
 
 ## How the numbers were made
 
 A one-off script, run on 2026-12-16, rebuilt each round from `events.jsonl` and Claude Code's transcripts, reading only their times, ids and token counts. A round's window ran from its `spent` event's time less its minutes (with 8 seconds' slack before and 2 after), in the run's worktree. Peak context is as `workshop stats` records it: the largest input to any one turn of the step's own sessions, subagents left out.
 
-- A ticket is one claimed delivery run whose `implement` step finished: 135 runs of 133 tickets, 131 in herdr-workbench and 4 in wt-test-uv. All but one were claimed from 2026-11-28 to 2026-12-16. Another 23 runs are left out for want of a peak.
+- A ticket is one finished delivery run with an `implement` step: 134 runs of 132 tickets, 130 in herdr-workbench and 4 in wt-test-uv. All but one were claimed from 2026-11-28 to 2026-12-16. Another 23 runs are left out for want of a peak.
 - A ticket's peak is that of its first `implement` step, so that later rework, which more findings cause, can't raise it. All used `claude-sonnet-5-5`, with a fresh agent each round.
 - **First review blocked** is the first `ai-review` or `security` verdict after that step being `CHANGES_NEEDED`. **qa failed** is any `qa` `FAILED` after it. **Rounds** are every `implement` round of the run. **Diff lines** are those added and deleted at first handover, from the `shadow` event, which 116 runs have.
-- 260 of 299 `implement` rounds were rebuilt. Of the rest, 34 ran before 2026-11-28, 4 had no turn and 1 is unexplained. The windows are approximate: only 149 rebuilt rounds match their logged input tokens within 2%, mostly from one extra turn. Tightening the window moved the peak by over 5% in only 5 rounds.
+- 261 of 300 `implement` rounds were rebuilt. Of the rest, 34 ran before 2026-11-28, 4 had no turn and 1 is unexplained. The windows are approximate: only 149 rebuilt rounds match their logged input tokens within 2%, mostly from one extra turn. Tightening the window moved the peak by over 5% in only 5 rounds.
 
 ## Peaks seen
 
-The first `implement` step peaked at a median of 269k input tokens (quarter 195k, three quarters 363k, highest 634k). The window's size isn't in the transcript, so these aren't shares. A peak over 200k means that session's window was larger than that, and 40% of a 1M window is 400k, which 24 tickets reached.
+The first `implement` step peaked at a median of 270k input tokens (quarter 195k, three quarters 363k, highest 634k). The window's size isn't in the transcript, so these aren't shares. A peak over 200k means that session's window was larger than that, and 40% of a 1M window is 400k, which 24 tickets reached.
 
 ## By third of peak context
 
 | Peak | Tickets | First review blocked | Blocked review rounds a ticket | qa failed | Rounds a ticket | Median diff lines |
 | --- | --- | --- | --- | --- | --- | --- |
-| 46k to 214k | 45 | 12 (27%) | 0.33 | 0 | 1.64 | 82 |
-| 217k to 324k | 45 | 19 (42%) | 0.47 | 0 | 1.62 | 239 |
+| 46k to 212k | 44 | 11 (25%) | 0.32 | 0 | 1.64 | 81 |
+| 214k to 324k | 45 | 20 (44%) | 0.49 | 0 | 1.64 | 239 |
 | 334k to 634k | 45 | 32 (71%) | 0.89 | 5 | 2.62 | 612 |
 
-Blocking findings a ticket rose the same way, 0.37, 0.63 and 1.10, over the 27, 35 and 20 tickets claimed since `finding` events began on 2026-12-13.
+Blocking findings a ticket rose the same way, 0.35, 0.66 and 1.10, over the 26, 35 and 20 tickets claimed since `finding` events began on 2026-12-13.
 
 ## Holding diff size constant
 
-The task list asked for a comparison within a ticket's size, but the log has no `sized` events, so diff lines stand in. Within each quarter of diff size, the half with the higher peak was blocked at first review a little more often:
+The task list asked for a comparison within a ticket's size, but the log has no `sized` events, so diff lines stand in. Within each quarter of diff size, the half with the higher peak was blocked at first review more often every time, 31 of 60 in all against 21 of 56:
 
 | Diff lines | Lower peak half | Higher peak half |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ The task list asked for a comparison within a ticket's size, but the log has no 
 | 258 to 515 | 6 of 14 | 10 of 15 |
 | 520 to 1,659 | 8 of 14 | 12 of 15 |
 
-The higher halves also had bigger diffs within each quarter (medians 70 against 29, 181 against 146, 453 against 368, 858 against 621), so size is still mixed in. Taking diff lines out statistically (partial rank correlation over the 116 runs with them, 95% bootstrap interval):
+The higher halves also had 20% to 140% bigger diffs within each quarter (medians 70 against 29, 181 against 146, 453 against 368, 858 against 621), so this alone doesn't separate peak from size. Taking diff lines out statistically (partial rank correlation over the 116 runs with them, 95% bootstrap interval):
 
 | Against peak context | Partial correlation | 95% interval |
 | --- | --- | --- |
@@ -48,10 +48,12 @@ The higher halves also had bigger diffs within each quarter (medians 70 against 
 ## Limits
 
 - The diff is measured after rework, which findings add to. So taking it out can hide part of a real effect. The result is "not shown", not "shown to be none".
-- qa failed for only 5 of 135 tickets, too few to say anything.
+- qa failed for only 5 of 134 tickets, all in the top third. That's too few to take size out of, so it shows nothing either way.
 - A compacted step reads lower than what it worked through.
 - Only `implement` was compared. Shared agents carry context from earlier steps, and the review steps' own peaks weren't tested against what they missed.
 
 ## What would settle it
 
 `workshop stats` now shows peak context by step. Telling size from context needs a size fixed before the build, or a trial: the same recorded tickets built with and without a handover at a set peak.
+
+Until then the answer on part 3 is no: the data doesn't support it, and no peak to hand over at can be named.
