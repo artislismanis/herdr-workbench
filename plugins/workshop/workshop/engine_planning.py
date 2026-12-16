@@ -93,7 +93,7 @@ class Planning:
         keys = [ticket, *filed]
         for n, (name, size, alone) in list(enumerate(parts, 1))[1:]:
             if n <= len(keys):
-                self._size_part(source, keys[n - 1], size)
+                self._size_part(source, n, keys[n - 1], size)
                 continue
             blocker = "" if alone else next(keys[i] for i in range(n - 2, -1, -1) if i == 0 or not parts[i][2])
             body = (
@@ -104,7 +104,7 @@ class Planning:
             key = source.add_part(run.key, blocker, name, body)
             keys.append(key)
             noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
-            self._size_part(source, key, size)
+            self._size_part(source, n, key, size)
         getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the ticket now builds PR 1 alone, so it takes that name
         rest = ", ".join(f"PR {n} is {key}" for n, key in enumerate(keys[1:], 2))
         alone = [key for key, (_, _, by_itself) in zip(keys[1:], parts[1:]) if by_itself]
@@ -112,12 +112,15 @@ class Planning:
         source.signed(run.key, f"{self.mark}Split into one ticket per PR. This ticket builds PR 1 only, \"{parts[0][0]}\". {rest}. Each is blocked by the one before.{free}")
         self.store.event(run, "split", parts=keys[1:])
 
-    def _size_part(self, source: Source, key: str, size: str) -> None:
-        """The estimate takes the size word for word. The size label, which picks the part's profile, takes it only where it reads as S, M or L."""
-        if size:
-            getattr(source, "set_estimate", lambda key, value: None)(key, size)
+    def _size_part(self, source: Source, n: int, key: str, size: str) -> None:
+        """The size label, which picks the part's profile, takes a size that reads as S, M or L. The estimate takes it word for word."""
         if named := size_named(size):
-            source.set_size(key, named)
+            source.set_size(key, named)  # first, so an estimate that's refused doesn't cost the part its profile
+        if size:
+            try:
+                getattr(source, "set_estimate", lambda key, value: None)(key, size)
+            except ValueError as refused:
+                raise Park(f"PR {n}'s size wasn't set on {key}: {refused}. Fix that `PR:` line in the report, then retry.") from refused
 
     def in_order(self, repo: str, keys: list[str]) -> list[str]:
         return sorted(keys, key=lambda key: self.queue_place(repo, key))

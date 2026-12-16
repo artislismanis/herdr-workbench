@@ -1059,6 +1059,24 @@ class Prepare(unittest.TestCase):
         self.engine.resume(run)
         self.assertEqual((len(filed), self.sizes(held, "8")), (1, ["size-s"]))
 
+    def test_a_part_size_the_estimate_refuses_names_its_line_and_is_set_once_fixed(self):
+        filed, held = self.labelling()
+        estimates = []
+
+        def set_estimate(key, value):
+            if value == "Smal":
+                raise ValueError("'Smal' isn't a choice")
+            estimates.append((key, value))
+
+        self.source.set_estimate = set_estimate
+        run = self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | Smal\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual(run.status, "parked")
+        self.assertIn("Fix that `PR:` line in the report", run.reason)
+        report = self.engine.store.files(run) / "design.md"
+        report.write_text(report.read_text().replace("Smal", "Small"))
+        self.engine.resume(run)
+        self.assertEqual((len(filed), estimates, self.sizes(held, "8")), (1, [("8", "Small")], ["size-s"]))
+
     def test_an_estimate_choice_reads_as_the_nearest_size(self):
         read = {"Small (3 Days)": "S", "X-Small (1 Day)": "S", "XS": "S", "Medium": "M", "Medium (1 Week)": "M", "Large": "L", "X-Large": "L", "XXL": "L",
                 "Extra Large - a month": "L", "s": "S", "m": "M", "L": "L", "small": "S", "": "", "5": "", "Huge": "", "Small/Medium": "", "X-Medium": "", "Spike": ""}
