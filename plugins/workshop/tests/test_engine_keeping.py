@@ -553,6 +553,16 @@ class GoneCheckout(OnAPr):
                 self.recovered(self.start(key, pipeline, restart=True), pipeline)
                 self.assertEqual(self.went(), [self.gone])
 
+    def test_a_retry_of_a_fix_parked_on_a_checkout_that_has_gone_makes_it_again(self):
+        for key, pipeline in self.FIXES:
+            with self.subTest(pipeline):
+                self.setUp()
+                self.deliver()
+                parked = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=load(pipeline), worktree=self.gone, branch="workshop/7", pr=self.URL, fixing=True, status="parked")
+                self.engine.store.save(parked)
+                self.recovered(self.engine.retry(parked), pipeline)
+                self.assertEqual(self.went(), [self.gone])
+
     def test_a_pane_another_run_records_stays_open(self):
         self.deliver()
         Path(self.gone).mkdir()
