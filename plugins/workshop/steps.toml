@@ -73,6 +73,19 @@ verdict = ["PASS", "CHANGES_NEEDED", "NEEDS_YOU"]
 then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
 then.NEEDS_YOU = { park = "The AI review needs your call." }
 
+# A second reviewer, after security faults alone. The profile table puts it in every medium and high cell.
+[step.security]
+stage = "Test"
+kind = "agent"
+prompt = "security.md"
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "opus"
+effort = "high"
+verdict = ["PASS", "CHANGES_NEEDED"]
+then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
+
 # Writes the PR title and description from the repo's template, in your prose style or else the repo's.
 # open-pr checks the title starts with the ticket key and every heading of the template is there.
 [step.pr-text]

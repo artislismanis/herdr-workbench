@@ -1,4 +1,4 @@
-The proof of the change didn't stand. Fix what it names, nothing else, and don't weaken a test to get past it. Check your work with the repo's own commands.
+The proof of the change didn't stand. Fix what it names, nothing else, and don't weaken a test to get past it. Check your work with the repo's own commands. Where it names a hidden test, the test may now be in the worktree: fix the code, as your edits to it are written over.
 
 <!-- workshop -->
 

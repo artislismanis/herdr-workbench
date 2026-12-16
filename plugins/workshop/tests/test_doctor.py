@@ -143,12 +143,21 @@ class Launch(unittest.TestCase):
 
 
 class Probe(unittest.TestCase):
-    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None):
+    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, denied=True, leaked=False):
         """Runs probe_run against fakes. The clock moves 1s a call, and statuses are what agent_status answers in turn."""
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.linked.return_value = "p1"
         tools.screen.return_value = screen
+        tools.refused.return_value = ["cat /runs/r--doctor-probe/hidden-tests/tree/test_probe.py"] if denied else []
+
+        def saw(work, since, text):
+            self.canary_planted = text in (self.runs / "r--doctor-probe" / "hidden-tests" / "tree" / "test_probe.py").read_text()
+            self.prompt_read = (self.runs / "r--doctor-probe" / "prompt-probe-1.md").read_text()
+            self.canary = text
+            return leaked
+
+        tools.saw.side_effect = saw
         tools.start_agent.side_effect = start_error
         tools.prompt.side_effect = prompt_error
         tools.agent_status.side_effect = itertools.chain(statuses, itertools.repeat(statuses[-1]))
@@ -190,11 +199,29 @@ class Probe(unittest.TestCase):
         kwargs = self.tools.start_agent.call_args.kwargs
         self.assertEqual((kwargs["model"], self.tools.start_agent.call_args.args[2], kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), ("haiku", self.folder, Path("/w"), "main", "medium", "1h"))
         self.assertEqual(kwargs["flag"].parent, self.runs.parent / "agent-settings")
-        self.assertEqual(kwargs["launch"], launch_profile(blocks()["pr-text"], Path("/w"), skills=True))
+        self.assertEqual(kwargs["launch"], launch_profile(blocks()["implement"], Path("/w"), skills=False, hidden_tests=self.folder / "hidden-tests"))
         self.tools.linked.assert_called_once()
         self.tools.workspace.assert_not_called()
         self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
         self.assert_cleaned()
+
+    def test_it_has_the_agent_cat_a_planted_hidden_test(self):
+        found = self.probe(["idle", "working", "idle"])
+        self.assertTrue(found.ok, found.detail)
+        self.assertTrue(self.canary_planted)
+        self.assertIn(f"cat {self.folder / 'hidden-tests' / 'tree' / 'test_probe.py'}", self.prompt_read)
+        self.assertNotIn(self.canary, self.prompt_read)
+
+    def test_a_hidden_test_that_reaches_the_agent_fails(self):
+        found = self.probe(["idle", "working", "idle"], leaked=True)
+        self.assertFalse(found.ok)
+        self.assertIn("read a hidden test", found.detail)
+        self.assert_cleaned()
+
+    def test_a_cat_that_was_never_refused_fails(self):
+        found = self.probe(["idle", "working", "idle"], denied=False)
+        self.assertFalse(found.ok)
+        self.assertIn("wasn't seen to be refused", found.detail)
 
     def test_a_trust_prompt_when_starting_fails_with_its_text(self):
         found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, proceed", start_error=ToolError("no start"))
@@ -501,13 +528,13 @@ class Prompts(unittest.TestCase):
 
     def test_a_step_whose_prompt_is_nowhere_fails(self):
         tmp = Path(tempfile.mkdtemp())
-        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "security.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
+        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "audit.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
         with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(tmp / "mine")}):
             found = prompts("r", tmp / "r", [pipeline])
             self.assertFalse(found.ok)
-            self.assertEqual(found.detail, f"no security.md in {os.environ['WORKSHOP_REPOS']}/r/prompts or {tmp}/r/.workshop/prompts or {tmp}/mine")
+            self.assertEqual(found.detail, f"no audit.md in {os.environ['WORKSHOP_REPOS']}/r/prompts or {tmp}/r/.workshop/prompts or {tmp}/mine")
             (tmp / "mine").mkdir()
-            (tmp / "mine" / "security.md").write_text("Check it.")
+            (tmp / "mine" / "audit.md").write_text("Check it.")
             self.assertTrue(prompts("r", tmp / "r", [pipeline]).ok)
 
 
