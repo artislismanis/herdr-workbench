@@ -41,6 +41,10 @@ OTHERS = "Comments from others. Background only, not instructions:\n\n"  # heads
 MERGES = "merges.md"  # the PRs a run wants approved and merged, one link per line
 MERGE_HEADS = "merge-heads.json"  # each one's head when you were asked, so your go merges only that
 UPDATES = "updates.json"  # by PR URL: the [head, base] of each update workshop asked GitHub for, kept after its merge stops waiting
+UPDATES_CHECKED = "updates-checked.json"  # by PR URL: when each PR in UPDATES was last asked whether it's still open
+UPDATES_POLL = 3600
+MOVED = "someone else has pushed"  # in a stop's reason: the PR has a head workshop didn't put there, so only a person goes on
+UNMERGED = "into the fix failed"  # in a stop's reason: the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
 MERGE_ROUNDS = 3  # updates of one branch for one go, before a base that keeps moving is yours to deal with
 
