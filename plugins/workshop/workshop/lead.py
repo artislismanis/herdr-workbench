@@ -301,6 +301,7 @@ def settle_proposals(engine: Engine, found: dict[str, Any]) -> None:
     state = engine.store.read(PROPOSED) | {key: found[key] for key in ("looked", "after") if key in found}
     proposals = state.setdefault("proposals", [])
     log = {str(e["id"]): e for e in answers.entries(engine.store)}
+    new = 0
     for one in found.get("proposals", []):
         line, cites = one.get("line"), one.get("answers")
         if not isinstance(line, str) or line.splitlines() != [line] or not learn.bare(line) or not isinstance(cites, list):
@@ -321,8 +322,10 @@ def settle_proposals(engine: Engine, found: dict[str, Any]) -> None:
         if learn.stands(target, line):
             continue
         proposals.append({"id": len(proposals) + 1, "line": line, "why": str(one.get("why") or "").strip(), "beyond": beyond, "cites": cites, "into": str(target), "shared": str(learn.shared_workflow(repo, newest["repo"])), "repo": newest["repo"], "key": newest["key"], "state": "pending"})
-        engine.tools.notify("Workshop: the lead agent proposes a standing decision", "Run `workshop decisions`.")
+        new += 1
     engine.store.write(PROPOSED, state)
+    for _ in range(new):  # after the write: a notification that fails mustn't bring the paid look back
+        engine.tools.notify("Workshop: the lead agent proposes a standing decision", "Run `workshop decisions`.")
 
 
 def pending(engine: Engine) -> list[dict[str, Any]]:

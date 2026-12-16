@@ -159,6 +159,14 @@ class Proposals(Case):
             self.assertIn(part, card)
         self.assertFalse(self.shared.exists())
 
+    def test_a_failed_notification_makes_no_second_look(self):
+        self.twice()
+        with mock.patch.object(self.tools, "notify", side_effect=OSError("no herdr")), self.assertRaises(OSError):
+            self.look(self.proposal([1, 2]))
+        ask_lead(self.engine, {})
+        self.assertEqual(len(self.looks()), 1)
+        self.assertEqual([p["line"] for p in lead.pending(self.engine)], [LINE])
+
     def test_what_the_answers_dont_back_is_never_asked(self):
         self.answered()
         self.look(self.proposal([]), self.proposal([9]), self.proposal([1]), self.proposal([1], line="Two\nlines", beyond="x"), self.proposal("1"))
