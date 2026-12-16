@@ -42,7 +42,7 @@ def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, 
             step = next((step for step in load(pipeline or PIPELINES.get(name, "ticket"))["steps"] if step["id"] == name), None) or expand({"steps": [name]}, name)["steps"][0]
             extra = closing(step)
             # As for an empty queue, and a source with no sizes to agree.
-            text = prompt_text(step[prompt]) + (contract_text(extra) if extra else "") + (estimating([]) if step.get("queues") else "")
+            text = prompt_text(step[prompt]) + (contract_text(extra) if extra else "") + (estimating([]) if step.get("queues") and "section" in step else "")
         finally:
             os.environ.clear()
             os.environ.update(kept)

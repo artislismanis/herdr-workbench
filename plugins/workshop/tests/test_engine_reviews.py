@@ -19,6 +19,7 @@ from workshop.__main__ import finish_reply  # noqa: E402
 from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
+from workshop.engine_base import SETTINGS  # noqa: E402
 from workshop.cost import figures  # noqa: E402
 from workshop.pipeline import blocks, load, prompt_text  # noqa: E402
 from workshop.review import findings  # noqa: E402
@@ -914,6 +915,39 @@ class Replies(unittest.TestCase):
         run = self.qa_ends(run, 0)
         self.assertEqual(run.status, "done")
         self.assertEqual(self.prompted("ai-review"), [])
+
+    def test_leaving_a_reply_on_a_delivered_pr_leaves_the_deliverys_checkout(self):
+        work = str(self.tools.work)
+        delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=work, pane="w1:p1", agent="ws-7", branch="their-branch", pr=self.URL, status="done")
+        self.engine.store.save(delivery)
+        run = self.finished()
+        self.engine.store.write(SETTINGS, {work: {"before": "mine", "wrote": None}})
+        run.step_pane, run.step_agent = "p3", "ws-reply-7-b"
+        close, seen = self.tools.close_pane, []
+        self.tools.close_pane = lambda pane: (seen.append((self.engine.store.load("r", "reply-7").worktree, self.tools.pointed[-1])), close(pane))
+        self.engine.leave(run)
+        self.assertEqual(seen[0], ("", "w1:p1"))  # a close can end the popup this runs in, so the rest is done by then
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.tools.closed), ([], [], ["p3", "p2"]))
+        self.assertEqual(self.engine.store.load("r", "7").worktree, work)
+        self.assertIn(work, self.engine.store.read(SETTINGS))
+        left = self.engine.store.load("r", "reply-7")
+        self.assertEqual((left.worktree, left.pane, left.agent, left.step_pane, left.step_agent), ("", "", "", "", ""))
+
+    def test_leaving_a_reply_beside_a_live_fix_hands_the_checkout_back_to_the_delivery(self):
+        work = str(self.tools.work)
+        fields = dict(repo="r", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=work, pr=self.URL)
+        self.engine.store.save(Run(key="conflict-7", pane="w1:p3", fixing=True, **fields))
+        self.engine.store.save(Run(key="tidy-logs", pane="w1:p1", status="done", **fields))  # the store lists it after the fix
+        self.engine.leave(self.finished())
+        self.assertEqual(self.tools.pointed[-1], "w1:p1")
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.tools.closed), ([], [], ["p2"]))
+
+    def test_leaving_a_reply_on_a_pr_with_no_delivery_takes_everything(self):
+        run = self.finished()
+        self.engine.leave(run)
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces), ([self.tools.work], ["p1"]))
+        left = self.engine.store.load("r", "reply-7")
+        self.assertEqual((left.worktree, left.pane, left.agent), ("", "", ""))
 
     def test_a_small_fix_that_fails_the_checks_is_fixed_and_keeps_its_replies(self):
         run = self.qa_ends(self.finished(verdict="FIXED", commands={"qa": "make test"}), 1)
