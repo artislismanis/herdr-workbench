@@ -232,11 +232,11 @@ class InTheEngine(unittest.TestCase):
         self.tools.held = [f"{adr.GLOSSARY}:3"]
         self.assertIn("hold a secret", self.build(engine, "implement").reason)
 
-    def delivering(self, body):
+    def delivering(self, body, design_file=""):
         """A build of a ticket that reads this way, on a machine with no saved record."""
         engine = self.engine()
         source = FakeSource()
-        source.get = lambda key: Ticket(key, "Title", body)
+        source.get = lambda key: Ticket(key, "Title", body, design_file=design_file)
         engine.source_for = lambda run: source
         pipeline = load("ticket")
         pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] == "implement"]}
@@ -244,13 +244,14 @@ class InTheEngine(unittest.TestCase):
 
     def test_agreed_text_with_no_saved_copy_stops_once_and_a_retry_has_the_builder_write_it(self):
         jira = wiki(report()) + "\n"
-        for name, body in (
-            ("markdown", prepared("Body", "Design", report())),
-            ("jira", prepared("Body", "Design", jira, "h2. ")),
-            ("cut short", prepared("Body", "Design", shortened("How", 500, "design.md"), "h2. ") + f"\n\n## Design in full, from design.md\n\n{report()}"),
+        cut = prepared("Body", "Design", shortened("How", 500, "design.md"), "h2. ")
+        for name, body, design_file in (
+            ("markdown", prepared("Body", "Design", report()), ""),
+            ("jira", prepared("Body", "Design", jira, "h2. "), ""),
+            ("cut short", f"{cut}\n\n## Design in full, from design.md\n\n{report()}", report()),
         ):
             with self.subTest(name):
-                engine, run = self.delivering(body)
+                engine, run = self.delivering(body, design_file)
                 self.assertEqual((run.status, self.tools.prompts), ("parked", []))
                 self.assertIn(adr.AGREED, run.reason)
                 engine.resume(engine.store.load("r", run.key))
@@ -267,9 +268,14 @@ class InTheEngine(unittest.TestCase):
 
     def test_blocks_from_another_tickets_design_do_not_stop_a_build(self):
         attached = f"## Design in full, from design.md\n\n{report()}"
-        for name, body in (("part", f"h3. Summary\n\nPart 2.\n\n{attached}"), ("comment", prepared("Body", "Design", "How") + f"\n\nsam: {report()}")):
+        summary = prepared("Body", "Design", shortened("How", 500, "design.md"), "h2. ")  # points at the attachment
+        for name, body, design_file in (
+            ("part", f"h3. Summary\n\nPart 2.\n\n{attached}", report()),
+            ("comment", prepared("Body", "Design", "How") + f"\n\nsam: {report()}", ""),
+            ("comment after the attachment", f"{summary}\n\n## Design in full, from design.md\n\nHow\n\nsam: {report()}", "How"),
+        ):
             with self.subTest(name):
-                self.assertEqual(self.delivering(body)[1].status, "running")
+                self.assertEqual(self.delivering(body, design_file)[1].status, "running")
 
     def seeded(self, engine):
         self.tools.files_at = {("origin/main", "docs/adr/0001-a.md"): ADR, ("origin/main", adr.GLOSSARY): TERM}
