@@ -346,8 +346,17 @@ class FakeTools:
     def reset_onto(self, work, base):
         self.reset = [*getattr(self, "reset", []), base]
 
+    absent = frozenset()  # commits the checkout doesn't hold, whatever ancestor says of the rest
+    merge_fails = False
+
     def contains(self, work, commit):
-        return self.ancestor
+        return self.ancestor and commit not in self.absent
+
+    def merge_in(self, work, commit):
+        if self.merge_fails:
+            raise Conflict("CONFLICT (content): Merge conflict in a.py")
+        self.merged_in = [*getattr(self, "merged_in", []), commit]
+        self.absent = self.absent - {commit}
 
     def on_pr(self, work, url, pr_head):
         return self.head(work) == pr_head or self.behind_pr

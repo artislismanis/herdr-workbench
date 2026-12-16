@@ -2,10 +2,12 @@
 
 import json
 import re
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UPDATES, WATCH, check_lines, ci_state, unfinished
+from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
 from .review import section
 from .rules import FLAKY
 from .shell import Offline, ToolError
@@ -143,8 +145,8 @@ class Keeping:
         head, checks = self.tools.checks(run.pr)
         self._note_checks(run, checks)
         if head != (ours := self.tools.head(work)):
-            if not self._workshops_update(run.pr, ours, head):
-                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
+            if not self._workshops_update(run.pr, head, lambda sha: sha == ours):
+                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.")
             self._move_to(run, work, head)
             return
         state = ci_state(checks)
@@ -178,15 +180,29 @@ class Keeping:
         else:
             raise Park(f"CI still fails. See {report}.")
 
-    def _workshops_update(self, url: str, ours: str, head: str) -> bool:
-        """Whether head is ours with only workshop's own updates on top: each commit between has as parents exactly the head workshop updated and the base it merged in."""
+    def _workshops_update(self, url: str, head: str, reached: Callable[[str], bool]) -> bool:
+        """Whether only workshop's own updates sit between head and a commit reached accepts: each commit between has as parents exactly the head workshop updated and the base it merged in."""
         made = self.store.read(UPDATES).get(url, [])
-        while made and head != ours:
-            parents = self.tools.parents(url, head)
-            if parents not in made:
+        while not reached(head):
+            if not made or (parents := self.tools.parents(url, head)) not in made:
                 return False
             head = parents[0]
-        return head == ours
+        return True
+
+    def _take_in(self, run: Run, work: Path, theirs: bool) -> None:
+        """Before a fix pushes: merges in the head workshop's own updates put on the PR, and stops at anyone else's. theirs takes that in too, as you've looked."""
+        tip = self.tools.remote_tip(work, run.branch)
+        if not tip or self.tools.contains(work, tip):
+            return
+        if not (theirs or self._workshops_update(run.pr, tip, partial(self.tools.contains, work))):
+            if tip == run.pushed or self.tools.made_here(work, tip):
+                return  # the fix rewrote its own history, which _push settles
+            raise Park(f"The PR's head is {tip[:7]}, which workshop didn't put there, so {MOVED}. Nothing was pushed. Look before going on.")
+        try:
+            self.tools.merge_in(work, tip)
+        except Conflict as failed:
+            said = " ".join(str(failed).split())[:300]
+            raise Park(f"Merging the PR's head, {tip[:7]}, {UNMERGED}, so nothing was pushed. Run git merge origin/{run.branch} in {work}, commit it, then retry. Git said: {said}") from failed
 
     def _move_to(self, run: Run, work: Path, head: str) -> None:
         """Brings the checkout to the PR's new head, so a later fix pushes on top of it, and waits for that commit's checks as after a push."""
@@ -344,7 +360,7 @@ class Keeping:
         what = "the conflict" if run.resolving else "CI"
         return f"watch: three pushes haven't settled {what}{so}. See {report}."
 
-    def _push_ci(self, run: Run) -> None:
+    def _push_ci(self, run: Run, theirs: bool = False) -> None:
         work = Path(run.worktree)
         pushed = bool(self.tools.unpushed(work, run.branch))
         if pushed:
@@ -354,7 +370,7 @@ class Keeping:
                 self._push(run, work)
                 self.store.event(run, "pushed")
             else:
-                self._push_fix(run, work)
+                self._push_fix(run, work, theirs)
         if pushed or not run.fixing:
             self._start_draft_ci(run, work)
         run.phase, run.started_at, run.watch_until = "pushed", self.clock(), 0.0
@@ -365,11 +381,12 @@ class Keeping:
             self.tools.start_ci(start, work, run.branch)
             self.store.event(run, "ci_started")
 
-    def _push_fix(self, run: Run, work: Path) -> None:
+    def _push_fix(self, run: Run, work: Path, theirs: bool) -> None:
         """A fix's push counts against its issue on a watched PR, however the fix was started, and says how to undo it."""
         entry, issue = self.watched(run.pr), self._issue(run)
         if entry and len(tries := entry["pushes"].get(issue, [])) >= PUSHES:
             raise Park(self._three_pushes(run, tries, ", so workshop won't push a fourth"))
+        self._take_in(run, work, theirs)
         old = self.tools.remote_tip(work, run.branch)
         if entry:
             self._hold_approvals(entry["repo"], entry["key"], run.pr)  # under the delivery's key, as the layers above sit on it, not on the fix

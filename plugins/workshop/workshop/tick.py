@@ -13,7 +13,7 @@ from .chat import CHAT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import PATIENCE, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
-from .merging import finish_merges
+from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import remind
 from .review import needs_you
@@ -482,6 +482,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     check_approvals(engine)
     approvals = Counter(engine.tools.reads) - before
     finish_merges(engine, cfg)
+    forget_updates(engine)
     restack_all(engine)
     watch_prs(engine, cfg, batch, approvals)
     check_outcomes(engine, cfg, looked)
