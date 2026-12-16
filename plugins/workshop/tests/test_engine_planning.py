@@ -1312,7 +1312,7 @@ class Prepare(unittest.TestCase):
         design = self.record()["design"]
         self.ticket.upstream = lambda key: [("7", f"### Plan\n\nStep one.\n\n{design}"), ("5", design)]
         brief = self.brief()
-        self.assertIn("### 7\n\n### Plan\n\nStep one.\n", brief)
+        self.assertIn("### 7\n\n### Plan\n\nStep one.\n\n### 5\n", brief)
         self.assertIn(f"### 5\n\n{design}\n", brief)
 
     def test_a_brief_holds_only_its_own_tickets_log_entries(self):
