@@ -40,8 +40,13 @@ def untouched(names: list[str], changed: list[str], work: Path) -> bool:
     return any((work / name).is_file() for name in names)
 
 
+def key(step: str, id: str) -> str:
+    """Where a finding sits in the ledger, as each reviewer numbers its own. ai-review's is the bare id, as ledgers already written have it."""
+    return id if step == "ai-review" else f"{step}:{id}"
+
+
 def _entry(ledger: Ledger, finding: dict[str, str], step: str, round_: int, model: str) -> dict[str, Any]:
-    return ledger.setdefault(finding["id"], {"id": finding["id"], "kind": finding["kind"], "summary": finding["summary"], "files": [], "step": step, "round": round_, "model": model, "outcome": "", "reason": "", "settled": 0, "tree": "", "logged": False})
+    return ledger.setdefault(key(step, finding["id"]), {"id": finding["id"], "kind": finding["kind"], "summary": finding["summary"], "files": [], "step": step, "round": round_, "model": model, "outcome": "", "reason": "", "settled": 0, "tree": "", "logged": False})
 
 
 def _settle(entry: dict[str, Any], outcome: str, reason: str, round_: int, tree: str) -> None:
@@ -62,15 +67,15 @@ def take(ledger: Ledger, step: str, round_: int, model: str, tree: str, found: l
             entry["files"] = sorted({*entry["files"], *drop.get("files", [])})
             _settle(entry, "dropped", drop["reason"], round_, tree)
     for name, (how, reason) in closed.items():
-        entry = ledger.get(name)
+        entry = ledger.get(key(step, name))
         if entry and entry["outcome"] not in SETTLED:
             _settle(entry, "dropped" if how == "withdrawn" else how, reason, round_, tree)
 
 
-def finish(ledger: Ledger, how: str, reason: str, round_: int = 0, tree: str = "") -> None:
-    """Settles what's left as the run moves on: `passed` by the review, `waved` through by a person, or `ended` without finishing. A pre-existing finding is handed on, not settled here."""
+def finish(ledger: Ledger, how: str, reason: str, round_: int = 0, tree: str = "", step: str = "") -> None:
+    """Settles what's left as the run moves on: `passed` by the review, `waved` through by a person, or `ended` without finishing. A pre-existing finding is handed on, not settled here. With `step`, only that reviewer's."""
     for entry in ledger.values():
-        if entry["outcome"]:
+        if entry["outcome"] or step and entry["step"] != step:
             continue
         accepted = entry["kind"] != "pre-existing" and (how == "waved" or how == "passed" and entry["kind"] == "note")
         _settle(entry, "accepted" if accepted else "open", reason, round_ or entry["round"], tree)

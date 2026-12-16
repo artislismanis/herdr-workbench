@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from workshop.tools import Tools, agent_settings  # noqa: E402
+from workshop.pipeline import blocks  # noqa: E402
+from workshop.tools import Tools, agent_settings, launch_profile  # noqa: E402
 
 
 def _glob(pattern: str) -> re.Pattern:
@@ -120,6 +121,24 @@ class Elsewhere(Folders):
             for free in (self.run_folder / "tasks.md", self.work / "app.py", self.home / "notes.md"):
                 self.assertEqual(refused(deny, "Write", str(free)), [], (config, free))
             self.assert_allowed(deny, f"echo x > {self.run_folder}/tasks.md")
+
+
+class HiddenTestsShell(Folders):
+    def test_a_builders_shell_cannot_read_them_at_launch_or_on_a_resume(self):
+        self.work.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(self.work)], check=True)
+        folder, flag = self.run_folder / "hidden-tests", self.state / "agent-settings" / "a.json"
+        launch = launch_profile(blocks()["implement"], self.work, skills=False, hidden_tests=folder)
+        with mock.patch("workshop.tools.run", side_effect=lambda *a, **k: subprocess.run(a, check=True, capture_output=True, text=True, **k).stdout if a[0] == "git" else ""):
+            Tools().start_agent("a", "p", self.run_folder, work=self.work, flag=flag, launch=launch)
+        spelled = [f"{start}/{folder.relative_to(self.home)}" for start in ("~", "$HOME")]
+        for settings in (flag, self.work / ".claude" / "settings.local.json"):
+            deny = json.loads(settings.read_text())["permissions"]["deny"]
+            for path in (str(folder), *spelled):
+                test = f"{path}/tree/tests/test_it.py"
+                self.assert_refused(deny, *(command.format(test) for command in ("cat {}", 'cat "{}"', "head {}", "tail -n 5 {}", "less {}", "grep -n x {}", "cp {} /tmp/x", "python3 {}")))
+            self.assert_refused(deny, f"cd {self.run_folder} && cat hidden-tests/manifest.json")
+            self.assert_allowed(deny, f"cat {self.run_folder}/tasks.md", f"cat {self.run_folder}/brief.md", f"ls {self.run_folder}")
 
 
 class EveryLaunch(Folders):

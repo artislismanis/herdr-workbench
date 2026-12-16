@@ -187,13 +187,13 @@ class DeliveryRounds(unittest.TestCase):
 class CustomSteps(unittest.TestCase):
     STEPS = {"name": "x", "steps": [
         {"id": "build", "kind": "agent", "prompt": "implement.md"},
-        {"id": "security", "stage": "Test", "kind": "agent", "prompt": "security.md", "fresh": True, "read_only": True, "verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "build", "max": 2}}},
+        {"id": "audit", "stage": "Test", "kind": "agent", "prompt": "audit.md", "fresh": True, "read_only": True, "verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "build", "max": 2}}},
     ]}
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         (self.root / ".workshop" / "prompts").mkdir(parents=True)
-        (self.root / ".workshop" / "prompts" / "security.md").write_text("Check for secrets and injection.\n")
+        (self.root / ".workshop" / "prompts" / "audit.md").write_text("Check for secrets and injection.\n")
         self.tools, self.source = FakeTools(self.root), FakeSource()
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
 
@@ -210,27 +210,27 @@ class CustomSteps(unittest.TestCase):
         self.assertIn("Check for secrets and injection.", sent)
         self.assertIn("Do not edit any file except your report.", sent)
         self.assertIn(f"What earlier steps wrote: `{files / 'build.md'}`.", sent)
-        self.assertIn(f"Write your report to `{files / 'security.md'}`. End it with a last line that is exactly `VERDICT: PASS` or `VERDICT: CHANGES_NEEDED`.", sent)
+        self.assertIn(f"Write your report to `{files / 'audit.md'}`. End it with a last line that is exactly `VERDICT: PASS` or `VERDICT: CHANGES_NEEDED`.", sent)
         self.assertNotIn("{", sent)
 
     def test_sent_back_the_builder_is_told_whose_findings_to_fix(self):
         self.run = self.engine.start("r", "1", self.root, "main", self.STEPS, self.source)
         self.built()
         files = self.engine.store.files(self.run)
-        (files / "security.md").write_text("A secret in config.py:3\n\nVERDICT: CHANGES_NEEDED\n")
+        (files / "audit.md").write_text("A secret in config.py:3\n\nVERDICT: CHANGES_NEEDED\n")
         self.tools.statuses[self.run.step_agent] = "idle"
         self.run = self.engine.advance(self.run)
         sent = self.tools.prompts[-1][1]
-        self.assertIn("The security step asked for changes.", sent)
-        self.assertIn(f"Its report is `{files / 'security.md'}`.", sent)
+        self.assertIn("The audit step asked for changes.", sent)
+        self.assertIn(f"Its report is `{files / 'audit.md'}`.", sent)
         self.assertIn(f"write `{files / 'build.md'}` again", sent)
         self.assertEqual(self.run.sent_back, "")
         logged = [e for e in self.engine.store.events(self.run) if e["type"] == "sent_back"]
-        self.assertEqual([(e["step"], e["by"], e["verdict"]) for e in logged], [("build", "security", "CHANGES_NEEDED")])
+        self.assertEqual([(e["step"], e["by"], e["verdict"]) for e in logged], [("build", "audit", "CHANGES_NEEDED")])
 
     def test_a_prompt_that_is_nowhere_stops_the_start_before_the_claim(self):
-        (self.root / ".workshop" / "prompts" / "security.md").unlink()
-        with self.assertRaisesRegex(Park, "no prompt called security.md"):
+        (self.root / ".workshop" / "prompts" / "audit.md").unlink()
+        with self.assertRaisesRegex(Park, "no prompt called audit.md"):
             self.engine.start("r", "1", self.root, "main", self.STEPS, self.source)
         self.assertEqual(self.source.claimed, [])
 
@@ -710,7 +710,7 @@ class ModelAndEffort(Case):
         self.assertEqual(self.started(run.step_agent), ("opus", "medium", "", "1h"))
 
     def test_a_step_of_your_own_gets_medium_effort(self):
-        self.run_of("security", step={"security": {"prompt": "implement.md"}})
+        self.run_of("audit", step={"audit": {"prompt": "implement.md"}})
         self.assertEqual(self.started("ws-de-1"), ("", "medium", "", "1h"))
 
     def test_self_review_gets_the_shared_agents_settings_back_while_it_lives(self):
