@@ -11,7 +11,7 @@ from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIEL
 from .outcomes import merged_prs
 from .pipeline import workflow_source
 from .review import decisions
-from .sources import Source
+from .sources import MultiSource, Source
 from .store import SNAPSHOT, Run
 from .tools import slug
 
@@ -79,11 +79,13 @@ class Planning:
         noted = self.store.files(run) / "handoffs.json"
         done = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else {}
         handed = []
+        # Only a repo with several sources has keys with a prefix.
+        prefix = r"(?:[a-z][a-z0-9]*:)?" if isinstance(getattr(source, "ticket", None), MultiSource) else ""
         for line in lines:
             target, *rest = [piece.strip() for piece in line.split("|")]
             words = target.replace(",", " ").split()  # an agent writes "new, repo" as often as "new repo"
             fresh = words[:1] == ["new"]
-            if not fresh and not re.fullmatch(r"#?[A-Za-z][\w]*-\d+|#?\d+", target):
+            if not fresh and not re.fullmatch(prefix + r"(?:#?[A-Za-z][\w]*-\d+|#?\d+)", target):
                 raise Park(f"A HANDOFF line names {target!r}, which is neither a ticket key nor new. Fix that line in the report, then retry.")
             what = " | ".join(rest[1:] if fresh else rest)
             if line not in done:
