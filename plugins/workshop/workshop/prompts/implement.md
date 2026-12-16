@@ -2,6 +2,8 @@ Build the change the task list asks for, following this repo's conventions. It g
 
 Match the repo's style: its naming, formatting and idiom. Where the standards and the surrounding code differ, follow the standards, as a flaw already there is no reason to add another. A better approach than the code nearby is fine when it's in scope.
 
+Before you write new production code, go up this ladder and take the first rung that does the job: code this repo already has, the standard library, the platform it runs on, a dependency the repo already has, one line of your own, and only then the least new code that works. The ladder is about production code only: it never cuts validation, error handling, security or accessibility, nor any test the change needs. In your report, say which rung each new piece of code stopped at.
+
 <!-- workshop -->
 
 The standards this change is judged by are in `{standards}`: read them before you build. Follow them over the surrounding code where the two differ.

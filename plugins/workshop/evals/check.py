@@ -1,9 +1,10 @@
-"""What an implement run left behind: whether the tests pass, and which files it touched. The runner has no
+"""What an implement run left behind: whether the tests pass, which files it touched and by how many lines. The runner has no
 grader that runs a command, so score.py asks here, with the runner's temp folder kept (--keep-temp).
 
 The files are a model's work, so no git runs among them, and its tests run in a sandbox with no network,
 no home folder and an empty environment."""
 
+import difflib
 import os
 import stat
 import subprocess
@@ -41,6 +42,16 @@ def files(repo: Path) -> dict[str, bytes | None]:
     except OSError as error:  # a file's own lstat or read, which os.walk's onerror never sees
         stop(error)
     return found
+
+
+def diff_size(before: dict[str, bytes | None], after: dict[str, bytes | None], touched: list[str]) -> dict[str, int]:
+    """The lines added plus removed in the touched files, those under tests/ apart. A link counts none."""
+    size = {"tests": 0, "other": 0}
+    for name in touched:
+        was, now = ((found.get(name) or b"").splitlines() for found in (before, after))
+        changed = difflib.SequenceMatcher(None, was, now, autojunk=False).get_opcodes()
+        size["tests" if name.startswith("tests/") else "other"] += sum(i2 - i1 + j2 - j1 for tag, i1, i2, j1, j2 in changed if tag != "equal")
+    return size
 
 
 def sandboxed(repo: Path) -> list[str]:
@@ -104,13 +115,13 @@ def keep(run: dict[str, Any], to: Path) -> None:
             missed(name, error)
 
 
-def checker(case: Path, passes: Callable[[Path], bool] = tests_pass) -> Callable[[dict[str, Any]], tuple[dict[str, bool], list[str]]]:
-    """A check of one case's runs against its repo built afresh: its graders' verdicts, and the files touched."""
+def checker(case: Path, passes: Callable[[Path], bool] = tests_pass) -> Callable[[dict[str, Any]], tuple[dict[str, bool], list[str], dict[str, int]]]:
+    """A check of one case's runs against its repo built afresh: its graders' verdicts, the files touched and the diff's size."""
     with tempfile.TemporaryDirectory() as fresh:
         subprocess.run(["bash", str(case / "place-files.sh")], cwd=fresh, capture_output=True, check=True)
         before = files(Path(fresh))
 
-    def check(run: dict[str, Any]) -> tuple[dict[str, bool], list[str]]:
+    def check(run: dict[str, Any]) -> tuple[dict[str, bool], list[str], dict[str, int]]:
         after = files(left(run))
         touched = sorted(name for name in before.keys() | after.keys() if name not in before or name not in after or before[name] != after[name])
         with tempfile.TemporaryDirectory() as work:
@@ -121,6 +132,6 @@ def checker(case: Path, passes: Callable[[Path], bool] = tests_pass) -> Callable
                     (copy / name).parent.mkdir(parents=True, exist_ok=True)
                     (copy / name).write_bytes(content)
             passed = passes(copy)
-        return {"tests-pass": passed, "only-needed-files": NEEDED in touched and set(touched) <= MAY_TOUCH}, touched
+        return {"tests-pass": passed, "only-needed-files": NEEDED in touched and set(touched) <= MAY_TOUCH}, touched, diff_size(before, after, touched)
 
     return check

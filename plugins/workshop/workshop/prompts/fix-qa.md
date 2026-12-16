@@ -1,5 +1,7 @@
 The repo's checks failed. Fix what caused the failure, nothing else, and don't weaken a test to get past it. Check your work with the repo's own commands.
 
+Before you write new production code, go up this ladder and take the first rung that does the job: code this repo already has, the standard library, the platform it runs on, a dependency the repo already has, one line of your own, and only then the least new code that works. The ladder is about production code only: it never cuts validation, error handling, security or accessibility, nor any test the change needs. In your report, say which rung each new piece of code stopped at.
+
 <!-- workshop -->
 
 Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
