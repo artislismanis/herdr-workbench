@@ -458,10 +458,10 @@ class Steps:
         # In a talk you're there, so it asks you. What the others write becomes the PR.
         extra = "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
         try:
-            method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo)
+            method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
         except PipelineError as missing:
             raise Park(str(missing)) from missing
-        if not shipped(prompt):  # a step of your own: its rules come from its settings
+        if not shipped(prompt) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
         if "rubric" in step:
             method += f"\n\n{contract_text('rubric.md').strip()}"

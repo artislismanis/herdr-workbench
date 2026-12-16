@@ -18,7 +18,7 @@ SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in t
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
 RISKS = ("low", "medium", "high")  # how much could go wrong building it
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model", "rubric"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model", "rubric", "own"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -31,6 +31,7 @@ STANDARDS = SHIPPED.parent / "standards.md"  # the rules a repo without its own 
 REPO_STANDARDS = ".workshop/standards.md"  # a repo's own, only ever read from the base branch, so a change can't relax the rules it's judged by
 
 
+LENT = ("security",)  # workshop's steps where a table that sets a prompt is a step of the repo's own
 RUBRICS = ("high-risk",)  # a stricter bar a step's reviewer is also held to
 HIGH_RISK = SHIPPED.parent / "rubric-high.md"  # beside STANDARDS, for the same reason
 REVIEW = "REVIEW.md"  # its `## High risk` section is a repo's own high-risk rubric, only ever read from the base branch
@@ -105,13 +106,15 @@ def prompt_source(name: str, path: Path | None = None, repo: str = "") -> str:
     return next((where for where, folder in prompt_dirs(path, repo) if (folder / name).is_file()), "workshop")
 
 
-def prompt_text(name: str, path: Path | None = None, repo: str = "") -> str:
-    """A step's method, from the first folder that has it, then workshop's contract, which nothing replaces."""
+def prompt_text(name: str, path: Path | None = None, repo: str = "", own: bool = False) -> str:
+    """A step's method, from the first folder that has it, then workshop's contract, which nothing replaces. A repo's `own` step gets the method alone, as its rules come from its settings."""
     method, _, rules = (contract_text(name) if shipped(name) else "").partition(MARK)
     if (where := prompt_source(name, path, repo)) != "workshop":
         method = (dict(prompt_dirs(path, repo))[where] / name).read_text(encoding="utf-8").partition(MARK)[0]
     elif not shipped(name):
         raise PipelineError(f"no prompt called {name}: put one in {' or '.join(str(folder) for _, folder in prompt_dirs(path, repo))}")
+    if own:
+        rules = ""
     return "\n\n".join(part for part in (method.strip(), rules and contract(path, repo), rules.strip()) if part)
 
 
@@ -241,8 +244,8 @@ def blocks() -> dict[str, dict[str, Any]]:
     return tomllib.loads(STEPS.read_text(encoding="utf-8"))["step"]
 
 
-def expand(raw: dict[str, Any], name: str) -> dict[str, Any]:
-    """A list of step names to the steps themselves: workshop's, changed by any [step.<name>] table, and yours, which a table defines."""
+def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[str, Any]:
+    """A list of step names to the steps themselves: workshop's, changed by any [step.<name>] table, and yours, which a table defines. A step of yours under a name in LENT has its unset keys filled from workshop's only where `lend` names it."""
     if not isinstance(raw.get("steps"), list) or not all(isinstance(step, str) for step in raw["steps"]):
         raise PipelineError(f'{name}: steps is a list of step names, like ["implement", "qa", "open-pr"]')
     tables = raw.get("step", {})
@@ -252,17 +255,22 @@ def expand(raw: dict[str, Any], name: str) -> dict[str, Any]:
         raise PipelineError(f"{name}: [step.{extra[0]}] isn't in steps")
     if named := sorted(id for id, table in tables.items() if "id" in table):
         raise PipelineError(f"{name}.{named[0]}: a step's id is its name in steps")
+    if set_by := sorted(id for id, table in tables.items() if "own" in table):
+        raise PipelineError(f"{name}.{set_by[0]}: `own` is set by workshop")
     ours = blocks()
     steps = []
     for id in raw["steps"]:
         if id not in ours and id not in tables:
             raise PipelineError(f"{name}: workshop has no step called {id}, so define it with [step.{id}]")
         base, mine = ours.get(id, {"kind": "agent"}), tables.get(id, {})
+        own = id in LENT and "prompt" in mine
+        if own and id not in lend:
+            base = {"kind": "agent"}
         if mine.get("kind", base["kind"]) != base["kind"]:  # another kind of step under a name of workshop's is yours alone
             base = {}
         # Workshop's rules are for workshop's verdicts, so new verdicts start without them.
         then = ({} if "verdict" in mine else base.get("then", {})) | mine.get("then", {})
-        step = {"id": id} | {k: v for k, v in (base | mine).items() if k != "then"} | ({"then": then} if then else {})
+        step = {"id": id} | {k: v for k, v in (base | mine).items() if k != "then"} | ({"then": then} if then else {}) | ({"own": True} if own else {})
         steps.append(step)
     return {k: v for k, v in raw.items() if k != "step"} | {"name": raw.get("name", name), "steps": steps}
 

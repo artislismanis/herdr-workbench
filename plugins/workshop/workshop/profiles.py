@@ -70,11 +70,12 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
         if after not in steps:
             raise PipelineError(f"{where_of(name)}: insert {new} after {after}, which isn't a step of the pipeline, so replace the cell with [repos.{repo or '<name>'}.profiles.{name}]")
         steps.insert(steps.index(after) + 1, new)
+    lend = (*cell.get("insert", {}), *(i for i in cell.get("steps", []) if i not in base["steps"]))  # what the cell itself adds
     tables = base.get("step", {})
     # A repo's own pipeline may lack one of workshop's steps, and then the cell's settings for it have nothing to change.
     mine = {id: table for id, table in cell.get("step", {}).items() if id in steps or id not in blocks()}
     merged = {id: tables.get(id, {}) | mine.get(id, {}) for id in tables.keys() | mine.keys() if id not in cell.get("drop", [])}
-    expanded = expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket"))
+    expanded = expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket"), lend)
     for step in expanded["steps"]:
         if step["kind"] != "agent":  # a repo's command step named security has no reviewer to hold to a rubric
             step.pop("rubric", None)

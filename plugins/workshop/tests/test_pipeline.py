@@ -474,6 +474,7 @@ class StepLists(unittest.TestCase):
         self.rejects('steps = ["sweep"]\n', "an agent step needs a prompt")
         self.rejects('steps = ["qa"]\n', "goto names an unknown step: implement")
         self.rejects("steps = []\n", "non-empty")
+        self.rejects('steps = ["implement"]\n[step.implement]\nown = true\n', "`own` is set by workshop")
 
     def test_steps_are_names(self):
         self.rejects('[[steps]]\nid = "build"\nkind = "agent"\nprompt = "implement.md"\n', "steps is a list of step names")
@@ -567,19 +568,44 @@ class Profiles(unittest.TestCase):
             self.assertEqual(by["security"]["verdict"], ["PASS", "CHANGES_NEEDED"])
             self.assertEqual(by["security"]["then"], {"CHANGES_NEEDED": {"goto": "implement", "max": rounds, "prompt": "fix.md"}})
 
-    def test_a_repos_own_security_step_builds_every_cell_with_its_own_verdicts(self):
-        for table in ('prompt = "security.md"\nfresh = true\nread_only = true\nverdict = ["PASS", "CHANGES_NEEDED"]\nthen.CHANGES_NEEDED = { goto = "implement", max = 2 }', 'kind = "command"\nverdict = ["PASS", "FAILED"]'):
-            own = expand(tomllib.loads(f'steps = ["tasks", "implement", "qa", "proof", "ai-review", "security", "open-pr"]\n[step.security]\nstage = "Test"\n{table}\n'), "ticket")
-            folder = Path(tempfile.mkdtemp())
-            (folder / "ticket.toml").write_text(f'steps = {json.dumps([s["id"] for s in own["steps"]])}\n[step.security]\nstage = "Test"\n{table}\n')
-            with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):
-                for name in profiles.CELLS:
-                    with self.subTest(name, table=table):
-                        by = {s["id"]: s for s in profiles.build(name, profiles.shipped()[name])["steps"]}
-                        self.assertNotIn("NEEDS_YOU", by["security"]["verdict"])
-                        self.assertEqual("rubric" in by["security"], name.endswith("-high") and by["security"]["kind"] == "agent")
+    THEIRS = 'stage = "Test"\nprompt = "security.md"\nfresh = true\nread_only = true\nverdict = ["PASS", "CHANGES_NEEDED"]\nthen.CHANGES_NEEDED = { goto = "implement", max = 2 }\n'
 
-    def test_the_shipped_security_rules_ask_only_for_the_verdicts_a_repos_own_step_has(self):
+    def own_security(self, table):
+        """Every cell's security step, where the repo's ticket pipeline lists one of its own."""
+        folder = Path(tempfile.mkdtemp())
+        (folder / "ticket.toml").write_text(f'steps = ["tasks", "implement", "qa", "proof", "ai-review", "security", "open-pr"]\n[step.security]\n{table}')
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):
+            return {name: next(s for s in profiles.build(name, profiles.shipped()[name])["steps"] if s["id"] == "security") for name in profiles.CELLS}
+
+    def test_what_a_repos_own_security_step_sets_wins_in_every_cell(self):
+        for name, step in self.own_security(self.THEIRS + 'model = "sonnet"\neffort = "medium"\ntools = ["Read", "Bash"]\n').items():
+            with self.subTest(name):
+                self.assertEqual((step["model"], step["effort"], step["tools"]), ("sonnet", "medium", ["Read", "Bash"]))
+
+    def test_only_cells_that_add_security_fill_what_a_repos_own_step_left_unset(self):
+        for name, step in self.own_security(self.THEIRS).items():
+            with self.subTest(name):
+                if name.endswith("-low"):
+                    self.assertFalse({"model", "effort", "tools"} & set(step))
+                else:
+                    self.assertEqual((step["model"], step["effort"], step["tools"]), ("opus", "high", blocks()["security"]["tools"]))
+                self.assertEqual((step["own"], step["verdict"], step["then"]["CHANGES_NEEDED"]["goto"]), (True, ["PASS", "CHANGES_NEEDED"], "implement"))
+                self.assertEqual("rubric" in step, name.endswith("-high"))
+
+    def test_a_cell_that_replaces_the_steps_lends_what_it_adds(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "ticket.toml").write_text('steps = ["tasks", "implement", "ai-review", "open-pr"]\n')
+        cell = {"steps": ["tasks", "implement", "ai-review", "security", "open-pr"], "step": {"security": {"prompt": "audit.md"}}}
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):
+            step = next(s for s in profiles.build("S-low", cell)["steps"] if s["id"] == "security")
+        self.assertEqual((step["own"], step["prompt"], step["model"]), (True, "audit.md", "opus"))
+
+    def test_a_repos_command_named_security_is_its_alone_in_every_cell(self):
+        for name, step in self.own_security('stage = "Test"\nkind = "command"\nverdict = ["PASS", "FAILED"]\n').items():
+            with self.subTest(name):
+                self.assertEqual((step["kind"], "rubric" in step, "own" in step), ("command", False, False))
+
+    def test_the_shipped_security_rules_ask_only_for_the_shipped_steps_verdicts(self):
         folder = Path(tempfile.mkdtemp())
         (folder / "security.md").write_text("Check for secrets.\n")
         with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):

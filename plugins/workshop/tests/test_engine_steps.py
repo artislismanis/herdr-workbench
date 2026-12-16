@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import cost, lead  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
-from workshop.pipeline import high_risk, load  # noqa: E402
+from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, MarkdownSource  # noqa: E402
 from workshop.store import FOCUS, Store  # noqa: E402
@@ -465,6 +465,19 @@ class Standards(Case):
         run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
         self.assertIn(str(self.kept() / "rubric.md"), self.tools.prompts[-1][1])
         self.assertEqual((self.kept() / "rubric.md").read_text(encoding="utf-8"), "High-risk rubric from `REVIEW.md` at `origin/main`.\n\n- Theirs.\n")
+
+    def test_a_repos_own_security_step_gets_its_method_and_the_rules_from_its_settings(self):
+        prompts = self.root / "prompts"
+        prompts.mkdir()
+        (prompts / "security.md").write_text("Check for secrets.\n")
+        step = {"prompt": "security.md", "fresh": True, "read_only": True, "verdict": ["PASS", "CHANGES_NEEDED"]}
+        pipeline = expand({"steps": ["security"], "step": {"security": step}}, "ticket", lend=("security",))
+        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(prompts)}):
+            self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        sent = self.tools.prompts[-1][1]
+        self.assertTrue(sent.split("\n\n", 1)[1].startswith("Check for secrets."))
+        self.assertIn("End it with a last line that is exactly `VERDICT: PASS` or `VERDICT: CHANGES_NEEDED`.", sent)
+        self.assertNotIn("Those marked `from security` are yours", sent)
 
     def test_yours_for_this_repo_wins_over_the_repos(self):
         self.tools.files_at[self.THEIRS] = "- `T1` Theirs."
