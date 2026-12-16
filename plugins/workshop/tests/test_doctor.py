@@ -20,7 +20,7 @@ from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
+from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
 
 
 def flag_file():
@@ -327,8 +327,9 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words.
-        self.assertFalse([r for r in deny if r.startswith("Bash(*")])
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto, so only theirs do.
+        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)"}
+        self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
         deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
@@ -965,6 +966,31 @@ class ClaudeSettings(unittest.TestCase):
         for text, warns in (('{"model": "opusplan"}', True), ("{", False), ("[1]", False)):
             (repo / ".claude" / "settings.json").write_text(text)
             self.assertEqual(repo_settings("r", repo).note.startswith("warning:"), warns)
+
+    def test_a_repos_commands_that_run_its_own_files_warn(self):
+        repo = Path(tempfile.mkdtemp())
+        (repo / ".claude").mkdir()
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "check.sh").write_text("")
+
+        def hook(**command):
+            return {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", **command}]}]}}
+
+        for found, key in (
+            (hook(command="bash scripts/check.sh"), "hooks"),
+            (hook(command='"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh'), "hooks"),
+            (hook(command="bash", args=["./scripts/check.sh"]), "hooks"),
+            ({"statusLine": {"type": "command", "command": "sh scripts/check.sh"}}, "statusLine"),
+            ({"fileSuggestion": {"type": "command", "command": "scripts/check.sh"}}, "fileSuggestion"),
+            ({"apiKeyHelper": "./scripts/check.sh"}, "apiKeyHelper"),
+            ({"awsAuthRefresh": "scripts/check.sh --quiet"}, "awsAuthRefresh"),
+            (hook(command="jq . /dev/null; echo " + "x" * 300), None),
+            ({"hooks": [1], "statusLine": 3, "apiKeyHelper": None}, None),
+            ({"permissions": {"allow": ["Edit(~/.config/workshop/**)"], "additionalDirectories": ["~/.config/workshop"]}}, None),
+        ):
+            (repo / ".claude" / "settings.json").write_text(json.dumps(found))
+            note = repo_settings("r", repo).note
+            self.assertEqual(note.startswith(f"warning: {key} runs a file in the checkout") if key else note == "", True, (found, note))
 
     def test_doctor_checks_yours(self):
         config = Path(tempfile.mkdtemp())

@@ -24,7 +24,7 @@ from typing import Any, NamedTuple
 from urllib.parse import quote
 
 from . import cost, leaks, prs
-from .pipeline import SUBAGENT_MODEL
+from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 
@@ -322,11 +322,61 @@ def permission_mode() -> str:
     return claude_settings().get("permissions", {}).get("defaultMode") or "default"
 
 
+def _spellings(path: Path) -> list[str]:
+    """A path as a command might write it."""
+    home = Path.home()
+    return [str(path), *(f"{start}/{path.relative_to(home)}" for start in ("~", "$HOME") if path.is_relative_to(home))]
+
+
+def _bash_writes(target: str, folder: bool) -> list[str]:
+    """The usual ways a command writes to a file, or under a folder. A copy out of the folder counts too when a flag comes before the source, as a rule can't tell which argument is the target."""
+    under = f"{target}/" if folder else target
+    quotes = ("", '"', "'")
+    return [
+        *(f"Bash(*>{space}{quote}{under}*)" for space in ("", " ") for quote in quotes),
+        *(f"Bash({verb} *{under}*)" for verb in ("tee", "mv", "rm", "truncate")),
+        *(f"Bash({verb}{under}*)" for verb in ("sed -i*", "sed * -i*")),
+        *(f"Bash(dd *of={quote}{under}*)" for quote in quotes),
+        *(f"Bash({verb} * {quote}{under}{'*' if folder else quote})" for verb in ("cp", "rsync", "ln", "install") for quote in quotes),
+        # The folder named without its slash.
+        *(f"Bash({verb} *{target}{end})" for verb in ("rm", "mv", "cp *", "rsync *", "ln *") if folder for end in ("", '"')),
+        *([f"Bash(mv *{target} *)"] if folder else []),  # as what's moved
+    ]
+
+
+def own_folder_rules(work: Path | None = None) -> list[str]:
+    """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
+
+    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders.
+    """
+    state = Path(os.path.abspath(state_root()))
+    keep = [state, Path.home(), *([work] if work else [])]
+    folders, files = [], []
+    for number, found in enumerate(config_folders()):
+        folder = Path(os.path.abspath(found))
+        if not any(kept.is_relative_to(folder) for kept in keep):
+            folders.append(folder)
+        elif not number:  # config.toml sits in a folder that holds more than your settings
+            files.append(Path(os.path.abspath(config_path())))
+    folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
+    folders += [state / "agent-settings", state / "lead"]
+    files.append(state / "events.jsonl")
+    return list(dict.fromkeys([
+        *(f"Edit(/{folder}/**)" for folder in folders),
+        *(f"Edit(/{file})" for file in files),
+        # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
+        *(f"Edit(/{state}/{name})" for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
+        *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
+        *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
+        *(f"Bash({verb} *{spelled}{end})" for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
+    ]))
+
+
 def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "") -> dict[str, Any]:
     """What every agent starts with: the deny list, and no MCP server its step didn't name."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert is yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
-    resets = [f"Bash({before}workshop reset-auto*)" for before in ("", "/*/", "python* -m ", *(f"{shell} *" for shell in SHELLS))]
+    resets = ["Bash(*workshop reset-auto*)"]  # whatever runs it: uv run, env, a path or a shell
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     refs = (base, f"HEAD:{base}") if base else ()
     pushes = [
@@ -334,7 +384,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *pushes, *edits, *resets] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *pushes, *edits, *resets, *own_folder_rules(work)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -1154,7 +1204,9 @@ class Tools:
     def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
-        settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
+        settings = agent_settings()
+        if any(t.startswith("mcp__") for t in tools):
+            settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}}
         # Through the environment, as settings given here go on the command line, where ps shows them.
         env = os.environ | token_env(self.agent_token) if self.agent_token else None
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
