@@ -30,8 +30,9 @@ A case is a folder under `free/` with two files. It has no `case.yaml` or `promp
 
 - `case.json`: `about`, and `actions` in order.
   - `{"start": "DE-1", "agent": {...}}` starts a run and lets it go until it stops. `agent` gives each step's stand-in a list of rounds: each prompt of that step writes the next round's files into the run folder, and `null` leaves it working. `pipeline` names another pipeline than `ticket`, `steps` keeps only those of it, and `fix` starts a CI fix on that PR's link.
+  - `{"prepare": "DE-1", "agent": {...}}` holds the design talk about a ticket, as `prep-DE-1`. A later `start` of `DE-1` reads the same ticket. `{"decisions": true}` sets the repo's `decisions` key from then on.
   - `{"answer": "DE-1", "text": "..."}`, `{"merge_listed": "DE-1"}` and `{"tick": true}`, which lands finished runs.
-  - `{"expect": {...}}`: under `runs`, by key, any of `status`, `landed`, `step`, `reason`, `ask`, `steps`, `moves`, `said` (ticket comments), `prompted` and `files`. `gh` lists calls by how they start, with how many `times` each was made. `gh_order` lists calls that must come in that order.
+  - `{"expect": {...}}`: under `runs`, by key, any of `status`, `landed`, `step`, `reason`, `ask`, `steps`, `moves`, `said` (ticket comments), `prompted`, `unprompted` (in no prompt), `ticket` (the text of a talk's ticket), `committed` (workshop's commit messages), `files` (in the run folder) and `worktree` (in the stand-in checkout). `gh` lists calls by how they start, with how many `times` each was made. `gh_order` lists calls that must come in that order.
 - `gh.json`: `calls`, each with `argv`, `stdout` (text or JSON) and, where needed, `stderr` and `code`. Several answers to one call are given in order, and the last repeats. An argument over 200 characters is kept as its `sha256:`.
 
 Write the calls by hand: run the case, and each missing one is named with its `argv`, ready to paste. So when a GraphQL query changes, the case names the new hash.

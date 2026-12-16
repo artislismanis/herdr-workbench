@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import findings as ledger, hidden, learn, rules
+from . import adr, findings as ledger, hidden, learn, rules
 from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
@@ -437,6 +437,8 @@ class Steps:
             shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
         if _sorts_findings(step):
             self._keep_earlier(self.store.files(run) / CHECKED)
+        if step.get("publish") == "pr" and not run.on_a_pr and self.keeps_adrs(run):
+            self._commit_adrs(run)  # before the step's own commits are told apart
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
         if not step.get("read_only"):
@@ -492,6 +494,8 @@ class Steps:
             text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         for mark, value in fills.items():
             text = text.replace(mark, value)
+        # After the marks, as a path in an ADR could hold one.
+        text += adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
         run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]

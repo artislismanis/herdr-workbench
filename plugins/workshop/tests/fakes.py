@@ -71,6 +71,9 @@ class FakeTickets(FakeSource):
     def ready(self):
         return self.queue
 
+    def get(self, key):
+        return Ticket(key, "Title", self.text)
+
     def body(self, key):
         return self.text
 
@@ -561,6 +564,9 @@ class FakeTools:
 
     def file_at(self, work, ref, path):
         return self.files_at.get((ref, path), self.files_at.get(ref))
+
+    def listed_at(self, work, ref, folder):
+        return sorted(path for at, path in (key for key in self.files_at if isinstance(key, tuple)) if at == ref and path.startswith(f"{folder}/"))
 
     diff: list = []
 

@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from . import leaks, learn
+from . import adr, leaks, learn
 from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
 from .pipeline import workflow_source
@@ -52,6 +52,8 @@ class Planning:
         text = re.sub(r"^OWNS:.*$", "", text, flags=re.MULTILINE)
         owned = owned_files(owns, len(parts)) if len(parts) > 1 else {}
         check_overlap(parts, owned)  # before any write, so a split that's refused leaves nothing behind
+        records = step["section"] == "Design" and self.keeps_adrs(run)
+        record = self._agreed_adrs(run, report) if records else {}  # before any write too
         estimate = re.findall(r"^ESTIMATE: (.+?)\s*$", text, re.MULTILINE)
         text = re.sub(r"^ESTIMATE: .*$", "", text, flags=re.MULTILINE)
         # A field with no choices on this ticket was never asked about, so a `PR:` size there only picks the label.
@@ -69,10 +71,58 @@ class Planning:
         source.publish(run.key, step["section"], text, step["label"])
         source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])
+        if records:
+            self._keep_agreed(run, record)
         if step["label"] == "designed":
             self._move(run, "designed")
         if len(parts) > 1:
             self._split(run, source, parts, owned, offered)
+
+    def _agreed_adrs(self, run: Run, report: Path) -> dict[str, Any]:
+        glossary = Path(run.worktree) / adr.GLOSSARY
+        try:
+            return adr.agreed(report.read_text(encoding="utf-8"), glossary.read_text(encoding="utf-8", errors="replace") if glossary.is_file() else "")
+        except ValueError as wrong:
+            raise Park(f"The report's glossary or ADR proposals can't be used: {wrong}. Fix it in {report}, then retry.") from wrong
+
+    def _keep_agreed(self, run: Run, record: dict[str, Any]) -> None:
+        """In workshop's own state, as the ticket's text can be changed by others after your yes. A later talk replaces it."""
+        ticket = f"{run.repo}/{run.key.removeprefix('prep-')}"
+        kept = {key: found for key, found in self.store.read(adr.AGREED).items() if key != ticket}
+        self.store.write(adr.AGREED, kept | {ticket: record} if record else kept)
+
+    def _commit_adrs(self, run: Run) -> None:
+        """What this ticket's talk agreed, committed before the builder starts. Once, as a review can then change it."""
+        record = self.store.read(adr.AGREED).get(f"{run.repo}/{run.key}")
+        if run.adr_note or not record:
+            return
+        work = Path(run.worktree)
+        try:
+            written, left = adr.write(work, record)
+        except (OSError, ValueError) as wrong:
+            raise Park(f"The agreed glossary and ADRs weren't written: {wrong}. Fix that in {work}, then retry.") from wrong
+        if held := self.tools.commit_all(work, f"Record the glossary terms and ADRs agreed for {run.key}"):
+            raise Park(f"The agreed glossary and ADRs look like they hold a secret: {', '.join(held)}. Take it out in {work}, then retry.")
+        run.adr_note = adr.builder_note(written, left)
+        self.store.event(run, "adrs_written", paths=written)
+
+    def _adr_notes(self, run: Run, step: dict[str, Any], prompt: str) -> str:
+        """What a delivery's steps are told about the glossary and ADRs. The standards' base, so a change can't rewrite what it's judged by."""
+        if not self.keeps_adrs(run) or run.on_a_pr or run.preparing or run.sweeping:
+            return ""
+        if step.get("publish") == "pr":
+            return run.adr_note or adr.builder_note([], [])
+        reviewing = step.get("prompt") == "ai-review.md"
+        if not reviewing and prompt not in ("tasks.md", "revise.md"):
+            return ""
+        work, ref = Path(run.worktree), f"origin/{self._root_base(run)}"
+        files = {path: self.tools.file_at(work, ref, path) or "" for path in self.tools.listed_at(work, ref, adr.ADRS) if path.endswith(".md")}
+        glossary = self.tools.file_at(work, ref, adr.GLOSSARY)
+        copy = self.store.files(run) / "glossary.md"
+        if glossary:
+            copy.write_text(glossary, encoding="utf-8")
+        changed = self.tools.touched(work, self.tools.fork_point(work, run.base), run.seen or self.tools.snapshot(work)) if reviewing else None
+        return adr.reading(str(copy) if glossary else "", adr.index(files, changed), ref, reviewing)
 
     def _hand_on(self, run: Run, source: Source, lines: list[str]) -> list[tuple[str, str]]:
         """Work this ticket gave away lands on the ticket that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""
