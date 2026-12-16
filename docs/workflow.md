@@ -99,9 +99,9 @@ The brief is five lines the agent writes for you: what, why, background, bottom 
 
 An agent's question has no options, only your answer. A sweep asks about its proposals one at a time, and nothing happens until you've answered them all. Your own words are guidance: the agent acts on them and everything goes ahead, and you're only asked again if it has a real question. In a `learn` sweep only what the agent changed or added is checked again after your guidance, and an approved proposal the agent changed is never dropped: if its rewrite isn't backed, the sweep stops and says why. One the rework added that you approve, and that isn't backed, is skipped, and the sweep lists it as left alone, with its reason. A skipped proposal isn't proposed again. If an approved one can't be done, the sweep says what it left alone and why.
 
-To treat a failed step as passed without running it again, use `workshop pass <key>`. It's a rare override, so it's on the board only where a fix stopped on someone else's push.
+To treat a failed step as passed without running it again, use `workshop pass <key>`. It's a rare override, so it's on the board only where a fix stopped on someone else's push, before its own push or after.
 
-A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../plugins/workshop/README.md#deploy). Where someone else pushed, it stops, and you can have it go on from the PR's head or pass the step.
+A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../plugins/workshop/README.md#deploy). An update that lands before the fix has pushed is merged into it first. Where someone else pushed, it stops without overwriting them, and you can have it go on from the PR's head, merging it into a fix that hadn't pushed, or pass the step. If merging that update into the fix fails, the run stops at `fix` with the git command to run, and only a retry goes on from there.
 
 After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Its worktree and branch stay too, for you to keep or remove. Prepare and sweeps hold no work, so dropping one removes its checkout, and the ticket is left as it was.
 
@@ -145,4 +145,4 @@ Agents work inside the team's repos, so they meet the repo's own guidance too: i
 
 The workshop README's [Changing how a step works](../plugins/workshop/README.md#changing-how-a-step-works) has the file's locations, an example, and how your own skills relate to a repo's.
 
-What carries over between runs and repos, and why there's no separate memory store, is in [Memory across runs and repos](memory.md).
+What carries over between runs and repos, and why there's no separate memory store, is in [Memory across runs and repos](memory.md). Why agents aren't handed a generated code map is in [A code map for the agents](code-map.md).
