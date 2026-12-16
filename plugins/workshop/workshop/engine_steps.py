@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import findings as ledger, learn, rules
-from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
@@ -449,8 +449,7 @@ class Steps:
             self._list_red(run)
         if step["id"] == "after-merge":
             self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
-        # In a talk you're there, so it asks you. What the others write becomes the PR.
-        extra = "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
+        extra = closing(step)  # what the others write becomes the PR
         try:
             method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo)
         except PipelineError as missing:

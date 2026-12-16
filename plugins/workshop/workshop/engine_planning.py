@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import leaks, learn
-from .engine_base import AFTER_BRANCH, AGENT_NAME, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, part
+from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, estimating, part
 from .outcomes import merged_prs
 from .pipeline import prompt_dirs, workflow_source
 from .review import decisions
@@ -34,21 +34,7 @@ class Planning:
         return queued if queued > last else None
 
     def _estimating(self, run: Run) -> str:
-        """The design decides how many PRs there are and how big each is, so its talk agrees both."""
-        choices = getattr(self.source_for(run), "estimate_choices", lambda key: [])(run.key)
-        parts = (
-            "\n\nOne ticket builds one PR. Where the design needs more than one, agree the split with them, and write each PR in build order "
-            "as a line that is exactly `PR:` and its title" + (", then ` | ` and its size from the choices below" if choices else "") + ", just before the `QUEUE:` line. "
-            "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` lines. "
-            "Where a PR needs none of the code of the PRs before it, end its line with ` | alone`: its ticket has no blocker, so it starts at once, beside the rest."
-        )
-        if not choices:
-            return parts
-        return parts + (
-            "\n\nAlso agree a size with them, as the team's estimate. Propose one with a line on why, and lean pessimistic: "
-            f"work runs longer than it looks. The choices are: {'; '.join(choices)}. Write the agreed one in the file as a line that is "
-            "exactly `ESTIMATE:` and the choice, word for word, just before the `QUEUE:` line. Where the work splits, that's the size of the first PR."
-        )
+        return estimating(getattr(self.source_for(run), "estimate_choices", lambda key: [])(run.key))
 
     def _sign_off(self, run: Run, step: dict[str, Any]) -> None:
         """Your go: only now does what you agreed reach the ticket. A failed write stops here, so nothing is lost."""
@@ -134,7 +120,7 @@ class Planning:
     def _queue_list(self, run: Run) -> str:
         titles = {item["key"]: item["title"] for item in self.store.read(SNAPSHOT).get("repos", {}).get(run.repo, {}).get("items", [])}
         keys = self.in_order(run.repo, self.source_for(run).queued())
-        return "\n".join(f"{place}. {key}: {titles.get(key, '')}" for place, key in enumerate(keys, 1)) or "Nothing, so this would be next."
+        return "\n".join(f"{place}. {key}: {titles.get(key, '')}" for place, key in enumerate(keys, 1)) or NOTHING_QUEUED
 
     def _enqueue(self, run: Run, report: str) -> None:
         """A place in the queue, counted from 1, or out of it, back to designed. Hold leaves things as they are."""
