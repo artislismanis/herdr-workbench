@@ -142,7 +142,7 @@ Spend here is priced from the transcripts, so it differs from the event log's. A
 
 The tool-result cut has since been tried with a hook: see [tool-output.md](tool-output.md), which recommends not shipping it.
 
-Not run. Prices use the recorded mean of $0.74 an `ai-review` round, and eval cases may cost less.
+Neither check below was run as written. Prices use the recorded mean of $0.74 an `ai-review` round, and eval cases may cost less.
 
 - **Summarised handovers, about $36**: 8 `ai-review` cases, 3 runs, 2 arms. The committed cases hand over a short brief and no plan, so this is a weak test.
 
@@ -153,7 +153,7 @@ Not run. Prices use the recorded mean of $0.74 an `ai-review` round, and eval ca
   ```
 
   Compare the two reports' verdicts and found bugs.
-- **Cut tool results, about $90**: 20 recorded review rounds, 3 runs, 2 arms. No command does this today. It needs a harness that cuts results as the agent runs, which is a build.
+- **Cut tool results, about $90**: 20 recorded review rounds, 3 runs, 2 arms. Tried instead as a hook on 5 eval cases, not on recorded rounds: see [tool-output.md](tool-output.md).
 
 ## Reproduce
 

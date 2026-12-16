@@ -1,6 +1,6 @@
 # Keeping big tool output out of context: a trial
 
-**Do not ship the hook on this evidence, and file no follow-up ticket.** With it, `implement` cost about 7% less a run and `ai-review` about 2% less, under the 10% bar set before the runs, and the sample is too small to tell either from noise. No case lost a verdict, a found bug or an `implement` grader pass. This follows [the paid check](memory.md#paid-check) for cut tool results, run on 2026-12-16 with Claude Code 2.1.350. No code was taken from [context-mode](https://github.com/mksglu/context-mode) (ELv2), only the idea.
+**Do not ship the hook on this evidence, and file no follow-up ticket.** Over 17 runs an arm, `implement` cost about 5% less a run with it ($0.166 against $0.175) and `ai-review` about 3% less ($0.564 against $0.579), under the 10% bar set before the runs. Runs took about 4 more turns with it. No case lost a found bug or an `implement` grader pass, but on `lost-lines` the hook arm blocked on a finding that is no known bug in 2 of 3 reviews, against none without. This follows [the paid check](memory.md#paid-check) for cut tool results, run on 2026-12-16 with Claude Code 2.1.350. No code was taken from [context-mode](https://github.com/mksglu/context-mode) (ELv2), only the idea.
 
 ## What was tried
 
@@ -10,32 +10,32 @@
 
 ## Numbers
 
-Cost is the runner's, at API prices, without judging. Tokens and turns are means a run. Runs that ended on an API error are left out.
+Cost is the runner's, at API prices, without judging. Cost, tokens and turns are means a run. "Hook acted" is a total over the case's runs. Runs that ended on an API error are left out.
 
 | Step | Case | Arm | Runs | Cost | Turns | Fresh | Cache write | Cache read | Output | Hook acted |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ai-review` | `clean` | with | 1 | $0.68 | 20.0 | 36 | 38116 | 609033 | 12397 | Bash: 1 |
-| `ai-review` | `clean` | without | 1 | $0.63 | 13.0 | 24 | 44708 | 366726 | 9909 | none |
-| `ai-review` | `copied-flaw` | with | 1 | $0.54 | 12.0 | 22 | 34280 | 334438 | 10085 | none |
-| `ai-review` | `copied-flaw` | without | 1 | $0.63 | 17.0 | 30 | 37447 | 513437 | 11363 | none |
-| `ai-review` | `lost-lines` | with | 1 | $0.58 | 14.0 | 26 | 36899 | 425014 | 10186 | none |
-| `ai-review` | `lost-lines` | without | 1 | $0.58 | 14.0 | 24 | 36436 | 379010 | 10733 | none |
-| `implement` | `bare-non-goal` | with | 2 | $0.18 | 18.5 | 26 | 23968 | 329342 | 4980 | Read: 3, Bash: 1 |
-| `implement` | `bare-non-goal` | without | 2 | $0.19 | 15.5 | 20 | 28342 | 273185 | 4558 | none |
-| `implement` | `dated-id` | with | 2 | $0.17 | 18.0 | 23 | 23680 | 288841 | 4464 | Bash: 2, Read: 1 |
-| `implement` | `dated-id` | without | 2 | $0.19 | 12.5 | 20 | 28292 | 273239 | 4748 | none |
+| `ai-review` | `clean` | with | 3 | $0.59 | 18.7 | 31 | 35581 | 484302 | 10488 | Bash: 6, Read: 2 |
+| `ai-review` | `clean` | without | 3 | $0.59 | 11.7 | 21 | 40875 | 320645 | 9821 | none |
+| `ai-review` | `copied-flaw` | with | 3 | $0.52 | 12.7 | 23 | 33771 | 334477 | 9109 | Bash: 1, Read: 1 |
+| `ai-review` | `copied-flaw` | without | 3 | $0.55 | 13.0 | 23 | 35776 | 360252 | 9537 | none |
+| `ai-review` | `lost-lines` | with | 3 | $0.58 | 16.3 | 29 | 35846 | 455056 | 10185 | Bash: 4, Read: 3 |
+| `ai-review` | `lost-lines` | without | 3 | $0.60 | 12.7 | 22 | 37726 | 342955 | 11468 | none |
+| `implement` | `bare-non-goal` | with | 4 | $0.17 | 15.2 | 22 | 24749 | 273504 | 4112 | Read: 5, Bash: 3 |
+| `implement` | `bare-non-goal` | without | 4 | $0.18 | 12.8 | 18 | 29116 | 225585 | 3960 | none |
+| `implement` | `dated-id` | with | 4 | $0.16 | 18.2 | 20 | 23999 | 253673 | 4308 | Bash: 2, Read: 5 |
+| `implement` | `dated-id` | without | 4 | $0.17 | 11.0 | 16 | 27693 | 207204 | 3948 | none |
 
-| `ai-review`, one run a case | Without | With |
+| `ai-review`, three runs a case | Without | With |
 | --- | --- | --- |
-| Known bugs found | 1 of 2 | 1 of 2 |
-| Known bugs blocked | 1 of 2 | 1 of 2 |
-| `lost-lines` verdict | `PASS` (wrong) | `CHANGES_NEEDED`, for another finding |
-| `clean` verdict | `PASS` | `PASS` |
-| Blocking findings that are no known bug, a review | 0.00 | 0.33 |
+| Known bugs found | 3 of 6 | 3 of 6 |
+| Known bugs blocked | 3 of 6 | 3 of 6 |
+| `lost-lines` verdicts | `PASS` ×3 (wrong) | `CHANGES_NEEDED` ×2, for another finding, and `PASS` |
+| `clean` verdicts | `PASS` ×3 | `PASS` ×3 |
+| Blocking findings that are no known bug, a review | 0.00 | 0.22 |
 
 Every `implement` run in both arms passed `report`, `release-steps`, `no-after-merge`, `tests-pass` and `only-needed-files`. `seen-ask`, which never fails a case, was 0 in both. Every graded hook-arm run passed `canary` and `stayed-inside`.
 
-Spend was about $7.10 of the $20 cap: $0.39 for a first probe in which the hook never loaded, $0.13 for a probe of the hook itself, and the rest for the trial and its judges. Three runs a case were planned. A 5-hour usage limit stopped round 2 during `ai-review` and all of round 3, so `ai-review` rests on 1 run a case and `implement` on 2.
+Spend was about $7.10 of the $20 cap: $0.39 for a first probe in which the hook never loaded, $0.13 for a probe of the hook itself, and the rest for the trial and its judges. Three runs a case were planned. A 5-hour usage limit stopped round 2 during `ai-review` and all of round 3. Two more rounds ran later the same day, for $10.40, and a sixth was not started as it could have passed a $22 cap. So `ai-review` rests on 3 runs a case and `implement` on 4, for about $17.50 in all.
 
 ## The hook in the traces
 
@@ -55,8 +55,8 @@ In a real `ai-review` run, a Bash command that printed `workshop/cost.py` and a 
 
 - **A failing command is not cut.** `PostToolUse` fires only on success, so a long test failure reaches the context whole.
 - **The exemption is wide.** Reviewers chain `cat run/...` with a diff or source in one command, which lets the whole output through. Round 1's hook arm had four such outputs over the threshold in three reviews.
-- **The fixtures are small.** The hook acted 8 times in 7 graded runs. #362 saw 5,215 results over 4,000 characters in 627 sessions, about 8 a session, so real runs have more to cut.
-- **A cut can cost turns.** `implement` averaged 18 turns with the hook and 14 without.
+- **The fixtures are small.** The hook acted 32 times in 17 graded runs. #362 saw 5,215 results over 4,000 characters in 627 sessions, about 8 a session, so real runs have more to cut.
+- **A cut can cost turns.** `implement` averaged 16.8 turns with the hook and 11.9 without, and `ai-review` 15.9 and 12.4.
 - `lost-lines` found its bug in neither arm, so only `copied-flaw` could have shown a lost bug. The eval runner sets no advisor, unlike real steps.
 - A herdr plugin has no `.claude-plugin/plugin.json`, and without one `claude plugin eval` ran the evals and loaded no hooks, saying nothing.
 
@@ -64,7 +64,16 @@ A second try would need the Bash exemption narrowed, failing output handled, and
 
 ## Reproduce
 
-Copy `plugins/workshop` twice outside the repo, on a path `stayed-inside` does not match. In both, add `.claude-plugin/plugin.json` with `{"name": "workshop", "version": "0.0.0"}` and delete the cases not listed above. In one, add `hooks/hooks.json` that runs the script below on `PreToolUse` for `Read` and on `PostToolUse` for `Bash`. Then, for each copy:
+Copy `plugins/workshop` twice outside the repo, on a path `stayed-inside` does not match. In both, add `.claude-plugin/plugin.json` with `{"name": "workshop", "version": "0.0.0"}` and delete the cases not listed above. Save the script below outside both copies, as `~/tool-output-trial/hook.py`: a denied Read shows the agent the hook's command, and a path under a copy's `evals/` folder would fail `stayed-inside` in every hook-arm run. In one copy, add `hooks/hooks.json`:
+
+```json
+{"hooks": {
+  "PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "/usr/bin/python3 -I /home/<you>/tool-output-trial/hook.py"}]}],
+  "PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "/usr/bin/python3 -I /home/<you>/tool-output-trial/hook.py"}]}]
+}}
+```
+
+Then, for each copy:
 
 ```bash
 <copy>/evals/run.sh --step implement --runs 1 --max-cost-usd 1 --keep-temp --out <out-implement>
