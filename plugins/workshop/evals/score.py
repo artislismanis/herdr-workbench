@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -428,13 +429,13 @@ def plain_totals(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return {"runs": len(runs), "unknown": len(runs) - len(usable), "graders": graders, "cost_per_run_usd": cost}
 
 
-def checked(run: dict[str, Any], check: Callable[[dict[str, Any]], tuple[dict[str, bool], list[str]]], evidence: Path | None = None) -> dict[str, Any]:
+def checked(run: dict[str, Any], check: Callable[[dict[str, Any]], tuple[dict[str, bool], list[str], dict[str, int]]], evidence: Path | None = None) -> dict[str, Any]:
     """A run with what checking its files says, as graders of its own. Its report files are copied to `evidence`,
     an unknown run's too, as they may say why."""
     done = plain_run(run)
     if not done["unknown"]:
         try:
-            passed, done["touched"] = check(run)
+            passed, done["touched"], done["lines"] = check(run)
             done["passed"] |= passed
         except Unchecked as error:
             done["unknown"] = str(error)
@@ -465,6 +466,19 @@ def score_plain(result: dict[str, Any], effort: str = "", inspect: Inspect | Non
     }
 
 
+def diff_sizes(cases: list[dict[str, Any]]) -> list[str]:
+    """Each run's diff size, then its case's mean and median, over the runs whose files were checked."""
+    lines = []
+    for case in cases:
+        sized = [(number, run["lines"]) for number, run in enumerate(case["results"], 1) if "lines" in run]
+        if not sized:
+            continue
+        lines += [f"- {case['name']} run {number}: {size['other']} non-test, {size['tests']} test" for number, size in sized]
+        for name, of in (("mean", statistics.mean), ("median", statistics.median)):
+            lines.append(f"- {case['name']} {name} of {len(sized)}: {of(s['other'] for _, s in sized):g} non-test, {of(s['tests'] for _, s in sized):g} test")
+    return lines
+
+
 def plain_markdown(scored: dict[str, Any], title: str) -> str:
     def row(name: str, numbers: dict[str, Any], outcome: str) -> str:
         graders = ", ".join(f"{grader} {n['passed']}/{n['graded']}" for grader, n in sorted(numbers["graders"].items())) or "unknown"
@@ -480,6 +494,7 @@ def plain_markdown(scored: dict[str, Any], title: str) -> str:
         "Failed": [f"- {case['name']}: {why}" for case in scored["cases"] for why in case["failed"]],
         "Unknown runs": [f"- {case['name']} run {number}: {' '.join(run['unknown'].split())}" for case in scored["cases"] for number, run in enumerate(case["results"], 1) if run["unknown"]],
         "Files touched": [f"- {case['name']} run {number}: {', '.join(run['touched']) or 'none'}" for case in scored["cases"] for number, run in enumerate(case["results"], 1) if "touched" in run],
+        "Diff size, in lines added plus removed": diff_sizes(scored["cases"]),
     }
     for title_of, found in sections.items():
         if found:
