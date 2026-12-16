@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .cost import figures, summary
-from .engine_base import OTHERS, Park, REVIEW_CALL, STOPS, WAITING, _agreed_as, _sorts_findings
+from .engine_base import MOVED, OTHERS, REVIEW_CALL, STOPS, WAITING, Park, _agreed_as, _sorts_findings
 from .store import Run, run_fields
 
 
@@ -83,8 +83,8 @@ class Interventions:
             raise KeyError(f"{run.key} has no stopped step to pass")
 
     def _watching_stopped(self, run: Run) -> bool:
-        """A ci step that stopped while watching its checks, after any push, so there's nothing left for it to send."""
-        return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and run.phase == "pushed"
+        """A ci step that stopped while watching its checks, after any push, or before a fix's push because someone else had pushed."""
+        return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and MOVED in run.reason)
 
     def _intervened(self, run: Run, what: str, step: str | None = None) -> None:
         """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop."""
@@ -377,7 +377,7 @@ class Interventions:
         return self.advance(run)
 
     def _watch_on(self, run: Run, text: str) -> Run:
-        """Your answer at a stopped ci step takes the PR's head as it is now, and watches its checks."""
+        """Your answer at a stopped ci step takes the PR's head as it is now, pushing a fix that hadn't gone yet, and watches its checks."""
         self._rearm(run)
         self._intervened(run, "answer")
         self._keep_guidance(run, text)
@@ -387,10 +387,14 @@ class Interventions:
         self._move(run, "working")
         try:
             head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
-            if head != self.tools.head(work):
-                self._move_to(run, work, head)
+            if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
+                self._push_ci(run, theirs=True)
             else:
-                run.started_at, run.watch_until = self.clock(), 0.0
+                if head != self.tools.head(work):
+                    self._move_to(run, work, head)
+                else:
+                    run.started_at, run.watch_until = self.clock(), 0.0
+                run.phase = "pushed"
         except (Park, *STOPS) as stop:
             self._park(run, str(stop))
         self.save(run)
@@ -426,7 +430,7 @@ class Interventions:
             return [("Push it", "approve", "")], "Say what to change", "reject"
         if run.status == "waiting":
             return [], "Your answer", "retry"
-        if self._watching_stopped(run) and "someone else has pushed" in run.reason:  # running it again would only stop here again
+        if self._watching_stopped(run) and MOVED in run.reason:  # running it again would only stop here again
             return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
         if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
             return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
