@@ -129,29 +129,55 @@ class FindingTests(Case):
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.proof_laid), ("parked", False))
 
+    def another(self, fid):
+        """A blocking finding with a test of its own, and its copy."""
+        copy = self.kept() / "finding-tests" / fid / f"tests/test_{fid}.py"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(COPY)
+        return f"### {fid} blocking: Another\n\nIn b.py:1.\n\nTest: tests/test_{fid}.py\nFiles: tests/test_{fid}.py\n\n"
+
+    def held(self):
+        return set(json.loads((self.kept() / "finding-tests.json").read_text()))
+
     def test_a_dropped_finding_hands_on_no_test(self):
-        self.tools.replies = ["F1 | DROP | the caller keeps them"]
-        self.review(TESTED.replace("CHANGES_NEEDED", "PASS"))
-        self.assertFalse((self.kept() / "finding-tests.json").exists())
-
-    def test_a_dropped_one_of_two_hands_on_only_the_other(self):
         self.tools.replies = ["F1 | DROP | the caller keeps them\nF2 | KEEP | real"]
-        self.review(TESTED.replace("VERDICT", "### F2 blocking: Another\n\nIn b.py:1.\n\nVERDICT"))
-        self.assertFalse((self.kept() / "finding-tests.json").exists())
+        self.review(TESTED.replace("VERDICT", self.another("F2") + "VERDICT"))
+        self.assertEqual(self.held(), {"F2"})
 
-    def test_a_repeat_of_a_settled_finding_hands_on_no_test(self):
-        run = self.review(PROSE)
-        run = self.rework(run)
+    def test_a_later_review_hands_on_new_tests_and_none_for_a_repeat(self):
+        run = self.rework(self.review(PROSE))
         (self.tools.work / "a.py").parent.mkdir(exist_ok=True)
         (self.tools.work / "a.py").write_text("kept\n")
         run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F2 blocking: New\n\n## Addressed\n\n- F1 fixed: a.py\n\nVERDICT: CHANGES_NEEDED\n")
         run = self.rework(run)
-        self.finish_agent(run, run.step_agent, "ai-review", TESTED)
-        self.assertFalse((self.kept() / "finding-tests.json").exists())
+        self.finish_agent(run, run.step_agent, "ai-review", TESTED.replace("VERDICT", self.another("F3") + "VERDICT"))
+        self.assertEqual(self.held(), {"F3"})
 
-    def test_a_note_hands_on_no_test(self):
-        self.review(TESTED.replace("F1 blocking", "F1 note").replace("CHANGES_NEEDED", "PASS"))
-        self.assertFalse((self.kept() / "finding-tests.json").exists())
+    def test_the_tests_run_after_a_passing_qa_command_under_one_verdict(self):
+        run = self.rework_and_land(self.review_past_qa())
+        run = self.ran_qa(run, 0)
+        self.assertEqual((run.current["id"], run.phase), ("qa", "proof-red-F1"))
+        self.ran(self.ran(run, 1), 0)
+        done = [e["verdict"] for e in self.engine.store.events(run) if e["type"] == "step" and e["step"] == "qa" and e["state"] == "done"]
+        self.assertEqual(done, ["PASS", "PASS"])  # one for each round
+
+    def test_a_failed_qa_command_goes_back_without_running_the_tests(self):
+        run = self.ran_qa(self.rework_and_land(self.review_past_qa()), 1)
+        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(self.tools.commands, ["make", "make"])
+
+    def ran_qa(self, run, code):
+        (self.kept() / "qa.exit").write_text(f"{code}\n")
+        return self.engine.advance(run)
+
+    def review_past_qa(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands={"qa": "make", "test": "pytest"})
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.ran_qa(self.finish_agent(run, run.step_agent, "implement"), 0)
+        self.another("F1")
+        self.copy = self.kept() / "finding-tests" / "F1" / PATH
+        self.copy.write_text(COPY)
+        return self.finish_agent(run, run.step_agent, "ai-review", TESTED)
 
     def test_a_prose_finding_writes_nothing_new(self):
         run = self.rework(self.review(PROSE, copy=None))
