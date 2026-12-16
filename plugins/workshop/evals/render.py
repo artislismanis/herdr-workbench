@@ -46,7 +46,7 @@ def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, 
             os.environ.clear()
             os.environ.update(kept)
     ticket = Run(repo="", key="", repo_path="", base="main", pipeline={}, branch=branch)
-    for mark, value in {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), "{queued}": NOTHING_QUEUED if step.get("queues") else "", **marks}.items():
+    for mark, value in {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), "{queued}": NOTHING_QUEUED if step.get("queues") else "", "{tests}": "", **marks}.items():
         text = text.replace(mark, value)
     return text.strip() + "\n"
 

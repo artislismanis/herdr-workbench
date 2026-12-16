@@ -191,6 +191,7 @@ class Interventions:
         if _sorts_findings(step):
             try:
                 self._record_findings(run, step, "waved", note or "passed by hand")
+                self._forget_tests(run)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         self._keep_guidance(run, note)

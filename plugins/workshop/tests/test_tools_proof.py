@@ -71,6 +71,15 @@ class RedToGreen(unittest.TestCase):
         base, _ = self.tools.base_tree(self.work, self.base, head, list(files))
         return head, base
 
+    def test_a_tree_with_written_files_is_laid_and_taken_back(self):
+        before, head = self.state(), self.tools.proof_snapshot(self.work)
+        with_test = self.tools.with_files(self.work, head, {"findings/test_new.py": "new\r\n"})
+        self.tools.lay_tree(self.work, head, with_test)
+        self.assertEqual((self.work / "findings/test_new.py").read_bytes(), b"new\r\n")
+        self.tools.lay_tree(self.work, with_test, head)
+        self.assertIsNone(self.read("findings/test_new.py"))
+        self.assertEqual((self.state(), self.tools.proof_snapshot(self.work)), (before, head))
+
     def test_the_test_fails_at_the_base_and_passes_with_the_change_which_comes_back_whole(self):
         before = self.state()
         head = self.tools.proof_snapshot(self.work)

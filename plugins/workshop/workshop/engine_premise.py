@@ -8,7 +8,7 @@ from .engine_base import CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, Park, STOPS
 from .pipeline import contract_text
 from .store import Run
 
-FIXES = ("fix-qa.md", "fix-ci.md", "fix.md")  # the prompts that fix a failing check on a theory of why
+FIXES = ("fix-qa.md", "fix-ci.md", "fix.md", "fix-finding-test.md")  # the prompts that fix a failing check on a theory of why
 PREMISE = "premise.md"
 PREMISE_LINE = re.compile(r"^PREMISE:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
 DIAGNOSTIC = re.compile(r"^## Diagnostic[ \t]*$", re.MULTILINE)

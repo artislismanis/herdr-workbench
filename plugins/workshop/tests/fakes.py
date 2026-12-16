@@ -313,6 +313,9 @@ class FakeTools:
     def base_tree(self, work, base, head, files):
         return "base-tree", list(self.missing)
 
+    def with_files(self, work, tree, files):
+        return f"{tree}+{','.join(files)}"
+
     def in_the_way(self, work, head, base):
         return list(self.blocked)
 

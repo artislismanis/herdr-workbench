@@ -16,6 +16,8 @@ When `{run}/evidence.md` exists, judge every acceptance criterion yourself from 
 
 The standards are in `{standards}`. Judge what changed against them, not the code around it: "consistent with the file" doesn't excuse a defect, and "different from the file" isn't a finding on its own. They are the base branch's, so a change that edits the standards file is still judged by these. A broken standard takes the kind any finding of its class does, and names the standard's ID: a bug, a swallowed error or a missing test is `blocking`.
 
+`{run}/finding-tests.md`, if it exists, holds what workshop saw running the tests the last review wrote for its findings: at the code that review read, and with the change in place. Judge both outputs: a test red for the wrong reason, such as an import error, proves nothing, so judge its finding from the code. A landed copy that checks less than the reviewer's is a test that tests nothing, so `blocking`.
+
 `{run}/tasks.md`, if it exists, is the plan the builder worked from. Judge the change against what the ticket and the plan say done looks like, not against the plan's steps or approach: another way to the same outcome isn't a finding. Without a plan, judge it against the ticket. A change that alters an `**Invariant:**`, in the ticket or the plan, or that changes the scope or what done looks like, is `needs you`, as only a person can allow it, unless `{run}/answers.md` already accepts it.
 
 `{run}/departures.md`, if it exists, holds the departures the builder listed, with reasons. A stated reason can soften only a code-quality finding, such as naming, structure or duplication. It never softens a correctness, security, edge-case or test finding.
@@ -53,7 +55,7 @@ Write your report to `{run}/ai-review.md`:
   - `Confidence:` in that rating, a whole number from 1 to 10.
 - A last line that is exactly `VERDICT: NEEDS_YOU` where any finding is `needs you`, else `VERDICT: CHANGES_NEEDED` where any is `blocking`, else `VERDICT: PASS`.
 
-On `NEEDS_YOU`, put the `## Decision` brief first in the report, with your recommendation, and put the question under `## Needs you` too.
+On `NEEDS_YOU`, put the `## Decision` brief first in the report, with your recommendation, and put the question under `## Needs you` too.{tests}
 
 Also write `{run}/notes.json`, for the person who reviews this after you: a JSON array of `{"file": "path", "line": 12, "note": "text"}`, using line numbers in the new version of a changed file. Start from the highest numbered `{run}/notes-*.json`: keep what still applies, at its line now, drop what's settled, and add no notes. Then each open `blocking` or `needs you` finding, and each new `pre-existing` one, is in it, its text starting with its kind, as in `blocking: text`, in case a person passes the step as it is. Write `[]` if there's nothing.
 
