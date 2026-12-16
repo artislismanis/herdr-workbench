@@ -145,4 +145,4 @@ Agents work inside the team's repos, so they meet the repo's own guidance too: i
 
 The workshop README's [Changing how a step works](../plugins/workshop/README.md#changing-how-a-step-works) has the file's locations, an example, and how your own skills relate to a repo's.
 
-What carries over between runs and repos, and why there's no separate memory store, is in [Memory across runs and repos](memory.md).
+What carries over between runs and repos, and why there's no separate memory store, is in [Memory across runs and repos](memory.md). Why agents aren't handed a generated code map is in [A code map for the agents](code-map.md).
