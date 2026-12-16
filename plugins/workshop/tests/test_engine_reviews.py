@@ -14,13 +14,14 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead  # noqa: E402
+from workshop import findings as findings_ledger, lead, profiles  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
+from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
-from workshop.engine import PREFIX, Engine, Park  # noqa: E402
+from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
 from workshop.engine_base import SETTINGS  # noqa: E402
 from workshop.cost import figures  # noqa: E402
-from workshop.pipeline import load, prompt_text  # noqa: E402
+from workshop.pipeline import blocks, load, prompt_text  # noqa: E402
 from workshop.review import findings  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, PullRequestSource, Ticket  # noqa: E402
@@ -707,6 +708,120 @@ class ReviewKinds(unittest.TestCase):
         self.assertEqual((self.files() / "notes.json").read_text(), "[]\n")
         self.built()
         self.assertEqual((self.files() / "notes-3.json").read_text(), "[]\n")
+
+class SecurityFindings(unittest.TestCase):
+    """ai-review and then security, as a medium cell runs them. Both number from F1."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+        by = {s["id"]: s for s in profiles.build("S-medium", profiles.shipped()["S-medium"])["steps"]}
+        self.security = by["security"]
+        pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"]]}
+        self.run = self.engine.start("r", "1", self.root, "main", pipeline, self.source)
+
+    def files(self):
+        return self.engine.store.files(self.run)
+
+    def finish(self, step, text):
+        (self.files() / f"{step}.md").write_text(text)
+        self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
+        self.run = self.engine.advance(self.run)
+
+    def to_security(self, ai_review="## Findings\n"):
+        self.finish("implement", "Done\n")
+        self.finish("ai-review", f"{ai_review}\nVERDICT: PASS\n")
+
+    def ledger(self):
+        return json.loads((self.files() / "findings.json").read_text())
+
+    def test_only_workshops_security_step_has_its_findings_handled(self):
+        self.assertTrue(_sorts_findings({"id": "security"} | blocks()["security"]))
+        self.assertFalse(_sorts_findings({"id": "security"} | blocks()["security"] | {"own": True}))
+        self.assertFalse(_sorts_findings({"id": "audit", "kind": "agent", "prompt": "security.md", "verdict": ["PASS", "CHANGES_NEEDED"]}))
+
+    def test_a_verdict_the_findings_dont_call_for_never_asks_for_needs_you(self):
+        for kind, wanted in (("note", "PASS"), ("needs you", "CHANGES_NEEDED")):
+            with self.subTest(kind):
+                self.setUp()
+                self.to_security()
+                self.finish("security", f"## Findings\n\n### F1 {kind}: A name\n\nVERDICT: {'CHANGES_NEEDED' if kind == 'note' else 'PASS'}\n")
+                told = self.tools.prompts[-1][1]
+                self.assertIn(f"call for `VERDICT: {wanted}`", told)
+                self.assertNotIn("NEEDS_YOU", told)
+
+    def test_each_reviewers_f1_is_its_own_and_settles_on_its_own(self):
+        self.tools.replies = ["F1 | KEEP | real"]
+        self.to_security("## Findings\n\n### F1 note: A name\n")
+        self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual({k: (e["step"], e["id"], e["outcome"]) for k, e in self.ledger().items()}, {"F1": ("ai-review", "F1", "accepted"), "security:F1": ("security", "F1", "")})
+        self.finish("implement", "Done\n")
+        self.finish("ai-review", "## Findings\n\n## Addressed\n\n- F1 fixed: not security's\n\nVERDICT: PASS\n")
+        self.assertEqual(self.ledger()["security:F1"]["outcome"], "")
+        self.finish("security", "## Findings\n\n## Addressed\n\n- F1 fixed: it's quoted now\n\nVERDICT: PASS\n")
+        entry = self.ledger()["security:F1"]
+        self.assertEqual((entry["outcome"], entry["reason"]), ("fixed", "it's quoted now"))
+        self.assertEqual([(e["step"], e["id"]) for e in self.engine.store.events(self.run) if e["type"] == "finding"], [("ai-review", "F1"), ("security", "F1")])
+
+    def test_settling_one_reviewers_findings_leaves_the_others_open(self):
+        one = {"id": "F1", "kind": "blocking", "summary": "x"}
+        known = {}
+        for step in ("ai-review", "security"):
+            findings_ledger.take(known, step, 1, "", "tree", [one], {}, {}, [])
+        findings_ledger.finish(known, "passed", "", step="ai-review")
+        self.assertEqual([e["step"] for e in findings_ledger.unlogged(known)], ["ai-review"])
+        self.assertEqual(known["security:F1"]["outcome"], "")
+
+    def test_a_ledger_written_with_bare_ids_still_matches_ai_reviews(self):
+        known = {"F1": {"id": "F1", "kind": "blocking", "summary": "x", "files": [], "step": "ai-review", "round": 1, "model": "", "outcome": "", "reason": "", "settled": 0, "tree": "", "logged": False}}
+        findings_ledger.take(known, "ai-review", 2, "", "tree", [], {}, {"F1": ("fixed", "done")}, [])
+        self.assertEqual((list(known), known["F1"]["outcome"]), (["F1"], "fixed"))
+
+    def test_what_the_check_drops_from_security_is_kept_apart(self):
+        self.tools.replies = ["F1 | DROP | a.py:40 already quotes it"]
+        self.to_security()
+        (self.files() / "checked.json").write_text("[]")
+        self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual([d["id"] for d in json.loads((self.files() / "security-checked.json").read_text())], ["F1"])
+        self.assertEqual((self.files() / "checked.json").read_text(), "[]")
+        self.assertIn(str(self.files() / "security-notes.json"), self.tools.prompts[-1][1])
+        self.finish("security", "## Findings\n\nVERDICT: PASS\n")
+        self.assertEqual(self.ledger()["security:F1"]["outcome"], "dropped")
+
+    def test_hunk_gets_both_reviewers_notes_and_a_rework_clears_both(self):
+        self.finish("implement", "Done\n")
+        (self.files() / "notes.json").write_text('[{"file": "a.py", "line": 1, "note": "mine"}]')
+        self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
+        (self.files() / "security-notes.json").write_text('[{"file": "a.py", "line": 1, "note": "note: quoting"}, {"file": "a.py", "line": 1, "note": "security: already marked"}]')
+        self.finish("security", "## Findings\n\nVERDICT: PASS\n")
+        self.run = replace(self.run, pr="https://github.com/o/r/pull/1")
+        self.engine.review(self.run)
+        self.assertEqual([n["summary"] for n in self.tools.review_notes], ["mine", "security: note: quoting", "security: already marked"])
+        (self.files() / "rework.md").write_text("Change it.\n")
+        self.run = self.engine.rework(self.run)
+        self.assertEqual([(self.files() / n).read_text() for n in ("notes.json", "security-notes.json")], ["[]\n", "[]\n"])
+
+    def test_the_board_lists_securitys_files_under_its_step(self):
+        for name in ("security-notes.json", "security-notes-1.json", "security-checked.json"):
+            self.assertEqual(home_step(str(self.files() / name), self.run, []), 2, name)
+
+    def test_securitys_earlier_notes_are_kept_for_a_round_that_stopped(self):
+        self.tools.replies = ["F1 | KEEP | real"]
+        self.to_security()
+        (self.files() / "security-notes.json").write_text('[{"file": "a.py", "line": 1, "note": "first"}]')
+        self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish("implement", "Done\n")
+        self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
+        self.assertFalse((self.files() / "security-notes.json").exists())
+        self.engine.review(replace(self.run, pr="https://github.com/o/r/pull/1"))
+        self.assertEqual([n["summary"] for n in self.tools.review_notes], ["security: first"])
+
+    def test_the_handover_lists_what_security_sent_nothing_back_for_after_the_reviews(self):
+        self.to_security("## Findings\n\n## Handover\n\n- Built it.\n- Recommendation: approve\n")
+        self.finish("security", "## Findings\n\n### F2 pre-existing: An old hole\n### F3 note: A weak default\n\nVERDICT: PASS\n")
+        self.assertEqual(self.engine.handover(self.run, []), "- Built it.\n- Recommendation: approve\n- security F2 pre-existing (candidate follow-up): An old hole\n- security F3 note: A weak default")
+
 
 class Replies(unittest.TestCase):
     URL = "https://example.test/o/r/pull/7"

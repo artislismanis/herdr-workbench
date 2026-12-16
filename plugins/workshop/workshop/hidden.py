@@ -13,6 +13,8 @@ STEP = "acceptance-tests"
 FOLDER = "hidden-tests"  # in the run's folder, so never in git
 MANIFEST = "manifest.json"
 TREE = "tree"  # the test files, each at the path it takes in the worktree
+# A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
+BASH_RULE = f"Bash(*{FOLDER}*)"
 CODE_LINE = 20  # characters. A shorter line, such as an import, can be in a report by chance
 
 
@@ -21,12 +23,12 @@ def in_pipeline(pipeline: dict[str, Any]) -> bool:
 
 
 def deny_rules(folder: Path) -> list[str]:
-    """Edit covers every tool that writes a file, so the tests can't be changed either."""
-    return [f"{tool}(/{folder}/**)" for tool in ("Read", "Edit")]
+    """Edit covers every tool that writes a file, so the tests can't be changed either. The Bash rule refuses any command that names the folder."""
+    return [*(f"{tool}(/{folder}/**)" for tool in ("Read", "Edit")), BASH_RULE]
 
 
 def is_rule(rule: str) -> bool:
-    return rule.endswith(f"/{FOLDER}/**)")
+    return rule == BASH_RULE or rule.endswith(f"/{FOLDER}/**)")
 
 
 def _rule(line: str) -> bool:
