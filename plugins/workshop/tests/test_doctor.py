@@ -501,13 +501,13 @@ class Prompts(unittest.TestCase):
 
     def test_a_step_whose_prompt_is_nowhere_fails(self):
         tmp = Path(tempfile.mkdtemp())
-        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "security.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
+        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "audit.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
         with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(tmp / "mine")}):
             found = prompts("r", tmp / "r", [pipeline])
             self.assertFalse(found.ok)
-            self.assertEqual(found.detail, f"no security.md in {os.environ['WORKSHOP_REPOS']}/r/prompts or {tmp}/r/.workshop/prompts or {tmp}/mine")
+            self.assertEqual(found.detail, f"no audit.md in {os.environ['WORKSHOP_REPOS']}/r/prompts or {tmp}/r/.workshop/prompts or {tmp}/mine")
             (tmp / "mine").mkdir()
-            (tmp / "mine" / "security.md").write_text("Check it.")
+            (tmp / "mine" / "audit.md").write_text("Check it.")
             self.assertTrue(prompts("r", tmp / "r", [pipeline]).ok)
 
 
