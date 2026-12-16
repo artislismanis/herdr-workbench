@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_learn import DAY, FINDING, a_run, failed_rounds, found, log, put  # noqa: E402
 from workshop import lead, learn  # noqa: E402
 from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
+from workshop.engine_base import size_named  # noqa: E402
+from workshop.launch import size_of  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Item, MarkdownSource, PrepareSource, SweepSource  # noqa: E402
@@ -998,7 +1000,69 @@ class Prepare(unittest.TestCase):
 
     def test_the_design_talk_agrees_how_the_work_splits_into_prs(self):
         self.agree(self.start())
-        self.assertIn("exactly `PR:` and its title", self.tools.prompts[-1][1])
+        self.assertIn("exactly `PR:` and its title, then ` | ` and its size, S, M or L,", self.tools.prompts[-1][1])
+
+    def test_with_an_estimate_field_each_pr_takes_one_of_its_choices(self):
+        self.source.estimate_choices = lambda key: ["Small (3 Days)"]
+        self.agree(self.start())
+        self.assertIn("exactly `PR:` and its title, then ` | ` and its size from the choices below,", self.tools.prompts[-1][1])
+        self.assertNotIn("S, M or L", self.tools.prompts[-1][1])
+
+    def labelling(self, **splitting):
+        """A split whose tickets each hold their own labels, each part filed with a copy of the original's, as add_part does."""
+        filed, _ = self.splitting(**splitting)
+        held = {"7": ["size-l", "risk-high"]}
+        add_part = self.ticket.add_part
+
+        def copying(*args):
+            key = add_part(*args)
+            held[key] = list(held["7"])
+            return key
+
+        self.ticket.add_part = copying
+        self.ticket.labels = lambda key: held.setdefault(key, [])
+        self.ticket.tag = lambda key, label: held.setdefault(key, []).append(label)
+        self.ticket.untag = lambda key, label: held[key].remove(label)
+        return filed, held
+
+    def sizes(self, held, key):
+        return [label for label in held[key] if label.startswith("size-")]
+
+    def test_a_part_is_labelled_its_own_size_and_delivery_profiles_it_by_that(self):
+        _, held = self.labelling()
+        self.engine.store.note("r", "prep-7", "sized", size="L", by="you", suggested="")
+        self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual(self.sizes(held, "8"), ["size-s"])
+        self.assertIn("risk-high", held["8"])
+        self.assertEqual(self.sizes(held, "7"), ["size-l"])
+        with mock.patch("workshop.launch.prepare_source", return_value=self.source):
+            self.assertEqual(size_of(self.engine, {}, "r", "8"), ("S", "label"))
+
+    def test_a_part_with_no_size_or_an_unknown_one_keeps_the_copied_label(self):
+        _, held = self.labelling()
+        self.design("### How\n\nIn three.\n\nPR: Tests\nPR: Docs\nPR: Pins | 5\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual((self.sizes(held, "8"), self.sizes(held, "9")), (["size-l"], ["size-l"]))
+
+    def test_a_size_write_that_fails_resumes_and_sizes_the_part_it_filed(self):
+        filed, held = self.labelling()
+        tag = self.ticket.tag
+
+        def failing(key, label):
+            if label.startswith("size-"):
+                raise ToolError("Jira down")
+            tag(key, label)
+
+        self.ticket.tag = failing
+        run = self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual(run.status, "parked")
+        self.ticket.tag = tag
+        self.engine.resume(run)
+        self.assertEqual((len(filed), self.sizes(held, "8")), (1, ["size-s"]))
+
+    def test_an_estimate_choice_reads_as_the_nearest_size(self):
+        read = {"Small (3 Days)": "S", "X-Small (1 Day)": "S", "XS": "S", "Medium": "M", "Medium (1 Week)": "M", "Large": "L", "X-Large": "L", "XXL": "L",
+                "Extra Large - a month": "L", "s": "S", "m": "M", "L": "L", "small": "S", "": "", "5": "", "Huge": "", "Small/Medium": "", "X-Medium": "", "Spike": ""}
+        self.assertEqual({choice: size_named(choice) for choice in read}, read)
 
     def test_a_design_of_several_prs_files_a_ticket_for_each_after_the_first(self):
         filed, sized = self.splitting()

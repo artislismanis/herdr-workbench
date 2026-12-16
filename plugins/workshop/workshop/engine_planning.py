@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import leaks, learn
-from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, estimating, part
+from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, estimating, part, size_named
 from .outcomes import merged_prs
 from .pipeline import prompt_dirs, workflow_source
 from .review import decisions
@@ -85,13 +85,16 @@ class Planning:
         return handed
 
     def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]]) -> None:
-        """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice."""
+        """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
         noted = self.store.files(run) / "parts.json"
         filed = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
         ticket = run.key.removeprefix("prep-")
         title = source.get(run.key).title
         keys = [ticket, *filed]
-        for n, (name, size, alone) in list(enumerate(parts, 1))[len(keys) :]:
+        for n, (name, size, alone) in list(enumerate(parts, 1))[1:]:
+            if n <= len(keys):
+                self._size_part(source, keys[n - 1], size)
+                continue
             blocker = "" if alone else next(keys[i] for i in range(n - 2, -1, -1) if i == 0 or not parts[i][2])
             body = (
                 f"### Summary\n\nPart {n} of {len(parts)} of {ticket}, {title}. Build only PR {n}, \"{name}\", from the design of {ticket}. "
@@ -101,14 +104,20 @@ class Planning:
             key = source.add_part(run.key, blocker, name, body)
             keys.append(key)
             noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
-            if size:
-                getattr(source, "set_estimate", lambda key, value: None)(key, size)
+            self._size_part(source, key, size)
         getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the ticket now builds PR 1 alone, so it takes that name
         rest = ", ".join(f"PR {n} is {key}" for n, key in enumerate(keys[1:], 2))
         alone = [key for key, (_, _, by_itself) in zip(keys[1:], parts[1:]) if by_itself]
         free = f" {', '.join(alone)} {'needs' if len(alone) == 1 else 'need'} none of the others, so {'it starts' if len(alone) == 1 else 'they start'} at once." if alone else ""
         source.signed(run.key, f"{self.mark}Split into one ticket per PR. This ticket builds PR 1 only, \"{parts[0][0]}\". {rest}. Each is blocked by the one before.{free}")
         self.store.event(run, "split", parts=keys[1:])
+
+    def _size_part(self, source: Source, key: str, size: str) -> None:
+        """The estimate takes the size word for word. The size label, which picks the part's profile, takes it only where it reads as S, M or L."""
+        if size:
+            getattr(source, "set_estimate", lambda key, value: None)(key, size)
+        if named := size_named(size):
+            source.set_size(key, named)
 
     def in_order(self, repo: str, keys: list[str]) -> list[str]:
         return sorted(keys, key=lambda key: self.queue_place(repo, key))
