@@ -14,14 +14,14 @@ The criteria:
 
 {criteria}
 
-Save captures in `{run}/captures/`. In your report, under a `## Criteria` heading, write this table, with a row for each criterion that can be seen in the app, by its number:
+Save captures in `{run}/captures/`, and nothing else there: your scripts and logs go in a temporary folder outside it and the worktree. In your report, under a `## Criteria` heading, write this table, with a row for each criterion that can be seen in the app, by its number:
 
 | # | Criterion | Status | Capture | What was seen |
 |---|---|---|---|---|
 
 The status is one of:
 
-- `shown`: it works. Capture names the files in `{run}/captures/` that show it, comma separated.
+- `shown`: it works. Capture names the files that show it, comma separated, each by its name in `{run}/captures/` and not its full path.
 - `not shown`: the app ran and the criterion isn't met. Say what's missing under What was seen, as the builder works from it.
 - `couldn't run`: you couldn't get far enough to tell, such as for a login, MFA, a missing service, or Playwright or its browser not installing. Say why.
 

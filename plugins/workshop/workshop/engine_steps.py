@@ -49,6 +49,26 @@ class Steps:
         """The hidden tests' folder, where this step's agent is to be refused it: every agent of a run that writes them, but their writer."""
         return self.store.files(run) / hidden.FOLDER if step.get("id") != hidden.STEP and hidden.in_pipeline(run.pipeline) else None  # the fallback lead step has no id
 
+    def _left_problems(self, run: Run, step: dict[str, Any]) -> tuple[list[str], str, str]:
+        """What's wrong with what a step left, where code can check it: the problems, what to tell its agent, and why the run stops."""
+        report, files = self._report(run, step), self.store.files(run)
+        if wrong := self._hidden_problems(run, step):
+            listed = "\n".join(f"- {line}" for line in wrong)
+            told = f"Workshop checked your hidden tests and they can't be used yet:\n{listed}\nPut them right in `{files / hidden.FOLDER}`, keep the rest as it is, and write `{report}` again with its verdict."
+            return wrong, told, f"{step['id']} left hidden tests that can't be used: {' '.join(wrong)}"
+        if wrong := self._evidence_problems(run, step):
+            listed = "\n".join(f"- {line}" for line in wrong)
+            told = f"Workshop checked your report and it can't be used yet:\n{listed}\nPut it right in `{report}`, saving any capture it lacks, and keep the rest as it is."
+            return wrong, told, f"{step['id']} left a report that can't be used: {' '.join(wrong)} See {report}."
+        return [], "", ""
+
+    def _evidence_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
+        """What's wrong with the report the evidence step left."""
+        report = self._report(run, step)
+        if step["id"] != app_evidence.STEP or not report.exists():
+            return []
+        return app_evidence.problems(report.read_text(encoding="utf-8", errors="replace"), len(self._criteria(run)), self.store.files(run) / app_evidence.CAPTURES)
+
     def _hidden_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
         """What's wrong with the hidden tests their step left. None to check where it couldn't write them."""
         report = self._report(run, step)
@@ -64,13 +84,6 @@ class Steps:
     def _criteria(self, run: Run) -> list[str]:
         tasks = self.store.files(run) / "tasks.md"
         return app_evidence.wanted(tasks.read_text(encoding="utf-8", errors="replace") if tasks.exists() else "", self._built(run))
-
-    def _evidence_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
-        """What's wrong with the report the evidence step left."""
-        report = self._report(run, step)
-        if step["id"] != app_evidence.STEP or not report.exists():
-            return []
-        return app_evidence.problems(report.read_text(encoding="utf-8", errors="replace"), len(self._criteria(run)), self.store.files(run) / app_evidence.CAPTURES)
 
     def _keeps_skills(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether this agent starts with skills, which `--disable-slash-commands` takes away. Any prompt it can get that opens with one, a step, a repo or a workflow that relies on them keeps them."""
@@ -451,7 +464,7 @@ class Steps:
             self._keep_earlier(self.store.files(run) / PR_BODY)
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
-        run.loops.pop(f"{step['id']}~", None)  # and what's wrong with its hidden tests is said once more
+        run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
         if step["id"] == hidden.STEP and (earlier := self.store.files(run) / hidden.FOLDER).exists():
             shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
         if _sorts_findings(step):
@@ -534,10 +547,9 @@ class Steps:
             if run.phase:  # it asked something, or was sent back for its brief
                 return
         report = self._report(run, step)
-        if wrong := self._hidden_problems(run, step):  # after it was told once
-            raise Park(f"{step['id']} left hidden tests that can't be used: {' '.join(wrong)}")
-        if wrong := self._evidence_problems(run, step):  # after it was told once
-            raise Park(f"{step['id']} left a report that can't be used: {' '.join(wrong)} See {report}.")
+        wrong, _, why = self._left_problems(run, step)
+        if wrong:  # after it was told once
+            raise Park(why)
         if not step.get("read_only"):
             self._check_secrets(run, step)
         elif self._kept_edits(run, step):
@@ -614,17 +626,11 @@ class Steps:
                 return
             self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
-        if not run.loops.get(f"{step['id']}~") and (wrong := self._hidden_problems(run, step)):
+        wrong, told, _ = self._left_problems(run, step)
+        if wrong and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1
             run.started_at = self.clock()
-            listed = "\n".join(f"- {line}" for line in wrong)
-            self.tools.prompt(run.step_agent or run.agent, f"Workshop checked your hidden tests and they can't be used yet:\n{listed}\nPut them right in `{self.store.files(run) / hidden.FOLDER}`, keep the rest as it is, and write `{self._report(run, step)}` again with its verdict.")
-            return
-        if not run.loops.get(f"{step['id']}~") and (wrong := self._evidence_problems(run, step)):
-            run.loops[f"{step['id']}~"] = 1
-            run.started_at = self.clock()
-            listed = "\n".join(f"- {line}" for line in wrong)
-            self.tools.prompt(run.step_agent or run.agent, f"Workshop checked your report and it can't be used yet:\n{listed}\nPut it right in `{self._report(run, step)}`, saving any capture it lacks, and keep the rest as it is.")
+            self.tools.prompt(run.step_agent or run.agent, told)
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
