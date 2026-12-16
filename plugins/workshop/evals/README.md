@@ -268,7 +268,7 @@ The arms cost $3.73 and $3.67 in all, each under a $5 cap.
 - **Not separated.** The after arm changes one sentence, which both points at `brief.md` and says the step belongs there even with no `## Release steps` in the plan. So the numbers don't say which half did it.
 - **What 10 runs can't show.** 6/10 to 10/10 is four runs' difference. #508's 5/10 on the same prompt is in line with this before arm.
 
-2026-12-16, 10 runs of each case before and 10 after #583, Claude Code 2.1.350, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `bc3ea96`, run with `b70053a`'s harness. After is `71accc5` on its branch: `implement.md` has the builder go up a ladder before writing new code, and say where each new piece stopped. Each arm is run from an export of its commit.
+2026-12-16, 10 runs of each case before and 10 after #583, Claude Code 2.1.350, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `bc3ea96`, run with `b70053a`'s harness. After is `71accc5` on its branch: `implement.md` has the builder go up a ladder before writing new code, and say where each new piece stopped. Each arm ran from an export of the branch; the before arm's export differs from `b70053a` only in three test stubs.
 
 | Case, arm | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
