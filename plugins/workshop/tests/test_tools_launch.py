@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workshop import cost  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
 from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, token_env  # noqa: E402
 
@@ -60,7 +62,7 @@ class Profile(unittest.TestCase):
 
 class HiddenTests(unittest.TestCase):
     FOLDER = Path("/runs/x/hidden-tests")
-    RULES = [f"Read(//runs/x/hidden-tests/**)", f"Edit(//runs/x/hidden-tests/**)"]
+    RULES = [f"Read(//runs/x/hidden-tests/**)", f"Edit(//runs/x/hidden-tests/**)", "Bash(*hidden-tests*)"]
 
     def start(self, step, hidden_tests, work, before=None):
         launch = launch_profile(blocks()[step], work, skills=False, hidden_tests=hidden_tests)
@@ -79,7 +81,7 @@ class HiddenTests(unittest.TestCase):
         _, left = self.start("implement", self.FOLDER, work)
         flag, local = self.start("acceptance-tests", None, work, before=left)
         for deny in (flag, json.loads(local)["permissions"]["deny"]):
-            self.assertFalse(set(self.RULES) & set(deny))
+            self.assertFalse([rule for rule in deny if "hidden-tests" in rule])
             self.assertIn(f"Edit(/{work}/**)", deny)
 
     def test_without_the_step_the_settings_are_as_they_were(self):
@@ -87,6 +89,17 @@ class HiddenTests(unittest.TestCase):
         for deny in (flag, json.loads(local)["permissions"]["deny"]):
             self.assertFalse([rule for rule in deny if "hidden-tests" in rule])
         self.assertNotIn("permissions", launch_profile(blocks()["implement"], WORK, skills=False).settings)
+
+
+class Saw(unittest.TestCase):
+    def test_text_is_found_in_a_session_or_its_subagents_since_then(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": tempfile.mkdtemp()}):
+            below = cost.transcripts(WORK) / "s" / "subagents"
+            below.mkdir(parents=True)
+            (below / "a.jsonl").write_text('{"content": "c4n4ry"}\n')
+            self.assertTrue(Tools().saw(WORK, 0, "c4n4ry"))
+            self.assertFalse(Tools().saw(WORK, 0, "other"))
+            self.assertFalse(Tools().saw(WORK, (below / "a.jsonl").stat().st_mtime + 1, "c4n4ry"))
 
 
 class Started(unittest.TestCase):

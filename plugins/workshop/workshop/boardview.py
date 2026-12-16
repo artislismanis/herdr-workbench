@@ -49,7 +49,7 @@ TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
 COMPANIONS = ("notes.json", "replies.json", "proposals.json")  # what the last agent writes beside its report, round by round
-FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "ask.md": "the open question", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
+FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "security-notes.json": "line notes", "ask.md": "the open question", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
@@ -845,7 +845,7 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
     return " " + ("  " if not in_stage else "└ " if last else "├ ")
 
 
-STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack"}  # written by or for that step, beside its report
+STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security"}  # written by or for that step, beside its report
 SELF_REVIEW_FILES = ("rework-plan.md", "pr-context.md")  # your review after the last step writes these
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
 
@@ -891,7 +891,8 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
     homed = {path for paths in placed.values() for path in paths}
     lines = ticket_rows(run, sorted((path for path in reports if path not in owned and path not in homed), key=lambda path: not path.endswith("/brief.md")), staged, room)
     # Only workshop's own prompts and proposing steps are asked for these, so a step of your own after them doesn't take them.
-    writes_notes = max((index for index, step in enumerate(steps) if step["kind"] == "agent" and (shipped(step.get("prompt", "")) or step.get("proposes"))), default=-1)
+    # security runs after the review and writes none, so it doesn't take the review's either.
+    writes_notes = max((index for index, step in enumerate(steps) if step["kind"] == "agent" and (shipped(step.get("prompt", "")) and step["prompt"] != "security.md" or step.get("proposes"))), default=-1)
     groups = stage_groups(steps)
     starts = {indexes[0]: indexes for indexes in groups}
     ends = {indexes[-1] for indexes in groups}

@@ -1,0 +1,49 @@
+name: prompt-evals-security
+# Runs the security prompt on a change with a planted hole and a sound one, when security.md, its evals, the code
+# they build on or the harness change.
+# Once a pull request, when it's marked ready for review or labeled `evals`, and not on every push (#424).
+on:
+  pull_request:
+    types: [ready_for_review, labeled]
+    paths:
+      - "plugins/workshop/workshop/prompts/security.md"
+      - "plugins/workshop/evals/security/**"
+      - "plugins/workshop/evals/ai-review/fixture/**"
+      - "plugins/workshop/evals/run.sh"
+      - "plugins/workshop/evals/score.py"
+      - "plugins/workshop/evals/merge.py"
+      - "plugins/workshop/evals/cache.py"
+      - "plugins/workshop/evals/check.py"
+      - "plugins/workshop/evals/render.py"
+      - "plugins/workshop/evals/severity.md"
+      - ".github/workflows/prompt-evals.yml"
+      - ".github/workflows/prompt-evals-security.yml"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to run it with. Blank for the security step's own."
+      effort:
+        description: "Effort level. Blank for the security step's own."
+      runs:
+        description: "Runs a case. 3 for a measurement."
+        default: "1"
+      fresh:
+        description: "Run every case, reusing no stored result."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    # Another label starts nothing.
+    if: github.event.action != 'labeled' || github.event.label.name == 'evals'
+    uses: ./.github/workflows/prompt-evals.yml
+    with:
+      step: security
+      model: ${{ inputs.model }}
+      effort: ${{ inputs.effort }}
+      runs: ${{ inputs.runs }}
+      fresh: ${{ inputs.fresh || false }}
+    secrets: inherit
