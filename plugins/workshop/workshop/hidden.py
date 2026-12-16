@@ -28,10 +28,18 @@ def is_rule(rule: str) -> bool:
 
 
 def done_lines(tasks: str) -> list[str]:
-    """The top-level bullets under the task list's first `## Done…` or `## What done…` heading, each with the lines that carry it on."""
+    """The top-level bullets under the task list's first `## Done…` or `## What done…` heading, each with the lines that carry it on. In a table, the first cell of each row under its header."""
     heading = re.search(r"^##[ \t]+((?:what )?done\b.*)$", tasks, re.MULTILINE | re.IGNORECASE)
     found: list[str] = []
+    table = False  # past a table's `|---|` row. `section` drops blank lines, so only other text ends it
     for line in section(tasks, heading[1].strip().lower()) if heading else []:
+        if line.startswith("|"):
+            if re.fullmatch(r"[|:\- \t]+", line):
+                table = True
+            elif table:
+                found.append(re.split(r"(?<!\\)\|", line)[1].replace("\\|", "|").strip())
+            continue
+        table = False
         if bullet := re.match(r"(?:[-*+]|\d+[.)])\s+(.*)", line):
             found.append(bullet[1].strip())
         elif found and line[0].isspace():

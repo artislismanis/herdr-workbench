@@ -117,6 +117,13 @@ class Written(Case):
         self.assertIn("take all test code out", self.tools.prompts[-1][1])
         self.assertEqual(self.finish(run, f"{CODE}\nVERDICT: READY\n").status, "parked")
 
+    def test_a_test_may_quote_the_ticket_the_builder_reads(self):
+        run = self.writing()
+        ticket = "A locked account stays locked for a day."
+        (self.kept() / "brief.md").write_text(f"# DE-1\n\n{ticket}\n", encoding="utf-8")
+        self.leave(GOOD, code=f'''    """\n    {ticket}\n    """''')
+        self.assertEqual(self.finish(run, f"{ticket}\n\nVERDICT: READY\n").current["id"], "implement")
+
     def test_a_new_round_starts_without_the_last_ones_tests(self):
         run = self.writing()
         self.leave(GOOD[:1])
@@ -157,6 +164,8 @@ class Problems(Case):
         for heading in ("Done when", "Done looks like", "What done looks like", "Done looks like, and the test that shows each part"):
             with self.subTest(heading=heading):
                 self.assertEqual(hidden.done_lines(f"## {heading}\n\n- a\n+ b\n  - nested\n* c\n1. d\n2) e\n\n## Risks\n\n- no\n"), ["a", "b - nested", "c", "d", "e"])
+        table = "## Done looks like\n\n| Outcome | Test |\n| :--- | ---: |\n| a `x\\|y` | one |\n\n| b | two |\n\n## Risks\n\n| R | S |\n|---|---|\n| no | no |\n"
+        self.assertEqual(hidden.done_lines(table), ["a `x|y`", "b"])
         self.assertEqual(hidden.done_lines("## Risks\n\n- no\n"), [])
         self.assertIn("Done line 1 has neither", self.found([{"line": 2, "reason": "r"}], tasks="## Done looks like\n\n- a\n- b\n")[0])
 
