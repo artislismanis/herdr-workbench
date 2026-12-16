@@ -9,6 +9,7 @@ from .cost import breakdown, total
 from .engine_base import BUDGET_NOTICE, Park, SETTINGS, STOPS, _same_json, hooks_of
 from .quarantine import label_for, latest, outcomes, standing, streak
 from .shell import write_private
+from .sources import owner
 from .store import Run
 from .tools import SHARED_SETTINGS
 
@@ -70,7 +71,7 @@ class Safety:
             reasons = streak(found)
             if not limit or not found or found[-1][0] != "failed" or len(reasons) < limit:
                 return
-            label = getattr(self.source_for(run), "label", "")  # a folder of intent files has none
+            label = getattr(owner(self.source_for(run), run.key)[0], "label", "")  # a folder of intent files has none
             if label:
                 self.source_for(run).tag(run.key, label_for(label))
             self.store.event(run, "quarantined", runs=len(reasons), reasons=reasons)
@@ -85,7 +86,7 @@ class Safety:
         if outcome not in ("success", "skip"):
             return
         source = self.source_for(run)
-        if label := getattr(source, "label", ""):
+        if label := getattr(owner(source, run.key)[0], "label", ""):
             if label_for(label) not in source.labels(run.key):
                 return  # you took it off, which already started the count again
             source.untag(run.key, label_for(label))

@@ -70,6 +70,12 @@ class Validate(unittest.TestCase):
         [heading] = re.findall(r"heading that is exactly `## ([^`]+)`", contract_text("tasks.md").partition(MARK)[2])
         self.assertEqual(hidden.done_lines(f"## {heading}\n\n- a\n"), ["a"])
 
+    def test_no_shipped_pipeline_or_profile_cell_has_the_evidence_step(self):
+        empty = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": empty, "WORKSHOP_PROMPTS": empty, "WORKSHOP_REPOS": empty}):
+            built = [load(f.stem) for f in SHIPPED.glob("*.toml")] + [pipeline for _, pipeline, _ in profiles.table({}).values()]
+        self.assertNotIn("evidence", {s["id"] for pipeline in built for s in pipeline["steps"]})
+
     def test_only_a_step_that_proposes_can_learn(self):
         self.rejects({"name": "x", "steps": [agent(learns=True)]}, "learns needs proposes")
         validate({"name": "x", "steps": [agent(learns=True, proposes=True)]})
@@ -79,6 +85,12 @@ class Validate(unittest.TestCase):
             steps = load(f"sweep-{name}")["steps"]
             self.assertTrue(steps[-1]["proposals"])
             self.assertTrue(steps[-2]["read_only"] and steps[-2]["proposes"])
+
+    def test_a_cell_can_insert_the_evidence_step_after_proof(self):
+        steps = profiles.build("M-low", {"insert": {"evidence": "proof"}})["steps"]
+        ids = [s["id"] for s in steps]
+        self.assertEqual(ids[ids.index("proof") + 1], "evidence")
+        self.assertEqual(steps[ids.index("evidence")]["output"], "app-evidence.md")
 
     def test_every_shipped_gate_asks_a_plain_question(self):
         for name in ("gated", "prepare", "sweep-deps", "sweep-docs", "sweep-backlog", "sweep-logs", "sweep-learn"):
@@ -152,6 +164,7 @@ class Validate(unittest.TestCase):
         self.assertEqual(found, {
             "tasks": ("opus", "high", "", False),
             "acceptance-tests": ("opus", "medium", "", True),
+            "evidence": ("sonnet", "medium", "", True),
             "implement": ("sonnet", "medium", "opus", True),
             "ai-review": ("opus", "high", "", True),
             "security": ("opus", "high", "", True),
@@ -369,6 +382,14 @@ class Prompts(unittest.TestCase):
             for words in ("`{run}/evidence.md` exists, judge every acceptance criterion yourself", "red for the wrong reason"):
                 self.assertIn(words, text, name)
             self.assertNotIn("implement.md", text, name)  # it holds the builder's own verdicts
+
+    def test_building_and_fixing_go_up_the_ladder_before_new_code(self):
+        ladder = "Before you write new production code, go up this ladder and take the first rung that does the job: code this repo already has, the standard library, the platform it runs on, a dependency the repo already has, one line of your own, and only then the least new code that works. The ladder is about production code only: it never cuts validation, error handling, security or accessibility, nor any test the change needs. In your report, say which rung each new piece of code stopped at."
+        for name in ("implement.md", "fix.md", "fix-qa.md", "fix-proof.md", "fix-ci.md", "fix-copilot.md", "fix-commit.md"):
+            with self.subTest(name=name):
+                self.assertIn(ladder, prompt_text(name))
+                (self.mine / name).write_text("Do it our way.\n")
+                self.assertNotIn("ladder", prompt_text(name))
 
     def test_the_task_list_says_whether_its_a_bug(self):
         (self.mine / "tasks.md").write_text("Plan it.\n")

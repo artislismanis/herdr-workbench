@@ -29,17 +29,23 @@ JS_LIKE = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
 
 
-def criteria(text: str) -> list[dict[str, str]] | None:
-    """The rows under `## Acceptance criteria`: each one's criterion, status, evidence and the line as written. None where there's no table."""
-    lines = [line.strip() for line in section(text, "acceptance criteria") if line.strip().startswith("|")]
+def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[str]]] | None:
+    """The rows under this heading's table with these columns: each line as written, and its cells. None where there's no such table."""
+    lines = [line.strip() for line in section(text, heading) if line.strip().startswith("|")]
     cells = [[cell.strip() for cell in CELL.split(line.removeprefix("|").removesuffix("|"))] for line in lines]
-    head = next((n for n, row in enumerate(cells) if [cell.strip("*").lower() for cell in row] == ["criterion", "status", "evidence"]), None)
+    head = next((n for n, row in enumerate(cells) if [cell.strip("*").lower() for cell in row] == columns), None)
     if head is None:
         return None
+    return [(line, row) for line, row in zip(lines[head + 1:], cells[head + 1:]) if not all(re.fullmatch(r":?-+:?", cell) for cell in row)]
+
+
+def criteria(text: str) -> list[dict[str, str]] | None:
+    """The rows under `## Acceptance criteria`: each one's criterion, status, evidence and the line as written. None where there's no table."""
+    found_rows = table(text, "acceptance criteria", ["criterion", "status", "evidence"])
+    if found_rows is None:
+        return None
     rows = []
-    for line, row in zip(lines[head + 1:], cells[head + 1:]):
-        if all(re.fullmatch(r":?-+:?", cell) for cell in row):
-            continue
+    for line, row in found_rows:
         criterion, status, *evidence = [*row, "", ""][: max(3, len(row))]
         found = "|".join(evidence).strip().strip("|").strip()
         rows.append({"criterion": criterion, "status": status.strip("*`").strip().lower(), "evidence": "" if found.lower() in NOTHING else found, "line": line})
