@@ -1077,6 +1077,10 @@ class Tools:
     def refused(self, work: Path, since: float) -> list[str]:
         return cost.refused(cost.transcripts(work), since)
 
+    def saw(self, work: Path, since: float, text: str) -> bool:
+        """Whether this text is anywhere in what an agent's sessions in this checkout hold since then."""
+        return any(text in path.read_text(encoding="utf-8", errors="replace") for path in cost.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)
+
     def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
         return cost.unread(cost.transcripts(work), since)
@@ -1153,6 +1157,10 @@ class Tools:
                 inside = (Path(folder) / entry for folder, folders, names in os.walk(path) for entry in [*names, *(f for f in folders if (Path(folder) / f).is_symlink())])
                 found.update(at for file in inside if (at := file.relative_to(work).as_posix()) not in held)
         return sorted(found)
+
+    def ignored(self, work: Path, paths: list[str]) -> list[str]:
+        """Which of these files git ignores, so they're never committed."""
+        return _names(work, "ls-files", "-o", "-i", "--exclude-standard", "--", *(f":(literal){path}" for path in paths))
 
     def lay_tree(self, work: Path, before: str, after: str) -> None:
         """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""

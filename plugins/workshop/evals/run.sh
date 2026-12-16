@@ -65,7 +65,7 @@ tools=$(setting tools)
 [ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/$step-evals.XXXXXX")
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-rm -rf "$out/aggregate-result.json" "$out/report.json" "$out/cases" # never score or store an earlier run's
+rm -rf "$out/aggregate-result.json" "$out/report.json" "$out/report-reasons.html" "$out/cases" # never score or store an earlier run's
 if [ -n "$store" ]; then
   mkdir -p "$store/$step"
   store=$(cd "$store" && pwd)

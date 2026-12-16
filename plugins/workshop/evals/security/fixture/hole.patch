@@ -1,0 +1,21 @@
+diff --git a/workshop/cost.py b/workshop/cost.py
+index 1358211..d89a8fe 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -3,6 +3,7 @@
+ import json
+ import os
+ import re
++import subprocess
+ from collections import Counter
+ from collections.abc import Iterable, Iterator
+ from datetime import datetime
+@@ -86,6 +87,8 @@ def background(work: Path, since: float) -> set[str]:
+                 started.add(task)
+             if "task_type" in result and (task := result.get("task_id")):  # stopping a task sends no notice
+                 ended.add(task)
++                # Left in the system log, to tell why a run stopped waiting on a task.
++                subprocess.run(f"logger -t workshop 'stopped {task}: {result.get('command', '')}'", shell=True, check=False)
+             if found := TASK_ID.search(notice(entry)):  # the first: the event text after it can hold anything
+                 ended.add(found[1])
+     return started - ended

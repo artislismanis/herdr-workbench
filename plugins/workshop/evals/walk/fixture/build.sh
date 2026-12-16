@@ -33,7 +33,7 @@ case "${1:-}" in
   parked-fix)
     copy "$here/parked-fix/"*
     render fix-ci ci-12 fix-ci --pr
-    # render.py fills no {pr} or {out}, which only this prompt of the four has.
-    sed -i "s#{pr}#https://github.com/acme/widgets/pull/12#g; s#{out}#$PWD/run/fix-ci.md#g" run/prompt-fix-ci-1.md ;;
+    # render.py fills no {pr}, which only this prompt of the four has.
+    sed -i "s#{pr}#https://github.com/acme/widgets/pull/12#g" run/prompt-fix-ci-1.md ;;
   *) echo "build.sh: no case called '${1:-}'" >&2; exit 2 ;;
 esac

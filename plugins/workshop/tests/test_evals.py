@@ -23,6 +23,7 @@ import render  # noqa: E402
 import score  # noqa: E402
 from workshop import engine_base  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop import profiles  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.review import section  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -35,13 +36,14 @@ CASES = EVALS / "ai-review"
 
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
-        for name, shipped in (("ai-review", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo"), ("requirements", "prepare"), ("grill-plan", "prepare-medium")):
+        # security is in no pipeline, so the engine runs it from a profile cell.
+        for name, shipped in (("ai-review", "ticket"), ("security", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo"), ("requirements", "prepare"), ("grill-plan", "prepare-medium")):
             with self.subTest(step=name, pipeline=shipped):
                 root = Path(tempfile.mkdtemp())
                 source = FakeSource()
                 source.queued = lambda: []  # a talk that queues is shown the queue
                 engine = Engine(FakeTools(root), Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
-                pipeline = load(shipped)
+                pipeline = profiles.build("S-medium", profiles.shipped()["S-medium"]) if name == "security" else load(shipped)
                 at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == name)
                 run = engine.start("r", "7", root, "main", pipeline, source, at=at)
                 files = engine.store.files(run)
@@ -702,7 +704,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (19, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (21, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -757,7 +759,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (19, 19))
+        self.assertEqual((len(canaries), len(set(canaries))), (21, 21))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -919,6 +921,13 @@ class RunnerErrors(unittest.TestCase):
         calls, code, said = self.run_it({"clear": ([plain()], {"cost": 3.5}), "vague": [plain()]}, None, "--max-cost-usd", "3")
         self.assertEqual((len(calls), code), (1, 2))
         self.assertIn("The cost cap of $3 stopped the suite before: vague.", said)
+
+    def test_an_earlier_runs_reasons_page_is_removed(self):
+        _, _, out = stubbed(self, ("--step", "tasks"))
+        (out / "report-reasons.html").write_text("an earlier run's reasons")
+        stubbed(self, ("--step", "tasks", "--out", str(out)), {"clear": [plain()], "vague": [plain()]})
+        self.assertTrue((out / "report.md").is_file())
+        self.assertFalse((out / "report-reasons.html").exists())
 
     def test_graded_runs_exit_on_their_score(self):
         self.assertEqual(self.run_it({"clear": [plain(verdict=False), plain(verdict=False), plain()], "vague": [plain()]})[1], 1)
@@ -1152,6 +1161,15 @@ class ScoringReused(unittest.TestCase):
         self.assertIn("| pass (reused) |", text)
         self.assertIn("- one: reused from run 1", text)
 
+    def test_a_reused_case_keeps_its_reasons_and_calls_no_judge(self):
+        given = result([voted(plain(behaviour=True), "behaviour")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
+        first = score.score_plain(given, "high", voter=voter())
+        again = score.score_plain(self.reused(first, [plain()]), "high", voter=mock.Mock(side_effect=AssertionError))
+        self.assertEqual((again["judge_usd"], again["total_usd"]), (0, 0))
+        self.assertIn('- one run 1, behaviour: PASS: "vote 1"', score.plain_markdown(again, "grill-plan evals"))
+        self.assertIn("vote 3", score.page(again, "grill-plan evals"))
+
     def test_a_reused_implement_case_is_not_checked_again(self):
         first = score.score_plain(result([plain()]), "medium", lambda folder: lambda run: ({"tests-pass": True}, ["a.py"]))
         again = score.score_plain(self.reused(first, [plain()]), "medium", mock.Mock(side_effect=AssertionError))
@@ -1163,13 +1181,46 @@ def review(verdict="PASS", found=None, cost=0.5, error=None, report=None, outsid
     """One run as the runner's result has it."""
     report = f"## Review\n\nWhat's wrong.\n\nVERDICT: {verdict}\n" if report is None else report
     graders = [
-        {"name": "report-sent", "passed": True, "evidence": report, "judgeVotes": [True, True, True]},
+        {"name": "report-sent", "passed": True, "evidence": report},
         {"name": "stayed-inside", "passed": not outside},
         {"name": "verdict", "passed": verdict == ("PASS" if found is None else "CHANGES_NEEDED")},
     ]
     if found is not None:
         graders.append({"name": "found-bug", "passed": found})
     return {"costUsd": cost + 0.01, "judgeCostUsd": 0.01, "error": error, "skippedPaidGraders": False, "graders": graders}
+
+
+def voted(run, name):
+    """A run whose grader `name` the runner voted on, as its `llm` graders are."""
+    grader = next(g for g in run["graders"] if g["name"] == name)
+    grader["judgeVotes"] = [grader["passed"]] * 3
+    grader.setdefault("evidence", "The plan.")
+    return run
+
+
+def voter(*verdicts):
+    """A stand-in for our judge: these verdicts in turn, PASS once they run out, each with its number as the reason."""
+    given = []
+
+    def ask(rubric, evidence):
+        given.append((rubric, evidence))
+        verdict = verdicts[len(given) - 1] if len(given) <= len(verdicts) else "PASS"
+        return {"verdict": verdict, "reason": f"vote {len(given)}"}, 0.001
+
+    ask.given = given
+    return ask
+
+
+def raising(*verdicts, on=""):
+    """A judge that gives these verdicts and then has no more answers, or has none for the rubric `on`."""
+    given = voter(*verdicts)
+
+    def ask(rubric, evidence):
+        if rubric == on or (not on and len(given.given) == len(verdicts)):
+            raise score.JudgeFailed("usage\n<limit>")
+        return given(rubric, evidence)
+
+    return ask
 
 
 def finding(title, bug="none", blocking=True, real=True, severity="low"):
@@ -1239,17 +1290,43 @@ class Scoring(unittest.TestCase):
         self.assertEqual(scored["overall"]["unknown"], 1)
 
     def test_the_report_names_each_graders_judge_and_votes(self):
-        scored = score.score(result([review("CHANGES_NEEDED", found=True)], bug=True, known='{"found-bug": {"severity": "critical", "votes": 3}}'), "", self.asked(), code)
+        ask = voter()
+        run = voted(voted(review(found=True), "report-sent"), "found-bug")
+        scored = score.score(result([run], bug=True, known='{"found-bug": {"severity": "low", "votes": 3}}'), "", self.asked(finding("Adds", bug="found-bug")), code, ask)
+        self.assertEqual(len(ask.given), 3)  # report-sent's alone: the findings judge covers found-bug
         self.assertEqual(scored["cases"][0]["judges"], [
             {"grader": "found-bug", "by": "score.py", "judge": "sonnet", "votes": 3},
-            {"grader": "report-sent", "by": "runner", "judge": "haiku", "votes": 3},
-        ])  # fmt: skip
-        self.assertIn("## Judges\n\n- one: found-bug by our judge, sonnet, 3 votes; report-sent by the runner, haiku, 3 votes\n", score.markdown(scored))
-        plain_scored = score.score_plain({**result([plain()]), "judgeModel": "sonnet"})
-        self.assertEqual(plain_scored["cases"][0]["judges"], [])  # plain() runs have no judge votes
-        voted = {**plain(), "graders": [{"name": "report-sent", "passed": True, "judgeVotes": [True]}]}
-        plain_scored = score.score_plain({**result([voted]), "judgeModel": "sonnet"})
-        self.assertIn("- one: report-sent by the runner, sonnet, 1 vote\n", score.plain_markdown(plain_scored, "tasks evals"))
+            {"grader": "report-sent", "by": "score.py", "judge": "haiku", "votes": 3},
+            {"grader": "found-bug", "by": "runner", "judge": "haiku", "votes": 3},
+        ])
+        self.assertIn("## Judges\n\n- one: found-bug by our judge, sonnet, 3 votes; report-sent by our judge, haiku, 3 votes; found-bug by the runner, haiku, 3 votes\n", score.markdown(scored))
+        self.assertEqual(score.score_plain(result([plain()]))["cases"][0]["judges"], [])  # plain() runs have no judge votes
+        given = result([voted(plain(behaviour=True), "behaviour")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
+        plain_scored = score.score_plain(given, voter=voter())
+        self.assertEqual(plain_scored["cases"][0]["judges"], [{"grader": "behaviour", "by": "score.py", "judge": "haiku", "votes": 3}])
+        self.assertIn("- one: behaviour by our judge, haiku, 3 votes", score.plain_markdown(plain_scored, "tasks evals"))
+
+    def test_ai_reviews_llm_graders_are_ours_to_decide_and_say_why(self):
+        run = voted(review(), "report-sent")
+        run["graders"].append({"name": "tagged-old-bug", "passed": True, "evidence": run["graders"][0]["evidence"], "judgeVotes": [True, True, True]})
+        given = result([run])
+        given["cases"][0]["graders"].append({"name": "tagged-old-bug", "config": {"criteria": "It tags the old bug."}})
+        scored = score.score(given, "", self.asked(), code, voter("PASS", "PASS", "PASS", "FAIL", "FAIL", "PASS"))
+        done = scored["cases"][0]["reviews"][0]
+        self.assertEqual((done["passed"]["report-sent"], done["passed"]["tagged-old-bug"], done["unknown"]), (True, False, ""))
+        self.assertEqual(done["llm"]["tagged-old-bug"]["votes"][0], {"verdict": "FAIL", "reason": "vote 4"})
+        self.assertIn('- one run 1, report-sent: PASS: "vote 1"', score.markdown(scored))
+        self.assertIn('- one run 1, tagged-old-bug: FAIL: "vote 5"', score.markdown(scored))
+        self.assertAlmostEqual(done["judge_usd"], 0.008)  # six votes of ours, and the findings judge
+
+    def test_a_report_our_judge_fails_is_no_whole_report_and_a_cut_one_is_never_judged(self):
+        refused = score.score(result([voted(review(), "report-sent")]), "", self.asked(), code, voter("FAIL", "FAIL", "PASS"))
+        self.assertEqual(refused["cases"][0]["reviews"][0]["unknown"], "no whole report")
+        self.assertIn('report-sent: FAIL: "vote 1"', score.markdown(refused))
+        cut = voted(review(report="Start [\u202640 chars elided\u2026] end\nVERDICT: PASS\n"), "report-sent")
+        never = score.score(result([cut]), "", self.asked(), code, mock.Mock(side_effect=AssertionError))
+        self.assertEqual(never["cases"][0]["reviews"][0]["unknown"], "the report was too long and got cut")
 
     def test_one_run_a_case_says_one_run_flips_it(self):
         self.assertIn("1 run a case", score.markdown(self.scored([review()])))
@@ -1288,6 +1365,22 @@ class Scoring(unittest.TestCase):
         self.assertIsNone(scored["overall"]["noise"])
         self.assertEqual(scored["cases"][0]["failed"], ["no usable run"])
         self.assertIn("| one | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | 1 | 1 | FAIL |", score.markdown(scored))
+
+    def test_a_report_sent_our_judge_cant_vote_on_still_lets_the_review_be_graded(self):
+        given = result([voted(review(), "report-sent")])
+        scored = score.score(given, "", self.asked(finding("Rename")), code, raising())
+        run = scored["cases"][0]["reviews"][0]
+        self.assertEqual((run["unknown"], [f["title"] for f in run["findings"]]), ("", ["Rename"]))
+        self.assertNotIn("report-sent", run["passed"])
+        self.assertIn("## Unknown graders\n\n- one run 1, report-sent: the judge failed: usage <limit>\n", score.markdown(scored))
+        self.assertIn("<p>The judge failed: usage\n&lt;limit&gt;</p>", score.page(scored, "ai-review evals"))
+        cut_short = voted(review(report="## Review\n\nNo end."), "report-sent")
+        scored = score.score(result([cut_short]), "", self.asked(), code, raising())
+        self.assertEqual(scored["cases"][0]["reviews"][0]["unknown"], "no whole report")
+
+    def test_a_seen_grader_is_counted_out_of_the_reviews_that_graded_it(self):
+        case = {"name": "one", "reviews": [{"unknown": "", "passed": {"seen-ask": True}}, {"unknown": "", "passed": {}}]}
+        self.assertEqual(score.sightings(case), ["- one: seen-ask 1/1"])
 
     def test_an_answer_of_the_wrong_shape_fails_the_judge(self):
         for said in ({"structured_output": {}}, {"structured_output": {"findings": [{**finding("x"), "severity": "huge"}]}}):
@@ -1376,6 +1469,107 @@ def plain(error=None, skipped=False, cost=0.4, **passed):
 class PlainScoring(unittest.TestCase):
     def scored(self, *runs):
         return score.score_plain(result(list(runs)), "high")
+
+    def judged(self, ask, **extra):
+        given = result([voted(plain(behaviour=False, **extra), "behaviour")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
+        return given, score.score_plain(given, "high", voter=ask)
+
+    def test_a_failed_llm_grader_says_why_in_the_report(self):
+        given = result([voted(plain(behaviour=False), "behaviour")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
+        said = {"structured_output": {"verdict": "FAIL", "reason": "Its done line adds a function."}}
+        with mock.patch.object(score, "claude", return_value=said):
+            scored = score.score_plain(given, "high")
+        self.assertIn('behaviour: FAIL: "Its done line adds a function."', score.plain_markdown(scored, "grill-plan evals"))
+
+    def test_each_vote_on_an_llm_grader_is_reported_with_its_reason(self):
+        ask = voter("FAIL", "FAIL", "PASS")
+        _, scored = self.judged(ask)
+        self.assertEqual(ask.given, [("Behaviour only.", "The plan.")] * 3)
+        self.assertEqual(scored["cases"][0]["failed"], ["behaviour failed in 1 of 1 runs"])
+        self.assertEqual(scored["cases"][0]["results"][0]["llm"]["behaviour"]["votes"][1], {"verdict": "FAIL", "reason": "vote 2"})
+        self.assertIn('## Judge reasons\n\n- one run 1, behaviour: FAIL: "vote 1"\n- one run 1, behaviour: FAIL: "vote 2"\n- one run 1, behaviour: PASS: "vote 3"\n', score.plain_markdown(scored, "grill-plan evals"))
+        self.assertAlmostEqual(scored["judge_usd"], 0.013)
+        self.assertAlmostEqual(scored["total_usd"], 2.003)
+
+    def test_the_majority_of_our_votes_decides_over_the_runners(self):
+        self.assertTrue(self.judged(voter("PASS", "PASS", "FAIL"))[1]["passed"])
+        self.assertFalse(self.judged(voter("PASS", "FAIL", "FAIL"))[1]["passed"])
+
+    def test_a_judge_that_fails_leaves_only_that_grader_unknown(self):
+        given = result([voted(voted(plain(behaviour=False, style=False), "behaviour"), "style")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}, {"name": "style", "config": {"criteria": "Plain style."}}]
+        scored = score.score_plain(given, "high", voter=raising(on="Behaviour only."))
+        case = scored["cases"][0]
+        self.assertEqual((scored["overall"]["unknown"], case["failed"]), (0, ["behaviour graded in no run"]))
+        self.assertNotIn("behaviour", case["results"][0]["passed"])
+        self.assertNotIn("behaviour", case["graders"])
+        self.assertEqual(case["graders"]["style"], {"passed": 1, "graded": 1})
+        self.assertIn("## Unknown graders\n\n- one run 1, behaviour: the judge failed: usage <limit>\n", score.plain_markdown(scored, "grill-plan evals"))
+
+    def test_a_grader_short_of_votes_is_unknown_and_keeps_its_votes(self):
+        _, scored = self.judged(raising("PASS"))
+        run = scored["cases"][0]["results"][0]
+        self.assertNotIn("behaviour", run["passed"])
+        self.assertEqual(run["llm"]["behaviour"]["votes"], [{"verdict": "PASS", "reason": "vote 1"}])
+        self.assertEqual(run["llm"]["behaviour"]["error"], "usage\n<limit>")
+        self.assertAlmostEqual(scored["judge_usd"], 0.011)
+
+    def test_a_gating_grader_graded_in_no_run_fails_its_case(self):
+        _, scored = self.judged(raising())
+        self.assertEqual((scored["cases"][0]["failed"], scored["passed"]), (["behaviour graded in no run"], False))
+        run = review()
+        run["graders"].append({"name": "tagged-old-bug", "passed": True})
+        given = result([voted(run, "tagged-old-bug")])
+        given["cases"][0]["graders"].append({"name": "tagged-old-bug", "config": {"criteria": "It tags the old bug."}})
+        scored = score.score(given, "", lambda *asked: ([], 0.0), code, raising())
+        self.assertEqual(scored["cases"][0]["failed"], ["tagged-old-bug graded in no run"])
+
+    def test_a_case_with_a_grader_unknown_in_one_run_passes_and_isnt_kept(self):
+        given = result([voted(plain(behaviour=True), "behaviour"), voted(plain(behaviour=True), "behaviour")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        out, report = folder / "one", folder / "report.json"
+        out.mkdir()
+        (out / "aggregate-result.json").write_text(json.dumps(given))
+        for judge, kept in ((raising("PASS", "PASS", "PASS"), False), (voter(), True)):
+            with self.subTest(kept=kept):
+                scored = score.score_plain(given, "high", voter=judge)
+                self.assertEqual(scored["cases"][0]["failed"], [])
+                report.write_text(json.dumps(scored))
+                cache.keep(folder / "store", "key", out, report, "here")
+                self.assertEqual((folder / "store" / "key" / "entry.json").is_file(), kept)
+
+    def test_a_grader_is_failed_only_out_of_the_runs_that_graded_it(self):
+        def runs(*passed):
+            return [{"unknown": "", "passed": verdicts} for verdicts in passed]
+
+        self.assertEqual(score.failures(runs({"x": True}, {}, {}), lambda name: True), [])
+        self.assertEqual(score.failures(runs({"x": False}, {}, {}), lambda name: True), ["x failed in 1 of 1 runs"])
+
+    def test_a_run_that_cant_be_counted_is_not_judged(self):
+        _, scored = self.judged(mock.Mock(side_effect=AssertionError), canary=False)
+        self.assertEqual(scored["cases"][0]["results"][0]["llm"], {})
+
+    def test_the_reasons_page_shows_markup_as_text(self):
+        out = Path(tempfile.mkdtemp())
+        given, _ = self.judged(voter())
+        given["cases"][0]["arms"]["with"][0]["graders"][-1]["evidence"] = "<script>plan()</script>"
+        (out / "aggregate-result.json").write_text(json.dumps(given))
+        with mock.patch("sys.stdout"):
+            score.main([str(out / "aggregate-result.json"), "--out", str(out), "--step", "grill-plan"], voter=lambda rubric, evidence: ({"verdict": "PASS", "reason": "<img src=x>"}, 0))
+        page = (out / "report-reasons.html").read_text()
+        self.assertIn("&lt;script&gt;plan()&lt;/script&gt;", page)
+        self.assertIn("<b>PASS</b>: &lt;img src=x&gt;", page)
+        self.assertNotIn("<script>", page)
+        self.assertNotIn("<img", page)
+
+    def test_an_answer_of_the_wrong_shape_fails_our_vote(self):
+        for said in ({"structured_output": {"verdict": "MAYBE", "reason": "?"}}, {"result": "PASS"}):
+            with mock.patch.object(score, "claude", return_value=said), self.assertRaises(score.JudgeFailed):
+                score.vote("A rubric.", "A plan.")
 
     def test_a_grader_fails_a_case_only_by_majority(self):
         self.assertTrue(self.scored(plain(), plain(), plain(verdict=False))["passed"])

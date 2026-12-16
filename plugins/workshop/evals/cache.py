@@ -111,6 +111,9 @@ def keep(store: Path, hit: str, out: Path, report: Path, source: str) -> None:
     scored = next((case for case in cases if case["name"] == out.name), None)
     if result.get("partial") or not scored or scored["failed"] or scored["unknown"]:
         return
+    runs = scored.get("reviews", scored.get("results", []))  # ai-review's, or another step's
+    if any(said.get("error") for run in runs for said in run.get("llm", {}).values()):  # a grader our judge couldn't decide
+        return
     entry = store / hit
     shutil.rmtree(entry, ignore_errors=True)
     entry.mkdir(parents=True)
