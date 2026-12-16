@@ -241,7 +241,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # auto_approve = ["ticket"]   # default: none. Sources whose automatic-approval eligibility `workshop stats` shows:
 #                             # ticket, or a sweep such as deps, docs or backlog. Nothing acts on it yet.
 #                             # README: Auto-approve eligibility
-# pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size and risk pick. Set it to skip the table, or "gated", for your approval after planning. README: Your own pipelines
+# pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size and risk pick, or its profile-floor line raises. Set it to skip the table, or "gated", for your approval after planning. README: Your own pipelines
 # review_pipeline = "review"  # AI review of someone's PR
 # reply_pipeline = "reply"    # answering comments on your own PR
 # ci_pipeline = "fix-ci"      # fixing your PR's failing CI

@@ -7,13 +7,17 @@ from pathlib import Path
 from typing import Any
 
 from . import leaks, learn
-from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, estimating, part, size_named
+from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
 from .pipeline import workflow_source
 from .review import decisions
 from .sources import Source
 from .store import SNAPSHOT, Run
 from .tools import slug
+
+
+def _listed(paths: list[str]) -> str:
+    return ", ".join(f"`{path}`" for path in paths)
 
 
 class Planning:
@@ -44,6 +48,10 @@ class Planning:
         source = self.source_for(run)
         parts = [part(line) for line in re.findall(r"^PR: (.+?)\s*$", text, re.MULTILINE)]
         text = re.sub(r"^PR: .*$", "", text, flags=re.MULTILINE)
+        owns = re.findall(r"^OWNS:(.*)$", text, re.MULTILINE)
+        text = re.sub(r"^OWNS:.*$", "", text, flags=re.MULTILINE)
+        owned = owned_files(owns, len(parts)) if len(parts) > 1 else {}
+        check_overlap(parts, owned)  # before any write, so a split that's refused leaves nothing behind
         estimate = re.findall(r"^ESTIMATE: (.+?)\s*$", text, re.MULTILINE)
         text = re.sub(r"^ESTIMATE: .*$", "", text, flags=re.MULTILINE)
         # A field with no choices on this ticket was never asked about, so a `PR:` size there only picks the label.
@@ -56,13 +64,15 @@ class Planning:
         text = re.sub(r"^HANDOFF: .*$", "", text, flags=re.MULTILINE)
         if handed:
             text = text.rstrip() + "\n\n### Handed on\n\n" + "".join(f"- {key}: {what}\n" for key, what in self._hand_on(run, source, handed))
+        if 1 in owned:
+            text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: {_listed(owned[1])}.\n"
         source.publish(run.key, step["section"], text, step["label"])
         source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])
         if step["label"] == "designed":
             self._move(run, "designed")
         if len(parts) > 1:
-            self._split(run, source, parts, offered)
+            self._split(run, source, parts, owned, offered)
 
     def _hand_on(self, run: Run, source: Source, lines: list[str]) -> list[tuple[str, str]]:
         """Work this ticket gave away lands on the ticket that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""
@@ -86,7 +96,7 @@ class Planning:
             handed.append((done[line], what))
         return handed
 
-    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], offered: bool) -> None:
+    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool) -> None:
         """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
         noted = self.store.files(run) / "parts.json"
         filed = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
@@ -97,11 +107,13 @@ class Planning:
             if n <= len(keys):
                 self._size_part(source, n, keys[n - 1], size, offered)
                 continue
-            blocker = "" if alone else next(keys[i] for i in range(n - 2, -1, -1) if i == 0 or not parts[i][2])
+            blocker = keys[before - 1] if (before := blocked_by(parts, n)) else ""
             body = (
                 f"### Summary\n\nPart {n} of {len(parts)} of {ticket}, {title}. Build only PR {n}, \"{name}\", from the design of {ticket}. "
                 + ("It needs none of the other parts, so it starts from the base branch. " if alone else f"It builds on {blocker}, and workshop gives it the branch to start from. ")
-                + "This ticket builds one PR, so leave out the other parts the design describes.\n"
+                + "This ticket builds one PR, so leave out the other parts the design describes."
+                + (f" It plans to change {_listed(owned[n])}, and may find it needs other files." if n in owned else "")
+                + "\n"
             )
             key = source.add_part(run.key, blocker, name, body)
             keys.append(key)
