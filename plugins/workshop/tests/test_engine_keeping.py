@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost, lead, rules  # noqa: E402
+from workshop import cost, lead, merging, rules  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
@@ -248,6 +248,95 @@ class FixingCi(OnAPr):
         self.assertEqual(run.status, "parked")
         self.assertIn("someone else has pushed", run.reason)
 
+    def pushed(self, **extra):
+        run = self.agent_says(self.start(**extra), "FIXED")
+        self.tools.ci_head = self.tools.head(self.tools.work)
+        return run
+
+    def update(self, head="merged1", parents=()):
+        """What workshop merge does to a PR behind its base, then GitHub a moment later, with no checks listed yet."""
+        was = self.tools.ci_head
+        gap = {"behind": 1, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
+        merging.update(self.engine, "r", self.URL, was, [], gap, None, "")
+        self.tools.parented = self.tools.parented | {head: list(parents) or [was, "base1"]}
+        self.tools.ci_head, self.tools.ci = head, []
+
+    def test_workshops_own_update_is_followed_and_its_checks_judged(self):
+        for waiting in (True, False):  # the merge may have stopped waiting before the run looks
+            with self.subTest(waiting=waiting):
+                self.setUp()
+                run = self.pushed()
+                self.update()
+                if not waiting:
+                    merging.drop(self.engine, self.URL)
+                run = self.later(run)
+                self.assertEqual((run.status, run.current["id"], self.tools.head(self.tools.work)), ("running", "ci", "merged1"))
+                run = self.engine.advance(run)  # too soon to say the new commit has no checks
+                self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+                self.tools.ci = self.GREEN
+                self.assertEqual(self.later(run).status, "done")
+
+    def test_updates_one_on_another_are_followed(self):
+        run = self.pushed()
+        self.update("merged1")
+        self.update("merged2")
+        run = self.later(run)
+        self.assertEqual((run.status, self.tools.head(self.tools.work)), ("running", "merged2"))
+
+    def test_red_on_the_updated_head_goes_back_to_the_agent_and_pushes_again(self):
+        run = self.pushed()
+        self.update()
+        run = self.later(run)
+        self.tools.ci = self.RED
+        run = self.later(run)
+        self.assertEqual(run.current["id"], "fix-ci")
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.status, run.current["id"], self.tools.pushes), ("running", "ci", 2))
+
+    def test_a_drafts_ci_is_started_on_the_updated_head(self):
+        run = self.pushed(commands={"ci": "make ci"})
+        self.update()
+        self.later(run)
+        self.assertEqual(len(self.tools.ci_started), 2)
+
+    def test_a_push_beside_workshops_update_still_stops_it(self):
+        run = self.pushed()
+        self.update(parents=[self.tools.ci_head, "theirs1"])
+        run = self.later(run)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("someone else has pushed", run.reason)
+
+    def stopped(self):
+        run = self.pushed()
+        self.tools.ci, self.tools.ci_head = self.GREEN, "theirs1"
+        return self.later(run)
+
+    def test_answer_goes_on_from_the_prs_head(self):
+        run = self.stopped()
+        self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["answer", "pass"])
+        run = self.engine.answer(run, "That was me")
+        self.assertEqual((run.status, self.tools.head(self.tools.work)), ("running", "theirs1"))
+        self.assertIn("That was me", (self.engine.store.files(run) / "answers.md").read_text())
+        self.assertEqual(self.later(run).status, "done")
+
+    def test_pass_moves_on_from_the_stopped_ci_step(self):
+        run = self.engine.accept(self.stopped())
+        self.assertEqual(run.status, "done")
+        self.assertIn(("pass", "ci"), acted(self.engine))
+
+    def test_the_lead_agent_cant_answer_it(self):
+        run = self.stopped()
+        with self.assertRaises(KeyError):
+            self.engine.answer(run, "Carry on", who="The lead agent", person=False)
+
+    def test_a_checkout_that_cant_move_stops_with_why(self):
+        run = self.pushed()
+        self.update()
+        with mock.patch.object(self.tools, "follow_pr", side_effect=ToolError("local changes to a.py")):
+            run = self.later(run)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("local changes to a.py", run.reason)
+
     def test_a_pr_workshop_delivered_is_fixed_in_its_checkout_which_stays(self):
         delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=str(self.root / "delivered"), branch="workshop/7", pr=self.URL, status="done")
         self.engine.store.save(delivery)
@@ -316,6 +405,17 @@ class ThreePushes(OnAPr):
         for number, said in enumerate(("Fixed the typo", "Pinned the version", "Raised the timeout"), 1):
             self.assertIn(f"- Try {number}, commit one. Stayed red: test.\n  - {said}", report)
         self.assertEqual(lead.stopped(run), "")
+
+    def test_red_on_workshops_update_counts_against_the_push_under_it(self):
+        run = self.start()
+        self.tools.ci = [{**self.RED[0], "state": "PENDING"}]  # the update lands before any check of the push ends
+        run = self.tried(run, "PATH was wrong")
+        self.assertEqual(self.engine.watched(self.URL)["pushes"]["ci"][-1]["red"], [])
+        ours = self.tools.head(self.tools.work)
+        self.engine.store.write("updates.json", {self.URL: [[ours, "base1"]]})
+        self.tools.parented, self.tools.ci_head, self.tools.ci = {"merged1": [ours, "base1"]}, "merged1", self.RED
+        self.later(self.later(run))
+        self.assertEqual(self.engine.watched(self.URL)["pushes"]["ci"][-1]["red"], ["test"])
 
     def test_a_fourth_push_is_refused_whatever_got_it_there(self):
         self.stuck()
@@ -427,6 +527,17 @@ class FixingConflicts(OnAPr):
         self.assertEqual((self.tools.commits, self.tools.pushes, run.current["id"]), (["Resolve conflicts on 7"], 1, "ci"))
         self.tools.ci = self.GREEN
         self.assertEqual(self.later(run).label, "green")
+
+    update = FixingCi.update
+
+    def test_an_update_long_after_the_push_waits_for_its_checks_before_saying_there_are_none(self):
+        run = self.agent_says(self.start(), "FIXED")
+        self.tools.ci_head = self.tools.head(self.tools.work)
+        self.update()
+        run = self.later(run, CI_NONE + 1)  # the look that finds the update
+        run = self.later(run)  # no checks yet on a commit only just seen
+        self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+        self.assertEqual(self.later(run, CI_NONE).status, "done")
 
     def test_a_skip_the_base_brings_in_doesnt_block_and_one_the_resolution_adds_does(self):
         run = self.start()

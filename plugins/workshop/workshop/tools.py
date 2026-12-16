@@ -507,9 +507,10 @@ class Tools:
         path = Path(run_json("wt", "switch", f"pr:{number}", "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
         return path, run("git", "branch", "--show-current", cwd=path).strip()
 
-    def follow_pr(self, work: Path, branch: str, base: str) -> None:
+    def follow_pr(self, work: Path, branch: str, base: str, to: str = "") -> None:
+        """to is the commit to stop at, where the branch may have moved past the one that was looked at."""
         run("git", "fetch", "origin", base, branch, cwd=work)
-        run("git", "reset", "--keep", f"origin/{branch}", cwd=work)
+        run("git", "reset", "--keep", to or f"origin/{branch}", cwd=work)
 
     def own_commits(self, work: Path, since: str) -> int:
         return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
