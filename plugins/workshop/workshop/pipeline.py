@@ -41,6 +41,24 @@ class PipelineError(ValueError):
     pass
 
 
+def config_path() -> Path:
+    return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
+
+
+def state_root() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "workshop"
+
+
+def _yours(kind: str) -> Path:
+    """Your pipelines or prompts for every repo."""
+    return Path(os.environ.get(f"WORKSHOP_{kind.upper()}", f"~/.config/workshop/{kind}")).expanduser()
+
+
+def config_folders() -> list[Path]:
+    """Every folder your own settings are read from, config.toml's first."""
+    return [config_path().parent, _repos(), _yours("pipelines"), _yours("prompts")]
+
+
 def _repos() -> Path:
     """Where your settings for each repo live."""
     return Path(os.environ.get("WORKSHOP_REPOS", "~/.config/workshop/repos")).expanduser()
@@ -50,8 +68,7 @@ def folders(kind: str, path: Path | None = None, repo: str = "") -> list[tuple[s
     """Where your and a repo's pipelines or prompts live, the first with the file winning: yours for this repo, the repo's, then yours for every repo."""
     # The repo's main checkout, never a run's worktree: a PR under review can't rewrite its own reviewer.
     repos = _repos()
-    mine = Path(os.environ.get(f"WORKSHOP_{kind.upper()}", f"~/.config/workshop/{kind}")).expanduser()
-    return ([("yours for this repo", repos / repo / kind)] if repo else []) + ([("repo", path / ".workshop" / kind)] if path else []) + [("yours", mine)]
+    return ([("yours for this repo", repos / repo / kind)] if repo else []) + ([("repo", path / ".workshop" / kind)] if path else []) + [("yours", _yours(kind))]
 
 
 def contract_text(name: str) -> str:

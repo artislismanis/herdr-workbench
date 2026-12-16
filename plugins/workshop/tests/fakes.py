@@ -330,9 +330,12 @@ class FakeTools:
     def head(self, work):
         return self.heads[0]
 
-    def follow_pr(self, work, branch, base):
+    def follow_pr(self, work, branch, base, to=""):
         self.followed += 1
-        self.heads.pop(0)
+        if to:
+            self.heads[0] = to
+        else:
+            self.heads.pop(0)
 
     own = 0  # commits the branch holds past its base
 
@@ -343,8 +346,17 @@ class FakeTools:
     def reset_onto(self, work, base):
         self.reset = [*getattr(self, "reset", []), base]
 
+    absent = frozenset()  # commits the checkout doesn't hold, whatever ancestor says of the rest
+    merge_fails = False
+
     def contains(self, work, commit):
-        return self.ancestor
+        return self.ancestor and commit not in self.absent
+
+    def merge_in(self, work, commit):
+        if self.merge_fails:
+            raise Conflict("CONFLICT (content): Merge conflict in a.py")
+        self.merged_in = [*getattr(self, "merged_in", []), commit]
+        self.absent = self.absent - {commit}
 
     def on_pr(self, work, url, pr_head):
         return self.head(work) == pr_head or self.behind_pr
@@ -358,6 +370,8 @@ class FakeTools:
         return self.work
 
     def linked(self, repo, path, label):
+        if not Path(path).is_dir():  # as herdr refuses it
+            raise ToolError("herdr worktree failed: worktree_not_found")
         self.labels = [*getattr(self, "labels", []), label]
         return "p1"
 
@@ -418,8 +432,10 @@ class FakeTools:
     def update_branch(self, url, expected):
         self.updated = [*getattr(self, "updated", []), (url, expected)]
 
+    parented = {}  # each commit's parents, as GitHub would list them
+
     def parents(self, url, sha):
-        return []
+        return self.parented.get(sha, [])
 
     mergeable = "MERGEABLE"
     reviews_said, comments_said, threads_said = (), (), ()
@@ -573,6 +589,8 @@ class FakeTools:
         return self.open_already
 
     def push(self, work, branch):
+        if self.tips.get(branch) in self.absent:
+            raise ToolError("git push failed: non-fast-forward")
         self.pushes += 1
 
     def current_branch(self, work):

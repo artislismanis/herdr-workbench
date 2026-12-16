@@ -10,7 +10,7 @@ from typing import Any
 
 from . import tools
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_RERUN_WINDOW, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, listed_prs, merge_heads, unfinished
+from .engine_base import CI_MINUTES, CI_RERUN_WINDOW, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, listed_prs, merge_heads, unfinished
 from .launch import repo_of
 from .shell import Offline, ToolError
 from .store import Run
@@ -159,6 +159,8 @@ def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str
         raise
     except tools.MergeConflict:
         raise ToolError(conflict) from None
+    made = engine.store.read(UPDATES)
+    engine.store.write(UPDATES, made | {url: [*made.get(url, []), [head, gap["base"]]]})
     approved = pending["approved"] if pending else head
     found = pending["checks"] if pending else [c["name"] for c in checks]
     wait_for(engine, url, {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run})
@@ -256,6 +258,24 @@ def asked_again(run: Run, moved: dict[str, str], heads: dict[str, Any], done: li
         "Bottom line: look at what's there now, then approve and merge it.",
         f"Ask: Approve and merge {asks}?",
     ])
+
+
+def forget_updates(engine: Engine) -> None:
+    """Drops what was recorded of a PR that has merged or closed. One PR is asked about a tick, and each no more than hourly."""
+    made = engine.store.read(UPDATES)
+    checked = {url: at for url, at in engine.store.read(UPDATES_CHECKED).items() if url in made}
+    due = [url for url in made if engine.clock() - checked.get(url, float("-inf")) >= UPDATES_POLL]
+    if not due:
+        return
+    url = min(due, key=lambda one: checked.get(one, float("-inf")))
+    checked[url] = engine.clock()  # a read that fails waits its turn too, so it never holds up the others
+    try:
+        if engine.tools.pr_state(url)["state"] != "OPEN":
+            engine.store.write(UPDATES, {other: heads for other, heads in engine.store.read(UPDATES).items() if other != url})
+            del checked[url]
+    except STOPS as failed:
+        print(f"updates: reading whether {url} is still open: {failed}")
+    engine.store.write(UPDATES_CHECKED, checked)
 
 
 def finish_merges(engine: Engine, cfg: dict[str, Any]) -> None:

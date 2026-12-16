@@ -42,6 +42,16 @@ class Validate(unittest.TestCase):
                     self.assertEqual(pipeline_source(name), "workshop")
                     self.assertTrue(all(shipped(p) for p in prompts_of(load(name))))
 
+    def test_the_acceptance_tests_step_can_follow_tasks(self):
+        steps = expand({"steps": ["tasks", "acceptance-tests", "implement"]}, "x")
+        self.assertEqual(validate(steps)["steps"][1]["prompt"], "acceptance-tests.md")
+
+    def test_no_shipped_pipeline_or_profile_cell_writes_hidden_tests_yet(self):
+        empty = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": empty, "WORKSHOP_PROMPTS": empty, "WORKSHOP_REPOS": empty}):
+            built = [load(f.stem) for f in SHIPPED.glob("*.toml")] + [pipeline for _, pipeline, _ in profiles.table({}).values()]
+        self.assertNotIn("acceptance-tests", {s["id"] for pipeline in built for s in pipeline["steps"]})
+
     def test_only_a_step_that_proposes_can_learn(self):
         self.rejects({"name": "x", "steps": [agent(learns=True)]}, "learns needs proposes")
         validate({"name": "x", "steps": [agent(learns=True, proposes=True)]})
@@ -123,6 +133,7 @@ class Validate(unittest.TestCase):
         found = {id: (s.get("model"), s.get("effort"), s.get("advisor", ""), s.get("fresh", False)) for id, s in blocks().items() if s["kind"] == "agent"}
         self.assertEqual(found, {
             "tasks": ("opus", "high", "", False),
+            "acceptance-tests": ("opus", "medium", "", True),
             "implement": ("sonnet", "medium", "opus", True),
             "ai-review": ("opus", "high", "", True),
             "security": ("opus", "high", "", True),
@@ -377,6 +388,13 @@ class Prompts(unittest.TestCase):
             for words in ("Write what's wanted, not code", "`**Invariant:**`", "`(needs review)`", "don't guess a `file:line`"):
                 self.assertIn(words, text, name)
             self.assertNotIn("what changes where", text, name)
+
+    def test_the_plans_write_done_as_behaviour_even_with_a_method_of_your_own(self):
+        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md", "draft-plan.md"):
+            (self.mine / name).write_text("Grill them our way.\n")
+            text = prompt_text(name)
+            for words in ("as what a user or a test sees", "beside the value after", "Don't write implementation steps", '"tests pass" lines'):
+                self.assertIn(words, text, name)
 
     def test_prompts_of_your_own_keep_the_sections_workshop_reads(self):
         for name, words in (("implement.md", ("| Criterion | Status | Evidence |", "## Regression test", "## How to revert")), ("pr-text.md", ("`## Testing`", "## How to revert"))):
