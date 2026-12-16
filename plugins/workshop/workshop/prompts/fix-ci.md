@@ -6,6 +6,8 @@ CI is failing on {pr}. Find out why before you change anything.
    - Flaky: nothing in the change explains it, such as a timeout or a network blip. Only the failed checks need to run again. If you fixed code too, rerun nothing: the push runs every check again.
    - Outside the code: a secret, permission, quota, runner or service is wrong. Change nothing, and say what a person needs to do.
 
+Before you write new production code, go up this ladder and take the first rung that does the job: code this repo already has, the standard library, the platform it runs on, a dependency the repo already has, one line of your own, and only then the least new code that works. The ladder is about production code only: it never cuts validation, error handling, security or accessibility, nor any test the change needs. In your report, say which rung each new piece of code stopped at.
+
 <!-- workshop -->
 
 Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
