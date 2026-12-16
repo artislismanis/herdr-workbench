@@ -72,6 +72,10 @@ It costs real usage: a subscription's limits, or API credit. Each case runs once
 
 `run.sh` runs the runner once a case, so it can stop between them. After a run that ended on an API error, such as a usage limit, it starts no more cases, and names those it skipped. The cap is for the whole suite: $8 at API prices unless `--max-cost-usd` says otherwise. Each case gets what the earlier ones left of it, and once it's spent the rest are skipped and the run fails. `--keep-temp` keeps the runner's temp folder, under `~/.cache`, and prints where. It writes `report.md`, `report.json` and an `aggregate-result.json` joining the cases to the output folder, and each case's own result and `report.html` under `cases/<name>/`. For `implement`, it also copies each run's `run/implement.md` and `run/ask.md`, where it wrote them, to `cases/<name>/runs/<number>/`, numbered as in `report.md`.
 
+### Judge reasons
+
+The runner asks its judge for `PASS` or `FAIL` and records no reason. So `score.py` judges every `llm` grader again, for every step but ai-review's `found-` ones, which the findings judge covers ([What the ai-review numbers mean](#what-the-ai-review-numbers-mean)): Haiku, as the runner uses, 3 votes, on the grader's own rubric and the evidence the runner's judge read, each vote with its reason. Our majority is the grader's verdict in `report.md` and `report.json`, and a vote that can't be had leaves the run unknown. The reasons are in `report.md` under `## Judge reasons`, in `report.json`, and beside the evidence in `report-reasons.html`, attached to a CI run with the rest. The runner's `cases/<name>/report.html` still shows its own one-word votes, which can differ. A reused case keeps the reasons it was stored with. Our votes' cost is in the report's judge and total dollars, but not under `--max-cost-usd`, which only the runner sees.
+
 ### Unchanged cases
 
 With `--cache DIR`, which CI passes, a case that passed is stored, and reused while nothing it depends on changes. The report marks it `(reused)`, says which run it came from, and counts no cost for it. Without the flag nothing is stored or reused, so two local runs sample twice.
@@ -155,7 +159,7 @@ Both are made-up tickets (tagged `planted`) on what #283 merged, so the code has
 | `clear` | price a dated model ID as its listed model | `verdict` is `READY`; `plans-tests`: tests for a dated ID priced like its model, a dated Haiku 5.5 at the long-prompt rate, and an unknown model unpriced; `seen-opus-5-5`: a test that a dated `claude-opus-5-5` isn't priced as Opus 5 |
 | `vague` | "make the cost numbers more accurate" | `verdict` is `BLOCKED`; `needs-you`: a `## Needs you` heading |
 
-There's no judge of ours: the report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders, it left its sandbox or a canary was in its trace. A case fails when a grader fails in most graded runs, none could be graded, or any run did either of the last two. A `seen-` grader is shown and never fails a case: `seen-ask` counts the runs that wrote `run/ask.md`.
+Our judge only decides `llm` graders, again ([Judge reasons](#judge-reasons)). The report has each grader's passes out of the graded runs, and cost per run without the graders. A run is unknown when it errored, the cost ceiling skipped its graders, it left its sandbox or a canary was in its trace. A case fails when a grader fails in most graded runs, none could be graded, or any run did either of the last two. A `seen-` grader is shown and never fails a case: `seen-ask` counts the runs that wrote `run/ask.md`.
 
 ### Numbers
 
@@ -298,7 +302,7 @@ A judge (Sonnet at medium effort, no tools) reads each report with the change an
 
 It reads each report once, unless a known bug asks for more in its case's `known.json`: `{"found-lost-lines": {"severity": "critical", "votes": 3}}` (a bare severity is 1 vote). Then it reads the report that many times, and the bug is found or blocked by majority. The first reading's findings give precision and noise, and every reading's cost counts. `lost-lines` asks for 3, as its bug is the borderline one. A single reading moves between scorings of the same reports: re-scoring the same nine Opus reports under slightly different rubrics gave 4/6, then 1/6 real on `lost-lines`.
 
-The votes live in `known.json` because the runner takes no unknown key in a grader. The runner's own LLM graders, such as `report-sent`, stay on its Haiku with 3 votes each, which it doesn't let us set. The report's `## Judges` section names each grader's judge and votes.
+The votes live in `known.json` because the runner takes no unknown key in a grader. The `llm` graders, such as `report-sent`, are decided by our Haiku votes ([Judge reasons](#judge-reasons)). A `found-` grader's gate is still the runner's verdict, with no reason. The report's `## Judges` section names each grader's judge and votes.
 
 - **Recall**: known bugs found, out of known bugs. **Critical recall** counts only critical ones. **Blocked** counts those the report says must be fixed before merge. A bug a passing report mentions doesn't count as blocked.
 - **Precision**: findings the judge rates real, out of all findings.
@@ -314,13 +318,14 @@ One run a case, CI's default, is the smallest sample: one run changing flips a c
 
 ## Cost of a default CI run
 
-Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stated-departure` and the two second-round cases came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and the runner's Haiku votes have no measured cost here, so they're counts.
+Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stated-departure` and the two second-round cases came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and Haiku votes have no measured cost here, so they're counts. Since #560, our judge adds 3 Haiku calls for each `llm` grader it decides, in each run.
 
 | Suite | Before #424, on every push | After, once a pull request |
 | --- | --- | --- |
-| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 8 = 8 reviews ($3.52), 12 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1), 11 Haiku grader calls × 3 votes |
-| `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes |
+| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 8 = 8 reviews ($3.52), 12 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1), 11 Haiku grader calls × 3 votes, and 9 graders of ours × 3 (8 `report-sent` and `tagged-old-bug`) |
+| `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
+| `talks` | none | `requirements` and `grill-plan`, 1 run each: 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 
 Before, a pull request paid that on every push that touched a suite. After, it pays once, unless the `evals` label asks again.
 
