@@ -3,11 +3,12 @@
 import hashlib
 import json
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import findings as ledger, learn, rules
+from . import findings as ledger, hidden, learn, rules
 from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
@@ -29,7 +30,7 @@ class Steps:
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step))
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step))
         run.launched_at = self.clock()
         waits = iter(rules.BUSY_WAITS)
         while True:
@@ -43,6 +44,22 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _kept_from(self, run: Run, step: dict[str, Any]) -> Path | None:
+        """The hidden tests' folder, where this step's agent is to be refused it: every agent of a run that writes them, but their writer."""
+        return self.store.files(run) / hidden.FOLDER if step.get("id") != hidden.STEP and hidden.in_pipeline(run.pipeline) else None  # the fallback lead step has no id
+
+    def _hidden_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
+        """What's wrong with the hidden tests their step left. None to check where it couldn't write them."""
+        report = self._report(run, step)
+        if step["id"] != hidden.STEP or not report.exists():
+            return []
+        said = report.read_text(encoding="utf-8", errors="replace")
+        if re.findall(r"^VERDICT: ([A-Z_]+)\s*$", said, re.MULTILINE)[-1:] == ["BLOCKED"]:
+            return []
+        files = self.store.files(run)
+        tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
+        return hidden.problems(files / hidden.FOLDER, tasks, said, brief)
 
     def _keeps_skills(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether this agent starts with skills, which `--disable-slash-commands` takes away. Any prompt it can get that opens with one, a step, a repo or a workflow that relies on them keeps them."""
@@ -426,6 +443,9 @@ class Steps:
             self._keep_earlier(self.store.files(run) / PR_BODY)
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
+        run.loops.pop(f"{step['id']}~", None)  # and what's wrong with its hidden tests is said once more
+        if step["id"] == hidden.STEP and (earlier := self.store.files(run) / hidden.FOLDER).exists():
+            shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
         if _sorts_findings(step):
             self._keep_earlier(self.store.files(run) / CHECKED)
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
@@ -447,6 +467,8 @@ class Steps:
             if self.tools.agent_status(agent) == "gone":
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
+            elif hidden.in_pipeline(run.pipeline):
+                self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
         if step.get("again"):
             self._keep_disputed(run)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
@@ -475,6 +497,9 @@ class Steps:
             text += self._told_tests(run)
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}
+        if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
+            command = run.commands.get("test")
+            fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
         if "{standards}" in text:
             fills["{standards}"] = str(self._standards(run))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
@@ -502,6 +527,8 @@ class Steps:
             if run.phase:  # it asked something, or was sent back for its brief
                 return
         report = self._report(run, step)
+        if wrong := self._hidden_problems(run, step):  # after it was told once
+            raise Park(f"{step['id']} left hidden tests that can't be used: {' '.join(wrong)}")
         if not step.get("read_only"):
             self._check_secrets(run, step)
         elif self._kept_edits(run, step):
@@ -572,6 +599,12 @@ class Steps:
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
+            return
+        if not run.loops.get(f"{step['id']}~") and (wrong := self._hidden_problems(run, step)):
+            run.loops[f"{step['id']}~"] = 1
+            run.started_at = self.clock()
+            listed = "\n".join(f"- {line}" for line in wrong)
+            self.tools.prompt(run.step_agent or run.agent, f"Workshop checked your hidden tests and they can't be used yet:\n{listed}\nPut them right in `{self.store.files(run) / hidden.FOLDER}`, keep the rest as it is, and write `{self._report(run, step)}` again with its verdict.")
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
@@ -828,14 +861,14 @@ class Steps:
         """The first step the run's own agent ran. A pipeline whose steps are all fresh has none, so it gets what planning gets, not your default."""
         return next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), None) or blocks()["tasks"]
 
-    def _keep_lead(self, run: Run) -> None:
-        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. Only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
+    def _keep_lead(self, run: Run, handover: bool = True) -> None:
+        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. At handover only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
         step = self._lead_step(run)
         self._restore_settings(run)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step)).handed_over()
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch))
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step))
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch))
 
     def _reworked(self, run: Run) -> str:
         """The agent still holds the talk from before the rework, so it hears what landed and what to read again."""
