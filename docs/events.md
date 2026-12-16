@@ -167,7 +167,7 @@ A stopped run was ended without finishing. Since 2026-10-31.
 
 ## `finding`
 
-A finding of a delivery's ai-review got its outcome. Once a finding in each claim. Since 2026-12-13.
+A finding of a delivery's `ai-review` or `security` step got its outcome. Once a finding in each claim. Since 2026-12-13.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

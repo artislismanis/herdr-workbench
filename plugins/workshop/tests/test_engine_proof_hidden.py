@@ -1,0 +1,208 @@
+import isolation  # noqa: F401
+import json
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop import hidden  # noqa: E402
+from workshop.board import Board  # noqa: E402
+from workshop.pipeline import expand, validate  # noqa: E402
+from fakes import Case  # noqa: E402
+from test_engine_proof import REVIEW, TEST, built  # noqa: E402
+
+TASKS = "# Plan\n\n## Done when\n\n- A locked account is refused.\n- It stays locked.\n- The message reads well.\n\nBug: no\nVERDICT: READY\n"
+CODE = "    assert login('sam', 'wrong').refused_for_good"
+ENTRIES = [
+    {"line": 1, "files": ["tests/test_lock.py"], "test": "tests/test_lock.py::test_locks"},
+    {"line": 2, "files": ["tests/test_stays.py"], "test": "tests/test_stays.py::test_stays"},
+    {"line": 3, "reason": "Only a person can judge wording."},
+]
+STEPS = ["tasks", "acceptance-tests", "implement", "proof", "ai-review"]
+
+
+class Hidden(Case):
+    def to_implement(self, steps=STEPS, commands={"test": 'pytest "$TEST"'}, entries=ENTRIES, bug="no", **kwargs):
+        pipeline = validate(expand({"steps": [s for s in steps]}, "x"))
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands=commands, **kwargs)
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", TASKS.replace("Bug: no", f"Bug: {bug}"))
+        if "acceptance-tests" in steps:
+            self.write_tests(entries)
+            run = self.finish_agent(run, run.step_agent, "acceptance-tests", "VERDICT: READY\n")
+        return run
+
+    def write_tests(self, entries):
+        folder = self.kept() / "hidden-tests"
+        (folder / "tree" / "tests").mkdir(parents=True, exist_ok=True)
+        for name in ("test_lock.py", "test_stays.py"):
+            (folder / "tree" / "tests" / name).write_text(f"def test_it():\n{CODE}\n", encoding="utf-8")
+        (folder / "manifest.json").write_text(json.dumps({"lines": entries}), encoding="utf-8")
+
+    def build(self, run, report=None):
+        return self.finish_agent(run, run.step_agent or run.agent, "implement", built() if report is None else report)
+
+    def to_proof(self, **kwargs):
+        return self.build(self.to_implement(**kwargs))
+
+    def ran(self, run, side, code, output="ran"):
+        log, finished = (hidden.command_file(self.kept(), f"proof-{side}", suffix) for suffix in ("log", "exit"))
+        log.write_text(f"{output}\n", encoding="utf-8")
+        finished.write_text(f"{code}\n", encoding="utf-8")
+        return self.engine.advance(run)
+
+    def both(self, run, first=0, second=0):
+        return self.ran(self.ran(run, "hidden-0", first), "hidden-1", second)
+
+    def copy(self, name="test_lock.py"):
+        return self.tools.work / "tests" / name
+
+    def file(self, name):
+        return (self.kept() / name).read_text(encoding="utf-8")
+
+
+class Proved(Hidden):
+    def test_a_missed_done_line_fails_the_build_that_passes_without_the_step(self):
+        run = self.build(self.to_implement([s for s in STEPS if s != "acceptance-tests"]))
+        self.assertEqual((run.current["id"], self.tools.commands), ("ai-review", []))
+        self.assertIn("VERDICT: PASS", self.file("proof.md"))
+        self.setUp()
+        run = self.to_proof()
+        run = self.ran(run, "hidden-0", 1, f">{CODE}\nE   AssertionError")
+        run = self.ran(run, "hidden-1", "timeout")
+        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])
+        proof = self.file("proof.md")
+        self.assertIn("Done line 1, 'A locked account is refused.': its hidden test fails, with exit code 1.", proof)
+        self.assertIn("Done line 2, 'It stays locked.': its hidden test ran past its time limit.", proof)
+        self.assertIn("VERDICT: FAILED", proof)
+        self.assertNotIn(CODE.strip(), proof)
+        self.assertEqual(list(self.kept().glob("proof-*.log")), [])  # where the builder could read them
+
+    def test_green_hidden_tests_move_on_and_stay_in_the_worktree(self):
+        run = self.to_proof()
+        self.assertEqual((run.phase, self.tools.envs[-1]["TEST"]), ("proof-hidden-0", "tests/test_lock.py::test_locks"))
+        run = self.ran(run, "hidden-0", 0)
+        self.assertEqual(self.tools.envs[-1]["TEST"], "tests/test_stays.py::test_stays")
+        run = self.ran(run, "hidden-1", 0)
+        self.assertEqual((run.current["id"], len(self.tools.commands)), ("ai-review", 2))
+        self.assertIn(CODE, self.copy().read_text(encoding="utf-8"))
+        self.assertTrue(self.copy("test_stays.py").is_file())
+        for report in ("proof.md", "evidence.md"):
+            self.assertIn("Done line 3, 'The message reads well.': Only a person can judge wording.", self.file(report))
+
+    def test_the_board_shows_a_running_hidden_tests_output(self):
+        run = self.to_proof()
+        hidden.command_file(self.kept(), "proof-hidden-0", "log").write_text("collected 1 item\n", encoding="utf-8")
+        lines = Board.alive(SimpleNamespace(store=self.engine.store), run, 100)
+        self.assertIn("collected 1 item", " ".join(line.text for line in lines))
+
+    def test_an_edited_copy_is_written_over_in_the_next_round(self):
+        run = self.both(self.to_proof(), 1)
+        self.copy().write_text("def test_it():\n    pass\n", encoding="utf-8")
+        run = self.build(run)
+        self.assertEqual(run.phase, "proof-hidden-0")
+        self.assertIn(CODE, self.copy().read_text(encoding="utf-8"))
+
+    def test_a_link_left_at_a_copy_is_replaced_not_written_through(self):
+        run = self.both(self.to_proof(), 1)
+        mine = self.root / "mine.txt"
+        mine.write_text("mine", encoding="utf-8")
+        self.copy().unlink()
+        self.copy().symlink_to(mine)
+        self.build(run)
+        self.assertEqual(mine.read_text(encoding="utf-8"), "mine")
+        self.assertFalse(self.copy().is_symlink())
+
+    def test_a_restart_of_the_run_still_knows_its_own_copies(self):
+        self.both(self.to_proof(), 1)
+        run = self.build(self.to_implement(restart=True))
+        self.assertEqual((run.status, run.phase), ("running", "proof-hidden-0"))
+
+    def test_a_file_proof_didnt_put_there_is_never_written_over(self):
+        run = self.to_implement()
+        self.copy("test_stays.py").parent.mkdir(parents=True)
+        self.copy("test_stays.py").write_text("the builder's", encoding="utf-8")
+        run = self.build(run)
+        self.assertEqual((run.status, run.current["id"], self.tools.commands), ("parked", "proof", []))
+        self.assertIn("tests/test_stays.py. Nothing was overwritten.", run.reason)
+        self.assertEqual(self.copy("test_stays.py").read_text(encoding="utf-8"), "the builder's")
+        self.assertFalse(self.copy().exists())
+        self.copy("test_stays.py").unlink()
+        self.assertEqual(self.engine.retry(run).phase, "proof-hidden-0")
+
+    def test_a_file_where_a_folder_goes_parks(self):
+        run = self.to_implement()
+        (self.tools.work / "tests").write_text("a file", encoding="utf-8")
+        run = self.build(run)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("put there: tests.", run.reason)
+
+    def test_the_tests_are_pinned_and_a_reload_carries_on(self):
+        run = self.to_proof()
+        self.write_tests([ENTRIES[0], ENTRIES[1] | {"test": "swapped"}, ENTRIES[2]])
+        run = self.ran(self.engine.store.load("repo", "DE-1"), "hidden-0", 1)
+        self.assertEqual(self.tools.envs[-1]["TEST"], "tests/test_stays.py::test_stays")
+        self.ran(self.engine.store.load("repo", "DE-1"), "hidden-1", 0)
+        self.assertIn("Done line 1", self.file("proof.md"))
+        self.assertEqual(len(self.tools.commands), 2)
+
+    def test_a_parked_proof_passed_by_hand_keeps_the_copies(self):
+        run = self.both(self.to_proof(), 1)
+        for _ in range(2):
+            run = self.both(self.build(run), 1)
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
+        self.assertTrue(self.copy().is_file())
+
+    def test_a_proof_passed_before_they_ran_says_so(self):
+        run = self.to_implement()
+        for _ in range(3):
+            run = self.build(run, "Done.")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        run = self.engine.accept(run)
+        self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+        self.assertIn("didn't run, as the proof stopped before them.", self.file("ai-review.md"))
+
+    def test_a_bug_runs_base_head_then_the_hidden_tests(self):
+        run = self.build(self.to_implement(bug="yes"), built(regression=TEST))
+        self.assertEqual(run.phase, "proof-base")
+        run = self.ran(run, "base", 1)
+        run = self.ran(run, "head", 0)
+        self.assertEqual((run.phase, run.status), ("proof-hidden-0", "running"))
+        run = self.both(run)
+        self.assertEqual((run.current["id"], len(self.tools.commands)), ("ai-review", 4))
+        self.assertIn("red at the base, green with the change.", self.file("proof.md"))
+
+    def test_a_bugs_report_carries_its_own_result_and_the_hidden_one(self):
+        run = self.build(self.to_implement(bug="yes"), built(regression=TEST))
+        self.both(self.ran(self.ran(run, "base", 0), "head", 0), 0, 2)
+        proof = self.file("proof.md")
+        self.assertIn("The test passes at the base", proof)
+        self.assertIn("Done line 2, 'It stays locked.': its hidden test fails, with exit code 2.", proof)
+
+    def assert_unverified(self, run, why):
+        self.assertEqual((run.current["id"], self.tools.commands), ("ai-review", []))
+        run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+        self.assertIn(f"- Unverified: the hidden acceptance tests didn't run, as {why}", self.file("ai-review.md"))
+
+    def test_without_a_test_command_they_are_unverified_not_failed(self):
+        self.assert_unverified(self.to_proof(commands={}), "the repo has no `test` command.")
+        self.assertFalse(self.copy().exists())
+
+    def test_without_a_usable_manifest_they_are_unverified_not_failed(self):
+        run = self.to_implement()
+        (self.kept() / "hidden-tests" / "manifest.json").unlink()
+        self.assert_unverified(self.build(run), "their manifest is missing or unusable.")
+
+    def test_a_path_git_ignores_is_run_and_you_are_told(self):
+        self.tools.ignored_paths = ["tests/test_lock.py"]
+        run = self.both(self.to_proof())
+        run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+        self.assertIn("aren't in the PR: tests/test_lock.py.", self.file("ai-review.md"))
+        self.assertNotIn("didn't run", self.file("ai-review.md"))
+
+
+if __name__ == "__main__":
+    unittest.main()

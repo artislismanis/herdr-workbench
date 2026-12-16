@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost, lead, merging, rules, tick  # noqa: E402
+from workshop import answers, cost, lead, merging, rules, tick  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
@@ -720,6 +720,15 @@ class FixingConflicts(OnAPr):
     def waiting_for_your_go(self):
         self.tools.pr = {"isDraft": False}
         return self.agent_says(self.start(), "FIXED")
+
+    def test_your_go_at_a_ci_stop_is_kept_whether_or_not_the_push_parks(self):
+        for state, status in (("OPEN", "running"), ("CLOSED", "parked")):
+            with self.subTest(state=state):
+                self.setUp()
+                run = self.waiting_for_your_go()
+                self.tools.pr = {"isDraft": False, "state": state}
+                self.assertEqual(self.engine.approve(run).status, status)
+                self.assertEqual([(e["act"], e["answer"]) for e in answers.entries(self.engine.store)], [("approve", "approve")])
 
     def test_answering_push_it_pushes_the_conflict_fix_once(self):
         run = self.answered(self.waiting_for_your_go(), " push IT ")

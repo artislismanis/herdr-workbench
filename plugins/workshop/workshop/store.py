@@ -118,6 +118,9 @@ class Run:
     proof_base: str = ""  # the base's files with the regression test laid over them
     proof_test: str = ""  # the test both runs are of, so a report rewritten between them can't swap it
     proof_laid: bool = False  # the worktree may hold proof_base, so nothing else may read or commit it until it's put back
+    hidden_entries: list[dict[str, Any]] = field(default_factory=list)  # the hidden tests' manifest as the proof began, so a change between its runs can't swap one
+    hidden_laid: list[str] = field(default_factory=list)  # every file a proof has copied a hidden test to, so it never writes over anyone else's
+    hidden_notes: list[str] = field(default_factory=list)  # what about the hidden tests you're told under Needs you
     flagged_tests: list[str] = field(default_factory=list)  # the last proof's weakened test lines, as `path: line`
     waved_tests: list[str] = field(default_factory=list)  # those you passed, so a later proof lets them by
 
@@ -176,6 +179,11 @@ def run_from(text: str) -> Run:
     return Run(**{name: value for name, value in json.loads(text).items() if name in known})
 
 
+def now() -> str:
+    """The time, as every log writes it."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -231,8 +239,7 @@ class Store:
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
         check(kind, fields)  # before the file is opened, so a refused event writes nothing
-        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        line = {"at": at, "type": kind, "repo": repo, "key": key, **fields}
+        line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
 
