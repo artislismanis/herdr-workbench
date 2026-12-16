@@ -370,6 +370,8 @@ class FakeTools:
         return self.work
 
     def linked(self, repo, path, label):
+        if not Path(path).is_dir():  # as herdr refuses it
+            raise ToolError("herdr worktree failed: worktree_not_found")
         self.labels = [*getattr(self, "labels", []), label]
         return "p1"
 

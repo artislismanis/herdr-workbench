@@ -1,6 +1,6 @@
 # Design: building a large ticket's parts in parallel
 
-Status: for sign-off. Nothing here is built. Ticket 550.
+Status: signed off 2026-12-16. Steps 1 and 2 of [Next step](#next-step) are built, the rest is not. Ticket 550.
 
 The aim is throughput: build a large ticket's independent, file-disjoint parts at once, each in its own worktree, and still land them as small PRs in dependency order. The idea comes from [herdr-software-factory](https://github.com/esharif20/herdr-software-factory) (MIT), which calls them lanes. Its figures are single, self-reported runs, so they show that the idea can be run, not what it gains.
 
@@ -13,7 +13,7 @@ The aim is throughput: build a large ticket's independent, file-disjoint parts a
 
 ## What workshop does today
 
-- **Splitting.** A talk that asks about the queue also asks for the split, one PR per ticket, as `PR: <title> | <size> | alone` lines (`estimating` and `part` in `plugins/workshop/workshop/engine_base.py`). That covers the design talk for L, and `grill-plan` and `draft-plan` for M. `_split` in `engine_planning.py` files one ticket for each part after the first, blocked by the nearest earlier part that isn't `alone`, or else by part 1.
+- **Splitting.** A talk that asks about the queue and signs off a design also asks for the split, one PR per ticket, as `PR: <title> | <size> | alone` lines (`estimating` and `part` in `plugins/workshop/workshop/engine_base.py`). That covers the design talk for L, and `grill-plan` and `draft-plan` for M, not the queue step. `_split` in `engine_planning.py` files one ticket for each part after the first, blocked by the nearest earlier part that isn't `alone`, or else by part 1.
 - **Parallel start.** An `alone` part has no blocker, so it starts at once in its own worktree, beside the rest.
 - **Stacking.** With `stack = true`, a part with exactly one open blocker starts on top of that blocker's PR (`stack_on` in `launch.py`), up to `STACK_DEPTH = 5` layers. Restack keeps it on top, and `M` refuses a layer until the one below has merged, so a stack lands layer by layer.
 - **Concurrency.** `max_active` (default 2) and the throttle's `hold_new` cap how many runs go at once (`no_room` in `launch.py`).
@@ -24,7 +24,7 @@ So parts run in parallel today only where their blockers allow it, which in prac
 
 The gaps:
 
-- Nothing says which files a part owns, and nothing checks that parallel parts are disjoint. An overlap shows up late, as a conflict for restack or `fix-conflict`.
+- Sign-off checks that parallel parts own disjoint files (`OWNS:` lines, [How parts are chosen](#how-parts-are-chosen)). Nothing yet checks after `implement` that a part kept to its files, so a stray file shows up late, as a conflict for restack or `fix-conflict`.
 - A part has at most one blocker, so dependencies can't be a general graph.
 - Nothing reviews the parts together as one change.
 - Nothing bounds a split ticket's total budget, or how many `max_active` slots its parts take. The parts are queued right behind the original, so with the default of 2, one ticket can fill both.
