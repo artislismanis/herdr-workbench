@@ -393,7 +393,7 @@ class Planning:
 
     def _prepare(self, run: Run) -> None:
         # Each part records what it made, so a resume skips what already exists.
-        if run.worktree and not Path(run.worktree).is_dir() and not self._shares_checkout(run):
+        if run.worktree and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run)):
             self._regrow(run)
         if not run.worktree:
             if run.on_a_pr:
