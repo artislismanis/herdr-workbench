@@ -763,6 +763,10 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         self.run_main("reject", "1", "Split it", engine=engine)
         engine.reject.assert_called_once_with(engine.store.find.return_value, "Split it", "")
+        engine = mock.Mock()
+        engine.reject.side_effect = KeyError("1 can't be sent back to qa. Choose from: tasks")
+        code, _, err = self.run_main("reject", "1", "No", "--to", "qa", engine=engine)
+        self.assertEqual((code, err), (1, "workshop: 1 can't be sent back to qa. Choose from: tasks\n"))
         for argv in (["Split it", "--to"], ["--to", "tasks"]):
             self.assertEqual(self.run_main("reject", "1", *argv)[0], 2, argv)
 

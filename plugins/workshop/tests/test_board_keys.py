@@ -114,7 +114,7 @@ class Keys(unittest.TestCase):
         engine.throttle.hold_new.return_value = ""
         engine.throttle.pace.return_value = {"5h": (10, 3600)}
         engine.choices = lambda found: Engine.choices(engine, found)
-        engine.targets, engine._in_self_review = lambda found: Engine.targets(engine, found), lambda found: False
+        engine.targets = lambda found: Engine.targets(engine, found)
         self.board = Board(engine, {"repos": {}}, lambda: 500.0)
 
     def tap(self, x, y, width):

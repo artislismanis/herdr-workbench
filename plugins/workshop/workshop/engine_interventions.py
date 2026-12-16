@@ -9,6 +9,7 @@ from .cost import figures, summary
 from .engine_base import MOVED, OTHERS, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
+from .pipeline import blocks
 from .store import Run, run_fields
 
 
@@ -323,12 +324,11 @@ class Interventions:
         return self.advance(run)
 
     def targets(self, run: Run) -> list[str]:
-        """The steps `reject --to` can send this run back to: the ones before its gate, or any of them once delivered."""
-        end = len(run.pipeline["steps"]) if self._in_self_review(run) else run.step
+        """The steps `reject --to` can send this run back to: the ones before its gate, or any of them once delivered. None once the PR has merged."""
+        if run.merged_by or run.deployed:
+            return []
+        end = len(run.pipeline["steps"]) if self.delivered(run) else run.step
         return [s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"]
-
-    def _in_self_review(self, run: Run) -> bool:
-        return self.delivered(run) and not run.merged_by
 
     def reject(self, run: Run, note: str, to: str = "") -> Run:
         if to:
@@ -355,7 +355,7 @@ class Interventions:
 
     def _send_back(self, run: Run, note: str, to: str) -> Run:
         """A rejection to a step you chose, at a gate or in self-review. What the steps after it wrote is set aside, so nothing takes it as current."""
-        gate = None if self._in_self_review(run) else self._at_gate(run)
+        gate = None if self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
             raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no --to")
         if to not in (valid := self.targets(run)):
@@ -380,8 +380,8 @@ class Interventions:
             run.passed.pop(s["id"], None)
         if any(s.get("again") for s in later):
             run.reviewed = run.checking = ""
-        # The prompt a gate's own rejection sends that step, such as revise.md for tasks.
-        rules = (s.get("then", {}).get("REJECTED", {}) for s in run.pipeline["steps"])
+        # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
+        rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note = "", True
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0

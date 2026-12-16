@@ -1,6 +1,7 @@
 """Grades a sampled share of deliveries against a rubric, with a cheap model, so drift in real work shows in `stats`. It only records a score: nothing here acts on a run."""
 
 import random
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -147,7 +148,8 @@ def _reports(engine: Engine, run: Run, target: str, delivery: Delivery) -> str:
         if target not in ("run", step["id"]):
             continue
         report = engine.store.files(run) / step.get("output", f"{step['id']}.md")
-        rounds = [p for p in (report, *engine._numbered(report).values()) if p.exists() and claimed - 1 <= p.stat().st_mtime <= handed + 1]
+        aside = [p for p in report.parent.glob("stale-*") if re.fullmatch(rf"stale-\d+\.{re.escape(report.stem)}(-\d+)?{re.escape(report.suffix)}", p.name)]  # a later `reject --to` renamed them
+        rounds = [p for p in (report, *engine._numbered(report).values(), *aside) if p.exists() and claimed - 1 <= p.stat().st_mtime <= handed + 1]
         if rounds:
             found[report.name] = max(rounds, key=lambda p: p.stat().st_mtime).read_text(encoding="utf-8", errors="replace")
     return "\n\n".join(f"### {name}\n\n{_cut(text, REPORTS_ROOM // len(found))}" for name, text in found.items())
