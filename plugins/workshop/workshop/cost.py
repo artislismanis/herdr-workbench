@@ -41,9 +41,8 @@ TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
 DENIED = re.compile(r"^Permission to use Bash with command .* has been denied\.$", re.DOTALL)
 
 
-def refused(folder: Path, since: float) -> list[str]:
-    """The first line of each Bash command the settings refused an agent in this checkout since then. A hook's refusal reads differently, and isn't one."""
-    found: list[str] = []
+def _bash(folder: Path, since: float) -> Iterator[tuple[str, dict[str, Any], dict[str, Any]]]:
+    """Each Bash command of a session written since then, with its result's block and entry."""
     for path in folder.glob("*.jsonl"):
         if path.stat().st_mtime < since:
             continue
@@ -57,15 +56,27 @@ def refused(folder: Path, since: float) -> list[str]:
                     continue
                 if block.get("type") == "tool_use" and block.get("name") == "Bash":
                     commands[block.get("id", "")] = str((block.get("input") or {}).get("command", ""))
-                elif block.get("type") == "tool_result" and block.get("is_error") and block.get("tool_use_id") in commands:
-                    said = block.get("content")
-                    try:
-                        at = datetime.fromisoformat(str(entry.get("timestamp", "")).replace("Z", "+00:00")).timestamp()
-                    except ValueError:
-                        continue
-                    if isinstance(said, str) and DENIED.match(said) and at >= since:
-                        found.append(commands[block["tool_use_id"]].splitlines()[0][:120])
+                elif block.get("type") == "tool_result" and block.get("tool_use_id") in commands:
+                    yield commands[block["tool_use_id"]], block, entry
+
+
+def refused(folder: Path, since: float) -> list[str]:
+    """The first line of each Bash command the settings refused an agent in this checkout since then. A hook's refusal reads differently, and isn't one."""
+    found: list[str] = []
+    for command, block, entry in _bash(folder, since):
+        said = block.get("content")
+        try:
+            at = datetime.fromisoformat(str(entry.get("timestamp", "")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        if block.get("is_error") and isinstance(said, str) and DENIED.match(said) and at >= since:
+            found.append(command.splitlines()[0][:120])
     return list(dict.fromkeys(found))
+
+
+def ran(folder: Path, since: float) -> dict[str, str]:
+    """What each Bash command answered, by the command."""
+    return {command: plain(block.get("content")) for command, block, _ in _bash(folder, since)}
 
 
 def entries(path: Path) -> Iterator[dict[str, Any]]:

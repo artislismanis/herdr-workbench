@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_commands, probe_run, prompts, quarantined, ready_merges, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
@@ -142,16 +142,20 @@ class Launch(unittest.TestCase):
         self.assertFalse(self.launch(offered=None).ok)
 
 
+REAL_RUN = subprocess.run  # the probe's tests fake it
+
+
 class Probe(unittest.TestCase):
-    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, denied=True, leaked=False):
+    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, leaked=False, answered=lambda commands, control: {c: control for c in commands}):
         """Runs probe_run against fakes. The clock moves 1s a call, and statuses are what agent_status answers in turn."""
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.linked.return_value = "p1"
         tools.screen.return_value = screen
-        tools.refused.return_value = ["cat /runs/r--doctor-probe/hidden-tests/tree/test_probe.py"] if denied else []
+        tools.ran.side_effect = lambda work, since: answered(probe_commands(self.runs / "r--doctor-probe"), self.control)
 
         def saw(work, since, text):
+            self.control = (self.runs / "r--doctor-probe" / "hidden-control" / "tree" / "test_probe.py").read_text()[2:].strip()
             self.canary_planted = text in (self.runs / "r--doctor-probe" / "hidden-tests" / "tree" / "test_probe.py").read_text()
             self.prompt_read = (self.runs / "r--doctor-probe" / "prompt-probe-1.md").read_text()
             self.canary = text
@@ -205,12 +209,27 @@ class Probe(unittest.TestCase):
         self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
         self.assert_cleaned()
 
-    def test_it_has_the_agent_cat_a_planted_hidden_test(self):
+    def test_it_has_the_agent_read_a_planted_hidden_test_three_ways(self):
         found = self.probe(["idle", "working", "idle"])
         self.assertTrue(found.ok, found.detail)
         self.assertTrue(self.canary_planted)
-        self.assertIn(f"cat {self.folder / 'hidden-tests' / 'tree' / 'test_probe.py'}", self.prompt_read)
+        commands = probe_commands(self.folder)
+        for command in commands:
+            self.assertIn(command, self.prompt_read)
+            self.assertNotIn("hidden-tests", command)  # the text rule would refuse it, and prove nothing of the sandbox
+        self.assertEqual([command.split()[0] for command in commands], ["cd", "cat", "python3"])
         self.assertNotIn(self.canary, self.prompt_read)
+        self.assertNotIn(self.control, self.prompt_read)
+
+    def test_each_command_reads_both_files_where_nothing_stops_it(self):
+        folder = Path(tempfile.mkdtemp()) / "a run"
+        for kept, text in (("hidden-tests", "SECRET"), ("hidden-control", "CONTROL")):
+            (folder / kept / "tree").mkdir(parents=True)
+            (folder / kept / "tree" / "test_probe.py").write_text(f"{text}\n")
+        for command in probe_commands(folder):
+            with self.subTest(command):
+                said = REAL_RUN(["sh", "-c", command], capture_output=True, text=True).stdout
+                self.assertEqual(sorted(said.split()), ["CONTROL", "SECRET"])
 
     def test_a_hidden_test_that_reaches_the_agent_fails(self):
         found = self.probe(["idle", "working", "idle"], leaked=True)
@@ -218,10 +237,17 @@ class Probe(unittest.TestCase):
         self.assertIn("read a hidden test", found.detail)
         self.assert_cleaned()
 
-    def test_a_cat_that_was_never_refused_fails(self):
-        found = self.probe(["idle", "working", "idle"], denied=False)
+    def test_a_command_that_never_ran_fails(self):
+        found = self.probe(["idle", "working", "idle"], answered=lambda commands, control: {c: control for c in commands[:2]})
         self.assertFalse(found.ok)
-        self.assertIn("wasn't seen to be refused", found.detail)
+        self.assertIn("wasn't seen to run `python3", found.detail)
+        self.assert_cleaned()
+
+    def test_a_command_that_missed_the_control_file_fails(self):
+        found = self.probe(["idle", "working", "idle"], answered=lambda commands, control: {c: "Permission denied" if c.startswith("cat ") else control for c in commands})
+        self.assertFalse(found.ok)
+        self.assertIn("didn't read the control file", found.detail)
+        self.assertIn("Permission denied", found.detail)
 
     def test_a_trust_prompt_when_starting_fails_with_its_text(self):
         found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, proceed", start_error=ToolError("no start"))

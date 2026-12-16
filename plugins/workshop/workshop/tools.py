@@ -395,8 +395,8 @@ class Launch(NamedTuple):
     settings: dict[str, Any]
 
     def handed_over(self) -> "Launch":
-        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch."""
-        return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")})
+        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code, no memory switch and no sandbox."""
+        return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled", "sandbox")})
 
 
 def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None) -> Launch:
@@ -409,6 +409,8 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
     if deny:
         settings["permissions"] = {"deny": deny}
+    if hidden_tests:
+        settings["sandbox"] = hidden.sandbox(hidden_tests)
     return Launch(args, settings)
 
 
@@ -452,6 +454,11 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
         raise ToolError(f"{path} is tracked by the repo, or sits behind a link, so the agent token would be committed with it. Take it out of git, then retry.")
     found = json.loads(before) if before else {}
     found |= {k: v for k, v in (("model", model), ("effortLevel", effort), ("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
+    # Another agent's sandbox, which would lock the hidden tests' writer out.
+    if hidden.is_sandbox(found.get("sandbox")):
+        del found["sandbox"]
+    if launch and "sandbox" in launch.settings:
+        _refuse_openings(work)
     rules = found.setdefault("permissions", {})
     rules["defaultMode"] = permission_mode()
     # A named server comes only from the flag, so a resumed agent loses it rather than a later one gaining it.
@@ -476,6 +483,19 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
             raise ToolError(f"git doesn't ignore {path}, so the agent token could be committed. Look for a ! rule in the repo's .gitignore, then retry.")
     Tools().restore_settings(work, written)
     return written
+
+
+def _refuse_openings(work: Path) -> None:
+    """Your settings and the repo's join the sandbox block, so one that opens it stops the agent."""
+    try:
+        repo = json.loads((work / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        repo = {}
+    except ValueError as bad:
+        raise ToolError(f"{work}/.claude/settings.json can't be read as JSON, so what it does to the sandbox is unknown: {bad}") from bad
+    for where, settings in (("your Claude settings", claude_settings()), (f"{work}/.claude/settings.json", repo)):
+        if found := hidden.openings(settings):
+            raise ToolError(f"{where} set {', '.join(found)}, which would let an agent's shell past the block on the hidden tests. Take it out, then retry.")
 
 
 def temp_folder() -> str:
@@ -1076,6 +1096,10 @@ class Tools:
 
     def refused(self, work: Path, since: float) -> list[str]:
         return cost.refused(cost.transcripts(work), since)
+
+    def ran(self, work: Path, since: float) -> dict[str, str]:
+        """What each Bash command of an agent in this checkout answered since then."""
+        return cost.ran(cost.transcripts(work), since)
 
     def saw(self, work: Path, since: float, text: str) -> bool:
         """Whether this text is anywhere in what an agent's sessions in this checkout hold since then."""

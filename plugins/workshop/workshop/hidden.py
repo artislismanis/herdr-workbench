@@ -1,4 +1,4 @@
-"""The hidden acceptance tests: where they're kept, the deny rules that keep other agents from them, and what their manifest must hold."""
+"""The hidden acceptance tests: where they're kept, the deny rules and sandbox that keep other agents from them, and what their manifest must hold."""
 
 import json
 import re
@@ -13,6 +13,10 @@ MANIFEST = "manifest.json"
 TREE = "tree"  # the test files, each at the path it takes in the worktree
 # A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
 BASH_RULE = f"Bash(*{FOLDER}*)"
+# What a sandboxed shell reaches without asking: GitHub and the common package registries. Claude Code's auto mode judges any other host, and other modes ask.
+DOMAINS = ("github.com", "*.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "*.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "repo.maven.apache.org")
+TEMPS = ("/tmp", "/var/tmp")
+CACHES = ("~/.cache", "~/.npm", "~/.local/share/uv", "~/.local/share/pnpm", "~/.cargo/registry", "~/.cargo/git", "~/go/pkg", "~/.m2", "~/.gradle")  # a sandboxed shell writes only where it's told
 CODE_LINE = 20  # characters. A shorter line, such as an import, can be in a report by chance
 
 
@@ -27,6 +31,30 @@ def deny_rules(folder: Path) -> list[str]:
 
 def is_rule(rule: str) -> bool:
     return rule == BASH_RULE or rule.endswith(f"/{FOLDER}/**)")
+
+
+def sandbox(folder: Path) -> dict[str, Any]:
+    """Claude Code's sandbox settings that keep a shell from the folder however the command is spelled. The agent doesn't start without the sandbox, and can't run a command outside it."""
+    return {
+        "enabled": True,
+        "failIfUnavailable": True,
+        "allowUnsandboxedCommands": False,
+        "filesystem": {"denyRead": [str(folder)], "allowWrite": [str(folder.parent), *TEMPS, *CACHES]},
+        "network": {"allowedDomains": list(DOMAINS)},
+    }
+
+
+def is_sandbox(block: Any) -> bool:
+    """Whether a settings file's sandbox block is one workshop wrote."""
+    return isinstance(block, dict) and any(path.endswith(f"/{FOLDER}") for path in block.get("filesystem", {}).get("denyRead", []))
+
+
+def openings(settings: dict[str, Any]) -> list[str]:
+    """The sandbox settings here that would let a command past the block, as Claude Code merges them into an agent's. A Unix socket reaches herdr, which runs commands outside the sandbox."""
+    block = settings.get("sandbox") or {}
+    filesystem = block.get("filesystem") or {}
+    found = {"sandbox.excludedCommands": block.get("excludedCommands"), "sandbox.filesystem.allowRead": filesystem.get("allowRead"), "sandbox.filesystem.disabled": filesystem.get("disabled"), "sandbox.network.allowAllUnixSockets": (block.get("network") or {}).get("allowAllUnixSockets")}
+    return [name for name, value in found.items() if value]
 
 
 def _rule(line: str) -> bool:

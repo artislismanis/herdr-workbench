@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import cost  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, token_env  # noqa: E402
 
 WORK = Path("/w/t")
@@ -65,30 +66,73 @@ class HiddenTests(unittest.TestCase):
     RULES = [f"Read(//runs/x/hidden-tests/**)", f"Edit(//runs/x/hidden-tests/**)", "Bash(*hidden-tests*)"]
 
     def start(self, step, hidden_tests, work, before=None):
+        """What the agent launches with, and what a resume reads."""
         launch = launch_profile(blocks()[step], work, skills=False, hidden_tests=hidden_tests)
         with mock.patch("workshop.tools.run") as called:
             called.side_effect = lambda *a, **k: str(work / ".git") if a[0] == "git" else ""
             Tools().start_agent("a", "p1", Path("/runs/x"), work=work, launch=launch, before=before, flag=(flag := flag_file()))
-        return json.loads(flag.read_text())["permissions"]["deny"], (work / ".claude" / "settings.local.json").read_text()
+        return json.loads(flag.read_text()), (work / ".claude" / "settings.local.json").read_text()
 
     def test_a_builder_is_refused_them_at_launch_and_on_a_resume(self):
         flag, local = self.start("implement", self.FOLDER, repo())
-        for deny in (flag, json.loads(local)["permissions"]["deny"]):
-            self.assertLessEqual(set(self.RULES), set(deny))
+        for settings in (flag, json.loads(local)):
+            self.assertLessEqual(set(self.RULES), set(settings["permissions"]["deny"]))
+
+    def test_a_builders_shell_is_sandboxed_from_them_at_launch_and_on_a_resume(self):
+        flag, local = self.start("implement", self.FOLDER, repo())
+        for settings in (flag, json.loads(local)):
+            sandbox = settings.get("sandbox", {})
+            self.assertEqual((sandbox.get("enabled"), sandbox.get("failIfUnavailable"), sandbox.get("allowUnsandboxedCommands")), (True, True, False))
+            self.assertEqual(sandbox["filesystem"]["denyRead"], [str(self.FOLDER)])
+            self.assertNotIn("excludedCommands", sandbox)
+            self.assertIn("/runs/x", sandbox["filesystem"]["allowWrite"])  # reports
+            self.assertIn("github.com", sandbox["network"]["allowedDomains"])
 
     def test_their_writer_is_not_refused_them_even_after_a_builder(self):
         work = repo()
         _, left = self.start("implement", self.FOLDER, work)
         flag, local = self.start("acceptance-tests", None, work, before=left)
-        for deny in (flag, json.loads(local)["permissions"]["deny"]):
+        for settings in (flag, json.loads(local)):
+            deny = settings["permissions"]["deny"]
             self.assertFalse([rule for rule in deny if "hidden-tests" in rule])
             self.assertIn(f"Edit(/{work}/**)", deny)
+            self.assertNotIn("sandbox", settings)
+
+    def test_a_sandbox_of_your_own_is_kept(self):
+        own = {"sandbox": {"filesystem": {"denyRead": ["~/.ssh"]}}}
+        _, local = self.start("implement", None, repo(), before=json.dumps(own))
+        self.assertEqual(json.loads(local)["sandbox"], own["sandbox"])
 
     def test_without_the_step_the_settings_are_as_they_were(self):
         flag, local = self.start("implement", None, repo())
-        for deny in (flag, json.loads(local)["permissions"]["deny"]):
-            self.assertFalse([rule for rule in deny if "hidden-tests" in rule])
-        self.assertNotIn("permissions", launch_profile(blocks()["implement"], WORK, skills=False).settings)
+        for settings in (flag, json.loads(local)):
+            self.assertFalse([rule for rule in settings["permissions"]["deny"] if "hidden-tests" in rule])
+            self.assertNotIn("sandbox", settings)
+        settings = launch_profile(blocks()["implement"], WORK, skills=False).settings
+        self.assertEqual({"permissions", "sandbox"} & set(settings), set())
+
+    def test_a_handed_over_worktree_carries_no_sandbox(self):
+        launch = launch_profile(blocks()["implement"], WORK, skills=False, hidden_tests=self.FOLDER)
+        self.assertNotIn("sandbox", launch.handed_over().settings)
+
+    def test_settings_that_open_the_sandbox_stop_the_agent(self):
+        for opening, name in (({"excludedCommands": ["cat"]}, "excludedCommands"), ({"filesystem": {"allowRead": ["/"]}}, "allowRead"), ({"filesystem": {"disabled": True}}, "disabled"), ({"network": {"allowAllUnixSockets": True}}, "allowAllUnixSockets")):
+            for theirs in (True, False):
+                with self.subTest(name, theirs=theirs):
+                    work, home = repo(), Path(tempfile.mkdtemp())
+                    (where := home if theirs else work / ".claude").mkdir(exist_ok=True)
+                    (where / "settings.json").write_text(json.dumps({"sandbox": opening}))
+                    with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}):
+                        with self.assertRaisesRegex(ToolError, name):
+                            self.start("implement", self.FOLDER, work)
+                        self.start("implement", None, work)  # without the step, they're nothing to workshop
+
+    def test_repo_settings_that_cannot_be_read_stop_the_agent(self):
+        work = repo()
+        (work / ".claude").mkdir()
+        (work / ".claude" / "settings.json").write_text("{")
+        with self.assertRaisesRegex(ToolError, "can't be read as JSON"):
+            self.start("implement", self.FOLDER, work)
 
 
 class Saw(unittest.TestCase):

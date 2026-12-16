@@ -521,3 +521,13 @@ class Refused(unittest.TestCase):
             (Path(tmp) / "s.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
             since = datetime(2026, 12, 2, 22, 0, tzinfo=UTC).timestamp()
             self.assertEqual(cost.refused(Path(tmp), since), ["git restore a.png && git commit -m x"])
+
+    def test_what_each_command_answered_is_read_from_its_result(self):
+        lines = [
+            {"message": {"content": [{"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "cat a"}}]}},
+            {"message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": [{"type": "text", "text": "A"}], "is_error": True}]}},
+            {"message": {"content": [{"type": "tool_use", "id": "2", "name": "Bash", "input": {"command": "cat b"}}]}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "s.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
+            self.assertEqual(cost.ran(Path(tmp), 0), {"cat a": "A"})
