@@ -14,7 +14,7 @@ Research for tickets 362 and 539, on herdr-workbench's recorded runs up to 2026-
 | Cost per run | Nothing is added. No measurement here shows what a store would save. OptMem's trial arm cost 13% more over 3 runs, on tickets built for memory to help, mostly on the first |
 | Reviewable place | Repo files change in a PR. A store outside the repo changes unseen. Inside the repo, OptMem's notes were left out of every commit the trial's agents made |
 
-Compression is the one option with a measurable saving: at most about 16% by cutting long tool results, and 7% for handovers if they were removed altogether. But a later turn used a name from the cut part of 22% of those results, and a summary of the handovers dropped a name that 26 of 51 review findings cited. These proxies can't show whether a review or fix would then miss something. A paid check could: see [Paid check](#paid-check).
+Compression is the one option with a measurable saving: at most about 16% by cutting long tool results, and 7% for handovers if they were removed altogether. But a later turn used a name from the cut part of 22% of those results, and a summary of the handovers dropped a name that 26 of 51 review findings cited. These proxies can't show whether a review or fix would then miss something. A paid check could: see [Paid check](#paid-check). The cut to tool results was later tried: [tool-output.md](tool-output.md).
 
 What would change this answer: evidence that runs spend real money working out what an earlier run knew. Nothing records that today, so its cost is **unknown**. OptMem's trial shows that a note can carry a fact to a later session, not that reviewed files fail to: no arm tried them. OptMem would also need a licence before workshop could ship it.
 
@@ -139,6 +139,8 @@ Spend here is priced from the transcripts, so it differs from the event log's. A
 **Summarised handovers** (`handover.py`, 51 `blocking` and `needs you` findings from 28 runs). The rule: a summary keeps headings, table rows and the first sentence of each paragraph or bullet, which is 59% of the ticket, plan and builder's report. 50 findings quoted a name from those files, and 26 quoted one that only the dropped part held. The reviewer may also have seen it in the code. Cut the same way, a review report itself loses 284 of the 1,025 names its findings quote, which is what the fix would be handed.
 
 ## Paid check
+
+The tool-result cut has since been tried with a hook: see [tool-output.md](tool-output.md), which recommends not shipping it.
 
 Not run. Prices use the recorded mean of $0.74 an `ai-review` round, and eval cases may cost less.
 
