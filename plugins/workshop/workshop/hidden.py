@@ -5,7 +5,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .review import HEADING, fenced, headings
+from .review import HEADING, fenced
 
 STEP = "acceptance-tests"
 FOLDER = "hidden-tests"  # in the run's folder, so never in git
@@ -27,25 +27,31 @@ def is_rule(rule: str) -> bool:
     return rule.endswith(f"/{FOLDER}/**)")
 
 
+def _rule(line: str) -> bool:
+    """A table's `|---|` row."""
+    return "-" in line and re.fullmatch(r"\|[|:\- \t]*", line) is not None
+
+
 def done_lines(tasks: str) -> list[str]:
     """The top-level bullets under the task list's first `## Done…` or `## What done…` heading, each with the lines that carry it on. In a table, the first cell of each row under its header."""
     lines = tasks.splitlines()
-    marks = headings(lines) or []  # none where a code block is left open
+    code = fenced(lines)  # a block left open runs to the end, so what's above it still counts
+    marks = [(number, len(mark[1]), mark[2] or "") for number, line in enumerate(lines) if number not in code and (mark := HEADING.match(line))]
     start = next((number for number, level, words in marks if level == 2 and re.match(r"(?:what )?done\b", words, re.IGNORECASE)), None)
     if start is None:
         return []
     end = next((number for number, level, _ in marks if number > start and level <= 2), len(lines))
-    code = fenced(lines)
-    prose = [line for number, line in enumerate(lines[start + 1 : end], start + 1) if number not in code and line.strip() and not HEADING.match(line)]
+    body = ["" if number in code else lines[number] for number in range(start + 1, end)]
     found: list[str] = []
-    table = False  # past a table's `|---|` row. Blank lines are dropped, so only other text ends it
-    for line in prose:
+    table = False  # past a table's `|---|` row. Blank lines are passed over, so only other text ends it
+    for at, line in enumerate(body):
+        if not line.strip():
+            continue
         if line.startswith("|"):
-            if re.fullmatch(r"[|:\- \t]+", line):
-                if table:
-                    found.pop()  # a second table: the row before this one was its header
+            header = not (at and body[at - 1].startswith("|")) and any(_rule(below) for below in body[at + 1 : at + 2])
+            if _rule(line):
                 table = True
-            elif table:
+            elif table and not header and not re.fullmatch(r"[| \t]+", line):
                 found.append(re.split(r"(?<!\\)\|", line)[1].replace("\\|", "|").strip())
             continue
         table = False

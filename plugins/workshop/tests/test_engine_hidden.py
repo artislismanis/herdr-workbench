@@ -175,6 +175,9 @@ class Problems(Case):
             ("second table", "## Done when\n\n| Line |\n|---|\n| a |\n\n| Outcome |\n|---|\n| b |\n"),
             ("fence", "## Done when\n\n- a\n\n```\n- not a line\n# nor a heading\n```\n\n- b\n"),
             ("fenced heading", "```\n## Done when\n\n- not a line\n```\n\n## Done when\n\n- a\n- b\n"),
+            ("repeated separator", "## Done when\n\n| Line |\n|---|\n|---|\n| a |\n| b |\n"),
+            ("blank row", "## Done when\n\n| Line |\n|---|\n| a |\n| |\n| b |\n"),
+            ("fence left open", "## Done when\n\n- a\n- b\n\n## Notes\n\n```\nleft open\n"),
         ):
             with self.subTest(name):
                 self.assertEqual(hidden.done_lines(tasks), ["a", "b"])
