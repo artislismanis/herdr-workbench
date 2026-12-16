@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from workshop.backlog import poll  # noqa: E402
 from workshop.doctor import source_checks  # noqa: E402
-from workshop.engine import Engine  # noqa: E402
+from workshop.engine import Engine, Park  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import GitHubSource, Item, JiraSource, MultiSource, PrepareSource, SweepSource, Ticket, bad_sources, make_source  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -142,6 +142,30 @@ class Several(unittest.TestCase):
         self.assertEqual(prepare.estimate_choices("prep-gh:7"), [])
         with self.assertRaisesRegex(ToolError, "hand work"):
             prepare.hand_on("prep-md:dark-mode", "md:other", "what")
+
+    def test_quarantine_labels_the_ticket_in_its_own_source_and_a_folder_gets_none(self):
+        runs, _ = self.start_ready()
+        self.engine.quarantine_after = lambda _: 1
+        with mock.patch.object(GitHubSource, "tag") as tag:
+            for run in runs.values():
+                self.engine.store.event(run, "parked", step="tasks", reason="It broke.")
+                self.engine._maybe_quarantine(run)
+        tag.assert_called_once_with("7", "ai-quarantined")
+        self.assertEqual(sorted(e["key"] for e in self.engine.store.history() if e["type"] == "quarantined"), ["gh:7", "md:dark-mode"])
+
+    def test_the_queue_isnt_read_while_a_source_cant_be(self):
+        self.github["ready"].side_effect = ToolError("no network")
+        with self.assertRaisesRegex(ToolError, "gh: no network"):
+            PrepareSource(make_source("r", self.repo, {}), {}).queued()
+
+    def test_a_handoff_takes_a_prefixed_key_only_where_a_repo_lists_sources(self):
+        runs, _ = self.start_ready()
+        source = PrepareSource(make_source("r", self.repo, {}), {})
+        with mock.patch.object(GitHubSource, "hand_on", create=True) as hand_on:
+            self.engine._hand_on(runs["gh:7"], source, ["gh:9 | Do the rest."])
+        hand_on.assert_called_once_with("7", "9", "Do the rest.")
+        with self.assertRaisesRegex(Park, "neither a ticket key nor new"):
+            self.engine._hand_on(runs["gh:7"], PrepareSource(mock.Mock(), {}), ["abc:12 | Do it."])
 
     def test_a_jira_tickets_estimate_and_follow_up_reach_jira_by_its_own_key(self):
         jira = {"base_url": "https://j.test", "email": "a@j.test", "token": "t"}
