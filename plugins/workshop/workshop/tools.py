@@ -1308,10 +1308,19 @@ class Tools:
     def merging(self, work: Path) -> bool:
         return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0
 
+    def merge_in(self, work: Path, commit: str) -> None:
+        """Merges a commit that's been fetched into HEAD. One that fails leaves the checkout as it was."""
+        if self.merging(work):  # before the abort below, which would throw that one away
+            raise Conflict(f"a merge is already in progress in {work}")
+        done = subprocess.run(["git", "merge", "--no-edit", commit], cwd=work, capture_output=True, text=True)
+        if done.returncode != 0:
+            subprocess.run(["git", "merge", "--abort"], cwd=work, capture_output=True)
+            raise Conflict((done.stdout + done.stderr).strip())
+
     def undo(self, work: Path, old: str) -> list[str]:
         """The commands that revert what's been committed since old, newest first. One can't cover both kinds, as a merge needs its first parent named."""
         found = run("git", "log", "--first-parent", "--format=%H %P", f"{old}..HEAD", cwd=work).splitlines()
-        return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found)]
+        return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found) if old not in parents[1:]]  # a merge of old itself brought in nothing that wasn't pushed already
 
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
         """Files that look like secrets, and lines that do as path:line, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
