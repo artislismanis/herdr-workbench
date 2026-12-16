@@ -62,11 +62,12 @@ def done_lines(tasks: str) -> list[str]:
     return found
 
 
-def _test_file(tree: Path, name: Any) -> bool:
+def file_in(tree: Path, name: Any) -> bool:
+    """Whether this names a file under the folder, by its path from there."""
     if not isinstance(name, str) or not name or PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts:
         return False
     path = tree / name
-    return path.is_file() and path.resolve().is_relative_to(tree.resolve())  # a link out of the tree isn't a test
+    return path.is_file() and path.resolve().is_relative_to(tree.resolve())  # a link out of the folder isn't one of its files
 
 
 def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str]:
@@ -92,7 +93,7 @@ def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str
             found.append(f'Line {number} needs either "files" and "test", or only a "reason".')
             continue
         for name in entry["files"]:
-            if _test_file(tree, name):
+            if file_in(tree, name):
                 files.append(tree / name)
             else:
                 found.append(f"Line {number}: {json.dumps(name)} isn't a file under `{tree}`, named by its path from the repo's root.")
