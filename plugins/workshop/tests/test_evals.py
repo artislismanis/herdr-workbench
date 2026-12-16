@@ -22,6 +22,7 @@ import promote  # noqa: E402
 import render  # noqa: E402
 import score  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop import profiles  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.review import section  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -34,13 +35,14 @@ CASES = EVALS / "ai-review"
 
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
-        for name, shipped in (("ai-review", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo"), ("requirements", "prepare"), ("grill-plan", "prepare-medium")):
+        # security is in no pipeline, so the engine runs it from a profile cell.
+        for name, shipped in (("ai-review", "ticket"), ("security", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo"), ("requirements", "prepare"), ("grill-plan", "prepare-medium")):
             with self.subTest(step=name, pipeline=shipped):
                 root = Path(tempfile.mkdtemp())
                 source = FakeSource()
                 source.queued = lambda: []  # a talk that queues is shown the queue
                 engine = Engine(FakeTools(root), Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
-                pipeline = load(shipped)
+                pipeline = profiles.build("S-medium", profiles.shipped()["S-medium"]) if name == "security" else load(shipped)
                 at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == name)
                 run = engine.start("r", "7", root, "main", pipeline, source, at=at)
                 files = engine.store.files(run)
@@ -648,7 +650,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (15, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (17, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -703,7 +705,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (15, 15))
+        self.assertEqual((len(canaries), len(set(canaries))), (17, 17))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
