@@ -145,7 +145,7 @@ class FakeTools:
         self.commands, self.stopped, self.limits = [], [], []
         self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked, self.edited_under = [], [], [], [], False, [], []
         self.dead = set()  # pids of commands that were killed
-        self.touched_files, self.touched_between = [], ()
+        self.touched_files, self.touched_between, self.ignored_paths = [], (), []
         self.edited_files = []
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
@@ -316,6 +316,9 @@ class FakeTools:
     def in_the_way(self, work, head, base):
         return list(self.blocked)
 
+    def ignored(self, work, paths):
+        return [path for path in paths if path in self.ignored_paths]
+
     def lay_tree(self, work, before, after):
         if self.lay_fails:
             raise ToolError("git checkout-index failed")
@@ -370,6 +373,8 @@ class FakeTools:
         return self.work
 
     def linked(self, repo, path, label):
+        if not Path(path).is_dir():  # as herdr refuses it
+            raise ToolError("herdr worktree failed: worktree_not_found")
         self.labels = [*getattr(self, "labels", []), label]
         return "p1"
 

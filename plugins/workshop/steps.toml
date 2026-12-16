@@ -20,6 +20,21 @@ ask = "Are these the right tasks to build?"
 report = "tasks"
 then.REJECTED = { goto = "tasks", max = 2, prompt = "revise.md" }
 
+# Writes tests from the plan's done lines before the build, and keeps them in the run's folder, where the run's
+# other agents are refused. Nothing runs them yet, and no shipped pipeline or profile cell has this step.
+# Its verdict is never only READY, so a second round writes the tests again, even on an unchanged tree.
+[step.acceptance-tests]
+stage = "Build"
+kind = "agent"
+prompt = "acceptance-tests.md"
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "opus"
+effort = "medium"
+verdict = ["READY", "BLOCKED"]
+then.BLOCKED = { park = "No tests could be written from this plan." }
+
 [step.implement]
 stage = "Build"
 kind = "agent"
@@ -57,6 +72,19 @@ effort = "high"
 verdict = ["PASS", "CHANGES_NEEDED", "NEEDS_YOU"]
 then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
 then.NEEDS_YOU = { park = "The AI review needs your call." }
+
+# A second reviewer, after security faults alone. The profile table puts it in every medium and high cell.
+[step.security]
+stage = "Test"
+kind = "agent"
+prompt = "security.md"
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "opus"
+effort = "high"
+verdict = ["PASS", "CHANGES_NEEDED"]
+then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
 
 # Writes the PR title and description from the repo's template, in your prose style or else the repo's.
 # open-pr checks the title starts with the ticket key and every heading of the template is there.

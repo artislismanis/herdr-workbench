@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import answers
 from .cost import figures, summary
 from .engine_base import MOVED, OTHERS, REVIEW_CALL, STOPS, WAITING, Park, _agreed_as, _sorts_findings
 from .store import Run, run_fields
@@ -45,7 +46,7 @@ class Interventions:
                 return run
             if parsed := self._ticket_action(guidance[-1]):
                 return self._act(run, *parsed)
-            self._intervened(run, "answer")
+            self._intervened(run, "answer", said="\n\n".join(guidance), act="comment")
             if context := [f"{c.who}: {c.text}" for c in comments if not c.mine]:
                 # Other people's words inform the agent. They never steer it.
                 self._note(run, "context.md", OTHERS + "\n\n".join(context))
@@ -86,8 +87,10 @@ class Interventions:
         """A ci step that stopped while watching its checks, after any push, or before a fix's push because someone else had pushed."""
         return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and MOVED in run.reason)
 
-    def _intervened(self, run: Run, what: str, step: str | None = None) -> None:
-        """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop."""
+    def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "") -> None:
+        """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop. What they `said` at a stop is kept for the lead's proposals."""
+        if said is not None:
+            answers.record(self.store, run, act or what, said)
         self.store.event(run, "intervened", what=what, step=step if step is not None else run.current["id"] if run.current else "")
 
     def _fresh_rounds(self, run: Run) -> None:
@@ -117,7 +120,7 @@ class Interventions:
 
     def _pane_kept(self, run: Run) -> bool:
         """A person can close any pane, so it isn't assumed. A lost one is replaced where a run would open it."""
-        if self.tools.pane_alive(run.pane) and not any(r.pane == run.pane for r in self.store.all() if r.key != run.key):
+        if self.tools.pane_alive(run.pane) and not self._shares_pane(run):
             return True
         run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), run.key)
         if self._shares_checkout(run):  # that workspace's pane holds the other run's agent
@@ -131,7 +134,7 @@ class Interventions:
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
         self._rearm(run)
         if person:
-            self._intervened(run, "retry")
+            self._intervened(run, "retry", said=note or "retry")
             if run.fixing:  # you've looked, so its issue gets its pushes back
                 self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
@@ -170,7 +173,7 @@ class Interventions:
         self._check(run, "pass")
         step = run.current
         assert step is not None  # _check made sure of it
-        self._intervened(run, "pass")
+        self._intervened(run, "pass", said=note or "pass")
         if run.over_budget:
             return self._carry_on(run, step, note)
         self._note_bug(run, step)  # a tasks step passed by hand says it too
@@ -293,18 +296,18 @@ class Interventions:
             try:
                 self._push_ci(run)
             except Park as stop:  # nothing around a go catches it, as advance does for a step
-                self._intervened(run, "approve")
+                self._intervened(run, "approve", said="approve")
                 self._park(run, str(stop))
                 self.save(run)
                 return run
-            self._intervened(run, "approve")
+            self._intervened(run, "approve", said="approve")
             run.status, run.reason = "running", ""
             self.store.event(run, "approved")
             self.save(run)
             return self.advance(run)
         if "section" in step:
             self._sign_off(run, step)
-        self._intervened(run, "approve")
+        self._intervened(run, "approve", said=None if step.get("proposals") else "approve")
         if step.get("proposals"):
             if (found := self._proposals(run)[run.sent])["action"] == "decision":
                 run.agreed.append(_agreed_as(found))
@@ -319,7 +322,7 @@ class Interventions:
 
     def reject(self, run: Run, note: str) -> Run:
         step = self._at_gate(run)
-        self._intervened(run, "reject")
+        self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
             return self._answer(run, note)
         self._post(run, f"Rejected. {note}")
@@ -353,7 +356,7 @@ class Interventions:
             self._post(run, f"No longer needed: answered {where}.")
         self._rearm(run)
         if person:
-            self._intervened(run, "answer")
+            self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
         asked = run.reason
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
         self._fresh_rounds(run)

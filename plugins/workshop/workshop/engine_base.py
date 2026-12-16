@@ -28,7 +28,7 @@ CHECK_TIMEOUT = 240  # the check runs inside a tick, so this is the longest it h
 CHECK_TOOLS = ["Read", "Grep", "Glob"]
 CHECK_ROOM = 60_000  # characters of the diff the check is given
 CHECK_LINE = re.compile(r"(F\d+) \| (KEEP|DROP) \| (\S.*)")
-CHECKED = "checked.json"  # the findings this round's check dropped, and why
+CHECKED = "checked.json"  # the findings this round's check dropped, and why. Read through _review_files, as each reviewer has its own
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
 CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
 WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
@@ -88,12 +88,15 @@ def closing(step: dict[str, Any]) -> str:
 
 
 def estimating(choices: list[str]) -> str:
-    """The design decides how many PRs there are and how big each is, so its talk agrees both."""
+    """The design decides how many PRs there are, how big each is and which files it owns, so its talk agrees all three."""
     parts = (
         "\n\nOne ticket builds one PR. Where the design needs more than one, agree the split with them, and write each PR in build order "
-        "as a line that is exactly `PR:` and its title" + (", then ` | ` and its size from the choices below" if choices else "") + ", just before the `QUEUE:` line. "
-        "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` lines. "
+        "as a line that is exactly `PR:` and its title" + ", then ` | ` and its size" + (" from the choices below" if choices else ", S, M or L") + ", just before the `QUEUE:` line. "
+        "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` or `OWNS:` lines. "
         "Where a PR needs none of the code of the PRs before it, end its line with ` | alone`: its ticket has no blocker, so it starts at once, beside the rest."
+        "\n\nAlso agree which files each PR owns, and write one line per PR with the `PR:` lines, before the `QUEUE:` line: exactly `OWNS:`, the PR's number, "
+        "then its files, or folders ending in `/`, separated by spaces, such as `OWNS: 2 src/board.py tests/board/`. No globs. "
+        "Two PRs that need the same file can't run at the same time, so a PR after the first that's marked ` | alone` shares no file with another."
     )
     if not choices:
         return parts
@@ -140,7 +143,19 @@ def template_headings(work: Path) -> list[str]:
 
 def _sorts_findings(step: dict[str, Any]) -> bool:
     """A delivery's review, which marks each finding by kind. A PR review has its own labels, and a run begun before the kinds has no NEEDS_YOU."""
-    return step.get("prompt") == "ai-review.md" and "NEEDS_YOU" in step.get("verdict", [])
+    if step.get("prompt") == "ai-review.md":
+        return "NEEDS_YOU" in step.get("verdict", [])
+    return _is_security(step)
+
+
+def _is_security(step: dict[str, Any]) -> bool:
+    """Workshop's own security step. A repo's own may use the same prompt name, and there's no knowing the shape of its report."""
+    return step.get("id") == "security" and step.get("prompt") == "security.md" and not step.get("own")
+
+
+def _review_files(step: dict[str, Any]) -> tuple[str, str]:
+    """A reviewer's line notes, and the findings the check dropped. Not `checked-*` for security's, which would count as a copy of the other's."""
+    return ("security-notes.json", "security-checked.json") if _is_security(step) else ("notes.json", CHECKED)
 
 
 def _same_json(found: str | None, wrote: str) -> bool:
@@ -198,6 +213,53 @@ def part(line: str) -> tuple[str, str, bool]:
     """A `PR:` line of a design: its title, then its size and `alone`, in either order and both optional."""
     name, *rest = [field.strip() for field in line.split(" | ")]
     return name, next((field for field in rest if field != "alone"), ""), "alone" in rest
+
+
+def blocked_by(parts: list[tuple[str, str, bool]], n: int) -> int:
+    """The number of the PR that PR `n` waits for, or 0 for none: the nearest earlier one that isn't `alone`, else PR 1."""
+    if n == 1 or parts[n - 1][2]:
+        return 0
+    return next(m for m in range(n - 1, 0, -1) if m == 1 or not parts[m - 1][2])
+
+
+def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
+    """What follows `OWNS:` on each such line of a split into `count` PRs: a PR's number, then the files and folders it owns."""
+    owned: dict[int, list[str]] = {}
+    for line in lines:
+        number, *words = line.replace(",", " ").split() or [""]
+        paths = [path for word in words if (path := word.strip("`").removeprefix("./"))]
+        wrong = (
+            f"gives no PR number from 1 to {count}" if not (number.isdecimal() and 1 <= int(number) <= count)
+            else "names no path" if not paths
+            else "has a glob, so name each file, or a folder ending in `/`" if any(mark in path for path in paths for mark in "*?[")
+            else ""
+        )
+        if wrong:
+            raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.")
+        owned.setdefault(int(number), []).extend(paths)
+    return owned
+
+
+def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]]) -> None:
+    """Parks where two PRs that can run at the same time own one path."""
+    waits_on: dict[int, set[int]] = {}
+    for n in range(1, len(parts) + 1):
+        before = blocked_by(parts, n)
+        waits_on[n] = waits_on[before] | {before} if before else set()
+        for m in range(1, n):
+            if m in waits_on[n]:
+                continue
+            for ours in owned.get(m, []):
+                for theirs in owned.get(n, []):
+                    if ours == theirs or (ours.endswith("/") and theirs.startswith(ours)) or (theirs.endswith("/") and ours.startswith(theirs)):
+                        both = max(ours, theirs, key=len)  # the file, or the folder inside the other one
+                        raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
+
+
+def size_named(choice: str) -> str:
+    """S, M or L for the size on a `PR:` line, such as `M` or `Small (3 Days)`, else "". An X-Small or X-Large falls to its nearest end."""
+    found = re.fullmatch(r"(?:(?:\d*x+|extra)[- ]?(s|small|l|large)|(s|small|m|medium|l|large))(?:\s*[(:].*|\s+[-–]\s.*)?", choice, re.IGNORECASE)
+    return (found[1] or found[2])[0].upper() if found else ""
 
 
 def ci_state(checks: list[dict[str, str]]) -> str:

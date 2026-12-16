@@ -149,6 +149,12 @@ class Interventions(unittest.TestCase):
         events = [spent("1", "build"), spent("2", "build"), acted("1", 9, 10), acted("2", 9, 11), spent("3", "build")]
         self.assertIn("Interventions per ticket: 0.67 (2 in all)", stats(events))
 
+    def test_a_look_for_standing_decisions_is_no_ticket(self):
+        events = [spent("1", "build"), acted("1", 9, 10), back("1", "ai-review", "CHANGES_NEEDED"), spent("lead", "lead", repo="workshop")]
+        text = stats(events)
+        self.assertIn("Interventions per ticket: 1.00 (1 in all)", text)
+        self.assertIn("ai-review: 1 (1.00 per ticket)", text)
+
     def test_the_median_wait_is_in_working_time(self):
         events = [
             spent("1", "build"),

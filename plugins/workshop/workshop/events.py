@@ -83,7 +83,7 @@ EVENTS = {
     "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
     "finding": Event(
         "2026-12-13",
-        "A finding of a delivery's ai-review got its outcome. Once a finding in each claim.",
+        "A finding of a delivery's `ai-review` or `security` step got its outcome. Once a finding in each claim.",
         {
             "step": Field("the review step's id"),
             "id": Field("the finding's id, such as `F1`"),
@@ -165,6 +165,7 @@ EVENTS = {
             "risk": Field("`low`, `medium` or `high`, empty when the repo's own `pipeline` ran", "2026-12-15"),
             "rated_by": Field("`prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran", "2026-12-15"),
             "decided": Field("`workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did"),
+            "floor": Field("the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed", "2026-12-15"),
         },
     ),
     "proof": Event(

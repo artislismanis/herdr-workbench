@@ -7,13 +7,17 @@ from pathlib import Path
 from typing import Any
 
 from . import leaks, learn
-from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, estimating, part
+from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
-from .pipeline import prompt_dirs, workflow_source
+from .pipeline import workflow_source
 from .review import decisions
 from .sources import Source
 from .store import SNAPSHOT, Run
 from .tools import slug
+
+
+def _listed(paths: list[str]) -> str:
+    return ", ".join(f"`{path}`" for path in paths)
 
 
 class Planning:
@@ -44,9 +48,15 @@ class Planning:
         source = self.source_for(run)
         parts = [part(line) for line in re.findall(r"^PR: (.+?)\s*$", text, re.MULTILINE)]
         text = re.sub(r"^PR: .*$", "", text, flags=re.MULTILINE)
+        owns = re.findall(r"^OWNS:(.*)$", text, re.MULTILINE)
+        text = re.sub(r"^OWNS:.*$", "", text, flags=re.MULTILINE)
+        owned = owned_files(owns, len(parts)) if len(parts) > 1 else {}
+        check_overlap(parts, owned)  # before any write, so a split that's refused leaves nothing behind
         estimate = re.findall(r"^ESTIMATE: (.+?)\s*$", text, re.MULTILINE)
         text = re.sub(r"^ESTIMATE: .*$", "", text, flags=re.MULTILINE)
-        if parts and parts[0][1]:
+        # A field with no choices on this ticket was never asked about, so a `PR:` size there only picks the label.
+        offered = any(size for _, size, _ in parts) and bool(getattr(source, "estimate_choices", lambda key: [])(run.key))
+        if offered and parts[0][1]:
             estimate = [parts[0][1]]  # this ticket builds the first PR
         if estimate:
             getattr(source, "set_estimate", lambda key, value: None)(run.key, estimate[-1])  # before the write, so a size Jira refuses stops it whole
@@ -54,13 +64,15 @@ class Planning:
         text = re.sub(r"^HANDOFF: .*$", "", text, flags=re.MULTILINE)
         if handed:
             text = text.rstrip() + "\n\n### Handed on\n\n" + "".join(f"- {key}: {what}\n" for key, what in self._hand_on(run, source, handed))
+        if 1 in owned:
+            text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: {_listed(owned[1])}.\n"
         source.publish(run.key, step["section"], text, step["label"])
         source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])
         if step["label"] == "designed":
             self._move(run, "designed")
         if len(parts) > 1:
-            self._split(run, source, parts)
+            self._split(run, source, parts, owned, offered)
 
     def _hand_on(self, run: Run, source: Source, lines: list[str]) -> list[tuple[str, str]]:
         """Work this ticket gave away lands on the ticket that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""
@@ -84,31 +96,45 @@ class Planning:
             handed.append((done[line], what))
         return handed
 
-    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]]) -> None:
-        """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice."""
+    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool) -> None:
+        """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
         noted = self.store.files(run) / "parts.json"
         filed = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
         ticket = run.key.removeprefix("prep-")
         title = source.get(run.key).title
         keys = [ticket, *filed]
-        for n, (name, size, alone) in list(enumerate(parts, 1))[len(keys) :]:
-            blocker = "" if alone else next(keys[i] for i in range(n - 2, -1, -1) if i == 0 or not parts[i][2])
+        for n, (name, size, alone) in list(enumerate(parts, 1))[1:]:
+            if n <= len(keys):
+                self._size_part(source, n, keys[n - 1], size, offered)
+                continue
+            blocker = keys[before - 1] if (before := blocked_by(parts, n)) else ""
             body = (
                 f"### Summary\n\nPart {n} of {len(parts)} of {ticket}, {title}. Build only PR {n}, \"{name}\", from the design of {ticket}. "
                 + ("It needs none of the other parts, so it starts from the base branch. " if alone else f"It builds on {blocker}, and workshop gives it the branch to start from. ")
-                + "This ticket builds one PR, so leave out the other parts the design describes.\n"
+                + "This ticket builds one PR, so leave out the other parts the design describes."
+                + (f" It plans to change {_listed(owned[n])}, and may find it needs other files." if n in owned else "")
+                + "\n"
             )
             key = source.add_part(run.key, blocker, name, body)
             keys.append(key)
             noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
-            if size:
-                getattr(source, "set_estimate", lambda key, value: None)(key, size)
+            self._size_part(source, n, key, size, offered)
         getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the ticket now builds PR 1 alone, so it takes that name
         rest = ", ".join(f"PR {n} is {key}" for n, key in enumerate(keys[1:], 2))
         alone = [key for key, (_, _, by_itself) in zip(keys[1:], parts[1:]) if by_itself]
         free = f" {', '.join(alone)} {'needs' if len(alone) == 1 else 'need'} none of the others, so {'it starts' if len(alone) == 1 else 'they start'} at once." if alone else ""
         source.signed(run.key, f"{self.mark}Split into one ticket per PR. This ticket builds PR 1 only, \"{parts[0][0]}\". {rest}. Each is blocked by the one before.{free}")
         self.store.event(run, "split", parts=keys[1:])
+
+    def _size_part(self, source: Source, n: int, key: str, size: str, offered: bool) -> None:
+        """The size label, which picks the part's profile, takes a size that reads as S, M or L. The estimate, where its field offers choices, takes it word for word."""
+        if named := size_named(size):
+            source.set_size(key, named)  # first, so an estimate that's refused doesn't cost the part its profile
+        if size and offered:
+            try:
+                getattr(source, "set_estimate", lambda key, value: None)(key, size)
+            except ValueError as refused:
+                raise Park(f"PR {n}'s size wasn't set on {key}: {refused}. Fix that `PR:` line in the report, then retry.") from refused
 
     def in_order(self, repo: str, keys: list[str]) -> list[str]:
         return sorted(keys, key=lambda key: self.queue_place(repo, key))
@@ -173,8 +199,8 @@ class Planning:
     def _what(self, run: Run, found: dict[str, Any]) -> str:
         name = self._ticket_name(run, str(found.get("key", "")))
         line = found.get("line", "")
-        if not found.get("remove") and (kind := leaks.kind_of(str(line))):  # asked about and noted, so never shown
-            line = f"(not shown, as it looks to hold {kind})"
+        if not found.get("remove"):  # asked about and noted, so never shown
+            line = learn.masked(str(line))
         decision = f"{'Remove' if found.get('remove') else 'Add'} the standing decision: {line}"  # in full, as it's what your yes writes
         return {"create": f"Create a ticket: {found.get('title', '')}", "close": f"Close {name}", "comment": f"Comment on {name}", "decision": decision, "skip": "Skip this"}[found["action"]]
 
@@ -193,13 +219,12 @@ class Planning:
         return "\n".join([*([f"Overview: {overview}"] if overview else []), *(f"{label}: {text}" for label, text in lines if text)])
 
     def _into(self, run: Run) -> str:
-        """The file a standing decision goes into, which your yes covers."""
+        """Where this sweep's decision would go."""
         repo = Path(run.repo_path)
         workflow = workflow_source(repo, run.repo)
         if workflow is None:
             return "no workflow.md, so you'd add it by hand"
-        shared = dict(prompt_dirs(repo, run.repo))["yours"].parent / "workflow.md"
-        return f"{workflow}{', which every repo reads' if workflow == shared else ''}"
+        return learn.into(workflow, learn.shared_workflow(repo, run.repo))
 
     def _decide(self, run: Run, found: dict[str, Any]) -> None:
         """Written to the workflow.md in use, and only a line you've said yes to: after your guidance the agent rewrites items you aren't shown. No file is made for the repo, as it would hide the shared one."""
@@ -379,7 +404,7 @@ class Planning:
 
     def _prepare(self, run: Run) -> None:
         # Each part records what it made, so a resume skips what already exists.
-        if run.worktree and not Path(run.worktree).is_dir() and not self._shares_checkout(run):
+        if run.worktree and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run)):
             self._regrow(run)
         if not run.worktree:
             if run.on_a_pr:

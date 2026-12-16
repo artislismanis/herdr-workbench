@@ -72,6 +72,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
             run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
+            run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
@@ -242,7 +243,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             raise Park(f"{run.worktree} has gone, and {run.branch} with it, so its commits are lost. Drop the run, or start it again with --restart.")
         self.store.event(run, "worktree_gone", path=run.worktree)
         self._let_go_of_step(run, keep=False)
-        if run.pane:
+        if run.pane and not self._shares_pane(run):
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
         run.proof_laid = False  # the base's files went with the folder

@@ -1,4 +1,4 @@
-"""The delivery profile table: what a ticket's size and risk choose, as data in profiles.toml, which a repo can replace a cell of."""
+"""The delivery profile table: what a ticket's size, risk and floor choose, as data in profiles.toml, which a repo can replace a cell of."""
 
 import re
 import tomllib
@@ -12,6 +12,8 @@ FILE = SHIPPED.parent / "profiles.toml"
 CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # a ticket never rated
+FLOOR = "profile-floor:"  # a line of a ticket's description
+FENCE = re.compile(r"`{3,}|~{3,}|\{(code|noformat)\b[^}]*\}")  # opens or closes a code block, in Markdown or Jira's markup
 
 
 def shipped() -> dict[str, dict[str, Any]]:
@@ -29,6 +31,42 @@ def overrides(repo: dict[str, Any]) -> dict[str, Any]:
 
 def cell_for(size: str, risk: str = RISK) -> str:
     return f"{size if size in SIZES else UNSIZED}-{risk}"
+
+
+def raise_to(cell: str, floor: str) -> str:
+    """The cell, raised on each axis to the floor's where the floor's is higher. No floor leaves it."""
+    if not floor:
+        return cell
+    (size, risk), (least_size, least_risk) = cell.split("-"), floor.split("-")
+    return f"{max(size, least_size, key=SIZES.index)}-{max(risk, least_risk, key=RISKS.index)}"
+
+
+def floor_in(text: str) -> str:
+    """The lowest cell a ticket's description asks for, or "" with no floor line. Only a whole line counts, alone or wrapped as code, so a mention in a sentence sets none, and nor does an example in a code block. A line that names no cell raises."""
+    floor, fence = "", ""
+    for written in text.splitlines():
+        line = written.strip()
+        if fence:
+            # Markdown's closes on a line of its own character, at least as long as the opener; Jira's can close mid-line.
+            if len(line) >= len(fence) and set(line) == {fence[0]} if fence[0] in "`~" else fence in line:
+                fence = ""
+            continue
+        if opened := FENCE.match(line):
+            mark = f"{{{opened[1]}}}" if opened[1] else opened[0]
+            if mark not in line[opened.end() :]:  # not closed on the line that opens it
+                fence = mark
+            continue
+        for before, after in (("`", "`"), ("{{", "}}")):
+            if line.startswith(before) and line.endswith(after):
+                inner = line.removeprefix(before).removesuffix(after)
+                if before not in inner and after not in inner:  # one wrapper round the whole line, not two spans
+                    line = inner.strip()
+        if not line.lower().startswith(FLOOR):
+            continue
+        if (asked := line[len(FLOOR) :].strip()) not in CELLS:
+            raise PipelineError(f"the line {written.strip()!r} names no cell: they are {', '.join(CELLS)}")
+        floor = raise_to(floor or asked, asked)
+    return floor
 
 
 def check(name: str, cell: Any) -> None:
@@ -70,11 +108,16 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
         if after not in steps:
             raise PipelineError(f"{where_of(name)}: insert {new} after {after}, which isn't a step of the pipeline, so replace the cell with [repos.{repo or '<name>'}.profiles.{name}]")
         steps.insert(steps.index(after) + 1, new)
+    lend = (*cell.get("insert", {}), *(i for i in cell.get("steps", []) if i not in base["steps"]))  # what the cell itself adds
     tables = base.get("step", {})
     # A repo's own pipeline may lack one of workshop's steps, and then the cell's settings for it have nothing to change.
     mine = {id: table for id, table in cell.get("step", {}).items() if id in steps or id not in blocks()}
     merged = {id: tables.get(id, {}) | mine.get(id, {}) for id in tables.keys() | mine.keys() if id not in cell.get("drop", [])}
-    pipeline = validate(expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket")))
+    expanded = expand({k: v for k, v in base.items() if k != "step"} | {"steps": steps} | ({"step": merged} if merged else {}), cell.get("pipeline", "ticket"), lend)
+    for step in expanded["steps"]:
+        if step["kind"] != "agent":  # a repo's command step named security has no reviewer to hold to a rubric
+            step.pop("rubric", None)
+    pipeline = validate(expanded)
     if "rounds" in cell:
         for step in pipeline["steps"]:
             for rule in step.get("then", {}).values():
@@ -90,16 +133,16 @@ def table(repo: dict[str, Any], path: Path | None = None, repo_name: str = "") -
     return {name: (cell, build(name, cell, path, repo_name), name in mine) for name, cell in cells.items()}
 
 
-def cell_of(repo: dict[str, Any], size: str, risk: str = RISK) -> tuple[str, dict[str, Any], bool]:
-    """The cell a ticket of this size and risk gets: its name, settings and whether the repo replaced it."""
-    name = cell_for(size, risk)
+def cell_of(repo: dict[str, Any], size: str, risk: str = RISK, floor: str = "") -> tuple[str, dict[str, Any], bool]:
+    """The cell a ticket of this size, risk and floor gets: its name, settings and whether the repo replaced it."""
+    name = raise_to(cell_for(size, risk), floor)
     mine = overrides(repo)
     return name, mine.get(name, shipped()[name]), name in mine
 
 
-def choose(repo: dict[str, Any], size: str, risk: str = RISK, path: Path | None = None, repo_name: str = "") -> tuple[str, dict[str, Any], dict[str, Any], bool]:
-    """The ticket's cell, built alone, so one bad cell only stops the tickets that reach it: its name, settings, pipeline and whether the repo replaced it."""
-    name, cell, replaced = cell_of(repo, size, risk)
+def choose(repo: dict[str, Any], size: str, risk: str = RISK, path: Path | None = None, repo_name: str = "", floor: str = "") -> tuple[str, dict[str, Any], dict[str, Any], bool]:
+    """The ticket's cell, raised to its floor and built alone, so one bad cell only stops the tickets that reach it: its name, settings, pipeline and whether the repo replaced it."""
+    name, cell, replaced = cell_of(repo, size, risk, floor)
     try:
         built = build(name, cell, path, repo_name)
     except PipelineError as bad:

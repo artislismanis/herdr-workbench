@@ -4,9 +4,9 @@ from pathlib import Path
 from typing import Any
 
 from . import shadow
-from .engine_base import PR_BODY, Park, STOPS, _risk_line
+from .engine_base import PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line
 from .pipeline import approvals_source
-from .review import load_notes, load_replies, place, risk_view, section
+from .review import load_notes, load_replies, place, review_report, risk_view, section
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
 
@@ -59,10 +59,13 @@ class Reviews:
         # A PR shows what GitHub shows: against where it branched, not against wherever its base has got to.
         files = self.tools.open_review(run.pane, work, self.tools.fork_point(work, run.base), fresh)
         self.tools.point_review(work, run.step_pane or run.pane)  # your comments go to whoever answers for the change
-        notes = kept / "notes.json"
-        if not notes.exists() and not run.on_a_pr:  # a re-review that stopped leaves only the earlier rounds'. A PR's could be posted again.
-            notes = max(self._numbered(notes).items(), default=(0, notes))[1]
-        placed, outside = place(load_notes(notes), files)
+        written = []
+        for name, mark in (("notes.json", ""), ("security-notes.json", "security: ")):
+            notes = kept / name
+            if not notes.exists() and not run.on_a_pr:  # a re-review that stopped leaves only the earlier rounds'. A PR's could be posted again.
+                notes = max(self._numbered(notes).items(), default=(0, notes))[1]
+            written += [n | {"note": n["note"] if str(n["note"]).startswith(mark) else f"{mark}{n['note']}"} for n in load_notes(notes)]
+        placed, outside = place(written, files)
         self.tools.replace_notes(work, placed)
         if run.on_a_pr:
             self.tools.load_threads(work)
@@ -83,9 +86,13 @@ class Reviews:
         self.save(run)
 
     def leave(self, run: Run) -> None:
-        """It went out, so nothing here is needed whatever the verdict. New commits get a fresh checkout on the next review."""
-        if run.worktree:
-            self._tidy(run, self.tools.head(Path(run.worktree)))
+        """It went out, so nothing of the run's own is needed whatever the verdict. New commits get a fresh checkout on the next review."""
+        if not run.worktree:
+            return
+        work, other = Path(run.worktree), self._sharing(run)
+        if other and other.pane:  # hunk sends to the last agent it saw here. Ahead of the closes, as this can be running in a pane that goes
+            self.tools.point_review(work, other.pane)
+        self._release(run, self.tools.head(work))
 
     def push_fixes(self, run: Run) -> None:
         """Your go on what review changed: what's committed, and anything left over, reaches the PR."""
@@ -159,6 +166,7 @@ class Reviews:
             report = self._report(run, step)
             if step["kind"] == "agent" and report.exists() and (said := section(report.read_text(encoding="utf-8", errors="replace"), "handover")):
                 break
+        said = [*said, *self._security_handover(run)]
         events = self.store.events(run) if events is None else events
         # From what workshop saw, as an agent's report can leave it out.
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
@@ -172,6 +180,17 @@ class Reviews:
             labels = (("rules", "Sets rules"), ("checks", "Changes checks"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
             said += [f"- {label}: {', '.join(found[name])}" for name, label in labels if found.get(name)]
         return "\n".join(said)
+
+    def _security_handover(self, run: Run) -> list[str]:
+        """What security found and sent nothing back for. It writes no `## Handover`, as only one report's is shown."""
+        found = []
+        for step in run.pipeline["steps"]:
+            report = self._report(run, step)
+            if _is_security(step) and report.exists():
+                listed = review_report(report.read_text(encoding="utf-8", errors="replace"))["findings"] or []
+                said = {"pre-existing": "pre-existing (candidate follow-up)", "note": "note"}
+                found += [f"- security {f['id']} {said[f['kind']]}: {f['summary']}" for f in listed if f["kind"] in said]
+        return found
 
     def _source_kind(self, run: Run) -> str:
         """The sweep that filed the ticket, from the log, as a ticket's text can be edited to claim one."""
@@ -220,9 +239,10 @@ class Reviews:
         kept = self.store.files(run) / "rework-plan.md"
         self._keep_earlier(kept)
         plan.rename(kept)
-        notes = self.store.files(run) / "notes.json"
-        self._keep_earlier(notes)
-        notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
+        for name in ("notes.json", *(_review_files(s)[0] for s in run.pipeline["steps"] if _is_security(s))):
+            notes = self.store.files(run) / name
+            self._keep_earlier(notes)
+            notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
         self._fresh_rounds(run)
         self._new_guidance(run)
         run.loops["rework#"] = run.loops.get("rework#", 0) + 1
