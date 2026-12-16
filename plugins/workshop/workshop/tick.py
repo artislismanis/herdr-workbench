@@ -19,7 +19,7 @@ from .remind import remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
-from .sources import ReplySource, make_source
+from .sources import MultiSource, ReplySource, failures, for_key, make_source
 from .store import Run
 from .tools import owner_repo
 
@@ -511,33 +511,43 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
     said, failing = engine.store.read(UNSTARTED), {}
     for name, repo in cfg["repos"].items():
         source = make_source(name, repo, cfg.get("jira", {}))
-        pipeline = repo.get("pipeline", "ticket")
-        broken: str | None = None  # not checked yet
-        for key in engine.in_order(name, source.ready()):
+        ready = source.ready()
+        # A repo with several sources notes each that failed, and starts from the rest.
+        skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}
+        checked: dict[str, str] = {}  # what's wrong with each pipeline looked at, or nothing
+        for key in engine.in_order(name, ready):
             if engine.store.exists(name, key) or being_prepared(engine, name, key):
                 continue
             if held := open_prs_held(engine, cfg, name):
                 skipped[f"{name}/{key}"] = held  # by ticket, which status and the board's Backlog both look up
                 continue
-            below = None
-            if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason)):
-                skipped[f"{name}/{key}"] = reason
-                continue
-            if broken is None:  # before "starting" is said, and once, so a bad file is one line however many tickets are ready
-                try:
-                    ticket_pipeline(name, repo)
-                    broken = ""
-                except (PipelineError, OSError) as failed:
-                    print(f"{name}: nothing starts here, {failed}")
-                    broken = why_unstarted(pipeline, failed)
-            ticket = f"{name}/{key}"
-            if broken:
-                skipped[ticket] = broken
-                continue
-            try:  # here and not around begin, so one ticket's floor never stops the rest
-                floor = floor_of(engine, cfg, name, key)
-            except BadFloor as bad:
-                skipped[ticket] = str(bad)
+            below, ticket = None, f"{name}/{key}"
+            settings = for_key(repo, key)
+            pipeline = settings.get("pipeline", "ticket")
+            try:
+                if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason, key)):
+                    skipped[ticket] = reason
+                    continue
+                if pipeline not in checked:  # before "starting" is said, and once, so a bad file is one line however many tickets are ready
+                    try:
+                        ticket_pipeline(name, settings)
+                        checked[pipeline] = ""
+                    except (PipelineError, OSError) as failed:
+                        where = f"nothing from {key.partition(':')[0]}" if "pipeline" in settings and "sources" in repo else "nothing"
+                        print(f"{name}: {where} starts here, {failed}")
+                        checked[pipeline] = why_unstarted(pipeline, failed)
+                if checked[pipeline]:
+                    skipped[ticket] = checked[pipeline]
+                    continue
+                try:  # here and not around begin, so one ticket's floor never stops the rest
+                    floor = floor_of(engine, cfg, name, key)
+                except BadFloor as bad:
+                    skipped[ticket] = str(bad)
+                    continue
+            except STOPS as failed:
+                if not isinstance(source, MultiSource):
+                    raise
+                skipped[ticket] = str(failed)  # its source can't be read, and the others still start
                 continue
             if ticket not in said:  # one that failed last time is quiet until it starts or its reason changes
                 print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
