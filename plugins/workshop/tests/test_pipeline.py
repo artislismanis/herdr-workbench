@@ -386,6 +386,13 @@ class Prompts(unittest.TestCase):
                 self.assertIn(words, text, name)
             self.assertNotIn("what changes where", text, name)
 
+    def test_the_plans_write_done_as_behaviour_even_with_a_method_of_your_own(self):
+        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md", "draft-plan.md"):
+            (self.mine / name).write_text("Grill them our way.\n")
+            text = prompt_text(name)
+            for words in ("as what a user or a test sees", "beside the value after", "Don't write implementation steps", '"tests pass" lines'):
+                self.assertIn(words, text, name)
+
     def test_prompts_of_your_own_keep_the_sections_workshop_reads(self):
         for name, words in (("implement.md", ("| Criterion | Status | Evidence |", "## Regression test", "## How to revert")), ("pr-text.md", ("`## Testing`", "## How to revert"))):
             (self.mine / name).write_text("Do it our way.\n")

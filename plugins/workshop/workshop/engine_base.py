@@ -79,6 +79,31 @@ PR_BODY = "pr-body.md"  # a new description a reply run drafts, sent on your go 
 TEMPLATES = (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", "pull_request_template.md", "docs/pull_request_template.md")
 
 
+NOTHING_QUEUED = "Nothing, so this would be next."  # what {queued} says of an empty queue
+
+
+def closing(step: dict[str, Any]) -> str:
+    """The contract file that ends a step's prompt, or nothing: in a talk you're there, so it asks you."""
+    return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
+
+
+def estimating(choices: list[str]) -> str:
+    """The design decides how many PRs there are and how big each is, so its talk agrees both."""
+    parts = (
+        "\n\nOne ticket builds one PR. Where the design needs more than one, agree the split with them, and write each PR in build order "
+        "as a line that is exactly `PR:` and its title" + ", then ` | ` and its size" + (" from the choices below" if choices else ", S, M or L") + ", just before the `QUEUE:` line. "
+        "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` lines. "
+        "Where a PR needs none of the code of the PRs before it, end its line with ` | alone`: its ticket has no blocker, so it starts at once, beside the rest."
+    )
+    if not choices:
+        return parts
+    return parts + (
+        "\n\nAlso agree a size with them, as the team's estimate. Propose one with a line on why, and lean pessimistic: "
+        f"work runs longer than it looks. The choices are: {'; '.join(choices)}. Write the agreed one in the file as a line that is "
+        "exactly `ESTIMATE:` and the choice, word for word, just before the `QUEUE:` line. Where the work splits, that's the size of the first PR."
+    )
+
+
 # What {commits} says in a prompt, so who may commit and push is decided here and nowhere else.
 NO_COMMITS = "Commit and push nothing."
 COMMITS = (
@@ -173,6 +198,12 @@ def part(line: str) -> tuple[str, str, bool]:
     """A `PR:` line of a design: its title, then its size and `alone`, in either order and both optional."""
     name, *rest = [field.strip() for field in line.split(" | ")]
     return name, next((field for field in rest if field != "alone"), ""), "alone" in rest
+
+
+def size_named(choice: str) -> str:
+    """S, M or L for the size on a `PR:` line, such as `M` or `Small (3 Days)`, else "". An X-Small or X-Large falls to its nearest end."""
+    found = re.fullmatch(r"(?:(?:\d*x+|extra)[- ]?(s|small|l|large)|(s|small|m|medium|l|large))(?:\s*[(:].*|\s+[-–]\s.*)?", choice, re.IGNORECASE)
+    return (found[1] or found[2])[0].upper() if found else ""
 
 
 def ci_state(checks: list[dict[str, str]]) -> str:
