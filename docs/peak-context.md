@@ -27,7 +27,7 @@ Blocking findings a ticket rose the same way, 0.35, 0.66 and 1.10, over the 26, 
 
 ## Holding diff size constant
 
-The task list asked for a comparison within a ticket's size, but the log has no `sized` events, so diff lines stand in. Within each quarter of diff size, the half with the higher peak was blocked at first review more often every time, 31 of 60 in all against 21 of 56:
+The plan was to compare tickets of the same size, but the log has no `sized` events, so diff lines stand in. Within each quarter of diff size, the half with the higher peak was blocked at first review more often every time, 31 of 60 in all against 21 of 56:
 
 | Diff lines | Lower peak half | Higher peak half |
 | --- | --- | --- |
