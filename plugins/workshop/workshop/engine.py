@@ -243,7 +243,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             raise Park(f"{run.worktree} has gone, and {run.branch} with it, so its commits are lost. Drop the run, or start it again with --restart.")
         self.store.event(run, "worktree_gone", path=run.worktree)
         self._let_go_of_step(run, keep=False)
-        if run.pane:
+        if run.pane and not self._shares_pane(run):
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
         run.proof_laid = False  # the base's files went with the folder

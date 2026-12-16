@@ -452,6 +452,7 @@ A delivery was given its profile cell, which sets its steps, models, effort, rou
 | `risk` | always | 2026-12-15 | `low`, `medium` or `high`, empty when the repo's own `pipeline` ran |
 | `rated_by` | always | 2026-12-15 | `prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran |
 | `decided` | always |  | `workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did |
+| `floor` | always | 2026-12-15 | the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed |
 
 ## `proof`
 
