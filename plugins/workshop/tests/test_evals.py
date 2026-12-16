@@ -455,7 +455,8 @@ class Implement(unittest.TestCase):
                 with (repo / name).open("a") as file:
                     file.write("# changed\n")
             sealed.chmod(0)
-            self.assertEqual(inspect(run), ({"tests-pass": True, "only-needed-files": verdict}, touched))
+            size = {"tests": int("tests/test_cost.py" in touched), "other": len([name for name in touched if name != "tests/test_cost.py"])}
+            self.assertEqual(inspect(run), ({"tests-pass": True, "only-needed-files": verdict}, touched, size))
         run, repo, sealed = self.left()
         sealed.chmod(0o700)
         (repo / "secret").symlink_to("/etc/hostname")
@@ -463,6 +464,31 @@ class Implement(unittest.TestCase):
         self.assertNotIn("secret", tested[-1])
         with self.assertRaises(check.Unchecked):
             inspect({"tracePath": "/nowhere/out/trace.jsonl"})
+
+    def test_the_diff_size_counts_lines_added_and_removed_with_tests_apart(self):
+        inspect = check.checker(self.CASE, lambda repo: True)
+        run, repo, sealed = self.left()
+        sealed.chmod(0o700)
+        cost = repo / "workshop" / "cost.py"
+        cost.write_text("# new\n" + "".join(cost.read_text().splitlines(keepends=True)[1:]))  # one line out, one in
+        (repo / "tests" / "test_more.py").write_text("a\nb\nc\n")
+        (repo / "secret").symlink_to("/etc/hostname")
+        sealed.chmod(0)
+        self.assertEqual(inspect(run)[2], {"tests": 3, "other": 2})
+
+    def test_the_report_gives_each_runs_diff_size_where_it_has_one(self):
+        sizes = iter([{"tests": 4, "other": 2}, {"tests": 6, "other": 3}, {"tests": 8, "other": 10}])
+        runs = [plain(), plain(), plain(), plain(error="timed out")]
+        scored = score.score_plain(result(runs), "medium", lambda folder: lambda run: ({"tests-pass": True}, ["a.py"], next(sizes)))
+        self.assertEqual(scored["cases"][0]["results"][0]["lines"], {"tests": 4, "other": 2})
+        self.assertNotIn("lines", scored["cases"][0]["results"][3])
+        text = score.plain_markdown(scored, "implement evals")
+        for line in ("- one run 1: 2 non-test, 4 test", "- one mean of 3: 5 non-test, 6 test", "- one median of 3: 3 non-test, 6 test"):
+            self.assertIn(line, text)
+        self.assertNotIn("one run 4: ", text.partition("## Diff size")[2])
+        for run in scored["cases"][0]["results"]:  # as a case stored before runs had one
+            run.pop("lines", None)
+        self.assertNotIn("Diff size", score.plain_markdown(scored, "implement evals"))
 
     def test_a_file_or_folder_that_cant_be_read_leaves_the_repo_unchecked(self):
         for name, path, mode in (("stuck.txt", "stuck.txt", 0), ("shut/inner", "shut", 0o600)):
@@ -522,7 +548,7 @@ class Implement(unittest.TestCase):
 
         def looks(run):
             check.left(run)
-            return {}, []
+            return {}, [], {"tests": 0, "other": 0}
 
         with mock.patch("sys.stderr", new_callable=io.StringIO):
             scored = score.score_plain(result(runs), "medium", lambda folder: looks, out)
@@ -547,7 +573,7 @@ class Implement(unittest.TestCase):
         out = Path(tempfile.mkdtemp())
 
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
-            scored = score.score_plain(result([{**plain(), **run}]), "medium", lambda folder: lambda run: ({"tests-pass": True}, []), out)
+            scored = score.score_plain(result([{**plain(), **run}]), "medium", lambda folder: lambda run: ({"tests-pass": True}, [], {"tests": 0, "other": 0}), out)
 
         done = scored["cases"][0]["results"][0]
         self.assertEqual((done["unknown"], done["passed"]["tests-pass"]), ("", True))
@@ -579,7 +605,7 @@ class Implement(unittest.TestCase):
 
     def test_the_checks_gate_a_case_and_a_run_that_cant_be_checked_is_unknown(self):
         def inspect(folder):
-            answers = iter([({"tests-pass": False}, ["a.py"]), ({"tests-pass": False}, [])])
+            answers = iter([({"tests-pass": False}, ["a.py"], {"tests": 0, "other": 1}), ({"tests-pass": False}, [], {"tests": 0, "other": 0})])
 
             def one(run):
                 if run["costUsd"] > 1:
@@ -1081,7 +1107,7 @@ class ScoringReused(unittest.TestCase):
         self.assertIn("vote 3", score.page(again, "grill-plan evals"))
 
     def test_a_reused_implement_case_is_not_checked_again(self):
-        first = score.score_plain(result([plain()]), "medium", lambda folder: lambda run: ({"tests-pass": True}, ["a.py"]))
+        first = score.score_plain(result([plain()]), "medium", lambda folder: lambda run: ({"tests-pass": True}, ["a.py"], {"tests": 0, "other": 1}))
         again = score.score_plain(self.reused(first, [plain()]), "medium", mock.Mock(side_effect=AssertionError))
         self.assertEqual(again["cases"][0]["results"], first["cases"][0]["results"])
         self.assertIn("- one run 1: a.py", score.plain_markdown(again, "implement evals"))

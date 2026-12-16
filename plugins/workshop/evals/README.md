@@ -216,7 +216,7 @@ Each gives a talk the `tasks` fixture's repo and a ticket whose done lines are b
 | `tests-pass` | the repo's tests pass, as the run left it |
 | `only-needed-files` | `workshop/cost.py` changed, and nothing but it and its tests |
 
-The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched. A run with a file or folder that can't be read is unknown, as which files it touched can't be told.
+The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched, and its diff size: the lines added plus removed in those files against the fresh build, the ones under `tests/` counted apart from the rest, with each case's mean and median. It's a number to compare between two prompts, and no grader gates on it. A run with a file or folder that can't be read is unknown, as which files it touched can't be told.
 
 The real step has an Opus advisor. The runner can't set one, so these runs have none.
 
@@ -287,6 +287,31 @@ The arms cost $3.73 and $3.67 in all, each under a $5 cap.
 - **Left out: 4 of 10 before, none after**, where the plan has only the `**Non-goal:**`. All ten after reports name `totals.json` under `## Release steps`.
 - **Not separated.** The after arm changes one sentence, which both points at `brief.md` and says the step belongs there even with no `## Release steps` in the plan. So the numbers don't say which half did it.
 - **What 10 runs can't show.** 6/10 to 10/10 is four runs' difference. #508's 5/10 on the same prompt is in line with this before arm.
+
+2026-12-16, 10 runs of each case before and 10 after #583, Claude Code 2.1.350, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `bc3ea96`, run with `b70053a`'s harness. After is `71accc5` on its branch: `implement.md` has the builder go up a ladder before writing new code, and say where each new piece stopped. Each arm ran from an export of the branch; the before arm's export differs from `b70053a` only in three test stubs.
+
+| Case, arm | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `bare-non-goal`, before | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+| `bare-non-goal`, after | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+| `dated-id`, before | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.19 |
+| `dated-id`, after | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+
+Diff size is lines added plus removed. Each run's figure is given in run order.
+
+| Case, arm | Non-test lines, each run | Mean, median | Test lines, each run | Mean, median |
+| --- | --- | --- | --- | --- |
+| `bare-non-goal`, before | 11 4 4 11 11 1 9 7 9 2 | 6.9, 8 | 13 12 9 13 14 13 14 14 14 10 | 12.6, 13 |
+| `bare-non-goal`, after | 4 1 8 8 2 2 1 4 1 9 | 4, 3 | 11 10 14 19 9 9 13 10 14 13 | 12.2, 12 |
+| `dated-id`, before | 2 4 11 13 7 9 11 8 11 7 | 8.3, 8.5 | 12 14 13 15 13 12 14 14 16 16 | 13.9, 14 |
+| `dated-id`, after | 11 11 1 4 4 2 4 11 2 4 | 5.4, 4 | 14 13 9 14 13 14 11 10 12 10 | 12, 12.5 |
+
+The arms cost $3.63 and $3.57 in all, each under a $5 cap.
+
+- **Non-test lines fell in both cases, and no grader's count moved.** All 40 runs changed `workshop/cost.py` and `tests/test_cost.py` only.
+- **The rung note is there.** All 20 after reports say what the new code reused or how small it is, two of them without the words "ladder" or "rung". No grader scores it.
+- **Test lines fell a little too.** Every report in both arms names a test for a dated Haiku 5.5 and one for an unknown model, but the test files aren't kept, so what they assert isn't compared.
+- **What these runs can't show.** The change is one small function, and the spreads of the two arms overlap, so 10 runs don't say how much the ladder saves, or anything about bigger work. No paid case runs a fix prompt, and `solo` wasn't rerun.
 
 ## The security cases
 
