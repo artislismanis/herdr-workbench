@@ -863,6 +863,13 @@ class RunnerErrors(unittest.TestCase):
         self.assertEqual((len(calls), code), (1, 2))
         self.assertIn("The cost cap of $3 stopped the suite before: vague.", said)
 
+    def test_an_earlier_runs_reasons_page_is_removed(self):
+        _, _, out = stubbed(self, ("--step", "tasks"))
+        (out / "report-reasons.html").write_text("an earlier run's reasons")
+        stubbed(self, ("--step", "tasks", "--out", str(out)), {"clear": [plain()], "vague": [plain()]})
+        self.assertTrue((out / "report.md").is_file())
+        self.assertFalse((out / "report-reasons.html").exists())
+
     def test_graded_runs_exit_on_their_score(self):
         self.assertEqual(self.run_it({"clear": [plain(verdict=False), plain(verdict=False), plain()], "vague": [plain()]})[1], 1)
         self.assertEqual(self.run_it({"clear": [plain(), plain(), plain()], "vague": [plain()]})[1], 0)
