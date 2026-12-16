@@ -107,8 +107,12 @@ class Keeping:
             raise Park(f"{branch} is checked out in {run.repo_path}. Switch that checkout to another branch, then try again.")
         return path, branch
 
+    def _sharing(self, run: Run) -> Run | None:
+        """Another run that records this run's checkout: the delivery's, where there is one."""
+        return min((r for r in self.store.all() if r.key != run.key and r.worktree == run.worktree), key=lambda r: r.on_a_pr, default=None)
+
     def _shares_checkout(self, run: Run) -> bool:
-        return any(r.worktree == run.worktree for r in self.store.all() if r.key != run.key)
+        return self._sharing(run) is not None
 
     def _fix_checks(self, run: Run, work: Path) -> list[str]:
         """The check config the fix itself changes. A conflict's is what differs from both sides, as the merge brings in the base's own."""
