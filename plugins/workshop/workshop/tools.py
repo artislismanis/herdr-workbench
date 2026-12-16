@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, leaks, prs
+from . import cost, hidden, leaks, prs
 from .pipeline import SUBAGENT_MODEL
 from .shell import ToolError, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -345,18 +345,22 @@ class Launch(NamedTuple):
     settings: dict[str, Any]
 
     def handed_over(self) -> "Launch":
-        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch."""
-        return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")})
+        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch. The hidden tests stay kept from it, as a resumed builder reads that file too."""
+        kept = [rule for rule in self.settings.get("permissions", {}).get("deny", []) if hidden.is_rule(rule)]
+        settings = {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")}
+        return Launch(self.args, settings | ({"permissions": {"deny": kept}} if kept else {}))
 
 
-def launch_profile(step: dict[str, Any], work: Path, *, skills: bool) -> Launch:
+def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None) -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
     settings: dict[str, Any] = {"autoMemoryEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
     # Edit rules cover every tool that writes a file, so Write still reaches the run's folder and not the checkout.
-    if step.get("read_only") and tools and "Edit" not in tools:
-        settings["permissions"] = {"deny": [worktree_edit(work)]}
+    deny = [worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else []
+    deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
+    if deny:
+        settings["permissions"] = {"deny": deny}
     return Launch(args, settings)
 
 
@@ -406,7 +410,8 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = rules.get("deny", [])
     if servers and set(DENY) <= set(kept):  # an earlier agent's file, so its block on every server is workshop's
         kept = [rule for rule in kept if rule != "mcp__*"]
-    kept = [rule for rule in kept if rule != worktree_edit(work)]  # an earlier read-only step's, which would lock a builder out of the code
+    # An earlier read-only step's, which would lock a builder out of the code, and another's on hidden tests, which would lock out their writer.
+    kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_token(with_launch(found, launch), token)

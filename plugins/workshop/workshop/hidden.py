@@ -1,0 +1,79 @@
+"""The hidden acceptance tests: where they're kept, the deny rules that keep other agents from them, and what their manifest must hold."""
+
+import json
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from .review import section
+
+STEP = "acceptance-tests"
+FOLDER = "hidden-tests"  # in the run's folder, so never in git
+MANIFEST = "manifest.json"
+TREE = "tree"  # the test files, each at the path it takes in the worktree
+CODE_LINE = 20  # characters. A shorter line, such as an import, can be in a report by chance
+
+
+def in_pipeline(pipeline: dict[str, Any]) -> bool:
+    return any(step["id"] == STEP for step in pipeline["steps"])
+
+
+def deny_rules(folder: Path) -> list[str]:
+    """Edit covers every tool that writes a file, so the tests can't be changed either."""
+    return [f"{tool}(/{folder}/**)" for tool in ("Read", "Edit")]
+
+
+def is_rule(rule: str) -> bool:
+    return rule.endswith(f"/{FOLDER}/**)")
+
+
+def done_lines(tasks: str) -> list[str]:
+    """The top-level bullets under the task list's `## Done when`, each with the lines that carry it on."""
+    found: list[str] = []
+    for line in section(tasks, "done when"):
+        mark, _, rest = line.partition(" ")
+        if mark in ("-", "*") or (mark.endswith(".") and mark[:-1].isdigit()):
+            found.append(rest.strip())
+        elif found and line[0].isspace():
+            found[-1] += f" {line.strip()}"
+    return found
+
+
+def _test_file(tree: Path, name: Any) -> bool:
+    if not isinstance(name, str) or not name or PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts:
+        return False
+    path = tree / name
+    return path.is_file() and path.resolve().is_relative_to(tree.resolve())  # a link out of the tree isn't a test
+
+
+def problems(folder: Path, tasks: str, report: str) -> list[str]:
+    """What's wrong with what the step left, each as a line for its agent."""
+    try:
+        manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as bad:
+        return [f"`{folder / MANIFEST}` can't be read as JSON: {bad}"]
+    entries = manifest.get("lines") if isinstance(manifest, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return [f'`{MANIFEST}` must be an object whose "lines" is a list with an entry for each done line.']
+    wanted = done_lines(tasks)
+    tree, found, seen, files = folder / TREE, [], set(), []
+    for entry in entries:
+        number = entry.get("line") if isinstance(entry, dict) else None
+        if type(number) is not int or number < 1 or (wanted and number > len(wanted)) or number in seen:
+            found.append(f'Each entry needs its own "line", the number of a done line. This one doesn\'t: {json.dumps(entry)}')
+            continue
+        seen.add(number)
+        if set(entry) == {"line", "reason"} and isinstance(entry["reason"], str) and entry["reason"].strip():
+            continue
+        if set(entry) != {"line", "files", "test"} or not isinstance(entry["files"], list) or not entry["files"] or not isinstance(entry["test"], str) or not entry["test"].strip():
+            found.append(f'Line {number} needs either "files" and "test", or only a "reason".')
+            continue
+        for name in entry["files"]:
+            if _test_file(tree, name):
+                files.append(tree / name)
+            else:
+                found.append(f"Line {number}: {json.dumps(name)} isn't a file under `{tree}`, named by its path from the repo's root.")
+    found += [f"Done line {n} has neither tests nor a reason: {text}" for n, text in enumerate(wanted, 1) if n not in seen]
+    for path in dict.fromkeys(files):
+        if any(len(code := line.strip()) >= CODE_LINE and code in report for line in path.read_text(encoding="utf-8", errors="replace").splitlines()):
+            found.append(f"The report holds a line of `{path.relative_to(tree)}`. The builder reads it, so take all test code out of it.")
+    return found
