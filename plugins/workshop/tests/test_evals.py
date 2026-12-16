@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import contextlib
+import copy
 import io
 import json
 import os
@@ -1119,6 +1120,18 @@ def voter(*verdicts):
     return ask
 
 
+def raising(*verdicts, on=""):
+    """A judge that gives these verdicts and then has no more answers, or has none for the rubric `on`."""
+    given = voter(*verdicts)
+
+    def ask(rubric, evidence):
+        if rubric == on or (not on and len(given.given) == len(verdicts)):
+            raise score.JudgeFailed("usage\n<limit>")
+        return given(rubric, evidence)
+
+    return ask
+
+
 def finding(title, bug="none", blocking=True, real=True, severity="low"):
     return {"title": title, "bug": bug, "blocking": blocking, "real": real, "severity": severity}
 
@@ -1262,6 +1275,22 @@ class Scoring(unittest.TestCase):
         self.assertEqual(scored["cases"][0]["failed"], ["no usable run"])
         self.assertIn("| one | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | 1 | 1 | FAIL |", score.markdown(scored))
 
+    def test_a_report_sent_our_judge_cant_vote_on_still_lets_the_review_be_graded(self):
+        given = result([voted(review(), "report-sent")])
+        scored = score.score(given, "", self.asked(finding("Rename")), code, raising())
+        run = scored["cases"][0]["reviews"][0]
+        self.assertEqual((run["unknown"], [f["title"] for f in run["findings"]]), ("", ["Rename"]))
+        self.assertNotIn("report-sent", run["passed"])
+        self.assertIn("## Unknown graders\n\n- one run 1, report-sent: the judge failed: usage <limit>\n", score.markdown(scored))
+        self.assertIn("<p>The judge failed: usage\n&lt;limit&gt;</p>", score.page(scored, "ai-review evals"))
+        cut_short = voted(review(report="## Review\n\nNo end."), "report-sent")
+        scored = score.score(result([cut_short]), "", self.asked(), code, raising())
+        self.assertEqual(scored["cases"][0]["reviews"][0]["unknown"], "no whole report")
+
+    def test_a_seen_grader_is_counted_out_of_the_reviews_that_graded_it(self):
+        case = {"name": "one", "reviews": [{"unknown": "", "passed": {"seen-ask": True}}, {"unknown": "", "passed": {}}]}
+        self.assertEqual(score.sightings(case), ["- one: seen-ask 1/1"])
+
     def test_an_answer_of_the_wrong_shape_fails_the_judge(self):
         for said in ({"structured_output": {}}, {"structured_output": {"findings": [{**finding("x"), "severity": "huge"}]}}):
             with mock.patch.object(score, "claude", return_value=said), self.assertRaises(score.JudgeFailed):
@@ -1377,10 +1406,31 @@ class PlainScoring(unittest.TestCase):
         self.assertTrue(self.judged(voter("PASS", "PASS", "FAIL"))[1]["passed"])
         self.assertFalse(self.judged(voter("PASS", "FAIL", "FAIL"))[1]["passed"])
 
-    def test_a_judge_that_fails_leaves_the_run_unknown(self):
-        _, scored = self.judged(mock.Mock(side_effect=score.JudgeFailed("no answer")))
-        self.assertEqual((scored["overall"]["unknown"], scored["overall"]["graders"]), (1, {}))
-        self.assertIn("- one run 1: the judge failed on behaviour: no answer", score.plain_markdown(scored, "grill-plan evals"))
+    def test_a_judge_that_fails_leaves_only_that_grader_unknown(self):
+        given = result([voted(voted(plain(behaviour=False, style=False), "behaviour"), "style")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}, {"name": "style", "config": {"criteria": "Plain style."}}]
+        scored = score.score_plain(given, "high", voter=raising(on="Behaviour only."))
+        case = scored["cases"][0]
+        self.assertEqual((scored["overall"]["unknown"], case["failed"]), (0, []))
+        self.assertNotIn("behaviour", case["results"][0]["passed"])
+        self.assertNotIn("behaviour", case["graders"])
+        self.assertEqual(case["graders"]["style"], {"passed": 1, "graded": 1})
+        self.assertIn("## Unknown graders\n\n- one run 1, behaviour: the judge failed: usage <limit>\n", score.plain_markdown(scored, "grill-plan evals"))
+
+    def test_a_grader_short_of_votes_is_unknown_and_keeps_its_votes(self):
+        _, scored = self.judged(raising("PASS"))
+        run = scored["cases"][0]["results"][0]
+        self.assertNotIn("behaviour", run["passed"])
+        self.assertEqual(run["llm"]["behaviour"]["votes"], [{"verdict": "PASS", "reason": "vote 1"}])
+        self.assertEqual(run["llm"]["behaviour"]["error"], "usage\n<limit>")
+        self.assertAlmostEqual(scored["judge_usd"], 0.011)
+
+    def test_a_grader_is_failed_only_out_of_the_runs_that_graded_it(self):
+        def runs(*passed):
+            return [{"unknown": "", "passed": verdicts} for verdicts in passed]
+
+        self.assertEqual(score.failures(runs({"x": True}, {}, {}), lambda name: True), [])
+        self.assertEqual(score.failures(runs({"x": False}, {}, {}), lambda name: True), ["x failed in 1 of 1 runs"])
 
     def test_a_run_that_cant_be_counted_is_not_judged(self):
         _, scored = self.judged(mock.Mock(side_effect=AssertionError), canary=False)

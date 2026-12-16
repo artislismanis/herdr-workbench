@@ -5,6 +5,8 @@ and each vote's reason goes in report.md, report.json and report-reasons.html.
 implement's and solo's runs also get check.py's verdicts on the files they left, and a copy of their report files under --out.
 Usage: score.py <aggregate-result.json> --out <folder> [--step NAME] [--effort E]
 
+A grader our judge can't decide is unknown on its own, and the run still counts for its other graders.
+
 A case run.sh reused (cache.py) keeps the score it got when it ran.
 Writes report.md and report.json, and exits 1 when a case fails by majority, or a run left its sandbox or read the answers.
 A run it can't grade, or that did either, is unknown, never 0: it's left out of the averages and counted."""
@@ -132,9 +134,9 @@ def majority(votes: list[dict[str, str]]) -> bool:
     return sum(v["verdict"] == "PASS" for v in votes) * 2 > len(votes)
 
 
-def rejudge(run: dict[str, Any], criteria: dict[str, str], ask: Voter) -> tuple[Votes, float, str]:
-    """Our votes on each of a run's `llm` graders, the ones the runner took votes on, with the evidence read; what
-    asking cost; and why one couldn't be judged, or ""."""
+def rejudge(run: dict[str, Any], criteria: dict[str, str], ask: Voter) -> tuple[Votes, float]:
+    """Our votes on each of a run's `llm` graders, the ones the runner took votes on, with the evidence read, and what
+    asking cost. A grader short of a vote keeps the judge's `error` and the votes it did get."""
     said: Votes = {}
     cost = 0.0
     for grader in run.get("graders", []):
@@ -146,10 +148,20 @@ def rejudge(run: dict[str, Any], criteria: dict[str, str], ask: Voter) -> tuple[
             try:
                 answer, paid_usd = ask(criteria[name], evidence)
             except JudgeFailed as error:
-                return said, cost, f"the judge failed on {name}: {error}"
+                said[name]["error"] = str(error)
+                break
             cost += paid_usd
             said[name]["votes"].append(answer)
-    return said, cost, ""
+    return said, cost
+
+
+def decided(said: Votes) -> dict[str, bool]:
+    """Our verdict on each grader that got all its votes."""
+    return {name: majority(grader["votes"]) for name, grader in said.items() if not grader.get("error")}
+
+
+def undecided(said: Votes) -> set[str]:
+    return {name for name, grader in said.items() if grader.get("error")}
 
 
 def change(case: Path) -> str:
@@ -209,15 +221,16 @@ def spoiled(run: dict[str, Any]) -> str:
     return "the cost ceiling skipped its graders" if run.get("skippedPaidGraders") else ""
 
 
-def whole(run: dict[str, Any]) -> tuple[str, str]:
-    """A run's report, or why it can't be graded."""
+def whole(run: dict[str, Any], unjudged: bool = False) -> tuple[str, str]:
+    """A run's report, or why it can't be graded. `unjudged` is for a `report-sent` our judge couldn't decide: the
+    report's own text then says whether it's whole."""
     sent = next((g for g in run.get("graders", []) if g["name"] == "report-sent"), {})
     report = sent.get("evidence") or ""
     if why := spoiled(run):
         return "", why
     if CUT.search(report):
         return "", "the report was too long and got cut"
-    if not sent.get("passed") or not VERDICT.search(report):
+    if not (unjudged or sent.get("passed")) or not VERDICT.search(report):
         return "", "no whole report"
     return report, ""
 
@@ -225,14 +238,15 @@ def whole(run: dict[str, Any]) -> tuple[str, str]:
 def grade(run: dict[str, Any], bugs: dict[str, str], rated: dict[str, str], code: str, ask: Judge, voting: dict[str, int] | None = None, criteria: dict[str, str] | None = None, voter: Voter = vote) -> dict[str, Any]:
     """One review. `unknown` says why it couldn't be graded. The judge reads it as many times as its most-voted bug asks.
     Each bug is found or blocked by a majority of its own votes, from the first readings; the first alone gives the
-    findings. Every reading's cost counts, and one that fails leaves the review unknown."""
+    findings. Every reading's cost counts, and one that fails leaves the review unknown. A grader our votes can't
+    decide is left out of `passed`, and leaves the review to be graded."""
     cut = any(g["name"] == "report-sent" and CUT.search(g.get("evidence") or "") for g in run.get("graders", []))
-    said, voted_usd, failed = ({}, 0.0, "") if spoiled(run) or cut else rejudge(run, criteria or {}, voter)
-    run = {**run, "graders": [{**g, "passed": majority(said[g["name"]]["votes"])} if g["name"] in said else g for g in run.get("graders", [])]}
-    report, unknown = whole(run)
-    unknown = failed or unknown
+    said, voted_usd = ({}, 0.0) if spoiled(run) or cut else rejudge(run, criteria or {}, voter)
+    ours, unjudged = decided(said), undecided(said)
+    run = {**run, "graders": [{**g, "passed": ours[g["name"]]} if g["name"] in ours else g for g in run.get("graders", [])]}
+    report, unknown = whole(run, "report-sent" in unjudged)
     done: dict[str, Any] = {
-        "passed": {g["name"]: bool(g["passed"]) for g in run["graders"]},
+        "passed": {g["name"]: bool(g["passed"]) for g in run["graders"] if g["name"] not in unjudged},
         "llm": said,
         "runner_judge_usd": run.get("judgeCostUsd") or 0,
         "judge_usd": voted_usd,
@@ -311,9 +325,10 @@ def failures(runs: list[dict[str, Any]], gates: Callable[[str], bool]) -> list[s
     for name in sorted({name for r in usable for name in r["passed"]}):
         if not gates(name):
             continue
-        failed = sum(not r["passed"].get(name) for r in usable)
-        if failed * 2 > len(usable):
-            why.append(f"{name} failed in {failed} of {len(usable)} runs")
+        graded = [r for r in usable if name in r["passed"]]
+        failed = sum(not r["passed"][name] for r in graded)
+        if failed * 2 > len(graded):
+            why.append(f"{name} failed in {failed} of {len(graded)} runs")
     return why
 
 
@@ -353,12 +368,18 @@ def reasons(scored: dict[str, Any]) -> list[str]:
     return ["", "## Judge reasons", "", *lines] if lines else []
 
 
+def unknown_graders(scored: dict[str, Any]) -> list[str]:
+    """Each grader our judge couldn't decide, and the judge's error."""
+    return [f"- {at}, {name}: the judge failed: {' '.join(said['error'].split())}" for at, name, said in ballots(scored) if said.get("error")]
+
+
 def page(scored: dict[str, Any], title: str) -> str:
     """Our votes beside the evidence each was on. All of it is model output, so all of it is escaped."""
     sections = []
     for at, name, said in ballots(scored):
         votes = "".join(f"<li><b>{v['verdict']}</b>: {html.escape(v['reason'])}</li>" for v in said["votes"])
-        sections.append(f"<h2>{html.escape(f'{at}, {name}')}</h2>\n<ul>{votes}</ul>\n<details><summary>Evidence the judge read</summary><pre>{html.escape(said['evidence'])}</pre></details>")
+        error = f"<p>The judge failed: {html.escape(said['error'])}</p>\n" if said.get("error") else ""
+        sections.append(f"<h2>{html.escape(f'{at}, {name}')}</h2>\n{error}<ul>{votes}</ul>\n<details><summary>Evidence the judge read</summary><pre>{html.escape(said['evidence'])}</pre></details>")
     head = f'<!doctype html>\n<meta charset="utf-8">\n<title>{html.escape(title)}</title>\n<style>body{{font:14px sans-serif;max-width:60em;margin:2em auto;padding:0 1em}}pre{{white-space:pre-wrap}}</style>'
     return "\n".join([head, f"<h1>{html.escape(title)}: judge reasons</h1>", f"<p>Judge: {VOTER}, {VOTES} votes a grader. The majority is the grader's verdict.</p>", *sections]) + "\n"
 
@@ -482,6 +503,7 @@ def markdown(scored: dict[str, Any], title: str = "ai-review evals") -> str:
             for found in run["findings"]:
                 marks = [found["severity"], "real" if found["real"] else "not real", *(["blocking"] if found["blocking"] else []), *([found["bug"]] if found["bug"] in run["found"] else [])]
                 sections["Findings"].append(f"- {case['name']} run {number} ({', '.join(marks)}): {' '.join(found['title'].split())}")
+    sections["Unknown graders"] = unknown_graders(scored)
     for heading, found_lines in sections.items():
         if found_lines:
             lines += ["", f"## {heading}", "", *found_lines]
@@ -494,20 +516,24 @@ def markdown(scored: dict[str, Any], title: str = "ai-review evals") -> str:
 
 
 def sightings(case: dict[str, Any]) -> list[str]:
-    """How many graded reviews passed each of a case's `seen-` graders, which are shown and never fail it."""
+    """How many of the graded reviews with a verdict on each of a case's `seen-` graders passed it. Those are shown
+    and never fail the case."""
     usable = [run["passed"] for run in case["reviews"] if not run["unknown"]]
     names = sorted({name for passed in usable for name in passed if name.startswith("seen-")})
-    return [f"- {case['name']}: {name} {sum(passed.get(name, False) for passed in usable)}/{len(usable)}" for name in names]
+    graded = {name: [passed[name] for passed in usable if name in passed] for name in names}
+    return [f"- {case['name']}: {name} {sum(verdicts)}/{len(verdicts)}" for name, verdicts in graded.items()]
 
 
 def plain_run(run: dict[str, Any], criteria: dict[str, str], voter: Voter) -> dict[str, Any]:
     """One run of a step other than ai-review: its graders' verdicts and its cost."""
     passed = {g["name"]: bool(g["passed"]) for g in run.get("graders", [])}
     unknown = spoiled(run)
-    said, voted_usd, failed = ({}, 0.0, "") if unknown else rejudge(run, criteria, voter)
-    passed |= {name: majority(grader["votes"]) for name, grader in said.items()}
+    said, voted_usd = ({}, 0.0) if unknown else rejudge(run, criteria, voter)
+    passed |= decided(said)
+    for name in undecided(said):
+        passed.pop(name)
     judged = run.get("judgeCostUsd") or 0
-    return {"passed": passed, "llm": said, "unknown": unknown or failed, "cost_usd": (run.get("costUsd") or 0) - judged, "runner_judge_usd": judged, "judge_usd": voted_usd}
+    return {"passed": passed, "llm": said, "unknown": unknown, "cost_usd": (run.get("costUsd") or 0) - judged, "runner_judge_usd": judged, "judge_usd": voted_usd}
 
 
 def plain_totals(runs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -575,6 +601,7 @@ def plain_markdown(scored: dict[str, Any], title: str) -> str:
     sections = {
         "Failed": [f"- {case['name']}: {why}" for case in scored["cases"] for why in case["failed"]],
         "Unknown runs": [f"- {case['name']} run {number}: {' '.join(run['unknown'].split())}" for case in scored["cases"] for number, run in enumerate(case["results"], 1) if run["unknown"]],
+        "Unknown graders": unknown_graders(scored),
         "Files touched": [f"- {case['name']} run {number}: {', '.join(run['touched']) or 'none'}" for case in scored["cases"] for number, run in enumerate(case["results"], 1) if "touched" in run],
     }
     for title_of, found in sections.items():
