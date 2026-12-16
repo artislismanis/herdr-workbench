@@ -985,6 +985,7 @@ class Prepare(unittest.TestCase):
             return str(8 + len(filed) - 1)
 
         self.ticket.add_part = add_part
+        self.source.estimate_choices = lambda key: ["Small (3 Days)", "X-Small (1 Day)"]
         self.source.set_estimate = lambda key, value: sized.append((key, value))
         self.ticket.label, self.ticket.queue = "ai", ["3"]
         return filed, sized
@@ -1076,6 +1077,20 @@ class Prepare(unittest.TestCase):
         report.write_text(report.read_text().replace("Smal", "Small"))
         self.engine.resume(run)
         self.assertEqual((len(filed), estimates, self.sizes(held, "8")), (1, [("8", "Small")], ["size-s"]))
+
+    def test_an_estimate_field_with_no_choices_takes_no_part_size_and_still_labels_it(self):
+        filed, held = self.labelling()
+        estimates = []
+
+        def set_estimate(key, value):
+            estimates.append((key, value))
+            raise ValueError(f"{value!r} isn't a choice")
+
+        self.source.estimate_choices = lambda key: []
+        self.source.set_estimate = set_estimate
+        run = self.design("### How\n\nIn two.\n\nPR: Tests | S\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertNotEqual(run.status, "parked", run.reason)
+        self.assertEqual((len(filed), estimates, self.sizes(held, "8")), (1, [], ["size-s"]))
 
     def test_an_estimate_choice_reads_as_the_nearest_size(self):
         read = {"Small (3 Days)": "S", "X-Small (1 Day)": "S", "XS": "S", "Medium": "M", "Medium (1 Week)": "M", "Large": "L", "X-Large": "L", "XXL": "L",
