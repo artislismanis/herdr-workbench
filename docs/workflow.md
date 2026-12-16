@@ -28,6 +28,7 @@ A run is checked before it starts, while it works and as it merges, so you needn
 
 | Gate | Checks | Sends back | Reaches you |
 |---|---|---|---|
+| [Standing decision proposals](../plugins/workshop/README.md#what-it-keeps-and-what-it-proposes) | Your answers at stops, kept on this machine, for what recurs or holds beyond its ticket | Nothing | A notice, then `workshop decisions`. Only your `go` writes a line the lead agent may answer from |
 | [Standards and departures](../plugins/workshop/README.md#changing-how-a-step-works) | The change against a short list of rules, not the code around it | A break that changes behaviour. Others wait as notes | Each departure and its reason, in the PR |
 | [Premise reset](../plugins/workshop/README.md#pipelines) | Whether the last two failed fixes blamed the same thing | The next round may only diagnose | A stop, if the diagnosis supports nothing new |
 | [Acceptance criteria](../plugins/workshop/README.md#pipelines) | The builder's table: each criterion has a status, each `pass` has evidence | A `fail`, a missing table or a bare `pass` | `unverified` rows, and the table in the PR |
@@ -95,6 +96,8 @@ The board shows the reason and the report, so you shouldn't need to open the wor
 ## Answering
 
 Press `a` on anything stopped for you. A card opens at the bottom with a short brief and the question, the options, and room to write your own. Up and down choose, or just start typing, and enter confirms. If that run has another question, it follows straight away. When it's done, the board tells you and moves to the next thing that needs you, for `a` to pick up. `d` drops the run. When one answer isn't enough, choose Talk it through: Claude opens beside the run, already briefed on why it stopped, and the run waits until you come back and answer it. `workshop talk <key>` does the same from a terminal.
+
+Workshop keeps what you answer, and the lead agent may propose a standing decision from it, which `workshop decisions` asks you about. See [what it keeps](../plugins/workshop/README.md#what-it-keeps-and-what-it-proposes).
 
 The brief is five lines the agent writes for you: what, why, background, bottom line and the ask. You should be able to decide from it alone. The full report stays in the panel above if you want it. Several decisions get a card each, with a line on how they fit together, and your answers go back as one.
 
