@@ -16,7 +16,7 @@ from .boardview import Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
-from .pipeline import PipelineError, load
+from .pipeline import PipelineError, config_path, load, state_root
 from .profiles import RISK, choose, preparing, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
@@ -33,14 +33,8 @@ TITLE = 72
 
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 
-def config_path() -> Path:
-    return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
-
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
-
-def state_root() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "workshop"
 
 def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]:
     """Yours, and a repo's can differ. The defaults assume nothing about how a team claims reviews."""
