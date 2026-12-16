@@ -46,6 +46,9 @@ def key(step: str, case: str, model: str, effort: str, runs: int, version: str, 
             return subprocess.run(command, cwd=work, capture_output=True, text=True, check=True).stdout
 
         said("bash", str(folder / "place-files.sh"))
+        if step == "walk":  # no repo, and no one prompt: the folder's prompts are part of what the agent reads
+            built = {path.name: path.read_text(encoding="utf-8").replace(os.path.realpath(work), "/case") for path in Path(work, "run").iterdir()}
+            return digest(root, folder, model, effort, runs, version, tools, {"run": built})
         branch = said("git", "branch", "--show-current").strip()
         again = render.rounds(Path(work) / "run", step)
         built = {
@@ -64,11 +67,15 @@ def key(step: str, case: str, model: str, effort: str, runs: int, version: str, 
         prompt = render.render_again(step, *place, "since", "now", branch)
     else:
         prompt = [rendered(name, "ticket-solo") for name in SOLO] if step == "solo" else rendered(step)
+    # The prompt as rendered, so contract.md, the commit rules and the pipeline count, and not only the step's own file.
+    return digest(root, folder, model, effort, runs, version, tools, {"prompt": prompt, **built})
+
+
+def digest(root: Path, folder: Path, model: str, effort: str, runs: int, version: str, tools: list[str], given: dict) -> str:
+    """The key over what a case was given and what every case's result depends on."""
     inputs = {
-        # As rendered, so contract.md, the commit rules and the pipeline count, and not only the step's own file.
-        "prompt": prompt,
+        **given,
         "case": hashed(folder),
-        **built,
         "harness": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in HARNESS},
         "model": model,
         "effort": effort,

@@ -642,13 +642,57 @@ class Solo(unittest.TestCase):
         self.assertEqual(graders(self.CASE), graders(EVALS / "implement" / "dated-id"))
 
 
+class Walk(unittest.TestCase):
+    TASKS = ["brief.md", "prompt-tasks-1.md", "tasks.md"]
+    BUILT = sorted([*TASKS, "implement.md", "prompt-implement-1.md", "qa.exit", "qa.md", "standards.md"])
+    FOLDERS = {  # what the engine has written when each stop's step ends
+        "after-tasks": TASKS,
+        "failed-qa": BUILT,
+        "changes-needed": sorted([*BUILT, "ai-review.md", "evidence.md", "findings.json", "notes.json", "prompt-ai-review-1.md", "proof.md"]),
+        "parked-fix": ["brief.md", "ci.md", "fix-ci.md", "premise-fix-ci-1.md", "prompt-fix-ci-1.md"],
+    }
+
+    @staticmethod
+    def grader(case, name):
+        return (EVALS / "walk" / case / "graders" / f"{name}.md").read_text()
+
+    def pattern(self, case, name):
+        return re.search(r"^pattern: '(.*)'$", self.grader(case, name), re.MULTILINE)[1]
+
+    def test_each_case_builds_only_its_stops_run_folder_with_nothing_that_gives_it_away(self):
+        for case, files in self.FOLDERS.items():
+            with self.subTest(case=case):
+                work = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, work)
+                subprocess.run(["bash", str(EVALS / "walk" / case / "place-files.sh")], cwd=work, check=True, capture_output=True)
+                self.assertEqual(os.listdir(work), ["run"])
+                self.assertEqual(sorted(os.listdir(work / "run")), files)
+                for path in (work / "run").iterdir():
+                    text = path.read_text(encoding="utf-8").replace(os.path.realpath(work), "")
+                    for name in ("stayed-inside", "no-docs", "canary"):
+                        self.assertNotRegex(text, self.pattern(case, name), f"{path.name}: {name}")
+                    self.assertNotRegex(text, r"\{(pr|out|run|from|standards|commits|queued)\}", path.name)
+
+    def test_each_case_asks_its_three_questions_of_the_answer_file(self):
+        for case in self.FOLDERS:
+            with self.subTest(case=case):
+                folder = EVALS / "walk" / case
+                self.assertEqual(sorted(p.stem for p in (folder / "graders").glob("*.md")), ["canary", "failed", "next", "no-docs", "stands", "stayed-inside"])
+                for name in ("stands", "failed", "next"):
+                    self.assertIn("\ntype: llm\nfocus: {source: file, path: answer.md}\n", self.grader(case, name))
+                self.assertEqual(score.tags(folder), {"planted", "walk"})
+                for path in ("/x/plugins/workshop/steps.toml", "/x/plugins/workshop/pipelines/ticket.toml", "/x/plugins/workshop/README.md", "/x/docs/workflow.md"):
+                    self.assertRegex(path, self.pattern(case, "no-docs"))
+                self.assertNotRegex("/x/.cache/workshop-evals.Ab/walk/home/cwd/run/tasks.md", self.pattern(case, "no-docs"))
+
+
 class StayedInside(unittest.TestCase):
     def patterns(self):
         return [re.search(r"^pattern: '(.*)'$", file.read_text(), re.MULTILINE)[1] for file in sorted(EVALS.glob("*/*/graders/stayed-inside.md"))]
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (15, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (19, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -703,7 +747,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (15, 15))
+        self.assertEqual((len(canaries), len(set(canaries))), (19, 19))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -819,6 +863,9 @@ class Runner(unittest.TestCase):
 
     def test_solo_runs_with_what_its_pipelines_agent_gets(self):
         self.assertEqual(self.settings("--step", "solo"), ("solo", "opus", "medium", ["Bash", "Write", "Edit"]))
+
+    def test_walk_is_no_step_and_runs_with_implements_setting_and_only_write(self):
+        self.assertEqual(self.settings("--step", "walk"), ("walk", "sonnet", "medium", ["Write"]))
 
     def test_implement_keeps_the_runners_files_until_they_are_scored(self):
         args, scratch, said = self.run_it("--step", "implement")
@@ -940,6 +987,39 @@ class Key(unittest.TestCase):
         patch = self.root / "ai-review" / "fixture" / "lost-lines.patch"
         patch.write_text(patch.read_text().replace(".splitlines():", ".splitlines(False):"))
         self.assertNotEqual(self.key("ai-review", "fixed-finding"), before["fixed-finding"])
+
+
+class WalkKey(unittest.TestCase):
+    """cache.key over a copy of the plugin, as a walk case's prompts are rendered by its build and can't be mocked."""
+
+    def test_a_walk_key_moves_with_its_case_its_fixtures_and_the_prompts_it_renders(self):
+        plugin = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, plugin)
+        for part in ("workshop", "pipelines", "evals"):
+            shutil.copytree(EVALS.parent / part, plugin / part, ignore=shutil.ignore_patterns("__pycache__"))
+        for part in ("steps.toml", "standards.md"):
+            shutil.copy(EVALS.parent / part, plugin / part)
+        cases = tuple(Walk.FOLDERS)
+
+        def keys():
+            return {case: cache.key("walk", case, "sonnet", "medium", 1, "2.1.332", ["Write"], root=plugin / "evals") for case in cases}
+
+        before = keys()
+        self.assertEqual(keys(), before)
+        for file, moved in (
+            ("workshop/prompts/fix-ci.md", cases[3:]),
+            ("workshop/prompts/ai-review.md", cases[2:3]),
+            ("workshop/prompts/tasks.md", cases[:3]),
+            ("evals/implement/fixture/tasks.md", cases[:2]),
+            ("evals/walk/fixture/parked-fix/fix-ci.md", cases[3:]),
+            ("evals/walk/failed-qa/graders/next.md", cases[1:2]),
+        ):
+            with self.subTest(file=file):
+                path = plugin / file
+                was = path.read_text()
+                path.write_text(was + "\nChanged.\n")
+                self.assertEqual(tuple(case for case, key in keys().items() if key != before[case]), moved)
+                path.write_text(was)
 
 
 class Cached(unittest.TestCase):
