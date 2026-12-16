@@ -19,6 +19,7 @@ DISPUTED = "disputed.md"  # what a re-review weighs of the builder's report, wit
 DEPARTURES = "departures.md"  # where the builder left the standards or the code around, and why, without its pass and fail
 STANDARDS_CHANGED = f"- This PR changes `{REPO_STANDARDS}`, and was judged by the base branch's copy. Check that change yourself."
 TAIL = 40  # lines of each run's output in the report
+NOT_REACHED = "- Unverified: the hidden acceptance tests didn't run, as the proof stopped before them."
 GREEN_AT_BASE = "The test passes at the base, and a test that passes there proves nothing."
 
 
@@ -78,7 +79,7 @@ class Proof:
         problems = table_problems(criteria(text))
         work = Path(run.worktree)
         problems += self._unwaved(run, weakenings(self.tools.test_edits(work, self.tools.fork_point(work, run.base))))
-        run.hidden_entries, run.hidden_notes = [], []
+        run.hidden_entries, run.hidden_notes = [], [NOT_REACHED] if hidden.in_pipeline(run.pipeline) else []
         if not problems and hidden.in_pipeline(run.pipeline):
             self._lay_hidden(run)  # before any snapshot, so the check after a run doesn't see the copies as a change
         if not run.bug:
@@ -119,6 +120,7 @@ class Proof:
             return
         run.hidden_entries = entries
         if not any("test" in entry for entry in entries):
+            run.hidden_notes = []
             return
         if not run.commands.get("test"):
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as the repo has no `test` command."]
@@ -132,7 +134,7 @@ class Proof:
         hidden.lay(folder, work, paths)
         generated = {path for path in paths if set(Path(path).parts[:-1]) & set(GENERATED)}
         if left_out := sorted(generated | set(self.tools.ignored(work, paths))):
-            run.hidden_notes = [f"- Hidden tests at paths git leaves out, so they run but aren't in the PR: {', '.join(left_out)}."]
+            run.hidden_notes.append(f"- Hidden tests at paths git leaves out, so they run but aren't in the PR: {', '.join(left_out)}.")
 
     def _hidden_tests(self, run: Run) -> list[dict[str, Any]]:
         """The entries to run. None where the repo has no `test` command."""
@@ -256,6 +258,7 @@ class Proof:
             if result != "0":
                 ended = "ran past its time limit" if result == "timeout" else f"fails, with exit code {result}"
                 problems.append(f"{self._done_line(run, entry['line'])}: its hidden test {ended}.")
+        run.hidden_notes = [note for note in run.hidden_notes if note != NOT_REACHED]
         return problems
 
     def _finish_proof(self, run: Run, step: dict[str, Any]) -> None:

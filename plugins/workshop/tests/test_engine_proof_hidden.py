@@ -3,10 +3,12 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import hidden  # noqa: E402
+from workshop.board import Board  # noqa: E402
 from workshop.pipeline import expand, validate  # noqa: E402
 from fakes import Case  # noqa: E402
 from test_engine_proof import REVIEW, TEST, built  # noqa: E402
@@ -90,6 +92,12 @@ class Proved(Hidden):
         for report in ("proof.md", "evidence.md"):
             self.assertIn("Done line 3, 'The message reads well.': Only a person can judge wording.", self.file(report))
 
+    def test_the_board_shows_a_running_hidden_tests_output(self):
+        run = self.to_proof()
+        hidden.command_file(self.kept(), "proof-hidden-0", "log").write_text("collected 1 item\n", encoding="utf-8")
+        lines = Board.alive(SimpleNamespace(store=self.engine.store), run, 100)
+        self.assertIn("collected 1 item", " ".join(line.text for line in lines))
+
     def test_an_edited_copy_is_written_over_in_the_next_round(self):
         run = self.both(self.to_proof(), 1)
         self.copy().write_text("def test_it():\n    pass\n", encoding="utf-8")
@@ -148,6 +156,15 @@ class Proved(Hidden):
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
         self.assertTrue(self.copy().is_file())
 
+    def test_a_proof_passed_before_they_ran_says_so(self):
+        run = self.to_implement()
+        for _ in range(3):
+            run = self.build(run, "Done.")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        run = self.engine.accept(run)
+        self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+        self.assertIn("didn't run, as the proof stopped before them.", self.file("ai-review.md"))
+
     def test_a_bug_runs_base_head_then_the_hidden_tests(self):
         run = self.build(self.to_implement(bug="yes"), built(regression=TEST))
         self.assertEqual(run.phase, "proof-base")
@@ -184,6 +201,7 @@ class Proved(Hidden):
         run = self.both(self.to_proof())
         run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
         self.assertIn("aren't in the PR: tests/test_lock.py.", self.file("ai-review.md"))
+        self.assertNotIn("didn't run", self.file("ai-review.md"))
 
 
 if __name__ == "__main__":
