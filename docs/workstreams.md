@@ -27,7 +27,7 @@ A workstream is one design and the PR-sized tickets or stack layers that build i
 | Home | Spans repos | Runs see entries at once | Who may write | Approval and secrets |
 |---|---|---|---|---|
 | Workshop's state folder, `workstreams/<repo>--<ticket>/` (recommended) | Yes, one folder for every repo on this machine | Yes | The engine, once the folder is on the deny list | Not reviewed. The engine checks each entry for secrets |
-| The parent ticket | Yes, by key | Yes, through the ticket source | The engine, as agents hold no tracker token | What is published can be read by everyone on the tracker, so it needs your go and a secret check |
+| The parent ticket | Yes, by key | Yes, through the ticket source | Meant to be the engine only. The deny list refuses agents `gh issue comment`, `close` and `delete`, but not every way of writing to a ticket | What is published can be read by everyone on the tracker, so it needs your go and a secret check |
 | `docs/designs/<epic>.md` in a repo | No, one repo holds it | No, an entry is on one branch until it merges | Any agent in its worktree | Reviewed in a PR, which suits `docs/memory.md`'s rule |
 | A Jira epic | Yes, across Jira projects, and GitHub has none | Yes | The engine | As the parent ticket |
 
@@ -46,7 +46,7 @@ The recommendation is the state folder. It is the only home that both kinds of t
 - **"Now"**, SpaceTerran's current-state section, is generated from the runs and the log when asked for, so it can't go stale and no model writes it.
 - **No notes channel yet.** [See below](#notes-channel-and-the-shared-lock).
 
-**How a child finds its record.** `_split` writes the record beside `parts.json`, listing the original and every part. A stack that workshop didn't split gets a record when a run starts on top of another (`run.below`), named for the bottom layer. An engine lookup by `repo/key` finds it. Adding a ticket by hand, which work across repos needs since `_split` files parts in one repo, is a later command.
+**How a child finds its record.** `_split` writes the record when it writes `parts.json`, listing the original and every part. A stack that workshop didn't split gets a record when a run starts on top of another (`run.below`), named for the bottom layer. An engine lookup by `repo/key` finds it. Adding a ticket by hand, which work across repos needs since `_split` files parts in one repo, is a later command.
 
 **How it reaches a brief.** `_write_brief` reads the record itself and adds the design and the log entries for that ticket. This works the same on GitHub and Jira, with no change to any source, and closes the `upstream` gap for workstreams. Blockers outside a workstream keep today's behaviour.
 
@@ -121,7 +121,7 @@ When built:
 
 ## Fit with parallel parts
 
-[parallel-parts.md](parallel-parts.md) is left as signed off. It owns how a ticket splits (`PR:`, `OWNS:`, `| alone`), how parts start and stack, their budgets, straying files, a failed part and the review of the whole change. This design adds what happens between landings. The two meet in one place: its whole-change review can read the deviation log to know where to look. Both touch `_split`, so the first PR here follows that design's steps in flight.
+[parallel-parts.md](parallel-parts.md) is left as signed off. It owns how a ticket splits (`PR:`, `OWNS:`, `| alone`), how parts start and stack, their budgets, straying files, a failed part and the review of the whole change. This design adds what happens between landings. The two meet in one place: its whole-change review can read the deviation log to know where to look. Its steps 1 and 2 are built. If steps 3 to 5 go ahead, they also touch `_split` and the parts' briefs, so the two builds are then coordinated.
 
 It also says to stop after its steps 1 and 2 until three real splits are recorded. Those splits are the first chance to see whether the log below catches anything.
 
@@ -137,7 +137,7 @@ A case in `plugins/workshop/evals/free/` runs the real engine with stand-in agen
 
 ## Next step
 
-The build, as a stack of three, each at most 300 lines. Each changes what a ticket goes through, so each updates `docs/workflow.md` (S4).
+The build, as a stack of three, each at most 300 lines. PRs 2 and 3 change what a ticket goes through (a hold, cards and flags that reach you), so they update `docs/workflow.md` (S4). PR 1 adds no step, stop or status, so S4 doesn't ask it to.
 
 1. **The record.** The `workstreams/` folder, its deny rule and secret check, written by `_split` and by a stacked start, and read by `_write_brief`. Briefs change on both trackers.
 2. **Reconcile on merge.** The `## Others rely on` prompt, the tick pass, the cards with apply or skip, the note on GitHub and Jira, the escalation and the hold on unstarted parts. This is the biggest, and if it passes 300 lines, escalation moves to the next layer.
