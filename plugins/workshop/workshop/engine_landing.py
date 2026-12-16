@@ -60,14 +60,16 @@ class Landing:
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=str(failed))
 
-    def _release(self, run: Run) -> None:
-        """A finished fix's checkout goes, unless it's a delivery's: that keeps it, with its workspace and agent, and only the fix's pane closes."""
+    def _release(self, run: Run, landed_head: str = "") -> None:
+        """A finished run on a PR loses its checkout, unless another run shares it, such as a delivery: that keeps it, with its workspace and agent, and only this run's panes close."""
         if run.worktree and self._shares_checkout(run):
-            pane, run.worktree, run.pane, run.agent = run.pane, "", "", ""
+            panes = [pane for pane in (run.step_pane, run.pane) if pane]
+            run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
             self.save(run)
-            self.tools.close_pane(pane)
+            for pane in panes:  # last, as one can be the pane this is running in
+                self.tools.close_pane(pane)
         else:
-            self._tidy(run)
+            self._tidy(run, landed_head)
 
     def prod_due(self, run: Run) -> bool:
         return not (run.deployed == "preprod" and run.merged_by and not run.worktree and self.clock() - run.prod_checked < PROD_CHECK)

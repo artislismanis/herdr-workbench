@@ -107,8 +107,12 @@ class Keeping:
             raise Park(f"{branch} is checked out in {run.repo_path}. Switch that checkout to another branch, then try again.")
         return path, branch
 
+    def _sharing(self, run: Run) -> Run | None:
+        """Another run that records this run's checkout: the delivery's, where there is one."""
+        return min((r for r in self.store.all() if r.key != run.key and r.worktree == run.worktree), key=lambda r: r.on_a_pr, default=None)
+
     def _shares_checkout(self, run: Run) -> bool:
-        return any(r.worktree == run.worktree for r in self.store.all() if r.key != run.key)
+        return self._sharing(run) is not None
 
     def _shares_pane(self, run: Run) -> bool:
         return any(r.pane == run.pane for r in self.store.all() if r.key != run.key)
