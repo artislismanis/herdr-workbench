@@ -101,7 +101,7 @@ An agent's question has no options, only your answer. A sweep asks about its pro
 
 To treat a failed step as passed without running it again, use `workshop pass <key>`. It's a rare override, so it's on the board only where a fix stopped on someone else's push, before its own push or after.
 
-A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../plugins/workshop/README.md#deploy). An update that lands before the fix has pushed is merged into it first. Where someone else pushed, it stops without overwriting them, and you can have it go on from the PR's head, merging it into a fix that hadn't pushed, or pass the step.
+A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../plugins/workshop/README.md#deploy). An update that lands before the fix has pushed is merged into it first. Where someone else pushed, it stops without overwriting them, and you can have it go on from the PR's head, merging it into a fix that hadn't pushed, or pass the step. If merging that update into the fix fails, the run stops at `fix` with the git command to run, and only a retry goes on from there.
 
 After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Its worktree and branch stay too, for you to keep or remove. Prepare and sweeps hold no work, so dropping one removes its checkout, and the ticket is left as it was.
 
