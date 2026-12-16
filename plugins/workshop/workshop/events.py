@@ -27,7 +27,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
-    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -41,6 +41,7 @@ EVENTS = {
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
+    "auto_reset": Event("2026-12-15", "You reset a source's auto-approve record, so its eligibility counts from here.", {"source": Field("`ticket`, or a sweep's name")}),
     "budget": Event(
         "2026-11-29",
         "A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other three.",

@@ -45,9 +45,10 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop list [--json]` | Ready tickets |
 | `workshop schedule [<every>\|off]` | Shows, sets or stops the tick timer |
 | `workshop stats [--json]` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
+| `workshop reset-auto <repo> <source>` | Starts a source's [auto-approve record](#auto-approve-eligibility) again, such as after a revert. Yours alone: every agent is denied it |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
-| `workshop doctor [--no-launch] [--probe]` | Finds what would stop a run. It first checks that `api.github.com`, and the Jira host where one is set, resolve. Where one doesn't, a line names it and your nameservers, and the checks that need it are skipped. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. It lists the ticket writes in `pending.json` still being retried, and fails on one given up on. It lists the tickets still [quarantined](#a-ticket-that-keeps-failing), with why each run stopped. `--no-launch` skips the last two. `--probe` starts one haiku agent as a step does (the run folder added, a prompt read from a file) and has it write a file, which costs one small turn. It reports the time to take the prompt and the turn, and fails with the screen on a trust prompt or plan mode. Run it after an upgrade of Claude Code or herdr. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
+| `workshop doctor [--no-launch] [--probe]` | Finds what would stop a run. It first checks that `api.github.com`, and the Jira host where one is set, resolve. Where one doesn't, a line names it and your nameservers, and the checks that need it are skipped. It runs each repo's `preflight`, launches a real agent, which also shows a change in Claude Code that would fool one, and probes each model the pipelines name. It lists the ticket writes in `pending.json` still being retried, and fails on one given up on. It lists the tickets still [quarantined](#a-ticket-that-keeps-failing), with why each run stopped. `--no-launch` skips the last two. `--probe` starts one haiku agent as a step does (the run folder added, a prompt read from a file) and has it write a file, which costs one small turn. It reports the time to take the prompt and the turn, and fails with the screen on a trust prompt or plan mode. Run it after an upgrade of Claude Code or herdr. For a repo with [`auto_approve`](#auto-approve-eligibility) on, it warns where marking a PR ready could merge it. With an [agent token](#a-token-that-cant-act-as-you) set, it checks that too |
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
 
@@ -396,7 +397,7 @@ A builder may depart from the surrounding code, a standard or the plan, and list
 | Pushing to the base branch | `git push <remote> <base>` and `HEAD:<base>`, with the run's base |
 | Skipping the repo's commit checks | `git commit --no-verify`, and `-n` straight after `commit` |
 | Losing work or history | `git reset --hard`, `clean -f`, `branch -D`, `tag -d`, `update-ref -d`, `reflog expire`, `gc --prune`, `checkout --`, `restore`, `stash drop` and `stash clear` |
-| Speaking or deciding for you | `gh pr merge`, `review`, `comment` and `close`, `gh issue comment`, `close` and `delete` |
+| Speaking or deciding for you | `gh pr merge`, `review`, `comment` and `close`, `gh issue comment`, `close` and `delete`, and `workshop reset-auto`, which clears a source's record |
 | Deleting on GitHub | `gh repo delete`, `gh release delete`, and writes through `gh api` |
 | Lifting this list | edits to Claude's settings files |
 
@@ -705,7 +706,7 @@ For 14 days after a merge, a tick looks at most every 6 hours at what became of 
 
 At each gate and at handover, workshop logs whether an automatic approval would have passed a ticket's run or asked you, and why. Nothing acts on it. The handover shows only the diff's risk percentile against the repo's past runs, so the verdict doesn't colour yours. It passes a handover when no changed file is `never_auto`, the percentile is within the source's bar, 20 for a `deps`, `docs` or `backlog` sweep's ticket and 5 otherwise, and the AI reviewer rates the risk low, every part in a safe category, with confidence 8 or more. A gate has no diff, so there a sweep's ticket passes and yours asks. A ticket [sized](#backlog) M or L at prepare asks at handover too, as only S is a candidate, and one never sized is judged on the rest. The size is read from the log, so a label changed afterwards doesn't count, and the score doesn't change with it.
 
-Files that set rules, check config, CI, auth, billing, migrations and workshop's own prompts and pipelines are always `never_auto`. Add your own rules in an `approvals.toml` beside the prompt folders: the first of `~/.config/workshop/repos/<repo>/`, `<repo>/.workshop/` and `~/.config/workshop/`. Every matching rule applies and the strictest wins, so a file can only tighten. `comments` is `never_auto` unless an `override` sets the bars a run must meet instead. Paths are globs from the repo's root, with `*` and `**`. A file that doesn't load means no pass.
+Files that set rules, check config, CI, auth, billing, migrations and workshop's own prompts and pipelines are always `never_auto`, and so is any file whose own or folder name holds `auth`, `login`, `session`, `permission`, `security`, `secret`, `crypto`, `jwt`, `oauth`, `token`, `password` or `credential`. Add your own rules in an `approvals.toml` beside the prompt folders: the first of `~/.config/workshop/repos/<repo>/`, `<repo>/.workshop/` and `~/.config/workshop/`. Every matching rule applies and the strictest wins, so a file can only tighten. `comments` is `never_auto` unless an `override` sets the bars a run must meet instead. Paths are globs from the repo's root, with `*` and `**`. A file that doesn't load means no pass.
 
 ```toml
 [[rules]]
@@ -714,6 +715,17 @@ paths = ["src/api/**"]
 verdict = "comments"
 override = { percentile = 3, confidence = 9 }
 ```
+
+### Auto-approve eligibility
+
+`auto_approve = ["ticket", "deps"]` in a repo's table names the sources whose record you want judged for automatic approval: `ticket`, or a sweep's name. It's off by default, `workshop doctor` fails on any other value, and it's read only from your own `config.toml`, so a repo can't switch itself on. **Nothing acts on it yet.** `workshop stats` then says whether each source is eligible and why not. It takes all of:
+
+- 20 judged shadow handovers, or 60 days in shadow with at least 10 judged
+- at least 95% of them matched, counted as `stats` counts them, so a missed saving counts against it as a false approval does
+- no reverted PR
+- no rejection of yours at a gate
+
+The record starts at the source's first shadow event. A revert or a rejection keeps the source ineligible until `workshop reset-auto <repo> <source>` starts the record again. Every agent is denied that command. `doctor` also warns for a repo with `auto_approve` on where marking a draft ready could merge it: GitHub allows auto-merge there, and the base needs one approval or none.
 
 ## Scorers
 
