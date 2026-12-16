@@ -1,6 +1,5 @@
 import isolation  # noqa: F401
 import contextlib
-import copy
 import io
 import json
 import os
