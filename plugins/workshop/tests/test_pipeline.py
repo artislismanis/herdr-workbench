@@ -349,6 +349,14 @@ class Prompts(unittest.TestCase):
                 self.assertIn(words, text, name)
             self.assertNotIn("implement.md", text, name)  # it holds the builder's own verdicts
 
+    def test_building_and_fixing_go_up_the_ladder_before_new_code(self):
+        ladder = "Before you write new production code, go up this ladder and take the first rung that does the job: code this repo already has, the standard library, the platform it runs on, a dependency the repo already has, one line of your own, and only then the least new code that works. The ladder is about production code only: it never cuts validation, error handling, security or accessibility, nor any test the change needs. In your report, say which rung each new piece of code stopped at."
+        for name in ("implement.md", "fix.md", "fix-qa.md", "fix-proof.md", "fix-ci.md", "fix-copilot.md", "fix-commit.md"):
+            with self.subTest(name=name):
+                self.assertIn(ladder, prompt_text(name))
+                (self.mine / name).write_text("Do it our way.\n")
+                self.assertNotIn("ladder", prompt_text(name))
+
     def test_the_task_list_says_whether_its_a_bug(self):
         (self.mine / "tasks.md").write_text("Plan it.\n")
         self.assertIn("`Bug: yes` or `Bug: no`", prompt_text("tasks.md"))
