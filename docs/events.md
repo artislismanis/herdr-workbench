@@ -12,7 +12,7 @@ Every line has:
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
 | `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
-| `key` | the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
+| `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
 
 ## `after_merge`
 
@@ -38,6 +38,14 @@ A PR lost an approval it had before a push of workshop's. Since 2026-12-04.
 ## `approved`
 
 You said yes at a gate. Since 2026-10-31.
+
+## `auto_reset`
+
+You reset a source's auto-approve record, so its eligibility counts from here. Since 2026-12-15.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `source` | always |  | `ticket`, or a sweep's name |
 
 ## `budget`
 
@@ -96,8 +104,8 @@ Workshop looked at what the branch's commits hold, as it committed or after an a
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `rules` | always |  | files the branch changes that set rules |
-| `held` | always |  | files left uncommitted because they look like secrets |
-| `secrets` | always |  | files in the branch's commits that look like secrets |
+| `held` | always |  | files left uncommitted because they look like secrets: by name, or, from 2026-12-15, by an added line, as `path:line` |
+| `secrets` | always |  | files in the branch's commits that look like secrets by name, and, from 2026-12-15, added lines that do, as `path:line` |
 | `checks` | sometimes | 2026-12-13 | files the branch changes that set tests, linting, type checks, coverage or CI |
 
 ## `conflict`

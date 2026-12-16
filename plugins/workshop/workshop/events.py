@@ -27,7 +27,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
-    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -41,6 +41,7 @@ EVENTS = {
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
+    "auto_reset": Event("2026-12-15", "You reset a source's auto-approve record, so its eligibility counts from here.", {"source": Field("`ticket`, or a sweep's name")}),
     "budget": Event(
         "2026-11-29",
         "A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other three.",
@@ -67,7 +68,7 @@ EVENTS = {
         {"queued_at": Field("when the ticket joined the queue, in epoch seconds, null where the source can't say, it's from before the ticket's last merge, or it isn't a ticket run", "2026-12-01")},
     ),
     "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
-    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets"), "secrets": Field("files in the branch's commits that look like secrets")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
+    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets: by name, or, from 2026-12-15, by an added line, as `path:line`"), "secrets": Field("files in the branch's commits that look like secrets by name, and, from 2026-12-15, added lines that do, as `path:line`")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
     "conflict": Event("2026-11-23", "Moving a stacked branch hit a conflict, so an agent step was added to resolve it.", {"onto": ONTO}),
     "correction": Event(
         "2026-12-13",

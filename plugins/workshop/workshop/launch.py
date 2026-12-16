@@ -17,7 +17,7 @@ from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, load
-from .profiles import RISK, cell_for, choose, floor_in, preparing, raise_to
+from .profiles import RISK, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, EditableSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
 from .store import SIZING, Run, Store
@@ -245,7 +245,12 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     if below is None and repo.get("stack") and (reason := source.guard(key)):
         below = stack_on(engine, repo, name, reason)
     base = below.branch if below else repo.get("base", "main")
-    run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
+    try:
+        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
+    except Park as parked:
+        if not (cell and isinstance(parked.__cause__, PipelineError)):
+            raise
+        raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
     engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
     return run
 

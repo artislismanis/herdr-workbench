@@ -237,6 +237,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # default: none. Bots whose PR comments count for a reply, as those of people with write access do
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
 #                             # on top of the blocker's open PR, up to five layers deep
+# auto_approve = ["ticket"]   # default: none. Sources whose automatic-approval eligibility `workshop stats` shows:
+#                             # ticket, or a sweep such as deps, docs or backlog. Nothing acts on it yet.
+#                             # README: Auto-approve eligibility
 # pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size and risk pick, or its profile-floor line raises. Set it to skip the table, or "gated", for your approval after planning. README: Your own pipelines
 # review_pipeline = "review"  # AI review of someone's PR
 # reply_pipeline = "reply"    # answering comments on your own PR
