@@ -1343,6 +1343,14 @@ class PlainScoring(unittest.TestCase):
         given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
         return given, score.score_plain(given, "high", voter=ask)
 
+    def test_a_failed_llm_grader_says_why_in_the_report(self):
+        given = result([voted(plain(behaviour=False), "behaviour")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
+        said = {"structured_output": {"verdict": "FAIL", "reason": "Its done line adds a function."}}
+        with mock.patch.object(score, "claude", return_value=said):
+            scored = score.score_plain(given, "high")
+        self.assertIn('behaviour: FAIL: "Its done line adds a function."', score.plain_markdown(scored, "grill-plan evals"))
+
     def test_each_vote_on_an_llm_grader_is_reported_with_its_reason(self):
         ask = voter("FAIL", "FAIL", "PASS")
         _, scored = self.judged(ask)
