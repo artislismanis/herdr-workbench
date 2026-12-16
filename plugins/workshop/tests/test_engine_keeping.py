@@ -563,6 +563,21 @@ class GoneCheckout(OnAPr):
                 self.recovered(self.engine.retry(parked), pipeline)
                 self.assertEqual(self.went(), [self.gone])
 
+    def test_a_checkout_removed_under_a_pr_review_is_made_again(self):
+        self.deliver()
+        self.tools.work.mkdir()
+        delivery = self.engine.store.load("r", "7")
+        delivery.worktree = str(self.tools.work)  # `wt switch pr:<N>` gives a review the delivery's checkout
+        self.engine.store.save(delivery)
+        run = self.engine.start("r", "pr-7", self.root, "main", load("review"), self.source, pr=self.URL)
+        self.assertEqual((run.reviewing, run.worktree), (True, str(self.tools.work)), run.reason)
+        self.tools.work.rmdir()
+        self.tools.statuses[run.agent] = "gone"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, run.worktree), ("running", "prompted", str(self.tools.work)), run.reason)
+        self.assertTrue(self.tools.work.is_dir())
+        self.assertEqual(self.went(), [str(self.tools.work)])
+
     def test_a_pane_another_run_records_stays_open(self):
         self.deliver()
         Path(self.gone).mkdir()
