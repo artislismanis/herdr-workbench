@@ -95,6 +95,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._keep_earlier(self.store.files(run) / FINDINGS)  # a new claim settles nothing from the last
         self._keep_earlier(self.store.files(run) / FINDING_TESTS)  # nor holds it to the last one's tests
         self._keep_earlier(self.store.files(run) / FINDING_TESTS_REPORT)
+        self._forget_copies(run)
         if old and below and below != old.below and run.worktree:
             self._write_brief(run)  # its branch starts from somewhere new
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)

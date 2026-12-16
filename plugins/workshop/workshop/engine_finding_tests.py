@@ -6,6 +6,7 @@ neither a later round nor the builder changes what runs. The runs use the proof'
 
 import difflib
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,13 @@ class FindingTests:
         record = self.store.files(run) / RECORD
         return json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
 
+    def _forget_copies(self, run: Run) -> None:
+        """Finding ids start over, so a copy left behind would pass as a later review's."""
+        if (copies := self.store.files(run) / COPIES).exists():
+            shutil.rmtree(copies)
+
     def _forget_tests(self, run: Run) -> None:
+        self._forget_copies(run)
         for name in (RECORD, REPORT):
             (self.store.files(run) / name).unlink(missing_ok=True)
 
@@ -49,6 +56,7 @@ class FindingTests:
         folder = self.store.files(run)
         if verdict == "PASS":  # the runs' report stays, as what showed the fix
             (folder / RECORD).unlink(missing_ok=True)
+            self._forget_copies(run)
         if verdict != "CHANGES_NEEDED" or not self._wants_tests(run):
             return
         text = self._report(run, step).read_text(encoding="utf-8", errors="replace")
@@ -82,6 +90,7 @@ class FindingTests:
         if not held:
             self._forget_tests(run)
             return
+        self._forget_copies(run)  # only what's handed on stays
         for fid, entry in held.items():
             for path, content in entry.get("files", {}).items():  # as handed on, for the builder to land
                 (folder / COPIES / fid / path).parent.mkdir(parents=True, exist_ok=True)

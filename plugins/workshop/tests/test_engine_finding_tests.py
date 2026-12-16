@@ -3,6 +3,7 @@ import json
 import unittest
 
 from fakes import Case, to_draft
+from workshop.board import Board
 
 PROSE = "## Findings\n\n### F1 blocking: Lines are lost\n\nIn a.py:3.\n\nVERDICT: CHANGES_NEEDED\n"
 TESTED = PROSE.replace("In a.py:3.\n", "In a.py:3.\n\nTest: tests/test_f1.py::test_lines\nFiles: tests/test_f1.py\n")
@@ -15,7 +16,7 @@ class FindingTests(Case):
         super().setUp()
         self.tools.read_file = lambda path: path.read_text() if path.is_file() else None  # the copies and the checkout are real files here
 
-    def review(self, report=TESTED, commands=None, copy=COPY):
+    def review(self, report=TESTED, commands=None, copy=COPY, also=()):
         """To the send-back of a first review, with no `qa` command."""
         commands = {"test": "pytest"} if commands is None else commands
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands=commands)
@@ -25,6 +26,8 @@ class FindingTests(Case):
         if copy is not None:
             self.copy.parent.mkdir(parents=True)
             self.copy.write_text(copy)
+        for fid in also:  # written by the review, so after the claim
+            report = report.replace("VERDICT", self.another(fid) + "VERDICT")
         return self.finish_agent(run, run.step_agent, "ai-review", report)
 
     def land(self, text=COPY):
@@ -141,7 +144,7 @@ class FindingTests(Case):
 
     def test_a_dropped_finding_hands_on_no_test(self):
         self.tools.replies = ["F1 | DROP | the caller keeps them\nF2 | KEEP | real"]
-        self.review(TESTED.replace("VERDICT", self.another("F2") + "VERDICT"))
+        self.review(also=["F2"])
         self.assertEqual(self.held(), {"F2"})
 
     def test_a_later_review_hands_on_new_tests_and_none_for_a_repeat(self):
@@ -189,6 +192,69 @@ class FindingTests(Case):
         self.assertEqual(run.current["id"], "ai-review")
         self.assertIn("no readable copy", self.report())
         self.assertEqual(json.loads((self.kept() / "finding-tests.json").read_text())["F1"]["test"], "tests/test_f1.py::test_lines")
+
+    def assert_no_copy_is_left_to_hand_on(self):
+        self.assertFalse((self.kept() / "finding-tests").exists())
+
+    def test_a_restart_leaves_the_next_review_none_of_the_last_ones_tests(self):
+        self.ran(self.ran(self.rework_and_land(self.review()), 1), 0)
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands={"test": "pytest"}, restart=True)
+        self.assertFalse((self.kept() / "finding-tests.json").exists())
+        self.assertFalse((self.kept() / "finding-tests.md").exists())
+        self.assert_no_copy_is_left_to_hand_on()
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.finish_agent(run, run.step_agent, "ai-review", TESTED)  # the same id and path, and no copy written
+        self.assertIn("no readable copy", json.loads((self.kept() / "finding-tests.json").read_text())["F1"]["problem"])
+
+    def test_a_passing_review_leaves_no_copy_behind(self):
+        run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 0)
+        self.finish_agent(run, run.step_agent, "ai-review", "## Addressed\n\n- F1 fixed: tests/test_f1.py\n\nVERDICT: PASS\n")
+        self.assertFalse((self.kept() / "finding-tests.json").exists())
+        self.assert_no_copy_is_left_to_hand_on()
+
+    def test_a_dropped_findings_copy_is_not_kept(self):
+        self.tools.replies = ["F1 | DROP | the caller keeps them\nF2 | KEEP | real"]
+        self.review(also=["F2"])
+        self.assertEqual([p.name for p in (self.kept() / "finding-tests").iterdir()], ["F2"])
+
+    def test_passing_the_review_by_hand_forgets_its_tests(self):
+        run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 0)
+        run = self.finish_agent(run, run.step_agent, "ai-review", "no verdict")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "ai-review"))
+        self.engine.accept(run)
+        self.assertFalse((self.kept() / "finding-tests.json").exists())
+        self.assert_no_copy_is_left_to_hand_on()
+
+    def test_a_self_review_rework_forgets_the_tests(self):
+        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.another("F1")
+        (self.kept() / "finding-tests.json").write_text(json.dumps({"F1": {"test": "t", "problem": "p"}}))
+        (self.kept() / "rework.md").write_text("Rename x to y.")
+        run = self.engine.rework(run)
+        self.assertEqual(run.current["id"], "implement")
+        self.assertFalse((self.kept() / "finding-tests.json").exists())
+        self.assert_no_copy_is_left_to_hand_on()
+
+    def test_a_finding_test_run_is_not_trusted_if_files_under_it_changed(self):
+        run = self.ran(self.rework_and_land(self.review()), 1)
+        self.tools.edited_under = [("a.py", "abc123")]
+        run = self.ran(run, 0)
+        self.assertEqual((run.status, run.proof_laid), ("parked", False))
+        self.assertIn("green-F1 run can't be trusted", run.reason)
+
+    def test_the_rework_of_a_red_test_is_a_fix_on_a_stated_premise(self):
+        run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 1)
+        self.assertEqual(run.current["id"], "implement")
+        (self.kept() / "premise.md").write_text("PREMISE: the first cause\n")
+        run = self.rework(run)
+        self.assertEqual(run.premises["implement"][-1], {"sender": "qa", "premise": "the first cause"})
+
+    def test_the_board_shows_the_finding_tests_output(self):
+        run = self.rework_and_land(self.review())
+        (self.kept() / f"{run.phase}.log").write_text("collected 1 item\n")
+        shown = Board(self.engine, {"repos": {}}, lambda: 0.0).alive(run, 80)
+        self.assertIn("collected 1 item", " ".join(line.text for line in shown))
 
 
 if __name__ == "__main__":
