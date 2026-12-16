@@ -432,9 +432,10 @@ In a run with the `acceptance-tests` step, every other step's agent is also refu
 
 The sandbox also limits what else those agents' shells can do:
 
-- They write to the worktree, the run folder, `/tmp`, `/var/tmp` and the usual package caches (`CACHES` in `plugins/workshop/workshop/hidden.py`).
+- They write to the worktree, the run folder, `/tmp`, `/var/tmp` and the usual package caches (`CACHES` in `plugins/workshop/workshop/hidden.py`). A resumed agent in a folder Claude Code doesn't trust gets only the worktree and its own temp folder.
 - They reach GitHub and the common package registries (`DOMAINS`, same file). For any other host, Claude Code's auto mode decides, and other permission modes ask, which stops an agent nobody is watching. Add your repo's hosts to `sandbox.network.allowedDomains` in your own Claude settings.
-- They can't use a Unix socket, so a test that needs Docker fails.
+- They can't use a Unix socket or reach a server on this machine's localhost, so `herdr`, `hunk`'s session commands, Docker and a local database fail.
+- `workshop follow-up` and `workshop ci` fail, as workshop's state is read-only to them. `follow-up` may file the ticket before it fails, so check before asking again.
 - An agent doesn't start while your Claude settings or the repo's `.claude/settings.json` set `sandbox.excludedCommands`, `sandbox.filesystem.allowRead`, `sandbox.filesystem.disabled` or `sandbox.network.allowAllUnixSockets`, as each would open the block.
 
 What still gets past: the writer's session transcript under `~/.claude/projects` holds the tests it wrote, and nothing keeps a later agent from reading it. Hooks and MCP servers run outside the sandbox. To check the refusal on a real agent, run `workshop doctor --probe`.
