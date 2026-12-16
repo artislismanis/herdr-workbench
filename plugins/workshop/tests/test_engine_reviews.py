@@ -796,13 +796,15 @@ class Replies(unittest.TestCase):
         run = self.finished()
         self.engine.store.write(SETTINGS, {work: {"before": "mine", "wrote": None}})
         run.step_pane, run.step_agent = "p3", "ws-reply-7-b"
+        close, seen = self.tools.close_pane, []
+        self.tools.close_pane = lambda pane: (seen.append((self.engine.store.load("r", "reply-7").worktree, self.tools.pointed[-1])), close(pane))
         self.engine.leave(run)
+        self.assertEqual(seen[0], ("", "w1:p1"))  # a close can end the popup this runs in, so the rest is done by then
         self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.tools.closed), ([], [], ["p3", "p2"]))
         self.assertEqual(self.engine.store.load("r", "7").worktree, work)
         self.assertIn(work, self.engine.store.read(SETTINGS))
         left = self.engine.store.load("r", "reply-7")
         self.assertEqual((left.worktree, left.pane, left.agent, left.step_pane, left.step_agent), ("", "", "", "", ""))
-        self.assertEqual(self.tools.pointed[-1], "w1:p1")
 
     def test_leaving_a_reply_on_a_pr_with_no_delivery_takes_everything(self):
         run = self.finished()

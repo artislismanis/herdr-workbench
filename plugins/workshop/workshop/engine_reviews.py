@@ -87,11 +87,9 @@ class Reviews:
         if not run.worktree:
             return
         work, other = Path(run.worktree), self._sharing(run)
-        if other:  # the workspace stays, so a step pane would be left open in it
-            self._let_go_of_step(run, keep=False)
-        self._release(run, self.tools.head(work))
-        if other and other.pane:  # hunk sends to the last agent it saw here, and that pane has gone
+        if other and other.pane:  # hunk sends to the last agent it saw here. Ahead of the closes, as this can be running in a pane that goes
             self.tools.point_review(work, other.pane)
+        self._release(run, self.tools.head(work))
 
     def push_fixes(self, run: Run) -> None:
         """Your go on what review changed: what's committed, and anything left over, reaches the PR."""
