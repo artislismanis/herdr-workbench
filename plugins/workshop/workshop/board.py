@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
+from . import hidden
 from .backlog import SNAPSHOT
 from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, waiting, watch_notes, wrapped
 from .cost import transcripts
@@ -245,7 +246,7 @@ class Board:
         now, files = time.time(), self.store.files(run)
         try:
             if step["kind"] in ("command", "proof"):
-                report = files / (f"{run.phase}.log" if step["kind"] == "proof" else files_name(step))
+                report = hidden.command_file(files, run.phase, "log") if step["kind"] == "proof" else files / files_name(step)
                 lines = [line for line in report.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
                 return pulse("command", now, report.stat().st_mtime, tuple(clean(line) for line in lines[-3:]), width=width - 8)
             if step["kind"] == "ci":
