@@ -35,6 +35,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
+| `workshop reject <key> <note> --to <step>` | [Sends the work back](#sending-work-back) to a step you choose, at a gate or in your self-review |
 | `workshop answers` | Every answer you've given a run, newest first: see [The lead agent](#the-lead-agent) |
 | `workshop decisions [go\|no <number>]` | The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](#the-lead-agent) |
 | `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that |
@@ -162,6 +163,14 @@ Turning `watch` off ends the watches already going, at the next tick. Turned on 
 - `after_post = "chat-reply"` offers a thread reply once your review is posted, with the decision filled in. Reactions set in `[chat.reactions]` go on the ask and the thread's first message: approved or comments, never both, and ci or copilot if they apply. Enter sends it all, `r` sends the reactions with no reply, `n` skips it, or type your own. It only adds reactions, as the Slack MCP can't remove them. A name that isn't an emoji in your workspace falls back to the standard one: `eyes`, `white_check_mark`, `speech_balloon`, `x` or `robot_face`.
 - `block_failing_ci = true` under `[review]` takes approving away while CI fails. Unresolved Copilot comments only warn.
 - `copilot = true` under `[review]` adds the `copilot` step to a delivery. It asks Copilot to review the draft and waits up to 20 minutes. Copilot's open threads go back to `implement` once, with `fix-copilot.md`. After the push, workshop replies to each thread with what changed or why not, marked with your `comment_prefix`, and resolves it. A thread with no reply stops the run.
+
+## Sending work back
+
+A rejection goes where the gate's own rule points, which at `approve` is `tasks`. When the plan itself is wrong, or you want another step run again, name it: `workshop reject <key> <note> --to tasks`. It works at a gate, for any step before it, and in self-review on a delivered run, for any step of its pipeline. A gate is no target, and a proposal's no takes no `--to`. On the board, a change you type at a gate asks which step, with the gate's own first, where there's another to choose. The board has no control for it in self-review.
+
+Workshop runs on from that step. Your note goes to `feedback.md`, and the prompts point at it until a step passes. What the later steps wrote, earlier rounds included, is renamed `stale-<n>.<name>` in the run folder, `n` counting your send-backs, so no later step reads it: reports, line notes, PR text and the findings record. The next review is a first one. The branch's commits stay. From self-review it counts as a rework: the PR goes back to draft if you'd opened it.
+
+Only `--to` renames anything. The loops that send work to `implement` by themselves, and a plan you agree in self-review, read the round before on purpose.
 
 ## Pipelines
 
@@ -711,7 +720,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 |---|---|
 | First pass | Finished tickets where no step ran twice. A round that stopped to ask you something doesn't count |
 | First pass by the machine | Finished tickets no step sent back on its own verdict, such as `ai-review`, `qa`, `ci` or `copilot`. Your feedback doesn't count against it |
-| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
+| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews, `--to` included. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
 | Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
 | Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
 | Prepare cost by size | For each size, drafted tickets apart from talked ones, how many tickets, what preparing one cost on average, the size and risk reads included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |

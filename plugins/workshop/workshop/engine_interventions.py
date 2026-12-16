@@ -6,7 +6,9 @@ from typing import Any
 
 from . import answers
 from .cost import figures, summary
-from .engine_base import MOVED, OTHERS, REVIEW_CALL, STOPS, WAITING, Park, _agreed_as, _sorts_findings
+from .engine_base import MOVED, OTHERS, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
+from .engine_proof import DEPARTURES, DISPUTED
+from .findings import FILE as FINDINGS
 from .store import Run, run_fields
 
 
@@ -320,7 +322,17 @@ class Interventions:
         self.save(run)
         return self.advance(run)
 
-    def reject(self, run: Run, note: str) -> Run:
+    def targets(self, run: Run) -> list[str]:
+        """The steps `reject --to` can send this run back to: the ones before its gate, or any of them once delivered."""
+        end = len(run.pipeline["steps"]) if self._in_self_review(run) else run.step
+        return [s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"]
+
+    def _in_self_review(self, run: Run) -> bool:
+        return self.delivered(run) and not run.merged_by
+
+    def reject(self, run: Run, note: str, to: str = "") -> Run:
+        if to:
+            return self._send_back(run, note, to)
         step = self._at_gate(run)
         self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
@@ -340,6 +352,63 @@ class Interventions:
             self._park(run, str(stop), yours=True)
         self.save(run)
         return self.advance(run)
+
+    def _send_back(self, run: Run, note: str, to: str) -> Run:
+        """A rejection to a step you chose, at a gate or in self-review. What the steps after it wrote is set aside, so nothing takes it as current."""
+        gate = None if self._in_self_review(run) else self._at_gate(run)
+        if gate and gate.get("proposals"):
+            raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no --to")
+        if to not in (valid := self.targets(run)):
+            raise KeyError(f"{run.key} can't be sent back to {to}. Choose from: {', '.join(valid) or 'none'}")
+        at = run.index_of(to)
+        if gate:
+            self._intervened(run, "reject", said=note)
+            self._post(run, f"Rejected. {note}")
+            self.store.event(run, "rejected", note=note)
+            self._fresh_rounds(run)
+            self._new_guidance(run)
+        else:
+            self._take_back(run, f"Sent back to {to}. {note}")
+        self._note(run, "feedback.md", note)
+        later = run.pipeline["steps"][at:]
+        if any(_sorts_findings(s) for s in later):  # a new round's F1 isn't the old one, so the ledger starts over
+            self._close_findings(run, f"sent back to {to}")
+            self._set_aside(run, at, self.store.files(run) / FINDINGS)
+        else:
+            self._set_aside(run, at)
+        for s in later:
+            run.passed.pop(s["id"], None)
+        if any(s.get("again") for s in later):
+            run.reviewed = run.checking = ""
+        # The prompt a gate's own rejection sends that step, such as revise.md for tasks.
+        rules = (s.get("then", {}).get("REJECTED", {}) for s in run.pipeline["steps"])
+        run.next_prompt = next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
+        run.sent_back, run.heed_note = "", True
+        run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
+        self.store.event(run, "sent_back", step=to, by=gate["id"] if gate else "self-review", verdict="REJECTED")
+        self.save(run)
+        return self.advance(run)
+
+    def _set_aside(self, run: Run, at: int, *more: Path) -> None:
+        """Renames what the steps from `at` on wrote, earlier rounds too, to `stale-<n>.<name>`, which no prompt's or engine's glob matches."""
+        folder = self.store.files(run)
+        nth = 1 + max((int(found[1]) for path in folder.glob("stale-*") if (found := re.match(r"stale-(\d+)\.", path.name))), default=0)
+        steps = run.pipeline["steps"]
+        names = [*more, *(folder / name for name in SELF_REVIEW_FILES)]
+        # The chosen agent step keeps its report, which it starts from. Any other writes its own again, or is skipped and leaves none.
+        for step in steps[at + (steps[at]["kind"] == "agent"):]:
+            report = self._report(run, step)
+            names += [report, *(folder / name for name in SIDE_FILES.get(step["id"], ()))]
+            if step["kind"] == "command":
+                names += [report.with_suffix(".exit"), report.with_suffix(".preflight")]
+            if step.get("prompt") == "ai-review.md":
+                names += [folder / DEPARTURES, folder / DISPUTED]
+            if step.get("prompt") == "ai-review.md" or _sorts_findings(step):
+                names += [folder / name for name in _review_files(step)]
+        for name in dict.fromkeys(names):
+            for path in [*self._numbered(name).values(), name]:
+                if path.exists():
+                    path.rename(path.with_name(f"stale-{nth}.{path.name}"))
 
     def _is_question(self, run: Run) -> bool:
         """An agent's question: the run waits on an agent step that isn't over budget. The test answered_in_pane uses."""

@@ -50,6 +50,7 @@ class Run:
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
+    heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until a step passes
     loops: dict[str, int] = field(default_factory=dict)
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it

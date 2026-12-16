@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -180,7 +180,11 @@ def main(argv: list[str]) -> int:
     as_json = command in JSON_COMMANDS and "--json" in argv[1:]
     if as_json:
         argv = [argv[0], *(word for word in argv[1:] if word != "--json")]
-    if command not in COMMANDS or len(argv) <= COMMANDS[command]:
+    to = ""
+    if command == "reject" and "--to" in argv[:-1]:
+        at = argv.index("--to")
+        to, argv = argv[at + 1], [*argv[:at], *argv[at + 2 :]]
+    if command not in COMMANDS or len(argv) <= COMMANDS[command] or command == "reject" and "--to" in argv:
         print(__doc__, file=sys.stderr)
         return 2
     if command in ("advance", "sample") and not config_path().exists():
@@ -288,7 +292,7 @@ def main(argv: list[str]) -> int:
                     return finish_reply(engine, run, run.worktree, root)  # a reply run has no gate: your go is the finish preview
                 waited(root, lambda: print(engine.explain(engine.approve(engine.store.find(argv[1])))))
             case "reject":
-                waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), argv[2]))))
+                waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), " ".join(argv[2:]) if to else argv[2], to))))
             case "answer":
                 run = engine.store.find(argv[1])
                 if run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
