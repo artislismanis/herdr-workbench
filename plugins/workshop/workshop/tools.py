@@ -329,7 +329,7 @@ def _spellings(path: Path) -> list[str]:
 
 
 def _bash_writes(target: str, folder: bool) -> list[str]:
-    """The usual ways a command writes to a file, or under a folder. A copy counts only where the path is what it writes to."""
+    """The usual ways a command writes to a file, or under a folder. A copy out of the folder counts too when a flag comes before the source, as a rule can't tell which argument is the target."""
     under = f"{target}/" if folder else target
     quotes = ("", '"', "'")
     return [
