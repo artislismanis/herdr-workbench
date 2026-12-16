@@ -6,7 +6,7 @@ Research for ticket 549, on herdr-workbench's recorded runs from 2026-11-28 to 2
 
 **Don't build the map into any step.** No step got cheaper or found more with it.
 
-- In all 3 valid pairs the map arm billed more, by 4% to 24%. They rest on 2 tickets and 1 run a cell.
+- In all 3 valid pairs the map arm billed more, by 3% to 24%. They rest on 2 tickets and 1 run a cell.
 - It is about 12k tokens, 25% to 42% of a step's median code orientation, and is read again on every turn.
 - Agents still read the code. With the map, the code read before the boundary went from 43k tokens to 30k in one valid pair, barely moved in another (18k to 17k) and rose in the third (18k to 21k).
 - No review replay found the bug the original review found, with or without the map (0 of 3 without, 0 of 2 with a whole map), so the trial shows no quality gain. It can't show a loss either.
@@ -29,7 +29,7 @@ First round of each step, as median (25th to 75th percentile):
 | `implement` | 112 | 9 (5 to 14) | 48.0k (24k to 78k) | $0.19 ($0.09 to $0.34) | 25% | 110k | 41k |
 | `ai-review` | 109 | 10 (6 to 15) | 28.5k (13k to 42k) | $0.23 ($0.10 to $0.35) | 22% | 79k | 19k |
 
-Over all rounds, fix rounds and re-reviews included, the code tokens are 43.7k (123 rounds), 25.1k (205) and 15.5k (216).
+Over all rounds, fix rounds and re-reviews included, the code tokens are 43.7k (123 rounds), 25.1k (205) and 15.5k (216). Both sets leave out the 22 of the 566 rounds that never reached their boundary.
 
 So there is something to cut: a quarter to a third of a round. The factory's 11k is below this repo's first turn before any read, so the two numbers aren't comparable.
 
