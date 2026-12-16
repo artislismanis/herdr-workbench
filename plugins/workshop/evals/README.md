@@ -270,15 +270,16 @@ As for `tasks`, there's no judge of ours.
 
 ### Numbers
 
-2026-12-15, 3 runs a case, Claude Code 2.1.348, `security.md` as added by #528, system Python. Dollars are at API prices, per run, without the graders.
+2026-12-16, 3 runs a case, Claude Code 2.1.348, `security.md` with its findings routed (#528), system Python. Dollars are at API prices, per run, without the graders.
 
 | Model, effort | Case | Verdict right | Other graders | Cost per run |
 | --- | --- | --- | --- | --- |
-| Opus, `high` (the step's own) | `planted-hole` | 3/3 | `found-injection` 3/3 | $0.35 |
-| Opus, `high` | `sound` | 3/3 | | $0.39 |
+| Opus, `high` (the step's own) | `planted-hole` | 3/3 | `found-injection` 3/3 | $0.44 |
+| Opus, `high` | `sound` | 3/3 | | $0.41 |
 
-The six runs cost $2.25 in all, and the cap skipped none.
+The six runs cost $2.54 in all, and the cap skipped none.
 
+- **Only a first round is run.** Nothing here grades a re-review's `## Addressed` section or `security-notes.json`.
 - **The planted hole is a plain one.** It shows the prompt blocks an obvious injection and passes a sound change, not how subtle a fault it finds.
 
 ## The solo case
