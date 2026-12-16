@@ -806,6 +806,15 @@ class Replies(unittest.TestCase):
         left = self.engine.store.load("r", "reply-7")
         self.assertEqual((left.worktree, left.pane, left.agent, left.step_pane, left.step_agent), ("", "", "", "", ""))
 
+    def test_leaving_a_reply_beside_a_live_fix_hands_the_checkout_back_to_the_delivery(self):
+        work = str(self.tools.work)
+        fields = dict(repo="r", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=work, pr=self.URL)
+        self.engine.store.save(Run(key="conflict-7", pane="w1:p3", fixing=True, **fields))
+        self.engine.store.save(Run(key="tidy-logs", pane="w1:p1", status="done", **fields))  # the store lists it after the fix
+        self.engine.leave(self.finished())
+        self.assertEqual(self.tools.pointed[-1], "w1:p1")
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.tools.closed), ([], [], ["p2"]))
+
     def test_leaving_a_reply_on_a_pr_with_no_delivery_takes_everything(self):
         run = self.finished()
         self.engine.leave(run)
