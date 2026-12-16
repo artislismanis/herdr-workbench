@@ -1154,6 +1154,10 @@ class Tools:
                 found.update(at for file in inside if (at := file.relative_to(work).as_posix()) not in held)
         return sorted(found)
 
+    def ignored(self, work: Path, paths: list[str]) -> list[str]:
+        """Which of these files git ignores, so they're never committed."""
+        return _names(work, "ls-files", "-o", "-i", "--exclude-standard", "--", *(f":(literal){path}" for path in paths))
+
     def lay_tree(self, work: Path, before: str, after: str) -> None:
         """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""
         differ = ["diff-tree", "-r", "--no-renames", "--name-only"]
