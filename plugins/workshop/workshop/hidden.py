@@ -1,7 +1,9 @@
 """The hidden acceptance tests: where they're kept, the deny rules that keep other agents from them, and what their manifest must hold."""
 
 import json
+import os
 import re
+import shutil
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -104,3 +106,36 @@ def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str
         if any(len(code := line.strip()) >= CODE_LINE and code in report and code not in public for line in path.read_text(encoding="utf-8", errors="replace").splitlines()):
             found.append(f"The report holds a line of `{path.relative_to(tree)}`. The builder reads it, so take all test code out of it.")
     return found
+
+
+def entries(folder: Path) -> list[dict[str, Any]] | None:
+    """The manifest's entries, or nothing where it can't be used. Not held to the task list, so one rewritten since can't drop the tests."""
+    if problems(folder, "", ""):
+        return None
+    return json.loads((folder / MANIFEST).read_text(encoding="utf-8"))["lines"]
+
+
+def in_the_way(work: Path, paths: list[str], laid: list[str]) -> list[str]:
+    """What stands where these tests go and wasn't put there by workshop, so copying them would write over it or out of the worktree."""
+    found = set()
+    for name in paths:
+        path = work / name
+        blocked = next((above for above in reversed(path.parents) if above.is_relative_to(work) and above != work and os.path.lexists(above) and not (above.is_dir() and above.resolve().is_relative_to(work.resolve()))), None)
+        if blocked:
+            found.add(blocked.relative_to(work).as_posix())
+        elif os.path.lexists(path) and (name not in laid or path.is_dir() and not path.is_symlink()):
+            found.add(name)
+    return sorted(found)
+
+
+def lay(folder: Path, work: Path, paths: list[str]) -> None:
+    for name in paths:
+        path = work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)  # or a link left there would be written through
+        shutil.copyfile(folder / TREE / name, path)
+
+
+def command_file(files: Path, phase: str, suffix: str) -> Path:
+    """Where a proof run's log or exit code goes. A hidden test's are kept with the tests, as test output quotes their source."""
+    return (files / FOLDER / "runs" if phase.startswith("proof-hidden-") else files) / f"{phase}.{suffix}"

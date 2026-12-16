@@ -1,4 +1,4 @@
-"""The proof step: holds the builder to its acceptance criteria table, runs a bug's regression test at the base and with the change, and gives the reviewer the evidence without the builder's verdicts."""
+"""The proof step: holds the builder to its acceptance criteria table, runs a bug's regression test at the base and with the change, runs any hidden acceptance tests with the change, and gives the reviewer the evidence without the builder's verdicts."""
 
 import re
 from collections import Counter, deque
@@ -6,18 +6,21 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import hidden
 from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
 from .pipeline import REPO_STANDARDS
 from .proof import criteria, regression, resolved, table_problems, weakened, weakenings
 from .review import section, with_needs_you
 from .shell import Offline
 from .store import Run
+from .tools import GENERATED
 
 EVIDENCE = "evidence.md"  # what the reviewer judges from: never the builder's own pass or fail
 DISPUTED = "disputed.md"  # what a re-review weighs of the builder's report, without the rest of it
 DEPARTURES = "departures.md"  # where the builder left the standards or the code around, and why, without its pass and fail
 STANDARDS_CHANGED = f"- This PR changes `{REPO_STANDARDS}`, and was judged by the base branch's copy. Check that change yourself."
 TAIL = 40  # lines of each run's output in the report
+NOT_REACHED = "- Unverified: the hidden acceptance tests didn't run, as the proof stopped before them."
 GREEN_AT_BASE = "The test passes at the base, and a test that passes there proves nothing."
 
 
@@ -78,8 +81,16 @@ class Proof:
         problems = table_problems(criteria(text))
         work = Path(run.worktree)
         problems += self._unwaved(run, weakenings(self.tools.test_edits(work, self.tools.fork_point(work, run.base))))
+        run.hidden_entries, run.hidden_notes = [], [NOT_REACHED] if hidden.in_pipeline(run.pipeline) else []
+        if not problems and hidden.in_pipeline(run.pipeline):
+            self._lay_hidden(run)  # before any snapshot, so the check after a run doesn't see the copies as a change
         if not run.bug:
-            self._proof_done(run, step, problems)
+            if not self._hidden_tests(run):
+                self._proof_done(run, step, problems)
+                return
+            run.proof_tree = self.tools.proof_snapshot(work)
+            self._run_test(run, step, "hidden-0", self._hidden_tests(run)[0]["test"])
+            self.store.event(run, "step", step=step["id"], state="running")
             return
         if not run.commands.get("test"):  # before anything is asked of the builder or git
             self._proof_done(run, step, problems, "unverified. The repo has no `test` command, so the regression test wasn't run.", skipped=True)
@@ -99,8 +110,42 @@ class Proof:
             run.proof_laid, run.proof_test = True, test[0]  # pinned, so both runs are of the one test
             self.save(run)  # before a file moves, so a tick killed here still puts them back
             self.tools.lay_tree(work, run.proof_tree, run.proof_base)
-            self._run_test(run, step, "base")
+            self._run_test(run, step, "base", run.proof_test)
             self.store.event(run, "step", step=step["id"], state="running")
+
+    def _lay_hidden(self, run: Run) -> None:
+        """Copies the hidden tests into the worktree, always from the run's folder, so an edit to an earlier copy can't make one pass."""
+        folder, work = self.store.files(run) / hidden.FOLDER, Path(run.worktree)
+        entries = hidden.entries(folder)
+        if entries is None:
+            run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as their manifest is missing or unusable."]
+            return
+        run.hidden_entries = entries
+        if not any("test" in entry for entry in entries):
+            run.hidden_notes = []
+            return
+        if not run.commands.get("test"):
+            run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as the repo has no `test` command."]
+            return
+        paths = list(dict.fromkeys(Path(name).as_posix() for entry in self._hidden_tests(run) for name in entry["files"]))
+        if kept := hidden.in_the_way(work, paths, run.hidden_laid):
+            run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
+            raise Park(f"The hidden tests go where files are that proof didn't put there: {', '.join(kept)}. Nothing was overwritten. Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test.")
+        run.hidden_laid = sorted({*run.hidden_laid, *paths})
+        self.save(run)  # before a file is written, so a tick killed here doesn't take its own copies for someone else's
+        hidden.lay(folder, work, paths)
+        generated = {path for path in paths if set(Path(path).parts[:-1]) & set(GENERATED)}
+        if left_out := sorted(generated | set(self.tools.ignored(work, paths))):
+            run.hidden_notes.append(f"- Hidden tests at paths git leaves out, so they run but aren't in the PR: {', '.join(left_out)}.")
+
+    def _hidden_tests(self, run: Run) -> list[dict[str, Any]]:
+        """The entries to run. None where the repo has no `test` command."""
+        return [entry for entry in run.hidden_entries if "test" in entry] if run.commands.get("test") else []
+
+    def _done_line(self, run: Run, number: int) -> str:
+        tasks = self.store.files(run) / "tasks.md"
+        lines = hidden.done_lines(tasks.read_text(encoding="utf-8", errors="replace")) if tasks.exists() else []
+        return f"Done line {number}" + (f", {lines[number - 1]!r}" if number <= len(lines) else "")
 
     def _unwaved(self, run: Run, found: list[tuple[str, str]]) -> list[str]:
         """The problems among these weakenings, less the lines you passed. The lines are kept, as a pass lets them by."""
@@ -147,14 +192,15 @@ class Proof:
         if added := [line for line in lines if line not in said]:
             report.write_text(with_needs_you(text, added), encoding="utf-8")
 
-    def _run_test(self, run: Run, step: dict[str, Any], side: str) -> None:
-        files = self.store.files(run)
-        finished = files / f"proof-{side}.exit"
+    def _run_test(self, run: Run, step: dict[str, Any], side: str, test: str) -> None:
+        files, phase = self.store.files(run), f"proof-{side}"
+        log, finished = (hidden.command_file(files, phase, suffix) for suffix in ("log", "exit"))
+        finished.parent.mkdir(exist_ok=True)
         finished.unlink(missing_ok=True)
         # No bytecode, as a file swapped within a second can keep its size, and Python would run the old one.
-        env = {"TEST": run.proof_test, "PYTHONDONTWRITEBYTECODE": "1"}
-        run.command_pid = self.tools.start_command(run.commands["test"], Path(run.worktree), files / f"proof-{side}.log", finished, "workshop advance", limit=self._proof_limit(run, step), env=env)
-        run.phase, run.started_at = f"proof-{side}", self.clock()
+        env = {"TEST": test, "PYTHONDONTWRITEBYTECODE": "1"}
+        run.command_pid = self.tools.start_command(run.commands["test"], Path(run.worktree), log, finished, "workshop advance", limit=self._proof_limit(run, step), env=env)
+        run.phase, run.started_at = phase, self.clock()
         self.save(run)  # or a tick that died now would lose the test's pid, and the next would swap files under it
 
     def _proof_limit(self, run: Run, step: dict[str, Any]) -> float:
@@ -164,7 +210,7 @@ class Proof:
     def _test_ended(self, run: Run, step: dict[str, Any]) -> str:
         """The exit code, or `timeout`, of the test now running, with the change's files back and unchanged. Empty while it runs."""
         files, side = self.store.files(run), run.phase.removeprefix("proof-")
-        finished = files / f"{run.phase}.exit"
+        finished = hidden.command_file(files, run.phase, "exit")
         work = Path(run.worktree)
         # Asked before the file is read, as the command can end in between.
         alive = bool(run.command_pid and self.tools.running(run.command_pid))
@@ -203,7 +249,31 @@ class Proof:
         if not self._test_ended(run, step):
             return
         if side == "base":
-            self._run_test(run, step, "head")
+            self._run_test(run, step, "head", run.proof_test)
+            return
+        following = 0 if side == "head" else int(side.removeprefix("hidden-")) + 1
+        if following < len(tests := self._hidden_tests(run)):
+            self._run_test(run, step, f"hidden-{following}", tests[following]["test"])
+            return
+        self._finish_proof(run, step)
+
+    def _hidden_failures(self, run: Run) -> list[str]:
+        """A problem for each hidden test that didn't pass, by its done line. Never its code or its output, as the builder reads this."""
+        problems = []
+        for at, entry in enumerate(self._hidden_tests(run)):
+            result = _exit_result(hidden.command_file(self.store.files(run), f"proof-hidden-{at}", "exit"))
+            if not result:
+                raise Park("A hidden test's run no longer has a readable exit code. Retry to run it again.")
+            if result != "0":
+                ended = "ran past its time limit" if result == "timeout" else f"fails, with exit code {result}"
+                problems.append(f"{self._done_line(run, entry['line'])}: its hidden test {ended}.")
+        run.hidden_notes = [note for note in run.hidden_notes if note != NOT_REACHED]
+        return problems
+
+    def _finish_proof(self, run: Run, step: dict[str, Any]) -> None:
+        files = self.store.files(run)
+        if not run.bug:
+            self._proof_done(run, step, self._hidden_failures(run))
             return
         results = {name: _exit_result(files / f"proof-{name}.exit") for name in ("base", "head")}
         if not results["base"]:  # read again, as a crash since can have emptied it
@@ -213,7 +283,7 @@ class Proof:
             problems.append("With the change the test " + ("ran past its time limit." if results["head"] == "timeout" else f"fails, with exit code {results['head']}."))
         red = "ran past its time limit at the base" if results["base"] == "timeout" else "red at the base"
         runs = [self._run_report(run, name, results[name]) for name in ("base", "head")]
-        self._proof_done(run, step, problems, f"{red}, green with the change.", runs=runs, results=results)
+        self._proof_done(run, step, [*problems, *self._hidden_failures(run)], f"{red}, green with the change.", runs=runs, results=results)
 
     def _run_report(self, run: Run, side: str, result: str, title: str = "") -> str:
         log = self.store.files(run) / f"proof-{side}.log"
@@ -271,11 +341,13 @@ class Proof:
         verdict = "FAILED" if problems else "PASS"
         result = f"Result: {'the proof did not stand.' if problems else passed}"
         listed = ["\n".join(f"- {problem}" for problem in problems)] if problems else []
-        report.write_text("\n\n".join(["# Proof", result, *listed, *(runs or []), f"VERDICT: {verdict}"]) + "\n", encoding="utf-8")
+        reasons = [f"- {self._done_line(run, entry['line'])}: {entry['reason']}" for entry in run.hidden_entries if "reason" in entry]
+        uncovered = ["## Done lines no hidden test covers\n\n" + "\n".join(reasons)] if reasons else []
+        report.write_text("\n\n".join(["# Proof", result, *listed, *(runs or []), *uncovered, f"VERDICT: {verdict}"]) + "\n", encoding="utf-8")
         rows = criteria(self._built(run)) or []
         if rows:
             table = "\n".join(f"| {row['criterion']} | {row['evidence'] or 'none given'} |" for row in rows)
-            evidence = ["# Evidence", "The builder's acceptance criteria and the evidence it gave for each. Judge each one yourself.", f"| Criterion | Evidence |\n|---|---|\n{table}", *([result, *(runs or [])] if run.bug else [])]
+            evidence = ["# Evidence", "The builder's acceptance criteria and the evidence it gave for each. Judge each one yourself.", f"| Criterion | Evidence |\n|---|---|\n{table}", *([result, *(runs or [])] if run.bug else []), *uncovered]
             (self.store.files(run) / EVIDENCE).write_text("\n\n".join(evidence) + "\n", encoding="utf-8")
         ran = results or {}
         self.store.event(run, "proof", bug=run.bug, unverified=sum(row["status"] == "unverified" for row in rows), skipped=skipped, base=ran.get("base", ""), head=ran.get("head", ""))
@@ -292,7 +364,7 @@ class Proof:
         lines = [f"- Unverified: {row['criterion']}" for row in criteria(self._built(run)) or [] if row["status"] == "unverified"]
         if next((e.get("skipped") for e in reversed(events) if e["type"] == "proof"), False):  # older lines hold no `skipped`
             lines.append("- Unverified: the bug's red-to-green proof didn't run, as the repo has no `test` command.")
-        return lines
+        return [*lines, *run.hidden_notes]
 
     def _say_unverified(self, run: Run, step: dict[str, Any]) -> None:
         """Adds what nobody checked to the review you're shown. It sends nothing back."""

@@ -135,7 +135,7 @@ class FindingTests:
             run.proof_base, run.proof_laid, run.proof_test = laid, True, entry["test"]
             self.save(run)  # before a file moves, so a tick killed here still puts them back
             self.tools.lay_tree(work, run.proof_tree, laid)
-            self._run_test(run, step, side)
+            self._run_test(run, step, side, run.proof_test)
             return
         self._finding_tests_done(run, step, held, waived)
 
