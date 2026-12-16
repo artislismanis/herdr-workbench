@@ -10,6 +10,11 @@
 | A dated Haiku 5.5 still gets the long-prompt rate. | unverified | |
 | An unknown model stays unpriced. | pass | `test_an_unknown_model_stays_unpriced` |
 
+## Regression test
+
+Test: `test_cost.Usd.test_a_dated_id_is_priced`
+Files: `tests/test_cost.py`
+
 ## Release steps
 
 - Delete `~/.cache/workshop/totals.json` on the machine that builds the report.
