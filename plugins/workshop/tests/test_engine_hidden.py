@@ -169,6 +169,18 @@ class Problems(Case):
         self.assertEqual(hidden.done_lines("## Risks\n\n- no\n"), [])
         self.assertIn("Done line 1 has neither", self.found([{"line": 2, "reason": "r"}], tasks="## Done looks like\n\n- a\n- b\n")[0])
 
+    def test_a_deeper_done_heading_a_second_table_and_fenced_lines_add_no_done_lines(self):
+        for name, tasks in (
+            ("deeper heading", "#### Done when\n\n- sub\n\n## Done when\n\n- a\n- b\n"),
+            ("second table", "## Done when\n\n| Line |\n|---|\n| a |\n\n| Outcome |\n|---|\n| b |\n"),
+            ("fence", "## Done when\n\n- a\n\n```\n- not a line\n# nor a heading\n```\n\n- b\n"),
+            ("fenced heading", "```\n## Done when\n\n- not a line\n```\n\n## Done when\n\n- a\n- b\n"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(hidden.done_lines(tasks), ["a", "b"])
+                self.assertEqual(self.found([{"line": 1, "reason": "r"}, {"line": 2, "reason": "r"}], tasks=tasks), [])
+                self.assertEqual(self.found([{"line": 1, "reason": "r"}], tasks=tasks), ["Done line 2 has neither tests nor a reason: b"])
+
     def test_what_a_manifest_must_hold(self):
         good = {"line": 2, "reason": "Wording."}
         one = lambda **entry: [{"line": 1} | entry, good]  # noqa: E731

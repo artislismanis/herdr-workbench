@@ -5,7 +5,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .review import section
+from .review import HEADING, fenced, headings
 
 STEP = "acceptance-tests"
 FOLDER = "hidden-tests"  # in the run's folder, so never in git
@@ -29,12 +29,21 @@ def is_rule(rule: str) -> bool:
 
 def done_lines(tasks: str) -> list[str]:
     """The top-level bullets under the task list's first `## Done…` or `## What done…` heading, each with the lines that carry it on. In a table, the first cell of each row under its header."""
-    heading = re.search(r"^##[ \t]+((?:what )?done\b.*)$", tasks, re.MULTILINE | re.IGNORECASE)
+    lines = tasks.splitlines()
+    marks = headings(lines) or []  # none where a code block is left open
+    start = next((number for number, level, words in marks if level == 2 and re.match(r"(?:what )?done\b", words, re.IGNORECASE)), None)
+    if start is None:
+        return []
+    end = next((number for number, level, _ in marks if number > start and level <= 2), len(lines))
+    code = fenced(lines)
+    prose = [line for number, line in enumerate(lines[start + 1 : end], start + 1) if number not in code and line.strip() and not HEADING.match(line)]
     found: list[str] = []
-    table = False  # past a table's `|---|` row. `section` drops blank lines, so only other text ends it
-    for line in section(tasks, heading[1].strip().lower()) if heading else []:
+    table = False  # past a table's `|---|` row. Blank lines are dropped, so only other text ends it
+    for line in prose:
         if line.startswith("|"):
             if re.fullmatch(r"[|:\- \t]+", line):
+                if table:
+                    found.pop()  # a second table: the row before this one was its header
                 table = True
             elif table:
                 found.append(re.split(r"(?<!\\)\|", line)[1].replace("\\|", "|").strip())
