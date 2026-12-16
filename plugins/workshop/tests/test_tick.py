@@ -15,9 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
-from workshop.engine import APPROVALS, WATCH, Engine  # noqa: E402
+from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, MERGING  # noqa: E402
 from workshop.merging import finish_merges  # noqa: E402
+from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -347,12 +348,12 @@ class Filling(unittest.TestCase):
         source.guard.return_value = ""
         source.held.return_value = []
         repos = {name: {"path": str(tmp / name)} for name in ("broken", "fine")}
-        printed = io.StringIO()
+        printed, skipped = io.StringIO(), {}
         with (
             mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}),
             cli_patch("make_source", return_value=source),
             cli_patch("running", return_value=[]),
-            cli_patch("save_skipped"),
+            cli_patch("save_skipped", side_effect=skipped.update),
             contextlib.redirect_stdout(printed),
         ):
             cli.start_ready(engine, {"repos": repos, "max_active": 9})
@@ -362,6 +363,8 @@ class Filling(unittest.TestCase):
         self.assertIn("line 2", said[0])
         self.assertNotIn("broken: starting", printed.getvalue())
         self.assertEqual([c.args[:2] for c in engine.start.call_args_list], [("fine", "1"), ("fine", "2")])
+        self.assertEqual(list(skipped), ["broken/1", "broken/2"])
+        self.assertEqual(skipped["broken/1"], said[0].removeprefix("broken: nothing starts here, "))
 
     def test_a_full_pile_starts_nothing_until_it_clears(self):
         stopped = mock.Mock(status="parked", pr="u", preparing=False)
@@ -914,6 +917,146 @@ class CheckOutcomes(unittest.TestCase):
         self.now = self.AT + 16 * 86400
         self.look()
         self.tools.base_log.assert_not_called()
+
+class FailedStarts(unittest.TestCase):
+    """One ticket that can't start says why, and the tick goes on."""
+
+    NO_PROMPT = "no prompt called nope.md: put one in /p"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.engine = mock.Mock(store=Store(self.root), tools=FakeTools(self.root))
+        self.engine.store.exists = mock.Mock(return_value=False)
+        self.engine.in_order.side_effect = lambda repo, keys: keys
+        self.engine.throttle.hold_new.return_value = ""
+        self.ready = {"r": ["1", "2"]}
+        self.errors = {}
+        self.started, self.skipped = [], {}
+
+    def patched(self):
+        def source(name, *_):
+            made = mock.Mock()
+            made.ready.return_value, made.guard.return_value, made.held.return_value = self.ready[name], "", []
+            return made
+
+        def begin(_engine, _cfg, name, key, below=None):
+            if error := self.errors.get(f"{name}/{key}"):
+                raise error
+            self.started.append(f"{name}/{key}")
+
+        def save(skipped):
+            self.skipped = skipped
+
+        return cli_patch_multiple(make_source=mock.Mock(side_effect=source), begin=mock.Mock(side_effect=begin), save_skipped=mock.Mock(side_effect=save), running=mock.Mock(return_value=[]))
+
+    def cfg(self, max_active=9):
+        return {"repos": {name: {} for name in self.ready}, "max_active": max_active}
+
+    def fill(self, max_active=9):
+        """What one start_ready printed about ticket 1 of r, or about any that didn't start."""
+        self.started, out = [], io.StringIO()
+        with self.patched(), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(out):
+            cli.start_ready(self.engine, self.cfg(max_active))
+        return [line for line in out.getvalue().splitlines() if "didn't start" in line or line.startswith(("r: starting 1", "r: started 1"))]
+
+    def test_a_pipeline_error_skips_its_ticket_and_the_next_one_starts(self):
+        self.errors = {"r/1": PipelineError("a pipeline has name, steps")}
+        printed = self.fill()
+        self.assertEqual(self.started, ["r/2"])
+        self.assertEqual(self.skipped, {"r/1": "ticket pipeline: a pipeline has name, steps"})
+        self.assertEqual(printed, ["r: starting 1", "r: 1 didn't start, ticket pipeline: a pipeline has name, steps"])
+
+    def cells(self, cell):
+        """Ticket 1 of r, sized S, gets this cell, and ticket 2, sized M, the shipped one. begin and choose are the real ones."""
+        self.engine.store.sized = lambda _repo, key: {"1": "S", "2": "M"}[key]
+        self.engine.store.rated = lambda _repo, _key: "low"
+        self.engine.store.event = mock.Mock()  # start is a stand-in, so there's no run to log
+        source = mock.Mock()
+        source.ready.return_value, source.guard.return_value, source.held.return_value = ["1", "2"], "", []
+        cfg = {"repos": {"r": {"path": str(self.root), "profiles": {"S-low": cell}}}, "max_active": 9}
+        with cli_patch_multiple(make_source=mock.Mock(return_value=source), save_skipped=mock.Mock(side_effect=self.skipped.update), running=mock.Mock(return_value=[])), contextlib.redirect_stdout(io.StringIO()):
+            cli.start_ready(self.engine, cfg)
+        return [call.args[1] for call in self.engine.start.call_args_list]
+
+    def test_a_broken_cell_is_named_and_the_ticket_with_a_fine_one_starts(self):
+        self.assertEqual(self.cells({"rounds": 0}), ["2"])
+        self.assertEqual(self.skipped, {"r/1": "profiles.S-low: rounds is a whole number, 1 or more"})
+
+    def test_a_cells_bad_step_setting_names_the_cell(self):
+        self.assertEqual(self.cells({"step": {"implement": {"foo": 1}}}), ["2"])
+        self.assertEqual(self.skipped, {"r/1": "profiles.S-low: ticket.implement: unknown keys ['foo']"})
+
+    def test_a_missing_prompt_under_a_cell_names_the_cell(self):
+        missing = Park(self.NO_PROMPT)
+        missing.__cause__ = PipelineError(self.NO_PROMPT)
+        self.engine.start.side_effect = [missing, mock.Mock()]
+        self.assertEqual(self.cells({}), ["1", "2"])
+        self.assertEqual(self.skipped, {"r/1": f"profiles.S-low: {self.NO_PROMPT}"})
+
+    def test_a_missing_prompt_arrives_as_a_park_and_names_the_pipeline_too(self):
+        missing = Park(self.NO_PROMPT)
+        missing.__cause__ = PipelineError(self.NO_PROMPT)
+        self.errors = {"r/1": missing}
+        self.fill()
+        self.assertEqual(self.started, ["r/2"])
+        self.assertEqual(self.skipped, {"r/1": f"ticket pipeline: {self.NO_PROMPT}"})
+
+    def test_a_reason_that_names_the_pipeline_or_isnt_about_it_is_left_as_it_is(self):
+        named = ("/p/ticket.toml: bad", "no pipeline called ticket", "ticket: steps is a list of step names", "ticket.implement: unknown keys ['foo']", "profiles.S-low: rounds is a whole number")
+        for error in (*map(PipelineError, named), Park("Set git user.name first")):
+            self.errors = {"r/1": error}
+            self.fill()
+            self.assertEqual(self.skipped["r/1"], str(error))
+
+    def test_it_is_said_again_only_when_the_reason_changes_or_it_has_started_since(self):
+        self.errors = {"r/1": Park("first")}
+        self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, first"])
+        self.assertEqual(self.fill(), [])
+        self.assertEqual(self.skipped, {"r/1": "first"})
+        self.errors = {"r/1": Park("second")}
+        self.assertEqual(self.fill(), ["r: 1 didn't start, second"])
+        self.errors = {}
+        self.assertEqual(self.fill(), ["r: started 1"])
+        self.errors = {"r/1": Park("second")}
+        self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, second"])
+
+    def test_a_tick_that_leaves_a_ticket_out_forgets_what_was_said_of_it(self):
+        self.errors = {"r/1": Park("first")}
+        self.fill()
+        self.ready = {"r": []}
+        self.fill()
+        self.ready = {"r": ["1"]}
+        self.assertEqual(len(self.fill()), 2)
+
+    def test_a_ticket_a_full_tick_never_reached_isnt_said_again(self):
+        self.errors = {"r/2": Park("first")}
+        self.assertIn("r: 2 didn't start, first", self.fill())
+        self.fill(max_active=0)  # no room at all
+        self.engine.store.exists.return_value = False
+        with mock.patch("workshop.tick.no_room", side_effect=[False, True]):  # ticket 1 takes the last slot
+            self.fill()
+        self.assertEqual(self.started, ["r/1"])
+        self.assertEqual(self.fill(), ["r: starting 1"])  # nothing more about ticket 2
+
+    def test_the_other_repos_the_sweeps_and_the_work_after_the_lock_still_happen(self):
+        self.ready = {"r": ["1"], "s": ["2"]}
+        self.errors = {"r/1": Park("first")}
+        quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score")
+        with (
+            self.patched(),
+            mock.patch("workshop.tick.ticket_pipeline"),
+            mock.patch.multiple("workshop.tick", name_check=mock.Mock(return_value=False), warm_watched=mock.Mock(return_value={}), look_outcomes=mock.Mock(return_value=[]), queue_held=mock.Mock(return_value={}), **{name: mock.DEFAULT for name in quiet}),
+            mock.patch("workshop.tick.start_sweeps") as sweeps,
+            mock.patch("workshop.tick.poll") as polled,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            cli.timed_tick(self.engine, self.cfg(), self.root)
+        self.assertEqual(self.started, ["s/2"])
+        self.assertEqual(self.skipped, {"r/1": "first"})
+        sweeps.assert_called_once()
+        polled.assert_called_once()
 
 class NameCheck(unittest.TestCase):
     CFG = {"repos": {}, "jira": {"base_url": "https://x.test"}}

@@ -79,8 +79,12 @@ class Interventions:
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
-        if word == "pass" and kind not in ("agent", "command", "proof"):
+        if word == "pass" and kind not in ("agent", "command", "proof") and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
+
+    def _watching_stopped(self, run: Run) -> bool:
+        """A ci step that stopped while watching its checks, after any push, so there's nothing left for it to send."""
+        return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and run.phase == "pushed"
 
     def _intervened(self, run: Run, what: str, step: str | None = None) -> None:
         """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop."""
@@ -341,6 +345,8 @@ class Interventions:
     def answer(self, run: Run, text: str, who: str = "A person", person: bool = True, replied: bool = False, where: str = "with workshop answer", guided: bool = True) -> Run:
         """`replied` says the ticket already has the reply, so the question needs no note under it. The note says `where` it was answered, never what was said, as anyone may read the ticket."""
         step = run.current
+        if person and self._watching_stopped(run):
+            return self._watch_on(run, text)
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
         if self._is_question(run) and not replied:
@@ -367,6 +373,26 @@ class Interventions:
                 run.started_at = self.clock()
         except STOPS as stop:
             self._park(run, f"{step['id']} failed: {stop}")
+        self.save(run)
+        return self.advance(run)
+
+    def _watch_on(self, run: Run, text: str) -> Run:
+        """Your answer at a stopped ci step takes the PR's head as it is now, and watches its checks."""
+        self._rearm(run)
+        self._intervened(run, "answer")
+        self._keep_guidance(run, text)
+        self._fresh_rounds(run)
+        run.status, run.reason, run.blocked_at = "running", "", 0.0
+        self.store.event(run, "answered")
+        self._move(run, "working")
+        try:
+            head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
+            if head != self.tools.head(work):
+                self._move_to(run, work, head)
+            else:
+                run.started_at, run.watch_until = self.clock(), 0.0
+        except (Park, *STOPS) as stop:
+            self._park(run, str(stop))
         self.save(run)
         return self.advance(run)
 
@@ -400,6 +426,8 @@ class Interventions:
             return [("Push it", "approve", "")], "Say what to change", "reject"
         if run.status == "waiting":
             return [], "Your answer", "retry"
+        if self._watching_stopped(run) and "someone else has pushed" in run.reason:  # running it again would only stop here again
+            return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
         if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
             return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
         return [("Run it again", "retry", "")], "Say what to change first", "retry"

@@ -100,7 +100,13 @@ def cell_of(repo: dict[str, Any], size: str, risk: str = RISK) -> tuple[str, dic
 def choose(repo: dict[str, Any], size: str, risk: str = RISK, path: Path | None = None, repo_name: str = "") -> tuple[str, dict[str, Any], dict[str, Any], bool]:
     """The ticket's cell, built alone, so one bad cell only stops the tickets that reach it: its name, settings, pipeline and whether the repo replaced it."""
     name, cell, replaced = cell_of(repo, size, risk)
-    return name, cell, build(name, cell, path, repo_name), replaced
+    try:
+        built = build(name, cell, path, repo_name)
+    except PipelineError as bad:
+        if str(bad).startswith(f"{where_of(name)}:"):
+            raise
+        raise PipelineError(f"{where_of(name)}: {bad}") from bad  # a step's settings are named by their pipeline alone
+    return name, cell, built, replaced
 
 
 def preparing(repo: dict[str, Any], size: str, risk: str) -> str:

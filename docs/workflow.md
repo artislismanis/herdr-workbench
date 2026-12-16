@@ -33,9 +33,11 @@ A run is checked before it starts, while it works and as it merges, so you needn
 | [Acceptance criteria](../plugins/workshop/README.md#pipelines) | The builder's table: each criterion has a status, each `pass` has evidence | A `fail`, a missing table or a bare `pass` | `unverified` rows, and the table in the PR |
 | [Bug red to green](../plugins/workshop/README.md#pipelines) | The regression test fails at the base and passes with the change | A test that doesn't do both | `unverified`, where the repo has no `test` command |
 | [Weakened tests](../plugins/workshop/README.md#pipelines) | Skips, xfails, retries and sleeps added to existing test files, on a build or a CI, conflict or reply fix | Any such line | A stop once the rounds run out. `workshop pass` lets them through |
+| [Secrets](../plugins/workshop/README.md#safety) | File names and added lines, in workshop's commits and the agents', and each new standing decision | An agent's own commit that holds one stops the run. A decision that holds one isn't written | What was left out of a commit or is in the branch's, by file and line, in the handover |
 | [Changed check config](../plugins/workshop/README.md#safety) | Files that set tests, lint, types, coverage or CI | Nothing | The `Changes checks` list in the handover. A CI or conflict fix that changes them waits for you, even on a draft |
 | [Review findings: outcomes, pre-existing, no repeats](../plugins/workshop/README.md#pipelines) | Each finding's kind, and what became of it | Only `blocking` ones | Notes in hunk, old faults as possible follow-ups, and calls only you can make |
 | [Quarantine](../plugins/workshop/README.md#a-ticket-that-keeps-failing) | Runs of one ticket that failed in a row | Nothing: the ticket won't start | One notice, with why each run stopped |
+| [A ticket that can't start](../plugins/workshop/README.md#json-output) | Its repo's pipeline, prompts and git identity | Nothing: the other tickets go on, and it's tried again each tick | The reason, in `workshop status` and on the board's Backlog |
 | [Open-PR cap](../plugins/workshop/README.md#json-output) | Unmerged delivery PRs against `max_open_prs`, when set | Nothing: the timer starts no more | The reason, in `workshop status` |
 | [Merge at the approved commit](../plugins/workshop/README.md#deploy) | The PR's head is still the one you confirmed | Nothing: the merge is refused | The question again, at the new head |
 | [Merge on a current base](../plugins/workshop/README.md#deploy) | The PR, and each one below it in a GitHub stack, has its base's head in its branch | Nothing: your PR is brought up to date first, and a stale one below stops the merge | Which PR below to merge first |
@@ -97,7 +99,9 @@ The brief is five lines the agent writes for you: what, why, background, bottom 
 
 An agent's question has no options, only your answer. A sweep asks about its proposals one at a time, and nothing happens until you've answered them all. Your own words are guidance: the agent acts on them and everything goes ahead, and you're only asked again if it has a real question. In a `learn` sweep only what the agent changed or added is checked again after your guidance, and an approved proposal the agent changed is never dropped: if its rewrite isn't backed, the sweep stops and says why. One the rework added that you approve, and that isn't backed, is skipped, and the sweep lists it as left alone, with its reason. A skipped proposal isn't proposed again. If an approved one can't be done, the sweep says what it left alone and why.
 
-To treat a failed step as passed without running it again, use `workshop pass <key>`. It's a rare override, so it isn't on the board.
+To treat a failed step as passed without running it again, use `workshop pass <key>`. It's a rare override, so it's on the board only where a fix stopped on someone else's push.
+
+A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../plugins/workshop/README.md#deploy). Where someone else pushed, it stops, and you can have it go on from the PR's head or pass the step.
 
 After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Its worktree and branch stay too, for you to keep or remove. Prepare and sweeps hold no work, so dropping one removes its checkout, and the ticket is left as it was.
 
@@ -125,7 +129,7 @@ On a `fix` or an agent's question, a plain comment of your own on the ticket cou
 |---|---|---|
 | Enter on `a` | `workshop retry <key>`, or `workshop approve <key>` at a gate | `/ai retry` |
 | Words on `a` | `workshop retry <key> <note>`, or `workshop reject <key> <note>` at a gate | Any comment |
-| Not on the board | `workshop pass <key>` | `/ai pass` |
+| Not on the board, unless a fix stopped on someone else's push | `workshop pass <key>` | `/ai pass` |
 | `d` | `workshop drop <key> [reason]` | `/ai drop`, or close the ticket |
 
 Gates are the exception: they're answered only from the board or the terminal, never from the ticket.

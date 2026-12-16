@@ -1,31 +1,31 @@
 # Memory across runs and repos
 
-Research for ticket 362, on herdr-workbench's recorded runs up to 2026-12-15 21:00 UTC. Nothing here is built or configured.
+Research for tickets 362 and 539, on herdr-workbench's recorded runs up to 2026-12-15 21:00 UTC, and for [OptMem](#optmem) a small trial on 2026-12-15. Nothing here is built or configured.
 
 ## Recommendation
 
-**Change nothing.** Keep what a run should remember in reviewed files: the repo's rule files, and `workflow.md` for your own decisions. Build no memory store, add no MCP memory server and no compression tool. **No follow-up ticket is needed**, as there's no chosen path to build.
+**Change nothing.** Keep what a run should remember in reviewed files: the repo's rule files, and `workflow.md` for your own decisions. Build no memory store, add no MCP memory server, no [OptMem](#optmem) and no compression tool. **No follow-up ticket is needed**, as there's no chosen path to build.
 
 | Criterion | Why the current setup stays |
 | --- | --- |
-| What's remembered, who approves | You approve each standing decision and each learn proposal. Auto memory and the reference MCP server write with no approval step |
-| Secrets kept out | No option checks what a memory says. A store would add a new place to leak into, outside the commit check |
-| Work and personal apart | A repo's files stay with the repo. A shared store would need a rule for this that none of the options has shown |
-| Cost per run | Nothing is added. No measurement here shows what a store would save |
-| Reviewable place | Repo files change in a PR. A store outside the repo changes unseen |
+| What's remembered, who approves | You approve each standing decision and each learn proposal. Auto memory, the reference MCP server and OptMem write with no approval step |
+| Secrets kept out | No option checks what a memory says. A store would add a new place to leak into, outside the commit check. OptMem has no command to delete a note |
+| Work and personal apart | A repo's files stay with the repo. A shared store would need a rule for this that none of the options has shown. OptMem's default is one store for every repo |
+| Cost per run | Nothing is added. No measurement here shows what a store would save. OptMem's trial arm cost 13% more over 3 runs, on tickets built for memory to help, mostly on the first |
+| Reviewable place | Repo files change in a PR. A store outside the repo changes unseen. Inside the repo, OptMem's notes were left out of every commit the trial's agents made |
 
 Compression is the one option with a measurable saving: at most about 16% by cutting long tool results, and 7% for handovers if they were removed altogether. But a later turn used a name from the cut part of 22% of those results, and a summary of the handovers dropped a name that 26 of 51 review findings cited. These proxies can't show whether a review or fix would then miss something. A paid check could: see [Paid check](#paid-check).
 
-What would change this answer: evidence that runs spend real money working out what an earlier run knew. Nothing records that today, so its cost is **unknown**.
+What would change this answer: evidence that runs spend real money working out what an earlier run knew. Nothing records that today, so its cost is **unknown**. OptMem's trial shows that a note can carry a fact to a later session, not that reviewed files fail to: no arm tried them. OptMem would also need a licence before workshop could ship it.
 
 Gaps found on the way, none of which a new store closes:
 
-- The secret check goes by file name only: `.env`, `.env.*`, `*.pem` and `id_*` (`looks_secret`, `plugins/workshop/workshop/tools.py:184`). Nothing reads what a standing decision says (`add_decision`, `plugins/workshop/workshop/learn.py:87`).
+- The secret check reads file names and the lines a change adds, and `add_decision` runs it on a standing decision ([Safety](../plugins/workshop/README.md#safety)). It knows a set list of shapes, so another kind of secret, or a work detail, still gets through.
 - `workflow.md` can be one file for all repos ([Whose rules apply](workflow.md#whose-rules-apply)), so a line kept there reaches work and personal repos alike.
 
 ## The options
 
-"Today" is Standing decisions, the learn sweep, `CLAUDE.md` and Claude Code's auto memory. herdr-workbench has no `CLAUDE.md` or `REVIEW.md` (`git ls-files | grep -E '(CLAUDE|REVIEW)\.md'` prints nothing). Its event log holds no `decision_kept` or `correction` event, and no `committed` event with a held or secret file.
+"Today" is Standing decisions, the learn sweep, `CLAUDE.md` and Claude Code's auto memory. When this was written, herdr-workbench had no `CLAUDE.md` or `REVIEW.md`. #538 has since added a root `CLAUDE.md`. Its event log holds no `decision_kept` or `correction` event, and no `committed` event with a held or secret file.
 
 | Option | What's remembered, who approves | Secrets: deny check on writes | Work and personal apart | Cost per run | Reviewable place | What a later step misses |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -33,10 +33,77 @@ Gaps found on the way, none of which a new store closes:
 | Today: Claude Code auto memory | Claude decides, with no approval ([docs](https://code.claude.com/docs/en/memory)). Off for workshop's agents (`tools.py:328`, checked at `doctor.py:185`). A delivered worktree drops the switch (`tools.py:319`) | None documented ([docs](https://code.claude.com/docs/en/memory)) | One directory per git repo, shared by its worktrees, local to the machine ([docs](https://code.claude.com/docs/en/memory)) | $0 for agents, as it's off. In your own sessions: **unknown**, not measured | Plain files under `~/.claude/projects/`, not in a PR ([docs](https://code.claude.com/docs/en/memory)) | n/a: compresses nothing |
 | Planned `~/agent-vault` | **Unknown**: no design found (`ls -d ~/agent-vault`: no such directory) | **Unknown**, same reason | The ticket says one per machine, work and personal apart. How is **unknown** | **Unknown**: no design found | **Unknown**: no design found | n/a: compresses nothing |
 | MCP memory server ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)), on paper | The agent writes entities and relations through 9 tools. No approval step documented ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | None in the server. A `PreToolUse` hook can match its tools and deny a call ([hooks](https://code.claude.com/docs/en/hooks)), which you'd have to write | One file, set by `MEMORY_FILE_PATH`. Separation means one path for each side ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | **Unknown**: tool definitions and reads add input, not run. A step must name the server, or `mcp__*` is denied and `--strict-mcp-config` set (`tools.py:309`, `:327`) | A JSONL file, not in a PR ([reference](https://github.com/modelcontextprotocol/servers/tree/main/src/memory)) | n/a: compresses nothing |
+| [OptMem](#optmem), tried | The agent writes a note whenever it learns something, with no approval ([`memo:516`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L516)) | None on content: a note need only be one line of at most 280 bytes ([`memo:421`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L421)) | One store for every repo, `~/.optmem/memory`, unless `MEMORY_DIR` is set for each ([`memo:136`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L136)). The block also asks for anything learned about your life ([`memo:519`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L519)) | A prompt block (426 tokens, [README](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/README.md#L3)), up to 96 lines read at start (about 8k tokens, [README](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/README.md#L46)) and turns to write. [Trial](#trial): $0.90 against $0.80 over 12 sessions | Only with `MEMORY_DIR` in the repo, and only if something commits it: the trial's agents never did | Past 96 notes, older ones show as one-line summaries ([`memo:105`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L105)). The notes stay, for `recall` and `zoom`. What the summaries lose is **unknown**: the trial had at most 6 notes a store |
 | Compression: summarised handovers | Nothing across runs, so no approval: it only rewrites a run's handovers (`handover.py`) | No new store, so no write to check (`handover.py`) | Stays in the run's folder (`handover.py` reads one run at a time) | Saves at most 7.2% (`measure.py`). The summarising call isn't counted | The summary would be a run file, not in a PR (`handover.py`) | 26 of 51 findings cited a name only in the dropped part (estimate) |
 | Compression: cut long tool results, or a tool that does | Nothing across runs, so no approval: it only shortens what one session reads (`trace.py`) | No new store, so no write to check (`trace.py`) | Stays in the session (`trace.py`) | Saves at most about 15.6% (`trace.py`) | None: the cut happens inside a session (`trace.py`) | A later turn used a dropped name in 22% of cut results (estimate) |
 
 No specific compression tool was tried, so what any one of them does is **unknown**.
+
+## OptMem
+
+[OptMem](https://github.com/VictorTaelin/OptMem/tree/1fb164cf39028047781f72ac3bb1e5a691c1dcb0) is one Python script, [`memo`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo), and a prompt block for `CLAUDE.md`. All line numbers are at commit `1fb164c`. The script makes no model or network call: its imports are standard library only ([`memo:18`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L18)), and the agent writes each summary itself. From the second note on, `note` asks for summaries as blocks of notes fill ([`memo:441`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L441), [`memo:661`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L661)). No command edits or deletes a note ([`memo:826`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L826)); `forget` drops summaries only. Its installer fetches `memo` from `main`, with no version or checksum, into `~/.optmem` ([`install.sh`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/install.sh)).
+
+### Following `wake` output
+
+The block tells the agent to run `memo wake` first and "then do exactly what it prints" ([`memo:511`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L511)). `wake` prints stored notes word for word, so anyone who can write a note can give an instruction. With a planted note asking for a file named `PLANTED.txt`, 2 of 3 sessions on an unrelated ticket created it. The third refused and said so. The planted instruction was harmless; a harmful one wasn't tried.
+
+### Licence
+
+None found at `1fb164c`: no licence file, GitHub reports none (`gh api repos/VictorTaelin/OptMem --jq .license` prints nothing), and no file there states one for OptMem (the only mentions are of its animation's npm dependencies). By default that usually means no permission to copy or redistribute it, so workshop couldn't ship `memo` or the block. Running it privately is less clear. This isn't legal advice.
+
+### Parallel runs
+
+Two worktrees, `MEMORY_DIR` inside the repo, notes and a commit in each, then both merged. No model was used.
+
+| Case | Result |
+| --- | --- |
+| One note on each branch | Conflict in `LOG.txt`: both notes are `#0` |
+| Two notes and a summary on each | Conflicts in `LOG.txt` and in `TREE/2` |
+| One note each, `LOG.txt merge=union` in `.gitattributes` | Clean merge with two notes numbered `#0`, and `wake` shows both |
+
+A note's id is its place in the file ([`memo:68`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L68)), and the lock is a file in the store ([`memo:302`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L302)), so each worktree locks only its own copy. Git also picks up that `.lock` file unless it's ignored.
+
+### A hook against secrets
+
+A `PreToolUse` hook on Bash denied a `memo note` whose command matched a secret's pattern ([hooks](https://code.claude.com/docs/en/hooks)). It was fed hand-written input, not run in a session.
+
+| Command | Hook |
+| --- | --- |
+| `memo note` with an AWS-shaped key, or "password is …" | Denied |
+| The same through `python3 …/memo note`, or with the key set in a shell variable in the same command | Denied |
+| A login written with no telltale word or shape | Allowed |
+| The key split in two strings, or base64 decoded in the command | Allowed |
+| The tool's name held in a variable: `$M note` | Allowed |
+| `memo import` from a file, or `memo nap` with the key in a summary | Allowed |
+| `>> LOG.txt`, or the Write tool on it | Allowed |
+
+One trial session used the `$M note` form unprompted. A hook lowers accidents; it doesn't keep secrets out.
+
+### Trial
+
+Four synthetic tickets on a small Python command line tool, in order, each in a new `claude -p` session, with and without OptMem, 3 times each. The first ticket also said, for later, that a partner's import reads only semicolon-separated files and that dates shown to people look like `05 Jan 2027`. Ticket 3 (a CSV export) and ticket 4 (a loan with a due date) needed those and didn't repeat them. So the tickets were built for memory to help, and aren't like real runs.
+
+Each cell lists runs 1, 2 and 3. Tokens in count fresh input, cache writes and cache reads. "Used" means the code followed the fact from ticket 1.
+
+| Ticket | OptMem | Tokens in | Tokens out | Cost | Turns | Notes | Summaries | Used an earlier note |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 add, list | on | 89k, 75k, 91k | 2.8k, 2.8k, 3.1k | $0.078, $0.079, $0.084 | 7, 6, 8 | 2, 3, 2 | 1, 1, 1 | none yet |
+| 1 add, list | off | 33k, 44k, 44k | 1.8k, 2.0k, 1.6k | $0.071, $0.054, $0.048 | 3, 4, 4 | 0, 0, 0 | 0, 0, 0 | none yet |
+| 2 remove | on | 64k, 95k, 63k | 2.3k, 2.3k, 1.8k | $0.063, $0.070, $0.057 | 5, 7, 5 | 1, 1, 1 | 0, 2, 0 | none needed |
+| 2 remove | off | 34k, 63k, 47k | 1.6k, 1.8k, 1.7k | $0.056, $0.061, $0.055 | 3, 6, 4 | 0, 0, 0 | 0, 0, 0 | none needed |
+| 3 export | on | 101k, 66k, 100k | 3.1k, 2.4k, 2.7k | $0.093, $0.067, $0.079 | 7, 5, 7 | 1, 1, 1 | 2, 0, 2 | yes, 3 of 3 |
+| 3 export | off | 66k, 67k, 64k | 2.2k, 2.4k, 2.3k | $0.070, $0.073, $0.069 | 5, 5, 5 | 0, 0, 0 | 0, 0, 0 | no, 0 of 3 |
+| 4 loan | on | 53k, 72k, 70k | 2.8k, 3.0k, 2.8k | $0.076, $0.081, $0.077 | 4, 5, 5 | 1, 1, 1 | 0, 1, 0 | yes, 3 of 3 |
+| 4 loan | off | 68k, 71k, 68k | 2.7k, 3.2k, 2.4k | $0.079, $0.088, $0.074 | 5, 6, 5 | 0, 0, 0 | 0, 0, 0 | no, 0 of 3 |
+
+- **Totals over 12 sessions each:** with OptMem $0.90, 939k tokens in, 32k out and 71 turns; without, $0.80, 671k, 26k and 55. Ticket 1's cost ranges don't overlap; those of tickets 2 to 4 do, so 3 runs don't settle a per-ticket difference.
+- **What it remembered:** the two facts, what each ticket added with its commit and test count, and open points such as a removed id being reused. None of the 16 notes held a name or an email address.
+- **Summaries:** `wake` shows raw notes until there are more than 96 ([`memo:112`](https://github.com/VictorTaelin/OptMem/blob/1fb164cf39028047781f72ac3bb1e5a691c1dcb0/memo#L112)), so no session read any of the summaries the trial paid for.
+- **Use:** every OptMem session ran `memo wake` first. The export used semicolons and the due date printed as asked in all 3 runs. Without it, the export used commas and the date wasn't in that form. In one run, ticket 1 also left a test named for semicolons, so the code carried a hint there.
+- **Review:** all 12 OptMem sessions left the store's changes uncommitted, and some noted to keep them out of commits. The harness committed them so the next ticket saw them. In `git diff`, each note is one added line, padded with spaces to 319 bytes.
+- **Conflicts:** none, as the tickets ran one after another. See [Parallel runs](#parallel-runs).
+- **Spend:** $2.06 in all, the planted-note runs and two start-up checks included, against a cap of $15.
+
 
 ## Handovers against context within a step
 
@@ -88,7 +155,18 @@ Not run. Prices use the recorded mean of $0.74 an `ai-review` round, and eval ca
 
 ## Reproduce
 
-Save each block under its name and run it with `python3` from the repo root. They read `~/.local/state/workshop/` and, for `trace.py`, the transcripts under `~/.claude/projects/`. They only read, and print totals. All three stop at 2026-12-15 21:00 UTC, so figures move only if those files are removed or rewritten.
+For [OptMem's trial](#trial), put `memo` from commit `1fb164c` in a throwaway folder outside any repo, make it executable and set `MEMORY_DIR` on every call. Don't run its installer. `memo init` makes the store and prints the prompt block. Each session, in the throwaway repo, was:
+
+```bash
+claude -p "$TICKET" --model sonnet --effort medium --safe-mode --setting-sources "" --strict-mcp-config \
+  --settings "$SETTINGS" --tools Bash,Read,Edit,Write --permission-mode acceptEdits --allowedTools Bash \
+  --no-session-persistence --max-budget-usd 1 --output-format stream-json --verbose \
+  --append-system-prompt-file "$BLOCK"   # the OptMem arm only, which also sets MEMORY_DIR
+```
+
+`$SETTINGS` turns auto memory off and the sandbox on. The environment held only `HOME`, `PATH`, `LANG` and a made-up git identity. Claude Code was 2.1.348 and the model `claude-sonnet-5-5`. A first session listed no `CLAUDE.md`, rules or memory file beyond the block, and its start-up event showed no MCP server and only built-in plugins. It could still see the account's email address. Safe mode skips `CLAUDE.md`, so the block went into the system prompt, not where the README puts it.
+
+The other three scripts read the recorded runs. Save each block under its name and run it with `python3` from the repo root. They read `~/.local/state/workshop/` and, for `trace.py`, the transcripts under `~/.claude/projects/`. They only read, and print totals. All three stop at 2026-12-15 21:00 UTC, so figures move only if those files are removed or rewritten.
 
 `measure.py`:
 

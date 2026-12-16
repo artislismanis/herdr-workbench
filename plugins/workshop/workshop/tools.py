@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, prs
+from . import cost, leaks, prs
 from .pipeline import SUBAGENT_MODEL
 from .shell import ToolError, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -284,6 +284,31 @@ def _from_merge(work: Path, path: str) -> bool:
     return bool(ids[0]) and ids[0] == ids[1]
 
 
+def _leaks(work: Path, *args: str) -> list[tuple[str, int, str]]:
+    """The path, line number and text of each added line that looks like a secret, from a git diff or log. In a merge's combined diff a line counts only where no parent has it. Binary files have no lines."""
+    command = ["git", "-c", "core.quotePath=true", args[0], "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", *args[1:]]
+    done = subprocess.run(command, cwd=work, capture_output=True)
+    if done.returncode != 0:
+        raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+    found, path, parents, number = [], "", 0, 0
+    for line in done.stdout.decode(errors="replace").split("\n"):
+        if line.startswith("diff "):
+            parents = 0  # in a file's header, up to its first hunk
+        elif hunk := re.match(r"(@{2,}) [^@]*\+(\d+)", line):
+            parents, number = len(hunk[1]) - 1, int(hunk[2])
+        elif not parents:
+            if line.startswith("+++ "):
+                path = line[4:].rstrip("\t")
+                if path.startswith('"'):  # git's C quoting, for an odd name
+                    path = os.fsdecode(path[1:-1].encode("ascii").decode("unicode_escape").encode("latin-1"))
+                path = path.removeprefix("b/")
+        elif line.startswith(("+", " ")) and "-" not in line[:parents]:
+            if line[:parents] == "+" * parents and leaks.kind_of(line[parents:]):
+                found.append((path, number, line[parents:]))
+            number += 1
+    return found
+
+
 def claude_settings() -> dict[str, Any]:
     path = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser() / "settings.json"
     try:
@@ -485,9 +510,10 @@ class Tools:
         path = Path(run_json("wt", "switch", f"pr:{number}", "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
         return path, run("git", "branch", "--show-current", cwd=path).strip()
 
-    def follow_pr(self, work: Path, branch: str, base: str) -> None:
+    def follow_pr(self, work: Path, branch: str, base: str, to: str = "") -> None:
+        """to is the commit to stop at, where the branch may have moved past the one that was looked at."""
         run("git", "fetch", "origin", base, branch, cwd=work)
-        run("git", "reset", "--keep", f"origin/{branch}", cwd=work)
+        run("git", "reset", "--keep", to or f"origin/{branch}", cwd=work)
 
     def own_commits(self, work: Path, since: str) -> int:
         return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
@@ -1198,16 +1224,30 @@ class Tools:
         subprocess.Popen(["sh", "-c", 'sleep "$1"; kill -9 -"$2"', "sh", str(grace), str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def commit_all(self, work: Path, message: str) -> list[str]:
-        """Commits what the agents left, but for files that look like secrets. Returns their names."""
+        """Commits what the agents left, but for files that look like secrets. Returns their names, with the line where it's what was added that looks like one."""
         self.stage(work)
-        held = [path for path in _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT") if self._secret(path) and not _from_merge(work, path)]
+        staged = _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT")
+        held = [path for path in staged if self._secret(path) and not _from_merge(work, path)]
         if held:
             run("git", "reset", "-q", "--", *(f":(literal){path}" for path in held), cwd=work)
+        merging, leaked = self.merging(work), []
+        for path in (path for path in staged if not self._secret(path)):
+            added = _leaks(work, "diff", "--cached", "--diff-filter=AMT", "--", f":(literal){path}")
+            theirs = None
+            if added and merging:  # the base's lines show as added, and they're its own
+                done = subprocess.run(["git", "cat-file", "blob", f"MERGE_HEAD:{path}"], cwd=work, capture_output=True)
+                if done.returncode == 0:
+                    theirs = set(done.stdout.decode(errors="replace").split("\n"))
+                    added = [one for one in added if one[2] not in theirs]
+            if added:
+                # In a merge the base's copy goes in, as ours from before it would undo the base's changes. The file on disk keeps both.
+                run("git", "reset", "-q", *(["MERGE_HEAD"] if theirs is not None else []), "--", f":(literal){path}", cwd=work)
+                leaked += [f"{path}:{number}" for _, number, _ in added]
         if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=work).returncode != 0:
             done = subprocess.run(["git", "commit", "-m", message], cwd=work, capture_output=True, text=True)
             if done.returncode != 0:
                 raise CommitRefused(f"git commit failed:\n{done.stdout.strip()}\n{done.stderr.strip()}".strip())
-        return held
+        return held + leaked
 
     def _secret(self, path: str) -> bool:
         """A file that looks like a secret, or the local settings while they hold the agent token, should an agent's .gitignore let them in."""
@@ -1222,9 +1262,10 @@ class Tools:
         return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found)]
 
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
-        """Files that look like secrets, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
-        found = _names(work, "log", "--format=", "--name-only", "--no-renames", "--diff-merges=combined", "--diff-filter=AMT", f"{since}..HEAD", f"^origin/{base}", "--")
-        return sorted({path for path in found if self._secret(path)})
+        """Files that look like secrets, and lines that do as path:line, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
+        commits = ["--format=", "--diff-merges=combined", "--diff-filter=AMT", f"{since}..HEAD", f"^origin/{base}", "--"]
+        named = {path for path in _names(work, "log", "--name-only", "--no-renames", *commits) if self._secret(path)}
+        return sorted(named | {f"{path}:{number}" for path, number, _ in _leaks(work, "log", *commits) if not self._secret(path)})
 
     def branch_secrets(self, work: Path, base: str) -> list[str]:
         """Files that look like secrets in any of the branch's own commits, as one removed later still ships in the history."""
