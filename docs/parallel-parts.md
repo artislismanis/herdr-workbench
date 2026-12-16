@@ -126,7 +126,7 @@ It runs only for tickets split into parallel parts. A chain is already reviewed 
 
 ## Estimate
 
-**No L run has been recorded.** All 22 `profiled` events are cell `M-low`, sized by default. The figures below stand in with the 20 most expensive herdr-workbench deliveries that reached a PR, read from `events.jsonl` on 2026-12-16.
+**No L run has been recorded.** All 22 `profiled` events are cell `M-low`, sized by default. The figures below stand in with the 20 most expensive herdr-workbench deliveries that reached a PR, read from `events.jsonl` on 2026-12-16. Spend and agent time count every round logged on the ticket, including any after its PR, while wall time ends at the PR.
 
 | Measured | Runs | Median spend | Median agent time | Median wall time, claim to PR |
 |---|---|---|---|---|
