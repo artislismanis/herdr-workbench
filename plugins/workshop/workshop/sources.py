@@ -10,18 +10,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from .chat import Chat
+from .engine_base import STOPS
 from .prs import FAILING
 from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES
 from .quarantine import label_for, refusal
 from .shell import ToolError, run, run_json
 from .tools import Tools
+
+
+T = TypeVar("T")
 
 
 @dataclass
@@ -1012,7 +1016,7 @@ class PrepareSource:
 
     def in_queue(self, key: str) -> bool:
         """Whether the ticket carries the delivery label."""
-        label = getattr(self.ticket, "label", "")
+        label = getattr(owner(self.ticket, self._key(key))[0], "label", "")
         return bool(label) and label in self.ticket.labels(self._key(key))
 
     def sign(self, key: str, stage: str) -> None:
@@ -1020,38 +1024,41 @@ class PrepareSource:
         self.ticket.tag(self._key(key), self._label(stage))
 
     def publish(self, key: str, section: str, text: str, stage: str) -> None:
-        ticket = self._key(key)
+        source, ticket = owner(self.ticket, self._key(key))
         summary, name = summary_of(text), f"{section.lower()}.md"
-        if isinstance(self.ticket, JiraSource) and summary:
+        if isinstance(source, JiraSource) and summary:
             # A person reads the map on the ticket. The agent that builds reads the attachment in full.
-            self.ticket.attach(ticket, name, text)
-            self.ticket.rewrite(ticket, prepared(self.ticket.body(ticket), section, f"{summary}\n\nThe full {section.lower()} is in the attachment {name}.", "h2. ", wiki))
+            source.attach(ticket, name, text)
+            source.rewrite(ticket, prepared(source.body(ticket), section, f"{summary}\n\nThe full {section.lower()} is in the attachment {name}.", "h2. ", wiki))
         elif summary:
-            self.ticket.rewrite(ticket, prepared(self.ticket.body(ticket), section, f"{summary}\n\n<details>\n<summary>The full {section.lower()}</summary>\n\n{text.strip()}\n\n</details>"))
-        elif isinstance(self.ticket, JiraSource):
-            body = self.ticket.body(ticket)
+            source.rewrite(ticket, prepared(source.body(ticket), section, f"{summary}\n\n<details>\n<summary>The full {section.lower()}</summary>\n\n{text.strip()}\n\n</details>"))
+        elif isinstance(source, JiraSource):
+            body = source.body(ticket)
             written = prepared(body, section, text, "h2. ", wiki)
             if len(written) > JIRA_ROOM:
-                self.ticket.attach(ticket, name, text)
+                source.attach(ticket, name, text)
                 written = prepared(body, section, shortened(wiki(text), JIRA_ROOM - len(prepared(body, section, "", "h2. ", wiki)), name), "h2. ")
-            self.ticket.rewrite(ticket, written)
+            source.rewrite(ticket, written)
         else:
-            self.ticket.rewrite(ticket, prepared(self.ticket.body(ticket), section, text))
-        self.ticket.tag(ticket, self._label(stage))
+            source.rewrite(ticket, prepared(source.body(ticket), section, text))
+        source.tag(ticket, self._label(stage))
 
     def signed(self, key: str, text: str) -> None:
         self.ticket.report(self._key(key), text)
 
     def estimate_choices(self, key: str) -> list[str]:
-        return self.ticket.estimate_choices(self._key(key)) if isinstance(self.ticket, JiraSource) else []
+        source, ticket = owner(self.ticket, self._key(key))
+        return source.estimate_choices(ticket) if isinstance(source, JiraSource) else []
 
     def set_estimate(self, key: str, value: str) -> None:
-        if isinstance(self.ticket, JiraSource):
-            self.ticket.set_estimate(self._key(key), value)
+        source, ticket = owner(self.ticket, self._key(key))
+        if isinstance(source, JiraSource):
+            source.set_estimate(ticket, value)
 
     def fill_small_estimate(self, key: str) -> None:
-        if isinstance(self.ticket, JiraSource):
-            self.ticket.fill_small_estimate(self._key(key))
+        source, ticket = owner(self.ticket, self._key(key))
+        if isinstance(source, JiraSource):
+            source.fill_small_estimate(ticket)
 
     def retitle(self, key: str, title: str) -> None:
         if retitle := getattr(self.ticket, "retitle", None):
@@ -1077,10 +1084,14 @@ class PrepareSource:
         return getattr(self.ticket, "upstream", lambda key: [])(self._key(key))
 
     def queued(self) -> list[str]:
-        return self.ticket.ready()
+        found = self.ticket.ready()
+        # The queue's order is saved from this, so a list with a source missing would lose those tickets their places.
+        if failed := failures(self.ticket):
+            raise ToolError(together(failed))
+        return found
 
     def enqueue(self, key: str) -> None:
-        if label := getattr(self.ticket, "label", ""):  # a folder of intent files has no queue to join
+        if label := getattr(owner(self.ticket, self._key(key))[0], "label", ""):  # a folder of intent files has no queue to join
             self.ticket.tag(self._key(key), label)
         if take := getattr(self.ticket, "take", None):
             take(self._key(key))
@@ -1088,7 +1099,7 @@ class PrepareSource:
             move(self._key(key), "queued")
 
     def dequeue(self, key: str) -> None:
-        if label := getattr(self.ticket, "label", ""):
+        if label := getattr(owner(self.ticket, self._key(key))[0], "label", ""):
             self.ticket.untag(self._key(key), label)
 
     def ready(self) -> list[str]:
@@ -1121,12 +1132,19 @@ class SweepSource:
     def __init__(self, tickets: EditableSource, name: str, declined: list[str]) -> None:
         self.tickets, self.name, self.declined = tickets, name, declined
 
+    def _all(self) -> list[Item]:
+        items = self.tickets.backlog()
+        # A sweep that can't see every ticket would propose ones you already have.
+        if failed := failures(self.tickets):
+            raise ToolError(together(failed))
+        return items
+
     def _open(self) -> list[Item]:
-        return [item for item in self.tickets.backlog() if not item.queued]  # queued work is yours, so a sweep can't reach it
+        return [item for item in self._all() if not item.queued]  # queued work is yours, so a sweep can't reach it
 
     def out_of_reach(self, key: str) -> str:
         """Why a ticket can't be touched, or nothing."""
-        found = next((item for item in self.tickets.backlog() if item.key == key), None)
+        found = next((item for item in self._all() if item.key == key), None)
         if found is None:
             return "it's no longer open, or it's claimed"
         return "it's queued" if found.queued else ""
@@ -1153,9 +1171,10 @@ class SweepSource:
 
     def filed_closed(self, key: str) -> bool:
         """Whether a ticket in the tracker is closed. Markdown's `closed` is always False for the sake of runs, so there the file in closed/ says it."""
-        if isinstance(self.tickets, MarkdownSource):
-            return (self.tickets.folder / "closed" / f"{key}.md").exists() and not self.tickets.has(key)  # filed again under the same title, it's open
-        return self.tickets.closed(key)
+        tickets, key = owner(self.tickets, key)
+        if isinstance(tickets, MarkdownSource):
+            return (tickets.folder / "closed" / f"{key}.md").exists() and not tickets.has(key)  # filed again under the same title, it's open
+        return tickets.closed(key)
 
     def ready(self) -> list[str]:
         return []
@@ -1179,7 +1198,247 @@ class SweepSource:
         pass
 
 
+# Each kind a repo's `sources` can list, with the prefix its keys get unless the entry names one.
+PREFIXES = {"github": "gh", "jira": "jira", "markdown": "md"}
+RESERVED = {"pr", "reply", "ci", "conflict", "sweep", "prep"}  # runs that are no ticket start their keys with these
+
+
+def _prefix(entry: dict[str, Any]) -> str:
+    return entry.get("prefix") or PREFIXES[entry["provider"]]
+
+
+def bad_sources(name: str, repo: dict[str, Any]) -> str:
+    """What's wrong with a repo's list of sources, or nothing."""
+    if "sources" not in repo:
+        return ""
+    if "source" in repo:
+        return f"repos.{name} takes source or sources, not both"
+    entries = repo["sources"]
+    if not isinstance(entries, list) or not entries or not all(isinstance(entry, dict) for entry in entries):
+        return f"repos.{name}.sources must be a list of tables"
+    seen: set[str] = set()
+    for entry in entries:
+        if entry.get("provider") not in PREFIXES:
+            return f"repos.{name}.sources takes provider {', '.join(PREFIXES)}"
+        prefix = _prefix(entry)
+        # No hyphen, so the first one in a branch's name always ends the prefix and two sources never share a branch.
+        if not isinstance(prefix, str) or not re.fullmatch(r"[a-z][a-z0-9]*", prefix) or prefix in RESERVED:
+            return f"repos.{name}.sources: prefix {prefix!r} must be lower-case letters and digits, and not {', '.join(sorted(RESERVED))}"
+        if prefix in seen:
+            return f"repos.{name}.sources has the prefix {prefix} twice, so give one its own prefix"
+        seen.add(prefix)
+        if entry["provider"] == "markdown" and "intents" not in {**repo, **entry}:
+            return f"repos.{name}.sources: {prefix} needs intents"
+        if not isinstance(entry.get("pipeline", ""), str):
+            return f"repos.{name}.sources: {prefix}'s pipeline must be a name"
+    return ""
+
+
+def for_key(repo: dict[str, Any], key: str) -> dict[str, Any]:
+    """The repo's table as it applies to one ticket, with the pipeline its source names, if it names one."""
+    prefix = key.partition(":")[0]
+    found = next((entry for entry in repo.get("sources", []) if _prefix(entry) == prefix), {})
+    return repo | {"pipeline": found["pipeline"]} if "pipeline" in found else repo
+
+
+class MultiSource:
+    """Several sources for one repo. A key is <prefix>:<the source's own key>, and each call goes to the source its prefix names."""
+
+    def __init__(self, name: str, repo: dict[str, Any], jira: dict[str, Any]) -> None:
+        if wrong := bad_sources(name, repo):
+            raise ValueError(wrong)
+        self.name, self.jira = name, jira
+        shared = {k: v for k, v in repo.items() if k != "sources"}
+        self.tables = {_prefix(entry): shared | entry | {"source": entry["provider"]} for entry in repo["sources"]}
+        self.failed: dict[str, str] = {}  # why each source the last ready, held or backlog couldn't read failed
+
+    def child(self, prefix: str) -> EditableSource:
+        return make_source(self.name, self.tables[prefix], self.jira)
+
+    def owner(self, key: str) -> tuple[EditableSource, str]:
+        """The source a key belongs to, and the key as that source knows it."""
+        prefix, colon, bare = key.partition(":")
+        if not colon or prefix not in self.tables:
+            raise ToolError(f"{key} names none of {self.name}'s sources: {', '.join(self.tables)}")
+        return self.child(prefix), bare
+
+    def key(self, prefix: str, bare: str) -> str:
+        return f"{prefix}:{bare}"
+
+    def _each(self, read: Callable[[EditableSource], list[T]]) -> list[tuple[str, T]]:
+        """What every source has, with its prefix. One that fails is noted in failed, and the others are still read."""
+        self.failed, found = {}, []
+        for prefix in self.tables:
+            try:
+                source = self.child(prefix)
+                if gone := folder_gone(source):
+                    raise ToolError(gone)
+                found += [(prefix, one) for one in read(source)]
+            except STOPS as failed:
+                self.failed[prefix] = str(failed)
+        return found
+
+    def ready(self) -> list[str]:
+        return [self.key(prefix, bare) for prefix, bare in self._each(lambda source: source.ready())]
+
+    def held(self) -> list[str]:
+        return [self.key(prefix, bare) for prefix, bare in self._each(lambda source: source.held() if hasattr(source, "held") else [])]
+
+    def backlog(self) -> list[Item]:
+        return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: source.backlog())]
+
+    def create(self, title: str, body: str) -> str:
+        """In the first source listed."""
+        prefix = next(iter(self.tables))
+        return self.key(prefix, self.child(prefix).create(title, body))
+
+    def get(self, key: str) -> Ticket:
+        source, bare = self.owner(key)
+        return replace(source.get(bare), key=key)
+
+    def claim(self, key: str) -> None:
+        source, bare = self.owner(key)
+        source.claim(bare)
+
+    def report(self, key: str, text: str) -> None:
+        source, bare = self.owner(key)
+        source.report(bare, text)
+
+    def finish(self, key: str) -> None:
+        source, bare = self.owner(key)
+        source.finish(bare)
+
+    def move(self, key: str, move: str) -> None:
+        source, bare = self.owner(key)
+        source.move(bare, move)
+
+    def guard(self, key: str, below: str = "") -> str:
+        source, bare = self.owner(key)
+        if not below:
+            return source.guard(bare)
+        return source.guard(bare, below.removeprefix(f"{key.partition(':')[0]}:"))  # type: ignore[call-arg]  # only ticket sources stack
+
+    def comments(self, key: str, since: float) -> list[Comment]:
+        source, bare = self.owner(key)
+        return source.comments(bare, since)
+
+    def closed(self, key: str) -> bool:
+        source, bare = self.owner(key)
+        return source.closed(bare)
+
+    def body(self, key: str) -> str:
+        source, bare = self.owner(key)
+        return source.body(bare)
+
+    def rewrite(self, key: str, text: str) -> None:
+        source, bare = self.owner(key)
+        source.rewrite(bare, text)
+
+    def tag(self, key: str, label: str) -> None:
+        source, bare = self.owner(key)
+        source.tag(bare, label)
+
+    def untag(self, key: str, label: str) -> None:
+        source, bare = self.owner(key)
+        source.untag(bare, label)
+
+    def labels(self, key: str) -> list[str]:
+        source, bare = self.owner(key)
+        return source.labels(bare)
+
+    def close(self, key: str, why: str) -> None:
+        source, bare = self.owner(key)
+        source.close(bare, why)
+
+    # What only some sources can do. Where the key's source can't, each answers as a caller would for a single source without it.
+
+    def _optional(self, key: str, method: str) -> tuple[Callable[..., Any] | None, str]:
+        source, bare = self.owner(key)
+        return getattr(source, method, None), bare
+
+    def at(self, key: str, move: str) -> bool:
+        ask, bare = self._optional(key, "at")
+        return bool(ask and ask(bare, move))
+
+    def queued_at(self, key: str) -> float | None:
+        ask, bare = self._optional(key, "queued_at")
+        return ask(bare) if ask else None
+
+    def timeline(self, key: str) -> list[dict[str, Any]]:
+        ask, bare = self._optional(key, "timeline")
+        return ask(bare) if ask else []
+
+    def upstream(self, key: str) -> list[tuple[str, str]]:
+        ask, bare = self._optional(key, "upstream")
+        prefix = key.partition(":")[0]
+        return [(self.key(prefix, blocker), text) for blocker, text in ask(bare)] if ask else []
+
+    def estimate_choices(self, key: str) -> list[str]:
+        ask, bare = self._optional(key, "estimate_choices")
+        return ask(bare) if ask else []
+
+    def set_estimate(self, key: str, value: str) -> None:
+        write, bare = self._optional(key, "set_estimate")
+        if write:
+            write(bare, value)
+
+    def retitle(self, key: str, title: str) -> None:
+        write, bare = self._optional(key, "retitle")
+        if write:
+            write(bare, title)
+
+    def take(self, key: str) -> None:
+        write, bare = self._optional(key, "take")
+        if write:
+            write(bare)
+
+    def forward(self, key: str, move: str) -> None:
+        write, bare = self._optional(key, "forward")
+        if write:
+            write(bare, move)
+
+    def add_part(self, key: str, blocker: str, title: str, body: str) -> str:
+        add, bare = self._optional(key, "add_part")
+        if not add:
+            raise ToolError("this source can't file a ticket for each PR")
+        prefix = key.partition(":")[0]
+        return self.key(prefix, add(bare, blocker.removeprefix(f"{prefix}:"), title, body))
+
+    def hand_on(self, key: str, target: str, what: str) -> None:
+        hand_on, bare = self._optional(key, "hand_on")
+        if not hand_on:
+            raise ToolError("this source can't hand work to another ticket")
+        hand_on(bare, target.removeprefix(f"{key.partition(':')[0]}:"), what)
+
+    def hand_on_new(self, key: str, repo: str, title: str, what: str, drop: list[str], **fields: Any) -> str:
+        hand_on_new, bare = self._optional(key, "hand_on_new")
+        if not hand_on_new:
+            raise ToolError("this source can't file a ticket for work handed on")
+        return self.key(key.partition(":")[0], hand_on_new(bare, repo, title, what, drop, **fields))
+
+
+def owner(source: Any, key: str) -> tuple[Any, str]:
+    """For code that asks what a source is, not just calls it: the one that holds the key, and the key as it knows it."""
+    return source.owner(key) if isinstance(source, MultiSource) else (source, key)
+
+
+def failures(source: Any) -> dict[str, str]:
+    """Why each of a repo's several sources that couldn't be read failed, by prefix. A single source raises instead."""
+    return source.failed if isinstance(source, MultiSource) else {}
+
+
+def together(failed: dict[str, str]) -> str:
+    return "; ".join(f"{prefix}: {why}" for prefix, why in failed.items())
+
+
+def folder_gone(source: Any) -> str:
+    """A missing intent folder reads as an empty one, so where several sources are listed it's checked for."""
+    return f"no folder at {source.folder}" if isinstance(source, MarkdownSource) and not source.folder.is_dir() else ""
+
+
 def make_source(name: str, repo: dict[str, Any], jira: dict[str, Any]) -> EditableSource:
+    if "sources" in repo:
+        return MultiSource(name, repo, jira)
     path = Path(repo["path"]).expanduser()
     label = repo.get("label", "ai")
     match repo["source"]:

@@ -115,7 +115,7 @@ Nothing is searched for. A sweep only sees what its `[repos.<name>]` table in th
 |---|---|---|
 | `deps` | That repo's dependabot alerts and PRs, and its lock files | The repo's `path` |
 | `docs` | That repo's docs against its code, and its last 30 days of commits | The repo's `path` |
-| `backlog` | That repo's open tickets. On GitHub, its issues. On Jira, tickets with the repo's label that aren't done | The repo's `source` and `label` |
+| `backlog` | That repo's open tickets. On GitHub, its issues. On Jira, tickets with the repo's label that aren't done | The repo's `source` or `sources`, and `label`. With [several sources](../plugins/workshop/README.md#several-sources), each key starts with its source's prefix, such as `gh:301` |
 | `logs` | Whatever the repo's `logs` command prints, such as a Databricks or `az` query. Without one it proposes nothing | `[repos.<name>.commands]` |
 | `learn` | The rounds that failed on that repo in the last 90 days, and what people said on its PRs, as workshop kept them. It proposes a ticket for a guard against what recurs on two PRs or more, and standing decisions for `workflow.md` | The repo's runs on this machine |
 

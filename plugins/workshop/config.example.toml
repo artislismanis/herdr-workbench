@@ -66,6 +66,19 @@ path = "~/src/my-notes"
 source = "markdown"
 intents = "~/intents/my-notes"   # required for markdown. *.md here are queued; done ones move to done/
 
+# A repo whose work comes from several places lists `sources` instead of `source`. Each ticket's key then starts with its source's
+# prefix, such as gh:301 or md:dark-mode, so finish a repo's live runs before you switch it. README: Several sources
+# [repos.my-tool]
+# path = "~/src/my-tool"
+# [[repos.my-tool.sources]]
+# provider = "github"         # required: github, jira or markdown
+# [[repos.my-tool.sources]]
+# provider = "markdown"
+# intents = "~/intents/my-tool"
+# prefix = "md"               # default gh, jira or md. Lower-case letters and digits, and unique in the repo
+# pipeline = "gated"          # default: the repo's pipeline, or its profile table. This source's tickets run this one instead
+# # label and skip_statuses can be set here too, where they differ from the repo's
+
 # ── Jira ─────────────────────────────────────────────────────────────────────────────────────────
 # Required if any repo has source = "jira". GitHub uses `gh` and needs nothing here.
 

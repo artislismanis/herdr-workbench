@@ -27,7 +27,7 @@ from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prom
 from .quarantine import label_for, standing
 from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, run, unresolved
-from .sources import JiraSource, make_source
+from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, token_env
 
@@ -559,12 +559,13 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"origin/{base}"], cwd=path, capture_output=True)
     results.append(Result(f"{name} base branch", found.returncode == 0, f"no origin/{base}"))
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
+    named += [entry["pipeline"] for entry in repo.get("sources", []) if not bad_sources(name, repo) and "pipeline" in entry]
     found, loaded = pipelines(name, path, named)
     used += loaded
     shown, cells = profiles(name, repo, path)
     used += cells
     results += [found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
-    results.append(source_check(name, repo, jira, missing))
+    results += source_checks(name, repo, jira, missing)
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))
     if autoapprove.on(name, repo):
@@ -581,18 +582,31 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     return results
 
 
-def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> Result:
+def source_checks(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> list[Result]:
+    """One result for each of the repo's sources."""
+    if "sources" not in repo:
+        return [source_check(name, repo, jira, missing)]
+    if wrong := bad_sources(name, repo):
+        return [Result(f"{name} source", False, wrong)]
+    listed = MultiSource(name, repo, jira)
+    return [source_check(name, table, jira, missing, f"{name} source {prefix}") for prefix, table in listed.tables.items()]
+
+
+def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = (), title: str = "") -> Result:
+    title = title or f"{name} source"
     host = {"github": GITHUB_HOST, "jira": jira_host(jira)}.get(repo.get("source", ""), "")
     if host in missing:
-        return _skip(f"{name} source", host)
+        return _skip(title, host)
     try:
         source = make_source(name, repo, jira)
+        if "provider" in repo and (gone := folder_gone(source)):
+            return Result(title, False, gone)
         who = f", as {source.login()}" if isinstance(source, JiraSource) else ""
         if isinstance(source, JiraSource) and (unknown := source.unknown_resolutions()):
-            return Result(f"{name} source", False, f"[jira.moves] names resolutions Jira doesn't have: {', '.join(unknown)}")
-        return Result(f"{name} source", True, note=f"{len(source.ready())} ready{who}")
+            return Result(title, False, f"[jira.moves] names resolutions Jira doesn't have: {', '.join(unknown)}")
+        return Result(title, True, note=f"{len(source.ready())} ready{who}")
     except (ToolError, OSError, KeyError, ValueError) as stop:
-        return Result(f"{name} source", False, str(stop))
+        return Result(title, False, str(stop))
 
 
 def run_folder(runs: Path) -> Result:
@@ -632,7 +646,7 @@ def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
         unsure = ""
         try:
             source = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
-            label = getattr(source, "label", "")  # a folder of intent files has none, so its quarantine stands as logged
+            label = getattr(owner(source, key)[0], "label", "")  # a folder of intent files has none, so its quarantine stands as logged
             if label and label_for(label) not in source.labels(key):
                 continue
         except STOPS as failed:
