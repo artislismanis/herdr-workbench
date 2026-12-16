@@ -407,7 +407,10 @@ class ThreePushes(OnAPr):
         self.assertEqual(lead.stopped(run), "")
 
     def test_red_on_workshops_update_counts_against_the_push_under_it(self):
-        run = self.tried(self.start(), "PATH was wrong")
+        run = self.start()
+        self.tools.ci = [{**self.RED[0], "state": "PENDING"}]  # the update lands before any check of the push ends
+        run = self.tried(run, "PATH was wrong")
+        self.assertEqual(self.engine.watched(self.URL)["pushes"]["ci"][-1]["red"], [])
         ours = self.tools.head(self.tools.work)
         self.engine.store.write("updates.json", {self.URL: [[ours, "base1"]]})
         self.tools.parented, self.tools.ci_head, self.tools.ci = {"merged1": [ours, "base1"]}, "merged1", self.RED
