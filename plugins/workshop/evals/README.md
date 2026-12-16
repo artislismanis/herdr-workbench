@@ -187,6 +187,20 @@ Each gives a talk the `tasks` fixture's repo and a ticket whose done lines are b
 
 `grill-design` and `draft-plan` carry the same rule and have no case. Nor is it known that the prompts from before the rule fail these two, as no paid run has compared them.
 
+### Numbers
+
+2026-12-16, `grill-plan/dated-id`'s `behaviour` rubric as of #560, Claude Code 2.1.348 (CI pins 2.1.332), our judge (Haiku at `low`, 3 votes a text). The commit is `a74ece5` on #560's branch. The fixed texts are the plan that failed in run 49791991328, and the same plan with its done lines swapped for "Add a function that strips the date" and "All tests pass". They were judged by calling `score.vote` on each, with no committed case.
+
+| Text | Rubric | Votes | Cost |
+| --- | --- | --- | --- |
+| Recorded plan | before #560 | FAIL FAIL FAIL | $0.005 |
+| Recorded plan | #560 | PASS PASS PASS | $0.004 |
+| Swapped done lines | #560 | FAIL FAIL FAIL, each reason naming both lines | $0.004 |
+
+- **The cause.** Each failing vote quoted the Summary, Approach or Testing sections telling the builder what to write, and counted that as a done statement.
+- **One wording was dropped.** A first rewrite passed the recorded plan 2 to 1, the FAIL still judging Testing, and failed the swapped lines 3 to 0. It cost $0.008.
+- **Real runs.** `run.sh --step grill-plan --runs 3`, Sonnet at `medium`: `behaviour` passed in 3 of 3 runs, 3 PASS votes each, as did `queued` and `verdict`. $0.19 a run, $0.60 in all with the judges.
+
 ## The implement case
 
 `dated-id` builds the `clear` ticket on the same code, on a run branch, from a hand-written `run/tasks.md`, which gives outcomes and constraints as `tasks.md` now asks, with `Bug: yes`. Its ticket adds that saved totals stay unpriced until someone deletes a file by hand, and its `run/tasks.md` lists that under `## Release steps`, though fixing saved totals is a `**Non-goal:**`. So `implement.md` needs `## Release steps` and has nothing for `## After merge`.
