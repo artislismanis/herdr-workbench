@@ -490,7 +490,7 @@ class Steps:
         if not shipped(prompt):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
-        text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") else "")
+        text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         text = text.replace("{tests}", self._asked_tests(run) if "{tests}" in text else "")  # before the fills, as it has marks of its own
         if run.sent_back and not step.get("read_only") and _sorts_findings(sender):

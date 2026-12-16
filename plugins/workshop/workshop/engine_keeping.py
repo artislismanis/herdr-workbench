@@ -99,7 +99,7 @@ class Keeping:
 
     def _pr_checkout(self, run: Run) -> tuple[Path, str]:
         """A PR workshop delivered keeps its checkout until it lands, so a fix works there. Your own checkout is never taken over."""
-        held = next((r for r in self.store.all() if run.fixing and r.repo == run.repo and r.key != run.key and r.pr == run.pr and r.worktree), None)
+        held = next((r for r in self.store.all() if run.fixing and r.repo == run.repo and r.key != run.key and r.pr == run.pr and r.worktree and Path(r.worktree).is_dir()), None)
         if held:
             return Path(held.worktree), held.branch
         path, branch = self.tools.pr_worktree(Path(run.repo_path), run.pr.rsplit("/", 1)[-1], run.base)
@@ -107,8 +107,15 @@ class Keeping:
             raise Park(f"{branch} is checked out in {run.repo_path}. Switch that checkout to another branch, then try again.")
         return path, branch
 
+    def _sharing(self, run: Run) -> Run | None:
+        """Another run that records this run's checkout: the delivery's, where there is one."""
+        return min((r for r in self.store.all() if r.key != run.key and r.worktree == run.worktree), key=lambda r: r.on_a_pr, default=None)
+
     def _shares_checkout(self, run: Run) -> bool:
-        return any(r.worktree == run.worktree for r in self.store.all() if r.key != run.key)
+        return self._sharing(run) is not None
+
+    def _shares_pane(self, run: Run) -> bool:
+        return any(r.pane == run.pane for r in self.store.all() if r.key != run.key)
 
     def _fix_checks(self, run: Run, work: Path) -> list[str]:
         """The check config the fix itself changes. A conflict's is what differs from both sides, as the merge brings in the base's own."""

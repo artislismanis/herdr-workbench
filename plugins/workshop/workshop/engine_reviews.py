@@ -83,9 +83,13 @@ class Reviews:
         self.save(run)
 
     def leave(self, run: Run) -> None:
-        """It went out, so nothing here is needed whatever the verdict. New commits get a fresh checkout on the next review."""
-        if run.worktree:
-            self._tidy(run, self.tools.head(Path(run.worktree)))
+        """It went out, so nothing of the run's own is needed whatever the verdict. New commits get a fresh checkout on the next review."""
+        if not run.worktree:
+            return
+        work, other = Path(run.worktree), self._sharing(run)
+        if other and other.pane:  # hunk sends to the last agent it saw here. Ahead of the closes, as this can be running in a pane that goes
+            self.tools.point_review(work, other.pane)
+        self._release(run, self.tools.head(work))
 
     def push_fixes(self, run: Run) -> None:
         """Your go on what review changed: what's committed, and anything left over, reaches the PR."""
