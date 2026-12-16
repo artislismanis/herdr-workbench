@@ -10,7 +10,7 @@ from fakes import FakeSource, FakeThrottle, FakeTickets, FakeTools  # noqa: E402
 from workshop import adr  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop.sources import PrepareSource  # noqa: E402
+from workshop.sources import PrepareSource, Ticket, prepared, shortened, wiki  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
 TERM = "- **Widget**: a thing on the list."
@@ -231,6 +231,45 @@ class InTheEngine(unittest.TestCase):
         engine.store.write(adr.AGREED, {"r/7": adr.agreed(report(), "")})
         self.tools.held = [f"{adr.GLOSSARY}:3"]
         self.assertIn("hold a secret", self.build(engine, "implement").reason)
+
+    def delivering(self, body):
+        """A build of a ticket that reads this way, on a machine with no saved record."""
+        engine = self.engine()
+        source = FakeSource()
+        source.get = lambda key: Ticket(key, "Title", body)
+        engine.source_for = lambda run: source
+        pipeline = load("ticket")
+        pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] == "implement"]}
+        return engine, engine.start("r", "7", self.root, "main", pipeline, source)
+
+    def test_agreed_text_with_no_saved_copy_stops_once_and_a_retry_has_the_builder_write_it(self):
+        jira = wiki(report()) + "\n"
+        for name, body in (
+            ("markdown", prepared("Body", "Design", report())),
+            ("jira", prepared("Body", "Design", jira, "h2. ")),
+            ("cut short", prepared("Body", "Design", shortened("How", 500, "design.md"), "h2. ") + f"\n\n## Design in full, from design.md\n\n{report()}"),
+        ):
+            with self.subTest(name):
+                engine, run = self.delivering(body)
+                self.assertEqual((run.status, self.tools.prompts), ("parked", []))
+                self.assertIn(adr.AGREED, run.reason)
+                engine.resume(run)
+                prompt = self.tools.prompts[-1][1]
+                self.assertIn("from the `glossary` and `adr` blocks in the ticket's design", prompt)
+                self.assertNotIn("don't copy them", prompt)
+
+    def test_a_copy_brought_over_before_the_retry_is_committed(self):
+        engine, run = self.delivering(prepared("Body", "Design", report()))
+        engine.store.write(adr.AGREED, {"r/7": adr.agreed(report(), "")})
+        engine.resume(run)
+        self.assertEqual(len(self.tools.commits), 1)
+        self.assertIn("don't copy them", self.tools.prompts[-1][1])
+
+    def test_blocks_from_another_tickets_design_do_not_stop_a_build(self):
+        attached = f"## Design in full, from design.md\n\n{report()}"
+        for name, body in (("part", f"h3. Summary\n\nPart 2.\n\n{attached}"), ("comment", prepared("Body", "Design", "How") + f"\n\nsam: {report()}")):
+            with self.subTest(name):
+                self.assertEqual(self.delivering(body)[1].status, "running")
 
     def seeded(self, engine):
         self.tools.files_at = {("origin/main", "docs/adr/0001-a.md"): ADR, ("origin/main", adr.GLOSSARY): TERM}

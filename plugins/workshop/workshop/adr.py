@@ -8,6 +8,8 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
+from .sources import ORIGINAL_LINE, PREPARED
+
 GLOSSARY = "docs/GLOSSARY.md"
 ADRS = "docs/adr"
 AGREED = "adrs.json"  # in workshop's state: what each ticket's design talk was given a yes to
@@ -17,6 +19,7 @@ SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 ENTRY = re.compile(r"- \*\*([^*]+)\*\*: \S.*")
 OPENING = re.compile(r"^[ \t]*```(?:glossary|adr)\b", re.MULTILINE)
 BLOCK = re.compile(r"^```(glossary|adr)\b[ \t]*(.*?)[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+PROPOSALS = re.compile(r"^(?:### |h3\. )Glossary and ADRs[ \t]*$", re.MULTILINE)  # TALK's heading, as GitHub and Jira hold it
 SIGN_OFF = re.compile(r"^(?:VERDICT|QUEUE|PR|OWNS|ESTIMATE|HANDOFF):")  # the sign-off acts on these, wherever they are in the report
 
 TALK = f"""
@@ -138,6 +141,21 @@ def write(work: Path, record: dict[str, Any]) -> tuple[list[str], list[str]]:
             out.write(body)
         written.append(f"{ADRS}/{path.name}")
     return written, left
+
+
+def agreed_on(body: str) -> bool:
+    """Whether the ticket's own Design section holds agreed text. A part ticket and a later ticket carry another's design outside theirs."""
+    parts = ORIGINAL_LINE.split(body.replace("\r\n", "\n"), maxsplit=1)
+    if len(parts) != 2:
+        return False
+    split = PREPARED.split(parts[0])
+    design = next((text for name, text in zip(split[2::3], split[3::3]) if name == "Design"), "")
+    # Jira may cut a long section short, and then only the attachment has the blocks.
+    return bool(PROPOSALS.search(design) or ("in the attachment design.md" in design and OPENING.search(body)))
+
+
+# What the builder is told where the talk ran but its saved copy isn't here, once a person has let the build go on.
+UNSAVED = f"\n\nWorkshop has no saved copy of the glossary and ADRs agreed for this ticket, so write them yourself from the `glossary` and `adr` blocks in the ticket's design: each term as its line in `{GLOSSARY}`, and each ADR as `{ADRS}/NNNN-<its name>.md` with the next free number. Change no other ADR, and list what you wrote under `## Departures`."
 
 
 def builder_note(written: list[str], left: list[str]) -> str:

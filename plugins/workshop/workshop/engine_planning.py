@@ -94,9 +94,14 @@ class Planning:
     def _commit_adrs(self, run: Run) -> None:
         """What this ticket's talk agreed, committed before the builder starts. Once, as a review can then change it."""
         record = self.store.read(adr.AGREED).get(f"{run.repo}/{run.key}")
-        if run.adr_note or not record:
+        if run.adr_note not in ("", adr.UNSAVED):
             return
         work = Path(run.worktree)
+        if not record:
+            if not run.adr_note and adr.agreed_on(self.source_for(run).get(run.key).body):
+                run.adr_note = adr.UNSAVED  # so a retry goes on, and stops here only once
+                raise Park(f"The ticket's design has a glossary or ADRs, but workshop has no saved copy of them in {adr.AGREED}, so it can't commit them. Copy the entry from the machine that had the talk and retry. Or check the design's text and retry, and the builder writes them from it.")
+            return
         try:
             written, left = adr.write(work, record)
         except (OSError, ValueError) as wrong:
