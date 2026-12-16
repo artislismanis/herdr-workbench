@@ -1190,6 +1190,11 @@ class Scoring(unittest.TestCase):
         ])
         self.assertIn("## Judges\n\n- one: found-bug by our judge, sonnet, 3 votes; report-sent by our judge, haiku, 3 votes; found-bug by the runner, haiku, 3 votes\n", score.markdown(scored))
         self.assertEqual(score.score_plain(result([plain()]))["cases"][0]["judges"], [])  # plain() runs have no judge votes
+        given = result([voted(plain(behaviour=True), "behaviour")])
+        given["cases"][0]["graders"] = [{"name": "behaviour", "config": {"criteria": "Behaviour only."}}]
+        plain_scored = score.score_plain(given, voter=voter())
+        self.assertEqual(plain_scored["cases"][0]["judges"], [{"grader": "behaviour", "by": "score.py", "judge": "haiku", "votes": 3}])
+        self.assertIn("- one: behaviour by our judge, haiku, 3 votes", score.plain_markdown(plain_scored, "tasks evals"))
 
     def test_ai_reviews_llm_graders_are_ours_to_decide_and_say_why(self):
         run = voted(review(), "report-sent")
