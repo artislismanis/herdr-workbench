@@ -55,9 +55,10 @@ def _check_adr(slug: str, body: str) -> None:
         raise ValueError(f"the ADR {slug} has a heading besides its title")
     if len(lines) < 2 or not paths_of(lines[1]):
         raise ValueError(f"the ADR {slug} has no `Paths:` line under its title")
-    for field in FIELDS:
-        if not re.search(rf"^{field}:[ \t]*(?:\S|\n(?!(?:{'|'.join(FIELDS)}):)\s*\S)", body, re.MULTILINE):
-            raise ValueError(f"the ADR {slug} has no {field}: line with text")
+    parts = re.split(rf"^({'|'.join(FIELDS)}):", body, flags=re.MULTILINE)
+    said = {field for field, text in zip(parts[1::2], parts[2::2]) if text.strip()}
+    if missing := next((field for field in FIELDS if field not in said), ""):
+        raise ValueError(f"the ADR {slug} has no {missing}: line with text")
 
 
 def proposed(report: str) -> tuple[dict[str, str], dict[str, str]]:

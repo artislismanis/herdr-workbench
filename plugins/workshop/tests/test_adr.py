@@ -34,12 +34,14 @@ class Format(unittest.TestCase):
         self.assertEqual(adr.proposed("### Summary\n\n```python\nPR: 1\n```\n"), ({}, {}))
 
     def test_a_field_can_start_on_the_next_line(self):
-        self.assertIn("x", adr.proposed(report(body=ADR.replace("Decision: one file.", "Decision:\n\none file.")))[1]["one-widget-file"] + "x")
+        body = ADR.replace("Decision: one file.", "Decision:\n\none file.")
+        self.assertEqual(adr.proposed(report(body=body))[1], {"one-widget-file": body})
 
     def test_each_rule_is_refused_with_what_is_wrong(self):
         cases = {
             "no Context:": {"body": ADR.replace("Context: two places drifted.\n", "")},
             "no Decision:": {"body": ADR.replace("Decision: one file.", "Decision:")},
+            "has no Decision:": {"body": ADR.replace("Decision: one file.", "Decision:\n\n")},
             "no Alternatives:": {"body": ADR.replace("Alternatives: a database, which is more to run.\n", "")},
             "no Consequences:": {"body": ADR.replace("Consequences: edits can collide.", "Consequences: ")},
             "about 20": {"body": ADR + "more\n" * 30},
