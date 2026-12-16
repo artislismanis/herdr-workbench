@@ -395,8 +395,9 @@ class Interventions:
         nth = 1 + max((int(found[1]) for path in folder.glob("stale-*") if (found := re.match(r"stale-(\d+)\.", path.name))), default=0)
         steps = run.pipeline["steps"]
         names = [*more, *(folder / name for name in SELF_REVIEW_FILES)]
-        # The chosen agent step keeps its report, which it starts from. Any other writes its own again, or is skipped and leaves none.
-        for step in steps[at + (steps[at]["kind"] == "agent"):]:
+        # A chosen agent step keeps its report, which it starts from. A reviewer starts over, and any other step writes its own again or leaves none.
+        keeps = steps[at]["kind"] == "agent" and not (steps[at].get("again") or _sorts_findings(steps[at]))
+        for step in steps[at + keeps:]:
             report = self._report(run, step)
             names += [report, *(folder / name for name in SIDE_FILES.get(step["id"], ()))]
             if step["kind"] == "command":

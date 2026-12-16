@@ -122,6 +122,22 @@ class SendBack(Case):
         self.assertTrue(run.heed_note)
         self.assertFalse(self.finish_agent(run, run.step_agent, "implement").heed_note)
 
+    def test_a_reviewer_chosen_as_the_step_starts_over(self):
+        run = self.delivered()
+        for name in ("notes.json", "notes-1.json"):
+            (self.kept() / name).write_text('[{"file": "a.py", "line": 2, "note": "Old"}]')
+        earlier = sorted(p.name for p in self.kept().glob("ai-review*.md"))
+        run = self.engine.reject(run, "Look again", to="ai-review")
+        self.assertEqual(run.current["id"], "ai-review")
+        for name in (*earlier, "notes.json", "notes-1.json"):
+            self.assertTrue((self.kept() / f"stale-1.{name}").exists(), name)
+        self.assertEqual(list(self.kept().glob("ai-review*.md")), [])
+        prompt = sorted(self.kept().glob("prompt-ai-review-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
+        self.assertIn("independent reviewer", prompt)
+        self.assertNotIn("stale-", prompt)
+        run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        self.assertIn("Loaded 0 note(s)", self.engine.review(run))
+
     def test_a_skipped_step_passes_the_note_on_to_the_next_agent(self):
         run = self.engine.reject(self.delivered(), "Check again", to="qa")
         self.assertEqual(run.current["id"], "ai-review")
