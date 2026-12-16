@@ -253,7 +253,7 @@ class InTheEngine(unittest.TestCase):
                 engine, run = self.delivering(body)
                 self.assertEqual((run.status, self.tools.prompts), ("parked", []))
                 self.assertIn(adr.AGREED, run.reason)
-                engine.resume(run)
+                engine.resume(engine.store.load("r", run.key))
                 prompt = self.tools.prompts[-1][1]
                 self.assertIn("from the `glossary` and `adr` blocks in the ticket's design", prompt)
                 self.assertNotIn("don't copy them", prompt)
@@ -261,7 +261,7 @@ class InTheEngine(unittest.TestCase):
     def test_a_copy_brought_over_before_the_retry_is_committed(self):
         engine, run = self.delivering(prepared("Body", "Design", report()))
         engine.store.write(adr.AGREED, {"r/7": adr.agreed(report(), "")})
-        engine.resume(run)
+        engine.resume(engine.store.load("r", run.key))
         self.assertEqual(len(self.tools.commits), 1)
         self.assertIn("don't copy them", self.tools.prompts[-1][1])
 
