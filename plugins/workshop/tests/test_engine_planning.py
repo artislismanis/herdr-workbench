@@ -171,6 +171,18 @@ class Sweeps(unittest.TestCase):
         self.assertNotIn("five at most", self.tools.prompts[-1][1])
         self.ticket.close.assert_not_called()
 
+    def test_guidance_is_recorded_as_the_decide_gate_ending_and_sending_it_back_to_the_agent(self):
+        run = self.guided()
+        self.assertEqual(run.last, ["decide", "guided"])
+        self.assertIn("decide", run.ran)
+        self.assertEqual(run.reworking, ["decide", "sweep", ""])
+
+    def test_a_settled_decision_is_recorded_as_the_decide_gate_ending(self):
+        run = self.engine.approve(self.swept([self.CLOSE]))
+        self.assertEqual(run.last, ["decide", "settled"])
+        self.assertIn("decide", run.ran)
+        self.assertEqual(run.reworking, [])
+
     def test_what_the_agent_does_with_guidance_goes_ahead_without_asking_again(self):
         run = self.agent_rewrites(self.guided(), [{"action": "comment", "key": "1", "text": "Duplicate of 2", "why": "Asked"}, self.COMMENT])
         self.assertEqual((run.status, run.landed), ("done", "swept"))

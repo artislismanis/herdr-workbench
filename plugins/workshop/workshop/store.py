@@ -170,6 +170,10 @@ class Run:
     def ended(self, step: str, result: str) -> None:
         """A step's end, wherever the engine takes it: a verdict, a pass by hand, a rejection or a settled decision. For where.md."""
         self.last = [step, result]
+        if not self.ran:  # a run saved before `ran` was kept: the steps before this one, and up to the furthest that sent one back
+            ids = [s["id"] for s in self.pipeline["steps"]]
+            sent = [ids.index(k) for k, n in self.loops.items() if k in ids and n > 0]
+            self.ran = ids[: max([ids.index(step) if step in ids else self.step, *sent]) + 1]
         if step not in self.ran:
             self.ran.append(step)
         if self.reworking and self.reworking[1] == step:

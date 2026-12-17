@@ -427,6 +427,40 @@ class Recorded(unittest.TestCase):
         self.assertNotIn("Nothing has been built", text)
         self.assertNotIn("none yet", text)
 
+    def old(self, step, **fields):
+        """A run saved before the record was kept: nothing in ran, last or reworking."""
+        run = self.at(self.start(), step, phase="prompted", status="running", **fields)
+        run.ran, run.last, run.reworking = [], [], []
+        self.engine.save(run)
+        return run
+
+    def test_an_old_run_keeps_its_earlier_steps_after_a_pass(self):
+        run = self.ended_with(self.old("ai-review"), "PASS")
+        text = read(self.engine, run)
+        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertNotIn("Not run yet: `tasks`", text)
+        self.assertNotIn("Nothing has been built", text)
+
+    def test_an_old_run_keeps_its_earlier_steps_after_a_send_back(self):
+        run = self.ended_with(self.old("ai-review"), "CHANGES_NEEDED")
+        text = read(self.engine, run)
+        self.assertIn("Sent back by ai-review, round 1 of 2.", text)
+        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertNotIn("Nothing has been built", text)
+
+    def test_an_old_run_keeps_its_earlier_steps_after_a_pass_by_hand(self):
+        run = self.old("ai-review")
+        run.status, run.reason = "parked", "stuck"
+        run = self.by_hand(run)
+        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", read(self.engine, run))
+
+    def test_an_old_run_in_a_rework_round_counts_the_steps_up_to_the_sender(self):
+        run = self.old("implement", loops={"ai-review": 1, "ai-review#": 3, "qa": 0})
+        run = self.ended_with(run, "DONE")
+        text = read(self.engine, run)
+        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertNotIn("Not run yet: `tasks`", text)
+
     def test_the_round_survives_a_person_clearing_the_count(self):
         run = self.at(self.start(), "implement", phase="prompted", reworking=["ai-review", "implement", "1"])
         run.loops = {}
