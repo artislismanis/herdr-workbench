@@ -136,6 +136,7 @@ class FakeTools:
         self.identity = True
         self.statuses = {}
         self.screens = {}
+        self.left, self.marks = {}, []  # the processes running under each mark, and each mark asked about
         self.panes, self.nudges = {}, []  # what each pane shows in full, and the agents told to carry on
         self.models = {}
         self.advisors = {}
@@ -487,6 +488,10 @@ class FakeTools:
 
     def point_review(self, work, pane):
         self.pointed = [*getattr(self, "pointed", []), pane]
+
+    def left_running(self, mark):
+        self.marks.append(mark)
+        return list(self.left.get(mark, []))
 
     def agent_status(self, name):
         return self.statuses.get(name, "gone")

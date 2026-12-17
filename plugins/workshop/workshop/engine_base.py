@@ -207,6 +207,8 @@ CI_NONE = 600  # seconds with no checks at all before a delivery counts the repo
 FAILED_CHECKS = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
 PASSED_CHECKS = ("SUCCESS", "NEUTRAL", "SKIPPED")
 CI_LIVE = "ci-live.json"  # the checks as last seen, each with when it got to its state, for the board
+SIDE_FILES = {"proof": ("evidence.md",), "pr-text": (PR_TEXT,), "ci": ("ci.md", CI_LIVE), "copilot": ("copilot-replies-posted.json",)}  # written by or for that step, beside its report
+SELF_REVIEW_FILES = ("rework.md", "rework-plan.md", "pr-context.md")  # your review after the last step writes these
 
 
 def part(line: str) -> tuple[str, str, bool]:
