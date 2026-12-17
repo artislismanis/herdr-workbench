@@ -481,6 +481,15 @@ class Stats(unittest.TestCase):
         self.assertNotIn("Setup tokens", old)
         self.assertNotIn("Sent back", old)
 
+    def test_peak_context_by_step_covers_only_step_ends_that_record_it(self):
+        def ended(step, **extra):
+            return {"type": "step", "repo": "a", "key": "1", "step": step, "state": "done", **extra}
+
+        ends = [ended("build", peak_context=100_000), ended("build", peak_context=180_000), ended("build", peak_context=120_000), ended("build"), ended("qa")]
+        self.assertIn("Peak context by step, input tokens:\n  build: median 120,000, max 180,000 (3)", stats([spent("1", "build"), *ends]))
+        self.assertNotIn("qa: median", stats([spent("1", "build"), *ends]))
+        self.assertNotIn("Peak context", stats([spent("1", "build"), ended("build")]))
+
     def test_stops_are_grouped_by_kind(self):
         reasons = [
             "Agent ws-a has gone, so build didn't finish.",
