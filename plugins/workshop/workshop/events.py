@@ -37,6 +37,7 @@ ONTO = Field("the branch it moved onto, or tried to")
 PROPOSAL = Field("the proposal's number in its run, from 1")
 
 EVENTS = {
+    "adrs_written": Event("2026-12-16", "Workshop committed the glossary entries and ADRs a ticket's design talk agreed, before its builder started.", {"paths": Field("the files written")}),
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
@@ -200,7 +201,7 @@ EVENTS = {
     "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL"), "commit": Field("the first commit that reverts it")}),
     "refused": Event("2026-12-03", "An agent asked a question after the settings refused it a command.", {"step": Field("the step that asked"), "commands": Field("the first line of each refused command")}),
-    "rework": Event("2026-11-22", "Changes agreed in your self-review sent the run back to build."),
+    "rework": Event("2026-11-22", "Your self-review sent the run back: changes you agreed there to build, or `reject --to` to a step you chose."),
     "review_skipped": Event(
         "2026-12-06",
         "A read-only step was skipped, as nothing had changed since it last passed.",
@@ -212,7 +213,7 @@ EVENTS = {
         {"step": STEP, "rule": Field("the rule's name"), "reason": Field("the stop's words, or the names of the flaky checks")},
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check")},
     ),
-    "sent_back": Event("2026-11-08", "A step's verdict sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it"), "verdict": Field("what that step said")}),
+    "sent_back": Event("2026-11-08", "A step's verdict, or your `reject --to`, sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it, the gate you rejected at, or `self-review`"), "verdict": Field("what that step said, `REJECTED` for your no")}),
     "scored": Event(
         "2026-12-14",
         "A scorer graded a sampled delivery. Nothing acts on it.",

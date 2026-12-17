@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 EVERY = 2  # seconds, so a key press can't shrink the sample to nothing
+MARK = "WORKSHOP_STEP_MARK"  # in the env of the commands a step's agent runs, and so of all they start
 
 
 def agents_open(proc: Path = Path("/proc")) -> int:
@@ -17,6 +18,20 @@ def agents_open(proc: Path = Path("/proc")) -> int:
         except OSError:
             continue  # it ended while we looked
     return found
+
+
+def marked(mark: str, proc: Path = Path("/proc")) -> list[str]:
+    """Each running process started with this mark, as `pid command`. A child keeps it through nohup, setsid and a double fork."""
+    wanted, found = f"{MARK}={mark}".encode(), []
+    for folder in proc.glob("[0-9]*"):
+        try:
+            if wanted not in (folder / "environ").read_bytes().split(b"\0"):
+                continue
+            command = (folder / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            continue  # it ended while we looked, or it's not ours to read
+        found.append(f"{folder.name} {command[:200]}")
+    return sorted(found)
 
 
 class Meter:
