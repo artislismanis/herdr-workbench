@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import app_evidence, findings as ledger, hidden, learn, rules
+from . import app_evidence, findings as ledger, hidden, learn, rules, workstreams
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
@@ -117,13 +117,14 @@ class Steps:
             else ""
         )
         decided = source.upstream(run.key) if hasattr(type(source), "upstream") else []
+        workstream, decided = workstreams.for_brief(self.store, run.repo, run.key.removeprefix("prep-"), ticket.body, decided)
         before = (
             "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"
             + "".join(f"\n### {key}\n\n{text.strip()}\n" for key, text in decided)
             if decided
             else ""
         )
-        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{before}", encoding="utf-8")
+        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{workstream}{before}", encoding="utf-8")
         if ticket.context:  # written over, not added to, as the ticket holds all of it
             (self.store.files(run) / "context.md").write_text(f"{OTHERS}{ticket.context}\n", encoding="utf-8")
 
@@ -427,13 +428,8 @@ class Steps:
 
     def _root_base(self, run: Run) -> str:
         """The base branch at the bottom of the run's stack, as a PR below could relax the rules. `HEAD`, the default branch, where a run below is gone."""
-        seen: set[str] = set()
-        while run.below:
-            if run.below in seen or not self.store.exists(run.repo, run.below):
-                return "HEAD"
-            seen.add(run.below)
-            run = self.store.load(run.repo, run.below)
-        return run.base
+        bottom = [run, *self.store.stacked_on(run)][-1]
+        return "HEAD" if bottom.below else bottom.base
 
     def _standards(self, run: Run) -> Path:
         """Writes the standards this run is judged by into its folder, afresh each time, so an agent's edit to the copy doesn't last."""
