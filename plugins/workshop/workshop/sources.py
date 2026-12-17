@@ -772,16 +772,18 @@ class MarkdownSource:
         return Ticket(key, heading[1] if heading else key, body, str(self._file(key)))
 
     def release(self, key: str) -> None:
-        """Move a held proposal up into the folder, which is what makes it ready. An intent of that name already there stays as it is, and the proposal stays held."""
-        if (held := self.folder / "held" / f"{key}.md").exists() and not (self.folder / f"{key}.md").exists():
+        """Move a held proposal up into the folder, which is what makes it ready. An intent of that name already there or claimed stays as it is, and the proposal stays held."""
+        if (held := self.folder / "held" / f"{key}.md").exists() and not self.held_beside(key):
             shutil.move(held, self.folder / f"{key}.md")
 
     def held_beside(self, key: str) -> bool:
-        """A held proposal and an intent of the same name, which release won't choose between."""
-        return (self.folder / "held" / f"{key}.md").exists() and (self.folder / f"{key}.md").exists()
+        """A held proposal and an intent of the same name, in the folder or claimed, which release won't choose between."""
+        return (self.folder / "held" / f"{key}.md").exists() and ((self.folder / f"{key}.md").exists() or self._claimed(key).exists())
 
     def claim(self, key: str) -> None:
         self.release(key)  # starting a held proposal by its key is you triaging it
+        if self._claimed(key).exists() and not (self.folder / f"{key}.md").exists():
+            return  # a restart: it was claimed before, and that file is the intent
         self._claimed(key).parent.mkdir(exist_ok=True)
         shutil.move(self.folder / f"{key}.md", self._claimed(key))
 

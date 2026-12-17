@@ -316,6 +316,16 @@ class Several(unittest.TestCase):
         self.assertEqual((self.intents / "claimed" / "add-search.md").read_text(), "MINE, edited.")
         self.assertEqual((self.intents / "held" / "add-search.md").read_text(), "SWEEP text.")
 
+    def test_restarting_a_claimed_intent_keeps_it_and_a_held_proposal_of_the_same_name(self):
+        (self.intents / "held").mkdir()
+        (self.intents / "held" / "add-search.md").write_text("SWEEP text.")
+        (self.intents / "add-search.md").write_text("MINE, edited.")
+        self.start_ready()
+        make_source("r", self.repo, {}).claim("md:add-search")  # what start --restart does
+        self.assertEqual((self.intents / "claimed" / "add-search.md").read_text(), "MINE, edited.")
+        self.assertEqual((self.intents / "held" / "add-search.md").read_text(), "SWEEP text.")
+        self.assertFalse((self.intents / "add-search.md").exists())
+
     def test_queueing_a_key_with_a_held_proposal_beside_your_intent_refuses_and_changes_nothing(self):
         from workshop.sources import PrepareSource
         (self.intents / "held").mkdir()
