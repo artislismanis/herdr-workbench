@@ -1077,6 +1077,20 @@ class Tools:
     def refused(self, work: Path, since: float) -> list[str]:
         return cost.refused(cost.transcripts(work), since)
 
+    def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
+        """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
+        home = str(Path.home())
+        spots = [str(folder), *(str(folder).replace(home, mark, 1) for mark in ("~", "$HOME", "${HOME}") if str(folder).startswith(home))]
+        codes = {code for path in (folder / hidden.TREE).rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
+        return cost.touched(cost.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
+
+    def _at_base(self, work: Path, base: str, lines: set[str]) -> set[str]:
+        """The lines, of these, that a file at the run's fork point holds."""
+        found = subprocess.run(["git", "grep", "-h", "-F", "-f", "-", self.fork_point(work, base), "--"], cwd=work, input="\n".join(lines), capture_output=True, text=True)
+        if found.returncode > 1:
+            raise ToolError(f"git grep failed: {found.stderr.strip()}")
+        return {line for line in lines if line in found.stdout}
+
     def saw(self, work: Path, since: float, text: str) -> bool:
         """Whether this text is anywhere in what an agent's sessions in this checkout hold since then."""
         return any(text in path.read_text(encoding="utf-8", errors="replace") for path in cost.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)

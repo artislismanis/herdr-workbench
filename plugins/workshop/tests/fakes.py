@@ -159,6 +159,7 @@ class FakeTools:
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denied = []
+        self.hidden_calls, self.hidden_refused = [], []
         self.heads, self.ancestor = ["one", "two"], True
         self.behind_pr = False
         self.ci, self.ci_head = [], ""
@@ -470,6 +471,9 @@ class FakeTools:
 
     def api_error(self, work, since):
         return self.api_failed
+
+    def hidden_touched(self, work, since, until, folder, public, base):
+        return list(self.hidden_calls), list(self.hidden_refused)
 
     def spent(self, work, since, until):
         return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25, "peak_context": 600}

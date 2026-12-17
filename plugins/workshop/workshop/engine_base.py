@@ -291,6 +291,17 @@ class Park(Exception):
 REFUSED = "The settings refused the agent"
 
 
+def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
+    """A sentence for each step whose agent reached the hidden acceptance tests, or was refused them, from the events alone. Never a line of a test."""
+    reached: dict[str, int] = {}
+    refused: dict[str, int] = {}
+    for e in events:
+        if e["type"] == "hidden_touched":
+            reached[e["step"]] = reached.get(e["step"], 0) + len(e["reached"])
+            refused[e["step"]] = refused.get(e["step"], 0) + len(e["refused"])
+    return [f"{step} reached the hidden acceptance tests in {reached[step]} {'call' if reached[step] == 1 else 'calls'}." for step in reached if reached[step]] + [f"{step} tried to reach the hidden acceptance tests, and the settings refused {refused[step]} {'call' if refused[step] == 1 else 'calls'}." for step in refused if refused[step]]
+
+
 def refused_note(denied: list[str], worktree: str) -> str:
     """A yes can't lift a deny rule, so the person runs it or names another way."""
     shown = "\n".join(f"- `{command}`" for command in denied[:3])
