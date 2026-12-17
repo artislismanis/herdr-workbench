@@ -1466,13 +1466,17 @@ class Tools:
         run("git", "fetch", "origin", branch, cwd=work)
         return run("git", "rev-parse", f"origin/{branch}", cwd=work).strip()
 
-    def own_change(self, work: Path, commit: str, base: str, sat: tuple[str, ...] = ()) -> str:
-        """What a branch adds to the commit it sat on then, as the patch ids of its commits (made with no context, so a change nearby leaves them as they were), so moving it or taking in what it sat on leaves it as it was. `sat` holds the commits it has sat on, and the nearest one that is an ancestor of `commit` counts, else the base. A merge counts as what its resolution changed. The base is fetched first, as a look may run before anything else has."""
+    def same_work(self, work: Path, was: str, now: str, base: str, sat: tuple[str, ...] = ()) -> bool:
+        """Whether a branch at `now` is what `was` becomes once it sits on what `now` sits on: its old work replayed there gives the files of `now`. A move, or taking in what it sat on, passes; more work, an edit put elsewhere, or a conflict doesn't. What a commit sat on is the nearest of the merge base with the base and the `sat` commits that are its ancestors. The base is fetched first, as a look may run before anything else has. Needs git 2.40 for `--merge-base`."""
         run("git", "fetch", "origin", base, cwd=work)
-        under = [f"origin/{base}"] + [c for c in sat if c and subprocess.run(["git", "merge-base", "--is-ancestor", c, commit], cwd=work, capture_output=True).returncode == 0]
-        nearest = min(under, key=lambda c: int(run("git", "rev-list", "--count", f"{c}..{commit}", cwd=work)))
-        log = run("git", "log", "--cherry-pick", "--right-only", "--remerge-diff", "-U0", "-p", f"{nearest}...{commit}", cwd=work)
-        return " ".join(line.split()[0] for line in run("git", "patch-id", "--stable", cwd=work, stdin=log).splitlines())
+
+        def under(commit: str) -> str:
+            found = [run("git", "merge-base", f"origin/{base}", commit, cwd=work).strip()]
+            found += [c for c in sat if c and c != commit and subprocess.run(["git", "merge-base", "--is-ancestor", c, commit], cwd=work, capture_output=True).returncode == 0]
+            return min(found, key=lambda c: int(run("git", "rev-list", "--count", f"{c}..{commit}", cwd=work)))
+
+        replayed = subprocess.run(["git", "merge-tree", "--write-tree", f"--merge-base={under(was)}", under(now), was], cwd=work, capture_output=True, text=True)
+        return replayed.returncode == 0 and replayed.stdout.split()[0] == run("git", "rev-parse", f"{now}^{{tree}}", cwd=work).strip()
 
     def move_onto(self, work: Path, base: str, old: str) -> None:
         """The commits after old, replayed onto the base. A conflict leaves the branch as it was."""

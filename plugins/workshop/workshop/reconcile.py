@@ -94,10 +94,10 @@ def siblings(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], ref: s
 
 
 def unchanged(engine: Engine, event: dict[str, Any], lower: Run) -> bool:
-    """Whether the lower layer's own work is what it was: it only moved onto its own lower layer, or took in what it sat on, so what it adds to the commit it sat on then is the same at both commits. Where git can't say, it looks."""
+    """Whether the lower layer's own work is what it was: it only moved onto its own lower layer, or took in what it sat on, so its old work replayed onto what it sits on now gives the files it has now. Where git can't say, it looks."""
     sat = tuple(e[k] for e in engine.store.history() if e["type"] == "restacked" and (e["repo"], e["key"]) == (lower.repo, lower.key) for k in ("was", "now") if e.get(k))
     try:
-        return bool(event.get("was")) and engine.tools.own_change(Path(lower.repo_path), event["was"], lower.base, sat) == engine.tools.own_change(Path(lower.repo_path), event["now"], lower.base, sat)
+        return bool(event.get("was")) and engine.tools.same_work(Path(lower.repo_path), event["was"], event["now"], lower.base, sat)
     except STOPS:
         return False
 
