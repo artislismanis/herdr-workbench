@@ -1,14 +1,17 @@
 import isolation  # noqa: F401
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import stats, workstreams  # noqa: E402
 from workshop.engine_base import outside_plan  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from fakes import Case  # noqa: E402
+from fakes import Case, to_draft  # noqa: E402
+from test_engine_steps import TEMPLATE  # noqa: E402
 
 
 class Counting(unittest.TestCase):
@@ -84,6 +87,12 @@ class Opening(Case):
         self.opened()
         self.assertEqual(self.counts(), [])
 
+    def test_a_sign_off_that_ends_in_one_pr_drops_the_lists_an_earlier_split_kept(self):
+        workstreams.split(self.engine.store, "repo", [("DE-1", ""), ("DE-2", "DE-1")], "design", {"DE-1": ["a.py"], "DE-2": ["b.py"]})
+        workstreams.drop_owns(self.engine.store, "repo", "DE-1")
+        self.assertEqual([workstreams.planned(self.engine.store, "repo", k) for k in ("DE-1", "DE-2")], [None, None])
+        self.assertEqual(len(workstreams.find(self.engine.store, "repo/DE-2")[1]["tickets"]), 2)
+
     def test_a_log_entry_keeps_the_lists(self):
         self.plan(["a.py"])
         workstreams.append(self.engine.store, "repo--DE-1", [{"ticket": "repo/DE-1", "kind": "order", "text": "Moved."}])
@@ -114,6 +123,42 @@ class Opening(Case):
         run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files")]
         self.assertEqual((run.status, self.tools.created, self.counts(), len(failed)), ("done", 1, [], 1))
+
+
+class Editing(Case):
+    """A pipeline with pr-text, where a PR the run finds is edited before it is counted."""
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def plan(self, owns):
+        workstreams.split(self.engine.store, "repo", [("DE-1", "")], "design", {"DE-1": owns})
+
+    def counts(self):
+        return [e["outside"] for e in self.engine.store.history() if e["type"] == "files_outside_plan"]
+
+    def start(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("pr-text"), self.source)
+        (Path(run.worktree) / ".github").mkdir(parents=True, exist_ok=True)
+        (Path(run.worktree) / ".github/pull_request_template.md").write_text(TEMPLATE, encoding="utf-8")
+        return run
+
+    def test_a_failed_pr_edit_on_a_found_pr_is_still_counted_on_the_retry(self):
+        self.plan(["a.py"])
+        self.tools.diff = [("b.py", 1, 0)]
+        self.tools.pr = "https://example.test/pr/9"
+        edit, self.tools.edit_pr = self.tools.edit_pr, lambda *a: (_ for _ in ()).throw(ToolError("gh pr edit failed: HTTP 502"))
+        run = self.to_verify()
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.", encoding="utf-8")
+        run = self.finish_agent(run, "ws-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
+        self.assertEqual((run.status, self.counts()), ("parked", []))
+        self.tools.edit_pr = edit
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, self.counts()), ("done", [1]))
 
 
 def event(kind, key, at="2026-12-05T10:00:00Z", **more):

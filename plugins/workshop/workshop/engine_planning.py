@@ -77,6 +77,8 @@ class Planning:
             self._move(run, "designed")
         if len(parts) > 1:
             self._split(run, source, parts, owned, offered, text)
+        else:
+            workstreams.drop_owns(self.store, run.repo, run.key.removeprefix("prep-"))  # a talk that ends in one PR replaces the lists an earlier one kept
 
     def _agreed_adrs(self, run: Run, report: Path) -> dict[str, Any]:
         glossary = Path(run.worktree) / adr.GLOSSARY

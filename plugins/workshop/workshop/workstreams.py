@@ -49,6 +49,13 @@ def planned(store: Store, repo: str, key: str) -> list[str] | None:
     return next((t["owns"] for t in find(store, _ref(repo, key))[1].get("tickets", []) if t.get("ticket") == _ref(repo, key) and t.get("owns")), None)
 
 
+def drop_owns(store: Store, repo: str, key: str) -> None:
+    """Forgets the files every part of a ticket's record planned, as a later talk gave it no split."""
+    name, record = find(store, _ref(repo, key))
+    if any(t.get("owns") for t in record.get("tickets", [])):
+        _write(store, name, [(t["ticket"], t.get("after", "")) for t in record["tickets"]], {})
+
+
 def append(store: Store, name: str, entries: list[dict[str, Any]]) -> int:
     """Adds entries after those a record's log holds, and returns the number of the first. No entry already there changes."""
     old = store.read(f"{FOLDER}/{name}/record.json").get("log", [])

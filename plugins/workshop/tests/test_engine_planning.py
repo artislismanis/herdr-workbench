@@ -1270,6 +1270,13 @@ class Prepare(unittest.TestCase):
         self.design(self.owning(["One", "Two", "Three"], "1 a.py b/", "3 c.py"))
         self.assertEqual(self.record()["tickets"], [{"ticket": "r/7", "after": "", "owns": ["a.py", "b/"]}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": "r/8", "owns": ["c.py"]}])
 
+    def test_a_later_talk_that_ends_in_one_pr_drops_the_files_the_split_kept(self):
+        self.splitting()
+        self.design(self.owning(["One", "Two"], "1 a.py", "2 b.py"))
+        self.assertEqual(len([t for t in self.record()["tickets"] if t.get("owns")]), 2)
+        self.agree(self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2, restart=True)), "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [None, None])
+
     def test_a_split_resumed_part_way_still_keeps_every_parts_files(self):
         self.splitting(fail_on=2)
         run = self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
