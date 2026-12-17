@@ -1027,6 +1027,7 @@ class TicketCi(Case):
         self.assertEqual([(e["step"], e["head"]) for e in events if e["type"] == "review_skipped"], [("ai-review", "one"), ("pr-text", "one")])
         done = [e for e in events if e["type"] == "step" and e["step"] == "pr-text" and e["state"] == "done"]
         self.assertEqual(done[-1]["verdict"], "READY")
+        self.assertEqual([e.get("peak_context") for e in done], [600, None])  # the skip ran no agent
         self.assertEqual((self.kept() / "pr.md").read_bytes(), text)
         self.assertEqual(run.current["id"], "ci")
 
