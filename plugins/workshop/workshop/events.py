@@ -27,7 +27,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
-    "key": Field("the run's key, a chat call's name, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -37,10 +37,12 @@ ONTO = Field("the branch it moved onto, or tried to")
 PROPOSAL = Field("the proposal's number in its run, from 1")
 
 EVENTS = {
+    "adrs_written": Event("2026-12-16", "Workshop committed the glossary entries and ADRs a ticket's design talk agreed, before its builder started.", {"paths": Field("the files written")}),
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
+    "auto_reset": Event("2026-12-15", "You reset a source's auto-approve record, so its eligibility counts from here.", {"source": Field("`ticket`, or a sweep's name")}),
     "budget": Event(
         "2026-11-29",
         "A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other three.",
@@ -67,7 +69,7 @@ EVENTS = {
         {"queued_at": Field("when the ticket joined the queue, in epoch seconds, null where the source can't say, it's from before the ticket's last merge, or it isn't a ticket run", "2026-12-01")},
     ),
     "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
-    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets"), "secrets": Field("files in the branch's commits that look like secrets")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
+    "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets: by name, or, from 2026-12-15, by an added line, as `path:line`"), "secrets": Field("files in the branch's commits that look like secrets by name, and, from 2026-12-15, added lines that do, as `path:line`")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
     "conflict": Event("2026-11-23", "Moving a stacked branch hit a conflict, so an agent step was added to resolve it.", {"onto": ONTO}),
     "correction": Event(
         "2026-12-13",
@@ -82,7 +84,7 @@ EVENTS = {
     "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
     "finding": Event(
         "2026-12-13",
-        "A finding of a delivery's ai-review got its outcome. Once a finding in each claim.",
+        "A finding of a delivery's `ai-review` or `security` step got its outcome. Once a finding in each claim.",
         {
             "step": Field("the review step's id"),
             "id": Field("the finding's id, such as `F1`"),
@@ -135,6 +137,7 @@ EVENTS = {
     ),
     "move_failed": Event("2026-10-31", "The ticket couldn't be moved to match its run.", {"move": Field("where it was to go"), "reason": REASON}, retired={"stage": Field("where it was to go, before `move`")}),
     "not_asked": Event("2026-12-01", "A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved that your guidance had the agent change stops the run instead, and one it added is skipped and listed as left alone.", {"what": Field("what it would have done"), "why": Field("its reason")}, {"decided": Field("your answer, `do` or `guide`, where you had given one", "2026-12-13")}),
+    "hidden_touched": Event("2026-12-17", "An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded.", {"step": Field("the step whose agent did"), "reached": Field("the first line of each call that got through, with its tool"), "refused": Field("the same for each call the settings refused")}),
     "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
     "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13")}),
@@ -164,6 +167,7 @@ EVENTS = {
             "risk": Field("`low`, `medium` or `high`, empty when the repo's own `pipeline` ran", "2026-12-15"),
             "rated_by": Field("`prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran", "2026-12-15"),
             "decided": Field("`workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did"),
+            "floor": Field("the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed", "2026-12-15"),
         },
     ),
     "proof": Event(
@@ -176,6 +180,7 @@ EVENTS = {
             "base": Field("the test's exit code over the base, or `timeout`, empty if it didn't run", "2026-12-13"),
             "head": Field("its exit code with the change, or `timeout`, empty if it didn't run", "2026-12-13"),
         },
+        {"hidden_failed": Field("how many hidden acceptance tests failed, 0 where none ran", "2026-12-17")},
     ),
     "queued": Event("2026-11-01", "A talk about a ticket settled its place in the queue, or took it out.", {"place": Field("`out`, or the place agreed as text, counted from 1")}),
     "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
@@ -185,6 +190,8 @@ EVENTS = {
     "report_failed": Event("2026-10-31", "A comment couldn't be posted on the ticket or PR.", {"reason": REASON}),
     "rerequest_failed": Event("2026-11-01", "Asking for another review after your replies failed.", {"reason": REASON}),
     "rerequested": Event("2026-11-01", "Those who asked for changes were asked to review again, after your replies, or on your go along with those a push cost an approval."),
+    "reconciled": Event("2026-12-17", "A part of a workstream merged, and one look at what it changed for the others was settled.", {"entries": Field("the entries it added to the record's log"), "cards": Field("the cards it made for siblings")}),
+    "reconcile_answered": Event("2026-12-17", "You applied or skipped a card that proposes a note for a sibling's ticket. It is logged on the sibling.", {"card": Field("the card's number"), "state": Field("`applied` or `skipped`")}),
     "reopened": Event("2026-12-01", "A merged PR's ticket was seen open again within 14 days, after being seen closed.", {"pr": Field("the PR's URL")}),
     "rated": Event(
         "2026-12-15",
@@ -198,7 +205,7 @@ EVENTS = {
     "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL"), "commit": Field("the first commit that reverts it")}),
     "refused": Event("2026-12-03", "An agent asked a question after the settings refused it a command.", {"step": Field("the step that asked"), "commands": Field("the first line of each refused command")}),
-    "rework": Event("2026-11-22", "Changes agreed in your self-review sent the run back to build."),
+    "rework": Event("2026-11-22", "Your self-review sent the run back: changes you agreed there to build, or `reject --to` to a step you chose."),
     "review_skipped": Event(
         "2026-12-06",
         "A read-only step was skipped, as nothing had changed since it last passed.",
@@ -210,7 +217,7 @@ EVENTS = {
         {"step": STEP, "rule": Field("the rule's name"), "reason": Field("the stop's words, or the names of the flaky checks")},
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check")},
     ),
-    "sent_back": Event("2026-11-08", "A step's verdict sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it"), "verdict": Field("what that step said")}),
+    "sent_back": Event("2026-11-08", "A step's verdict, or your `reject --to`, sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it, the gate you rejected at, or `self-review`"), "verdict": Field("what that step said, `REJECTED` for your no")}),
     "scored": Event(
         "2026-12-14",
         "A scorer graded a sampled delivery. Nothing acts on it.",
@@ -250,7 +257,7 @@ EVENTS = {
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",
-        "What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
+        "What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
         {
             "step": Field("the step's id, `lead`, `score`, or a chat call's name"),
             "turns": Field("the agent's turns"),
@@ -265,6 +272,7 @@ EVENTS = {
             "cache_write_5m": Field("input tokens written to the 5-minute cache", "2026-11-28"),
             "cache_write_1h": Field("input tokens written to the 1-hour cache", "2026-11-28"),
             "setup_tokens": Field("the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it", "2026-11-28"),
+            "peak_context": Field("the largest input to any one turn of an agent step's round, cache writes and reads included, subagents' turns left out", "2026-12-16"),
             "launch": Field("`trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory", "2026-12-06"),
             "models": Field("every model a chat call, a lead agent's look or a finding check used", "2026-11-29"),
             "check": Field("`true` for the check of a review's blocking findings a judging of fix premises or a scorer's grade, none of which is a round of a step", "2026-12-07"),
@@ -276,7 +284,7 @@ EVENTS = {
         "2026-10-31",
         "A step started or ended.",
         {"step": STEP, "state": Field("`running` or `done`")},
-        {"verdict": Field("how it ended, which may be empty"), "usage": Field("the usage limits as they stood, by window"), "pr": Field("the PR's URL, from the step that opens it")},
+        {"verdict": Field("how it ended, which may be empty"), "usage": Field("the usage limits as they stood, by window"), "pr": Field("the PR's URL, from the step that opens it"), "peak_context": Field("the largest `peak_context` of an agent step's rounds, on `done`", "2026-12-16")},
     ),
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
     "thread_held": Event("2026-12-04", "The watch stopped answering one thread on a PR.", {"thread": Field("`pr` for the PR's own comments, else the id of the thread's first comment"), "reason": Field("`three tries` or `needs you`")}),

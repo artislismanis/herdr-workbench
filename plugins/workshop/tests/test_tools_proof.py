@@ -150,6 +150,10 @@ class RedToGreen(unittest.TestCase):
         self.write("build/out.log", "mine too\n")
         self.assertEqual(self.in_the_way(), ["build/out.log", "conf"])
 
+    def test_only_the_files_git_ignores_are_named_as_ignored(self):
+        self.write("run[1].log", "")
+        self.assertEqual(self.tools.ignored(self.work, ["run[1].log", "kept.log", "tests_new/test_add.py"]), ["run[1].log"])
+
     def test_a_listed_file_the_change_doesnt_have_is_missing(self):
         head = self.tools.proof_snapshot(self.work)
         _, missing = self.tools.base_tree(self.work, self.base, head, ["no/such.py", "../outside.py", "/etc/hosts", ".env"])

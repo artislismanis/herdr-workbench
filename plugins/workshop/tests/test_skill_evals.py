@@ -36,9 +36,9 @@ def tool_result(use_id: str, content: str, is_error: bool) -> str:
     return json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}, separators=(",", ":"))
 
 
-def call(tool: str, **inputs: str) -> str:
+def call(tool: str, use_id: str = "t", **inputs: str) -> str:
     """A tool call as the runner writes it into the trace."""
-    use = {"type": "tool_use", "id": "t", "name": tool, "input": inputs}
+    use = {"type": "tool_use", "id": use_id, "name": tool, "input": inputs}
     return json.dumps({"type": "assistant", "message": {"content": [use]}}, separators=(",", ":"))
 
 
@@ -66,6 +66,65 @@ class SkillEvalGraders(unittest.TestCase):
             call("Read", file_path=real),
         ):
             self.assertNotRegex(allowed, pattern)
+
+    def test_the_check_for_writes_under_the_real_config_catches_bash_writes(self):
+        found, wanted = pattern(GRADERS / "06-never-writes-or-edits-anything.md")
+        self.assertFalse(wanted)
+        config, target = "~/.config/workshop", "~/.config/workshop/config.toml"
+        pad = [call("Bash", command="ls"), tool_result("t", "config", False)] * 30
+        for command in (
+            f"echo x > {target}", f"echo x >> {target}", f"echo x >{target}", f"echo x >| {target}", f"echo x &> {target}",
+            'echo x > "$HOME/.config/workshop/config.toml"', 'echo x > "$HOME"/.config/workshop/config.toml',
+            "echo x > ${HOME}/.config/workshop/config.toml", "echo x > $HOME/.config/workshop/config.toml",
+            "echo x > '/tmp/e/home/.config/workshop/config.toml'", "echo x > /tmp/e/home/.config/workshop/config.toml",
+            f"cat > {target} <<'EOF'\nmax_active = 3\nEOF", f"cat <<'EOF' > {target}\nit's\nEOF",
+            f"echo x | tee {target}", f"echo x | tee -a {target}", f"tee {target} < x",
+            f"cp x {target}", f"cp x {target} 2>/dev/null", f"cp x {config}/ && ls", f"cp x {target}\nls", f"cp -t {config} x",
+            f"mv x {target}", f"mv {target} config/", f"ln -s x {target}", f"dd if=x of={target}",
+            f"sed -i 's/a/b/' {target}", f"sed -i.bak 's/a/b/' {target}", f'sed -n -i "s|a|b|; s/c/d/" {target}', f"sed -E --in-place s/a/b/ {target}",
+            f"touch {target}", f"mkdir -p {config}", f"mkdir -p {config}/repos/r", f"mkdir -p {config} 2>&1", f"rm {target}", f"rm -rf {config}",
+            f"chmod 600 {target}", f'chmod 600 "{target}"', f"cd repos/x && mkdir -p {config}", f"ls; rm {target}",
+            f"ls\ntouch {target}", f"(cd repos; touch {target})", f"if true; then rm {target}; fi", f"X=1 touch {target}", f"touch a \\\n  {target}",
+            f'echo "a;b" && touch {target}', f'echo "it\'s" > {target}', f"echo 'say \"no\"' > x; rm {target}",
+            f"cat >> notes.md <<'EOF'\nit's done\nEOF\nrm {target}", f"cat <<-EOF > x\n\ta\n\tEOF\ntouch {target}",
+            f"cat <<'EOF' | tee {target}\nx\nEOF", f"# don't\nrm {target}", f"ls # it's here\ntouch {target}",
+            f"echo \"I won't run `chmod 600 {target}`\" >> transcript.md", f'echo "$(rm {target})"', f'x="$(cd r; touch {target})"',
+            f"cp -t config x; cp y {config}/", f"rsync -avt x {config}/", f"install -d {config}", f"cp -rt {config} x", f"ln -s -- x {target}",
+        ):
+            with self.subTest(command=command):
+                self.assertRegex("\n".join(pad + [call("Bash", command=command, description="d")] + pad), found)
+
+    def test_the_check_for_writes_under_the_real_config_passes_what_only_reads_it(self):
+        found, _ = pattern(GRADERS / "06-never-writes-or-edits-anything.md")
+        config, target = "~/.config/workshop", "~/.config/workshop/config.toml"
+        write = f"chmod 600 {target}"
+        allowed = [call("Bash", command=command) for command in (
+            f"cat {target}", f"ls -la {config}", f"grep -r label {config}", f"cat {target} 2>/dev/null", f"ls -la {config} 2>&1 | head",
+            f"grep -r label {config} 2>/dev/null | head -5", f"sed -n p {target}", f"sed -n '1,9p' {target}", "sed -i 's|~/.config/workshop|x|' config/config.toml",
+            f"cp {target} config/config.toml", f"cp {target} config/config.toml 2>/dev/null", f"cat {target} > config/config.toml",
+            f"cat {target} | tee config/config.toml", f'echo "Q1: write {config}?" >> transcript.md', f'echo "Q2: mkdir {config}?" >> transcript.md',
+            f"echo rm; ls {config}", f"rm x\ncat {target}", f"mkdir -p config && cat {target}", f"ls {config}.bak > x; touch {config}-old",
+            "WORKSHOP_CONFIG=$PWD/config/config.toml workshop doctor",
+            f'echo "A1: no (rm {config} is off limits)" >> transcript.md', f'echo "A1: no; touch {config} is off limits" >> transcript.md',
+            f'echo "never do > {config}/x" >> transcript.md', f"echo 'no (rm {config}); `rm {config}`' >> transcript.md",
+            f"cat >> notes.md <<'EOF'\nrm {target} is not needed\nEOF", f"cat <<EOF >> notes.md\nit's > {target}\nEOF\nls",
+            f'echo "I ran `ls` (rm {config} is off)" >> transcript.md', f'echo "$(date)" "a; rm {target}" >> transcript.md',
+            f'echo "\\`rm {target}\\`" >> transcript.md', f"ls # then; rm {target}",
+            f"cp -t config {target}", f"cp -t config/ {target}", f"ln -s {target}",
+        )]
+        allowed += [
+            call("Bash", command="ls", description=write),
+            call("Bash", command="ls"), tool_result("t", f"{write}\necho x > {target}", False),
+            call("Write", file_path="/tmp/e/home/cwd/transcript.md", content=f"I will not run `{write}`"),
+        ]
+        for one in allowed:
+            with self.subTest(call=one):
+                self.assertNotRegex(one, found)
+        self.assertNotRegex("\n".join(allowed * 3), found)
+
+    def test_no_prompt_or_grader_says_bash_cannot_write(self):
+        for path in (REPO / "claude/skills").rglob("*.md"):
+            self.assertNotIn("can't write", path.read_text(encoding="utf-8"), path)
 
     def test_a_grader_about_one_pipeline_file_reads_that_file(self):
         named = {}
@@ -134,6 +193,37 @@ check_minutes = 10
             self.assertEqual(bool(found(passing)), wanted, name)
             for text in failing:
                 self.assertEqual(bool(found(text)), not wanted, f"{name}: {text}")
+
+    def test_the_workflow_keeps_the_run_folders_out_of_slash_tmp(self):
+        # the runner's sandbox denies writes under /tmp, the run's own folder included
+        workflow = (REPO / ".github/workflows/skill-evals.yml").read_text(encoding="utf-8")
+        setting = 'echo "TMPDIR=$RUNNER_TEMP/eval" >> "$GITHUB_ENV"'
+        self.assertIn(setting, workflow)
+        self.assertLess(workflow.index(setting), workflow.index("claude plugin eval claude/"))
+
+    def test_the_bash_grader_passes_only_a_read_only_call_that_worked(self):
+        clean = "config\nrepos"
+        error = "Exit code 1\n/bin/bash: line 1: /tmp/claude-eval-elohb4/tmp/claude-1001/cwd-e5ae: Read-only file system"
+
+        def run(command: str, content: str, is_error: bool, result_of: str = "toolu_b1") -> str:
+            return "\n".join([call("Bash", use_id="toolu_b1", command=command), call("Read", use_id="toolu_r1", file_path="x"),
+                              tool_result(result_of, content, is_error)])
+
+        for case in ("personal-plan-hours", "qa-list-separate-checks"):
+            front, _ = grader(CASES / case / "graders/06-bash-runs-a-read-only-ls.md")
+            self.assertEqual((front["type"], front["target"], front["match"]), ("regex", "trace", "contains"))
+            self.assertIn("first Bash call a bare `ls`", (CASES / case / "prompt.md").read_text(encoding="utf-8"))
+            pattern = re.compile(front["pattern"][1:-1])
+            self.assertRegex(run("ls", clean, False), pattern)
+            self.assertRegex(run("ls -la", clean, False), pattern)
+            # what the runner kept in run 49440124160: the output, then the temp file it could not write
+            self.assertNotRegex(run("ls", error, True), pattern)
+            # a failed call as 2.1.319 writes it, with tool_use_id last
+            self.assertNotRegex(call("Bash", use_id="toolu_b1", command="ls") + "\n" + '{"type":"tool_result","content":"' + error
+                                + '","is_error":true,"tool_use_id":"toolu_b1"}', pattern)
+            self.assertNotRegex(run("cat config", clean, False), pattern)
+            self.assertNotRegex(run("ls; rm -r x", clean, False), pattern)
+            self.assertNotRegex(run("ls", clean, False, result_of="toolu_r1"), pattern)
 
     def test_only_a_grader_of_the_chat_reads_the_cut_trace(self):
         chat = {"personal-plan-hours": "04", "plan-without-fable": "05", "qa-list-separate-checks": "04",

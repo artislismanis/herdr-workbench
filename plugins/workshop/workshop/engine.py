@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
 from .engine_base import PREFIX, PR_TEXT, Park, STOPS, pr_text, template_headings
@@ -32,8 +33,9 @@ from .tools import CommitRefused, Tools, slug
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof):
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
+        self.keeps_adrs = keeps_adrs  # the repo's `decisions` key: a glossary and ADRs, not workflow.md's standing decisions
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
         self.quarantine_after = quarantine_after  # failed runs in a row before a ticket is quarantined, 0 for never
         self.budget_stops = budget_stops  # false when the budget only warns
@@ -72,6 +74,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
             run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
+            run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
@@ -90,6 +93,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
+        if below:
+            workstreams.stacked(self.store, run)  # before its first brief
         self._close_findings(run, "the run was restarted")
         self._keep_earlier(self.store.files(run) / FINDINGS)  # a new claim settles nothing from the last
         if old and below and below != old.below and run.worktree:
@@ -242,7 +247,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             raise Park(f"{run.worktree} has gone, and {run.branch} with it, so its commits are lost. Drop the run, or start it again with --restart.")
         self.store.event(run, "worktree_gone", path=run.worktree)
         self._let_go_of_step(run, keep=False)
-        if run.pane:
+        if run.pane and not self._shares_pane(run):
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
         run.worktree, run.pane = "", ""
         run.proof_laid = False  # the base's files went with the folder

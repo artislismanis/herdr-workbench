@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from statistics import median
 from typing import Any
@@ -35,15 +35,18 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
     return lines
 
 
+def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The tickets prepare-draft prepared, as its step is what ran."""
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == "draft-plan"}
+
+
 def _by_size(events: list[dict[str, Any]]) -> list[str]:
     """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
     sizes: dict[tuple[str, str], str] = {}
     rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    blocked, drafted = set(), set()
+    blocked, drafted = set(), _drafted(events)
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
-        if e.get("step") == "draft-plan":  # prepare-draft's step, so what ran says how it was prepared
-            drafted.add(ticket)
         if e["type"] == "sized":
             sizes[ticket] = e["size"]  # the last one, as you can choose again
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
@@ -100,6 +103,16 @@ def _setup(rounds: list[dict[str, Any]]) -> list[str]:
     return ["Setup tokens by step:", *lines] if lines else []
 
 
+def _peak_context(events: list[dict[str, Any]]) -> list[str]:
+    """How full each agent step's context got, over the times it ended. A step that ran no agent, or from before it was recorded, has none."""
+    by_step = defaultdict(list)
+    for e in events:
+        if e["type"] == "step" and "peak_context" in e:
+            by_step[e["step"]].append(e["peak_context"])
+    lines = [f"  {name}: median {median(n):,.0f}, max {max(n):,} ({len(n)})" for name, n in sorted(by_step.items())]
+    return ["Peak context by step, input tokens:", *lines] if lines else []
+
+
 def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]:
     """From each stop to the first thing you did about it: the working seconds, and whether all of it was out of hours."""
     stopped: dict[tuple[str, str], float] = {}
@@ -118,7 +131,8 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
 
 
 def _tickets(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e["repo"] != "chat"}  # chat checks are no ticket
+    # Neither chat checks nor the lead agent's looks for standing decisions, logged under workshop/lead, are a ticket.
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e["repo"] != "chat" and (e["repo"], e["key"]) != ("workshop", "lead")}
 
 
 def _intervention_figures(events: list[dict[str, Any]], work: Work) -> tuple[dict[str, Any], int]:
@@ -176,35 +190,45 @@ def _outcome(after: list[dict[str, Any]], step: str, head: str) -> str:
     return ""
 
 
+def shadow_verdicts(events: list[dict[str, Any]]) -> Iterator[tuple[str, str, dict[str, Any], str]]:
+    """The first verdict at each gate and at handover of each claim, once you've acted on it: repo, key, event, and `matched`, `false`, `missed` or `restacked`."""
+    for (repo, key), attempts in claims(events).items():
+        for attempt in attempts:
+            seen = set()
+            for n, e in enumerate(attempt):
+                if e["type"] != "shadow" or e["step"] in seen:
+                    continue
+                seen.add(e["step"])
+                outcome = _outcome(attempt[n + 1 :], e["step"], e.get("head", ""))
+                if outcome == "restacked":
+                    yield repo, key, e, outcome
+                elif outcome:
+                    passed, changed = e["verdict"] == "passes", outcome == "changed"
+                    yield repo, key, e, "false" if passed and changed else "missed" if not passed and not changed else "matched"
+
+
 def _shadow(events: list[dict[str, Any]]) -> list[str]:
     """The shadow verdict beside what you did, from the first at each gate and the first handover of each claim."""
     judged: dict[str, dict[str, Counter[str]]] = {"handovers": defaultdict(Counter), "gates": defaultdict(Counter)}
     false, saved, restacked = [], Counter(), 0
-    for (repo, key), attempts in claims(events).items():
+    for attempts in claims(events).values():
         for attempt in attempts:
             latest: dict[str, str] = {}
-            seen = set()
-            for n, e in enumerate(attempt):
+            for e in attempt:
                 if e["type"] == "intervened":
                     # An approval or self-review that a passing verdict would have saved you.
                     step = e["step"] if e["what"] == "approve" else "handover" if e["what"] == "self-review" else ""
                     if latest.get(step) == "passes":
                         saved[f"{e['what']} at {e['step']}" if e["step"] else e["what"]] += 1
-                if e["type"] != "shadow":
-                    continue
-                latest[e["step"]] = e["verdict"]
-                if e["step"] in seen:
-                    continue
-                seen.add(e["step"])
-                outcome = _outcome(attempt[n + 1 :], e["step"], e.get("head", ""))
-                if outcome == "restacked":
-                    restacked += 1
-                elif outcome:
-                    passed, changed = e["verdict"] == "passes", outcome == "changed"
-                    found = "false" if passed and changed else "missed" if not passed and not changed else "matched"
-                    judged["handovers" if e["step"] == "handover" else "gates"][e["source"]].update(["judged", found])
-                    if found == "false":
-                        false.append(f"  {repo}/{key} at {e['step']} ({e['source']})")
+                elif e["type"] == "shadow":
+                    latest[e["step"]] = e["verdict"]
+    for repo, key, e, found in shadow_verdicts(events):
+        if found == "restacked":
+            restacked += 1
+            continue
+        judged["handovers" if e["step"] == "handover" else "gates"][e["source"]].update(["judged", found])
+        if found == "false":
+            false.append(f"  {repo}/{key} at {e['step']} ({e['source']})")
     lines = []
     if any(judged.values()):
         lines += ["Shadow false approvals, passed and then changed by you:", *false] if false else ["Shadow false approvals: none"]
@@ -463,7 +487,7 @@ def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any]:
-    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only. The findings' outcomes, which later changes to review are judged on, the scorers' grades, and the rated risk against review's come with both."""
+    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, peak context, cost split, prepare cost by size) stay text only. The findings' outcomes, which later changes to review are judged on, the scorers' grades, and the rated risk against review's come with both."""
     spent = [e for e in events if e["type"] == "spent"]
     head, _, _ = _headline(events, spent)
     interventions, _ = _intervention_figures(events, work)
@@ -514,7 +538,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     lines += _by_size(events)
     if done:
         lines += _split(ticket_rounds, done)
-    lines += _cache_writes(spent) + _setup(spent) + _corrected(events)
+    lines += _cache_writes(spent) + _setup(spent) + _peak_context(events) + _corrected(events)
     if stops := _stops(events):
         lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.items())]
     return "\n".join(lines)

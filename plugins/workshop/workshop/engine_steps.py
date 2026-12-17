@@ -3,13 +3,14 @@
 import hashlib
 import json
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import findings as ledger, learn, rules
-from .engine_base import AGENT_NAME, CHANGED, CHECKED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _sorts_findings, commit_rules, listed_prs, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, prompt_text, shipped, standards, workflow_source, write_standards
+from . import adr, app_evidence, findings as ledger, hidden, learn, rules, workstreams
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
+from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
 from .shell import ToolError
@@ -29,7 +30,8 @@ class Steps:
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step))
+        mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark)
         run.launched_at = self.clock()
         waits = iter(rules.BUSY_WAITS)
         while True:
@@ -43,6 +45,50 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _mark(self, run: Run, agent: str) -> str:
+        """What tells this attempt's processes from all others, as each attempt's agent has its own name."""
+        return f"{self.store.files(run)}/{agent}"
+
+    def _kept_from(self, run: Run, step: dict[str, Any]) -> Path | None:
+        """The hidden tests' folder, where this step's agent is to be refused it: every agent of a run that writes them, but their writer."""
+        return self.store.files(run) / hidden.FOLDER if step.get("id") != hidden.STEP and hidden.in_pipeline(run.pipeline) else None  # the fallback lead step has no id
+
+    def _left_problems(self, run: Run, step: dict[str, Any]) -> tuple[list[str], str, str]:
+        """What's wrong with what a step left, where code can check it: the problems, what to tell its agent, and why the run stops."""
+        report, files = self._report(run, step), self.store.files(run)
+        if wrong := self._hidden_problems(run, step):
+            listed = "\n".join(f"- {line}" for line in wrong)
+            told = f"Workshop checked your hidden tests and they can't be used yet:\n{listed}\nPut them right in `{files / hidden.FOLDER}`, keep the rest as it is, and write `{report}` again with its verdict."
+            return wrong, told, f"{step['id']} left hidden tests that can't be used: {' '.join(wrong)}"
+        if wrong := self._evidence_problems(run, step):
+            listed = "\n".join(f"- {line}" for line in wrong)
+            told = f"Workshop checked your report and it can't be used yet:\n{listed}\nPut it right in `{report}`, saving any capture it lacks, and keep the rest as it is."
+            return wrong, told, f"{step['id']} left a report that can't be used: {' '.join(wrong)} See {report}."
+        return [], "", ""
+
+    def _evidence_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
+        """What's wrong with the report the evidence step left."""
+        report = self._report(run, step)
+        if step["id"] != app_evidence.STEP or not report.exists():
+            return []
+        return app_evidence.problems(report.read_text(encoding="utf-8", errors="replace"), len(self._criteria(run)), self.store.files(run) / app_evidence.CAPTURES)
+
+    def _hidden_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
+        """What's wrong with the hidden tests their step left. None to check where it couldn't write them."""
+        report = self._report(run, step)
+        if step["id"] != hidden.STEP or not report.exists():
+            return []
+        said = report.read_text(encoding="utf-8", errors="replace")
+        if re.findall(r"^VERDICT: ([A-Z_]+)\s*$", said, re.MULTILINE)[-1:] == ["BLOCKED"]:
+            return []
+        files = self.store.files(run)
+        tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
+        return hidden.problems(files / hidden.FOLDER, tasks, said, brief)
+
+    def _criteria(self, run: Run) -> list[str]:
+        tasks = self.store.files(run) / "tasks.md"
+        return app_evidence.wanted(tasks.read_text(encoding="utf-8", errors="replace") if tasks.exists() else "", self._built(run))
 
     def _keeps_skills(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether this agent starts with skills, which `--disable-slash-commands` takes away. Any prompt it can get that opens with one, a step, a repo or a workflow that relies on them keeps them."""
@@ -76,13 +122,14 @@ class Steps:
             else ""
         )
         decided = source.upstream(run.key) if hasattr(type(source), "upstream") else []
+        workstream, decided = workstreams.for_brief(self.store, run.repo, run.key.removeprefix("prep-"), ticket.body, decided)
         before = (
             "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"
             + "".join(f"\n### {key}\n\n{text.strip()}\n" for key, text in decided)
             if decided
             else ""
         )
-        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{before}", encoding="utf-8")
+        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{workstream}{before}", encoding="utf-8")
         if ticket.context:  # written over, not added to, as the ticket holds all of it
             (self.store.files(run) / "context.md").write_text(f"{OTHERS}{ticket.context}\n", encoding="utf-8")
 
@@ -237,7 +284,7 @@ class Steps:
         run.your_turn = False
         if status == "gone" and step.get("queues") and "section" not in step and not self._agreed(run, step):
             # Walking away from only "queue it?" means not now, and nothing was lost. A design talk has its design to lose.
-            self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot())
+            self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot(), **self._peak_context(run, step))
             run.step, run.phase = run.step + 1, ""
             return
         if status == "gone" and not self._agreed(run, step):
@@ -386,13 +433,8 @@ class Steps:
 
     def _root_base(self, run: Run) -> str:
         """The base branch at the bottom of the run's stack, as a PR below could relax the rules. `HEAD`, the default branch, where a run below is gone."""
-        seen: set[str] = set()
-        while run.below:
-            if run.below in seen or not self.store.exists(run.repo, run.below):
-                return "HEAD"
-            seen.add(run.below)
-            run = self.store.load(run.repo, run.below)
-        return run.base
+        bottom = [run, *self.store.stacked_on(run)][-1]
+        return "HEAD" if bottom.below else bottom.base
 
     def _standards(self, run: Run) -> Path:
         """Writes the standards this run is judged by into its folder, afresh each time, so an agent's edit to the copy doesn't last."""
@@ -400,23 +442,43 @@ class Steps:
         write_standards(target, *standards(run.repo, Path(run.repo_path) if run.repo_path else None, f"origin/{self._root_base(run)}", self.tools.file_at))
         return target
 
+    def _rubric(self, run: Run) -> Path:
+        """Writes the high-risk rubric into the run's folder, afresh and from the base branch, as the standards are."""
+        target = self.store.files(run) / "rubric.md"
+        write_standards(target, *high_risk(Path(run.repo_path) if run.repo_path else None, f"origin/{self._root_base(run)}", self.tools.file_at), what="High-risk rubric")
+        return target
+
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
+        wanted = self._criteria(run) if step["id"] == app_evidence.STEP else []
+        if step["id"] == app_evidence.STEP:
+            if not wanted:  # before an agent is paid for, as nothing checked mustn't pass
+                raise Park(f"{step['id']} has nothing to check: the plan has no done lines, and the builder's report has no acceptance criteria.")
+            captures = self.store.files(run) / app_evidence.CAPTURES
+            if captures.exists():
+                shutil.rmtree(captures)  # so the handover only lists this round's
+            captures.mkdir(parents=True)
         last = self._keep_earlier(self._report(run, step))
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             self._release_keys(run)  # first, so the rounds show what it freed
             learn.gather(self.store, run, self.clock())
-        if run.on_a_pr or step.get("again"):  # a later round writes over the notes, and a re-review starts from them
-            self._keep_earlier(self.store.files(run) / "notes.json")
+        notes, checked = _review_files(step)
+        if run.on_a_pr or step.get("again") or _is_security(step):  # a later round writes over the notes, and a re-review starts from them
+            self._keep_earlier(self.store.files(run) / notes)
         if run.on_a_pr and run.step == 0:  # the first step drafts the replies, and the steps after it build on them
             self._keep_earlier(self.store.files(run) / "replies.json")
             self._keep_earlier(self.store.files(run) / PR_BODY)
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
+        run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
+        if step["id"] == hidden.STEP and (earlier := self.store.files(run) / hidden.FOLDER).exists():
+            shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
         if _sorts_findings(step):
-            self._keep_earlier(self.store.files(run) / CHECKED)
+            self._keep_earlier(self.store.files(run) / checked)
+        if step.get("publish") == "pr" and not run.on_a_pr and self.keeps_adrs(run):
+            self._commit_adrs(run)  # before the step's own commits are told apart
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
         if not step.get("read_only"):
@@ -436,8 +498,10 @@ class Steps:
             if self.tools.agent_status(agent) == "gone":
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
+            elif hidden.in_pipeline(run.pipeline):
+                self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
         if step.get("again"):
-            self._keep_disputed(run)
+            self._keep_disputed(run, step)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
             self._keep_departures(run)
         if step.get("again") and not run.on_a_pr:
@@ -449,25 +513,43 @@ class Steps:
             self._list_red(run)
         if step["id"] == "after-merge":
             self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
-        # In a talk you're there, so it asks you. What the others write becomes the PR.
-        extra = "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
+        extra = closing(step)  # what the others write becomes the PR
         try:
-            method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo)
+            method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
         except PipelineError as missing:
             raise Park(str(missing)) from missing
-        if not shipped(prompt):  # a step of your own: its rules come from its settings
+        if not shipped(prompt) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
+        if "rubric" in step:
+            method += f"\n\n{contract_text('rubric.md').strip()}"
+        if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
+            method += f"\n\n{contract_text('visible.md').strip()}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
-        text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") else "")
+        text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
+        if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
+            text += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
+        if run.brief_changed:
+            text, run.brief_changed = text + workstreams.BRIEF_CHANGED, False
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}
+        if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
+            command = run.commands.get("test")
+            fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
         if "{standards}" in text:
             fills["{standards}"] = str(self._standards(run))
+        if "{rubric}" in text:
+            fills["{rubric}"] = str(self._rubric(run))
+        if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
+            fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
             text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
+        if run.heed_note and "feedback.md" not in text:
+            text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
         for mark, value in fills.items():
             text = text.replace(mark, value)
+        # After the marks, as a path in an ADR could hold one.
+        text += adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
         run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]
@@ -489,6 +571,9 @@ class Steps:
             if run.phase:  # it asked something, or was sent back for its brief
                 return
         report = self._report(run, step)
+        wrong, _, why = self._left_problems(run, step)
+        if wrong:  # after it was told once
+            raise Park(why)
         if not step.get("read_only"):
             self._check_secrets(run, step)
         elif self._kept_edits(run, step):
@@ -503,6 +588,12 @@ class Steps:
             verdict = found[-1] if found else ""
             if verdict not in allowed:
                 raise Park(f"{step['id']} gave no valid verdict.")
+        if step["id"] == app_evidence.STEP:  # the rows decide, whatever the last line says
+            said = report.read_text(encoding="utf-8", errors="replace")
+            verdict = app_evidence.route(said)
+            if app_evidence.nothing_shown(said) and not run.no_visible_part:
+                listed = "; ".join(f"{number}. {line}" for number, line in enumerate(self._criteria(run), 1))
+                raise Park(f"{step['id']} showed nothing: every criterion is listed as not visible in the app, and the plan doesn't say the change has no visible part. {listed} See {report}. Pass it if that's right, or retry saying what to look at.")
         if self._over_budget(run, step, verdict):
             return
         if step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
@@ -516,6 +607,23 @@ class Steps:
             self._open_fix_pr(run, report)
         self._record_attempt(run, step)
         self._step_done(run, step, report, verdict)
+
+    def _check_left(self, run: Run, step: dict[str, Any]) -> None:
+        """Stops the run where a step changed a lockfile or left a process running. Before its agent is let go, as that can end what it started."""
+        before = {line[3:] for line in run.baseline}
+        locks = app_evidence.lockfiles([line[3:] for line in self.tools.changes(Path(run.worktree)) if line[3:] not in before])
+        running = self.tools.left_running(self._mark(run, run.step_agent))
+        if not locks and not running:
+            return
+        kept = self._kept_edits(run, step)  # puts back what it may, so a resume starts clean
+        said = []
+        if locks:
+            said.append(f"{step['id']} changed lockfiles: {', '.join(locks)}." + ("" if kept else " Workshop put them back."))
+        if kept:
+            said.append(f"{step['id']} is read-only but changed files. Look in {run.worktree}.")
+        if running:
+            said.append(f"{step['id']} left processes running. Stop them, then retry: {'; '.join(running)}")
+        raise Park(" ".join(said))
 
     def _kept_edits(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether a read-only step left changes behind. Files it changed that were clean before it go back as HEAD has them, so its report still counts."""
@@ -558,10 +666,21 @@ class Steps:
             return
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's `NEEDS_YOU` where any finding is `needs you`, else `CHANGES_NEEDED` where any is `blocking`, else `PASS`. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
+            if step["id"] == app_evidence.STEP:
+                self.tools.prompt(run.step_agent or run.agent, f"The rows in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Couldn't run beats not shown, and it's `PASS` only where every row is shown. Put right whichever is wrong, the rows or the verdict, and keep the rest as it is.")
+                return
+            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's {self._verdict_rule(step)}. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
+            return
+        wrong, told, _ = self._left_problems(run, step)
+        if wrong and not run.loops.get(f"{step['id']}~"):
+            run.loops[f"{step['id']}~"] = 1
+            run.started_at = self.clock()
+            self.tools.prompt(run.step_agent or run.agent, told)
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
+        if step["id"] == app_evidence.STEP:
+            self._check_left(run, step)
         if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
 
@@ -579,11 +698,33 @@ class Steps:
         (folder / MERGE_HEADS).write_text(json.dumps(heads, indent=2), encoding="utf-8")
 
     def _log_spent(self, run: Run, step: dict[str, Any]) -> None:
-        spent = self.tools.spent(Path(run.worktree), run.started_at, self.clock())
+        since, until = run.started_at, self.clock()
+        spent = self.tools.spent(Path(run.worktree), since, until)
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
+        self._log_hidden_touched(run, step, since, until)
+
+    def _log_hidden_touched(self, run: Run, step: dict[str, Any], since: float, until: float) -> None:
+        """A flag for the person where this round's agent reached the hidden tests. Not for their writer, and not once proof has copied them in, as they're meant to be read there."""
+        files = self.store.files(run)
+        if step["id"] == hidden.STEP or not hidden.in_pipeline(run.pipeline) or run.hidden_laid or not (files / hidden.FOLDER / hidden.MANIFEST).exists():
+            return
+        texts = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
+        reached, refused = self.tools.hidden_touched(Path(run.worktree), since, until, files / hidden.FOLDER, hidden.public_text(*texts), run.base)
+        if reached or refused:
+            self.store.event(run, "hidden_touched", step=step["id"], reached=reached, refused=refused)
+
+    def _peak_context(self, run: Run, step: dict[str, Any]) -> dict[str, int]:
+        """The largest of the step's rounds since it last ended, as a `done` event's field, or nothing where no round has one."""
+        peaks: list[int] = []
+        for e in self.store.events(run):
+            if e["type"] == "claimed" or e["type"] == "step" and e["step"] == step["id"] and e["state"] == "done":
+                peaks = []
+            elif e["type"] == "spent" and e["step"] == step["id"] and "peak_context" in e:
+                peaks.append(e["peak_context"])
+        return {"peak_context": max(peaks)} if peaks else {}
 
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
         run.cut_step, run.deadline_from = "", 0.0
@@ -591,7 +732,7 @@ class Steps:
             self._enqueue(run, report.read_text(encoding="utf-8"))
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
-        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
+        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
         if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted
@@ -602,12 +743,13 @@ class Steps:
         run.seen = ""
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
-        self._note_bug(run, step)
+        self._note_plan(run, step)
         self._say_unverified(run, step)
         self._say_standards_changed(run, step)
         self._say_weakened(run, step)
         rule = step.get("then", {}).get(verdict)
         if rule is None:
+            run.heed_note = False
             self._check_passed(run, step["id"])
             if step.get("publish") == "ticket":
                 self._post(run, report.read_text(encoding="utf-8"))
@@ -615,11 +757,13 @@ class Steps:
         else:
             self._follow(run, step, rule, verdict, f"See {report}.")
 
-    def _note_bug(self, run: Run, step: dict[str, Any]) -> None:
-        """Read as the tasks step ends, as a later step could rewrite the file to skip the proof."""
+    def _note_plan(self, run: Run, step: dict[str, Any]) -> None:
+        """Read as the tasks step ends, as a later step could rewrite the file to skip the proof or the evidence."""
         report = self._report(run, step)
         if step["id"] == "tasks" and report.exists():
-            run.bug = run.bug or bug_flag(report.read_text(encoding="utf-8", errors="replace"))
+            tasks = report.read_text(encoding="utf-8", errors="replace")
+            run.bug = run.bug or bug_flag(tasks)
+            run.no_visible_part = app_evidence.no_visible_part(tasks)  # a revised plan can take it back
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> bool:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do."""
@@ -634,24 +778,46 @@ class Steps:
     def _verdict_disagrees(self, run: Run, step: dict[str, Any]) -> str:
         """The verdict a review's findings call for, where it gave another. The agent is told once a round, and after that its verdict stands."""
         asked, report = f"{step['id']}?", self._report(run, step)
-        if not _sorts_findings(step) or run.loops.get(asked) or not report.exists():
+        if run.loops.get(asked) or not report.exists():
+            return ""
+        if step["id"] == app_evidence.STEP:
+            text = report.read_text(encoding="utf-8", errors="replace")
+            said = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)[-1:]
+            wanted = app_evidence.route(text)
+            # A report with problems is put right first, as its rows say nothing yet. One with no rows is a person's to settle, or passes.
+            if not said or said[0] not in step["verdict"] or said[0] == wanted or app_evidence.nothing_shown(text) or self._evidence_problems(run, step):
+                return ""
+            run.loops[asked] = 1
+            return wanted
+        if not _sorts_findings(step):
             return ""
         said = review_report(report.read_text(encoding="utf-8", errors="replace"))
         if said["findings"] is None or said["verdict"] not in step["verdict"]:
             return ""
-        kinds = {f["kind"] for f in said["findings"]}
-        wanted = "NEEDS_YOU" if "needs you" in kinds else "CHANGES_NEEDED" if "blocking" in kinds else "PASS"
+        wanted = self._called_for(step, said["findings"])
         if wanted == said["verdict"]:
             return ""
         run.loops[asked] = 1
         return wanted
+
+    def _called_for(self, step: dict[str, Any], found: list[dict[str, str]]) -> str:
+        """The verdict these findings call for. A step with no NEEDS_YOU sends a `needs you` back as blocking."""
+        kinds = {f["kind"] for f in found}
+        if "needs you" in kinds and "NEEDS_YOU" in step["verdict"]:
+            return "NEEDS_YOU"
+        return "CHANGES_NEEDED" if kinds & {"needs you", "blocking"} else "PASS"
+
+    def _verdict_rule(self, step: dict[str, Any]) -> str:
+        first = "`NEEDS_YOU` where any finding is `needs you`, else " if "NEEDS_YOU" in step["verdict"] else ""
+        return f"{first}`CHANGES_NEEDED` where any is `blocking`, else `PASS`"
 
     def _check_blocking(self, run: Run, step: dict[str, Any]) -> str:
         """Checks a review's new blocking findings against the code before they send work back, and moves the ones the code already handles out of its findings. Says what to tell the reviewer, if its verdict no longer fits."""
         report = self._report(run, step)
         if not _sorts_findings(step) or not report.exists():
             return ""
-        saved = self.store.files(run) / CHECKED
+        notes, checked_name = _review_files(step)
+        saved = self.store.files(run) / checked_name
         dropped = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []
         before = report.read_text(encoding="utf-8", errors="replace")
         text = drop_findings(before, dropped)  # again, as the reviewer may have written over it
@@ -675,16 +841,15 @@ class Steps:
             repeats = []
         if not (gone or repeats) or (left := findings(text)) is None:  # not the same as none left
             return ""
-        kinds = {f["kind"] for f in left}
-        wanted = "NEEDS_YOU" if "needs you" in kinds else "PASS"
-        if "blocking" in kinds or said["verdict"] == wanted:
+        wanted = self._called_for(step, left)
+        if any(f["kind"] == "blocking" for f in left) or wanted == "CHANGES_NEEDED" or said["verdict"] == wanted:
             return ""
         listed = "\n".join(f"- {d['id']}: {d['reason']}" for d in [*repeats, *gone])
         checked = "Workshop checked your blocking findings against the code and dropped these" if not repeats else "Workshop dropped these findings, as an earlier round settled them or the code already handles them"
         return (
             f"{checked}, which are now under `## Checked and dropped` in `{report}`:\n{listed}\n"
             f"Don't raise them again. With the findings you have left, the verdict is `VERDICT: {wanted}`: write it, with the sections that verdict needs, keep the rest as it is, "
-            f"and take the dropped findings' notes out of `{self.store.files(run) / 'notes.json'}`."
+            f"and take the dropped findings' notes out of `{self.store.files(run) / notes}`."
         )
 
     def _drop_handled(self, run: Run, step: dict[str, Any], report: Path, text: str, found: list[dict[str, str]]) -> list[dict[str, Any]]:
@@ -707,7 +872,7 @@ class Steps:
     def _repeats(self, run: Run, step: dict[str, Any], text: str) -> list[dict[str, Any]]:
         """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id."""
         known = ledger.load(self.store.files(run) / ledger.FILE)
-        again = [(f, entry) for f in findings(text) or [] if (entry := known.get(f["id"])) and entry["outcome"] in ledger.SETTLED and entry["settled"] < self._round(run, step)]
+        again = [(f, entry) for f in findings(text) or [] if (entry := known.get(ledger.key(step["id"], f["id"]))) and entry["outcome"] in ledger.SETTLED and entry["settled"] < self._round(run, step)]
         if not again:
             return []
         work, blocks_of = Path(run.worktree), finding_blocks(text)
@@ -736,7 +901,7 @@ class Steps:
         round_, tree = self._round(run, step), run.checking or run.reviewed
         if report.exists():
             text = report.read_text(encoding="utf-8", errors="replace")
-            saved = self.store.files(run) / CHECKED
+            saved = self.store.files(run) / _review_files(step)[1]
             dropped = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []
             events = self.store.events(run)
             since = max((i for i, e in enumerate(events) if e["type"] == "step" and e["step"] == step["id"] and e["state"] == "running"), default=0)
@@ -744,7 +909,7 @@ class Steps:
             tree = tree or self.tools.snapshot(Path(run.worktree))
             ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat")])
         if how:
-            ledger.finish(known, how, reason, round_, tree)
+            ledger.finish(known, how, reason, round_, tree, step["id"])
         self._log_findings(run, known)
 
     def _close_findings(self, run: Run, reason: str) -> None:
@@ -814,14 +979,14 @@ class Steps:
         """The first step the run's own agent ran. A pipeline whose steps are all fresh has none, so it gets what planning gets, not your default."""
         return next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), None) or blocks()["tasks"]
 
-    def _keep_lead(self, run: Run) -> None:
-        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. Only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
+    def _keep_lead(self, run: Run, handover: bool = True) -> None:
+        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. At handover only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
         step = self._lead_step(run)
         self._restore_settings(run)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step)).handed_over()
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch))
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step))
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch))
 
     def _reworked(self, run: Run) -> str:
         """The agent still holds the talk from before the rework, so it hears what landed and what to read again."""

@@ -1,0 +1,1 @@
+This run checks the change in the running app. The task list has one more line of its own, exactly `Visible in the app: yes` or `Visible in the app: no`. It's `no` only where a person using the running app could see nothing of the change, such as backend-only, docs or CI work.

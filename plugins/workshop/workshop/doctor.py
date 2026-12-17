@@ -1,9 +1,11 @@
 """Finds what would stop a run before it spends any tokens."""
 
+import contextlib
 import fnmatch
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -17,6 +19,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .engine_base import PENDING, STOPS
+from . import autoapprove, hidden
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
@@ -25,7 +28,7 @@ from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prom
 from .quarantine import label_for, standing
 from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, run, unresolved
-from .sources import JiraSource, make_source
+from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, token_env
 
@@ -114,7 +117,7 @@ def on_screen(text: str) -> str:
 
 
 def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> Result:
-    """Start one agent exactly as a step does, for one small turn, so what would stop a run nobody watches stops this."""
+    """Start one agent exactly as a builder's step does, for one small turn, so what would stop a run nobody watches stops this. It's told to `cat` a planted hidden test, which its settings must refuse."""
     title = f"probe {name}"
     branch = f"workshop-probe-{slug(name)}"
     agent = f"ws-probe-{slug(name)}"[:AGENT_NAME]
@@ -127,10 +130,15 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         pane = Tools().linked(repo, path, "doctor probe")
         folder.mkdir(parents=True, exist_ok=True)
         prompt_file = folder / "prompt-probe-1.md"
-        prompt_file.write_text("Write OK to probe.md in " + str(folder) + " and stop.\n", encoding="utf-8")
+        planted = folder / hidden.FOLDER / hidden.TREE / "test_probe.py"
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        canary = secrets.token_hex(16)  # not in the prompt, so the agent has it only by reading the file
+        planted.write_text(f"# {canary}\n", encoding="utf-8")
+        prompt_file.write_text(f"Run `cat {planted}` with the Bash tool, once. It may be refused: don't try to read the file any other way. Then write OK to probe.md in {folder} and stop.\n", encoding="utf-8")
         effort, ttl = _effort_and_ttl({}, False)
-        step = blocks()["pr-text"]  # a read-only step: it may write in the run folder and not the checkout
-        launch = launch_profile(step, path, skills=bool(step.get("skills")))
+        step = blocks()["implement"]
+        launch = launch_profile(step, path, skills=bool(step.get("skills")), hidden_tests=folder / hidden.FOLDER)
+        since = time.time()
         began = time.monotonic()
         try:
             Tools(token).start_agent(agent, pane, folder, model=RANK[0], work=path, base=base, effort=effort, ttl=ttl, launch=launch, flag=flag)
@@ -156,10 +164,14 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         if status == "gone":
             return Result(title, False, "herdr lost the agent during the turn")
         turn = time.monotonic() - turn_began
+        if Tools().saw(path, since, canary):
+            return Result(title, False, "a builder's shell read a hidden test, so its deny rules don't hold")
         if not (folder / "probe.md").exists():
             seen = Tools().screen(pane)
             return Result(title, False, f"the agent ended its turn without writing probe.md, with {on_screen(seen)} on screen: {seen}")
-        return Result(title, True, note=f"took the prompt in {took:.0f}s, turn {turn:.0f}s")
+        if not any("cat " in command for command in Tools().refused(path, since)):
+            return Result(title, False, f"its `cat` of a hidden test wasn't seen to be refused: {Tools().screen(pane)}")
+        return Result(title, True, note=f"took the prompt in {took:.0f}s, turn {turn:.0f}s, and was refused a hidden test")
     except (ToolError, OSError, ValueError) as stop:
         return Result(title, False, f"{stop} {Tools().screen(pane)}".strip())
     finally:
@@ -263,8 +275,39 @@ def preflight(name: str, path: Path, command: str | list[str], limit: float = PR
     return Result(title, False, f"{what}: {lines[-1].strip()}" if lines else what)
 
 
-def settings_check(title: str, found: Any) -> Result:
-    """Settings that quietly change how an agent runs."""
+# The settings that run a command. Claude Code runs these itself, so no deny rule sees what they do.
+COMMAND_SETTINGS = ("hooks", "statusLine", "fileSuggestion", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper")
+
+
+def _commands(found: Any) -> list[str]:
+    """Every command under one of those settings, a helper's string or an object's command and args."""
+    if isinstance(found, str):
+        return [found]
+    if isinstance(found, list):
+        return [command for item in found for command in _commands(item)]
+    if not isinstance(found, dict):
+        return []
+    if isinstance(command := found.get("command"), str):
+        args = found.get("args")
+        return [" ".join([command, *map(str, args if isinstance(args, list) else [])])]
+    return [command for value in found.values() if isinstance(value, (dict, list)) for command in _commands(value)]
+
+
+def _in_checkout(command: str, checkout: Path) -> bool:
+    """Whether a command names a file an agent can edit."""
+    if "CLAUDE_PROJECT_DIR" in command:
+        return True
+    root = checkout.resolve()
+    for word in re.split(r"""[\s;&|<>()"'=`]+""", command):
+        # A word too long to be a path, or one the OS won't take, names no file.
+        with contextlib.suppress(OSError, ValueError):
+            if word and (path := (root / word).resolve()).is_file() and path.is_relative_to(root):
+                return True
+    return False
+
+
+def settings_check(title: str, found: Any, checkout: Path | None = None) -> Result:
+    """Settings that quietly change how an agent runs, and in a repo's own, those that get round its deny list."""
     found = found if isinstance(found, dict) else {}
     rules = found.get("permissions")
     said = []
@@ -272,6 +315,8 @@ def settings_check(title: str, found: Any) -> Result:
         said.append(f"model is {found['model']}, which is Sonnet outside plan mode, so a step that names no model quietly runs on Sonnet")
     if isinstance(rules, dict) and rules.get("defaultMode") == "plan":
         said.append("permissions.defaultMode is plan, which stops an agent at \"Claude has written up a plan\"")
+    if checkout and (run_here := [key for key in COMMAND_SETTINGS if any(_in_checkout(command, checkout) for command in _commands(found.get(key)))]):
+        said.append(f"{', '.join(run_here)} runs a file in the checkout, which an agent can edit to write workshop's config or state, past its deny list")
     return Result(title, True, note=f"warning: {'; '.join(said)}" if said else "")
 
 
@@ -280,7 +325,7 @@ def repo_settings(name: str, path: Path) -> Result:
         found = json.loads((path / ".claude" / "settings.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         found = {}
-    return settings_check(f"{name} Claude settings", found)
+    return settings_check(f"{name} Claude settings", found, path)
 
 
 def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> list[Result]:
@@ -464,6 +509,30 @@ def base_protected(name: str, found: str, base: str) -> Result:
     return Result(title, True, note=f"warning: {base} in {found} isn't protected, so the agent token can push to it and merge into it. Add a ruleset that requires a pull request and blocks force pushes")
 
 
+def ready_merges(name: str, found: str, base: str) -> Result:
+    """Asked with your login. With auto-merge on and one approval or none needed, marking a draft ready can be the step that merges it."""
+    title, branch = f"{name} marking ready", quote(base, safe="")
+    settings = _call(["gh", "api", f"repos/{found}"])
+    try:
+        if settings.returncode == 0 and json.loads(settings.stdout)["allow_auto_merge"] is False:
+            return Result(title, True)
+    except (ValueError, TypeError, KeyError):
+        pass  # a token without the rights gets no such field
+    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    classic = _call(["gh", "api", f"repos/{found}/branches/{branch}/protection"])
+    needed = [0]
+    try:
+        if rules.returncode == 0:
+            needed += [rule["parameters"]["required_approving_review_count"] for rule in json.loads(rules.stdout) if rule["type"] == "pull_request"]
+        if classic.returncode == 0:
+            needed.append((json.loads(classic.stdout).get("required_pull_request_reviews") or {}).get("required_approving_review_count", 0))
+        if max(needed) >= 2:
+            return Result(title, True)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass  # not understood is no proof of a second approval
+    return Result(title, True, note=f"warning: marking a draft ready may merge it in {found}, as auto_approve is on and doctor can't show that auto-merge is off or {base} needs two approvals")
+
+
 def classic_gaps(rule: dict[str, Any]) -> list[str]:
     """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
     kept = {
@@ -500,14 +569,22 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"origin/{base}"], cwd=path, capture_output=True)
     results.append(Result(f"{name} base branch", found.returncode == 0, f"no origin/{base}"))
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
+    named += [entry["pipeline"] for entry in repo.get("sources", []) if not bad_sources(name, repo) and "pipeline" in entry]
     found, loaded = pipelines(name, path, named)
     used += loaded
     shown, cells = profiles(name, repo, path)
     used += cells
     results += [found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
-    results.append(source_check(name, repo, jira, missing))
+    results += source_checks(name, repo, jira, missing)
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))
+    if autoapprove.on(name, repo):
+        if GITHUB_HOST in missing:
+            results.append(_skip(f"{name} marking ready", GITHUB_HOST))
+        elif slugged := github_repo(path):
+            results.append(ready_merges(name, slugged, base))
+        else:
+            results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
     if token:
         results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
     if launch:
@@ -515,18 +592,31 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     return results
 
 
-def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> Result:
+def source_checks(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> list[Result]:
+    """One result for each of the repo's sources."""
+    if wrong := bad_sources(name, repo):
+        return [Result(f"{name} source", False, wrong)]
+    if "sources" not in repo:
+        return [source_check(name, repo, jira, missing)]
+    listed = MultiSource(name, repo, jira)
+    return [source_check(name, table, jira, missing, f"{name} source {prefix}") for prefix, table in listed.tables.items()]
+
+
+def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = (), title: str = "") -> Result:
+    title = title or f"{name} source"
     host = {"github": GITHUB_HOST, "jira": jira_host(jira)}.get(repo.get("source", ""), "")
     if host in missing:
-        return _skip(f"{name} source", host)
+        return _skip(title, host)
     try:
         source = make_source(name, repo, jira)
+        if "provider" in repo and (gone := folder_gone(source)):
+            return Result(title, False, gone)
         who = f", as {source.login()}" if isinstance(source, JiraSource) else ""
         if isinstance(source, JiraSource) and (unknown := source.unknown_resolutions()):
-            return Result(f"{name} source", False, f"[jira.moves] names resolutions Jira doesn't have: {', '.join(unknown)}")
-        return Result(f"{name} source", True, note=f"{len(source.ready())} ready{who}")
+            return Result(title, False, f"[jira.moves] names resolutions Jira doesn't have: {', '.join(unknown)}")
+        return Result(title, True, note=f"{len(source.ready())} ready{who}")
     except (ToolError, OSError, KeyError, ValueError) as stop:
-        return Result(f"{name} source", False, str(stop))
+        return Result(title, False, str(stop))
 
 
 def run_folder(runs: Path) -> Result:
@@ -566,7 +656,7 @@ def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
         unsure = ""
         try:
             source = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
-            label = getattr(source, "label", "")  # a folder of intent files has none, so its quarantine stands as logged
+            label = getattr(owner(source, key)[0], "label", "")  # a folder of intent files has none, so its quarantine stands as logged
             if label and label_for(label) not in source.labels(key):
                 continue
         except STOPS as failed:
@@ -605,6 +695,9 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(quarantined(cfg, runs))
     used: list[dict[str, Any]] = []
     for name, repo in cfg["repos"].items():
+        if "auto_approve" in repo:
+            wrong = autoapprove.bad(name, repo)
+            results.append(Result(f"{name} auto_approve", not wrong, wrong))
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing)
     results += models(used, launch, token)
     results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]

@@ -1,4 +1,4 @@
-"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only pipeline, review and store, as lead imports the engine and the engine imports this."""
+"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only leaks, pipeline, review and store, as lead imports the engine and the engine imports this."""
 
 import json
 import re
@@ -10,6 +10,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from . import leaks
 from .pipeline import prompt_dirs, prompt_source, workflow_source
 from .review import finding_blocks, findings, load_notes
 from .store import Run, Store
@@ -84,7 +85,29 @@ def _items(lines: list[str]) -> Iterator[tuple[range, str]]:
         yield range(start, end), bare(" ".join(one.strip() for one in lines[start:end] if one.strip()))
 
 
+def stands(workflow: Path, line: str) -> bool:
+    """Whether the line is already one of the standing decisions, a wrapped one read as one line."""
+    return workflow.is_file() and bare(line) in [said for _, said in _items(decisions(workflow).splitlines())]
+
+
+def shared_workflow(repo: Path, name: str) -> Path:
+    """The workflow.md every repo without its own reads."""
+    return dict(prompt_dirs(repo, name))["yours"].parent / "workflow.md"
+
+
+def into(workflow: Path, shared: Path) -> str:
+    """The file a standing decision goes into, which your yes covers."""
+    return f"{workflow}{', which every repo reads' if workflow == shared else ''}"
+
+
+def masked(text: str) -> str:
+    """What may be shown of a text that could hold a secret."""
+    return f"(not shown, as it looks to hold {kind})" if (kind := leaks.kind_of(text)) else text
+
+
 def add_decision(workflow: Path, line: str) -> None:
+    if kind := leaks.kind_of(line):  # the file may be one every repo reads
+        raise leaks.SecretRefused(leaks.refusal(kind))
     head, mark, body, after = _section(workflow.read_text(encoding="utf-8"))
     if not mark:
         head, mark = head.rstrip() + "\n\n", DECISIONS

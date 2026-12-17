@@ -4,8 +4,12 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import answers
 from .cost import figures, summary
-from .engine_base import OTHERS, Park, REVIEW_CALL, STOPS, WAITING, _agreed_as, _sorts_findings
+from .engine_base import MOVED, OTHERS, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
+from .engine_proof import DEPARTURES, DISPUTED
+from .findings import FILE as FINDINGS
+from .pipeline import blocks
 from .store import Run, run_fields
 
 
@@ -45,7 +49,7 @@ class Interventions:
                 return run
             if parsed := self._ticket_action(guidance[-1]):
                 return self._act(run, *parsed)
-            self._intervened(run, "answer")
+            self._intervened(run, "answer", said="\n\n".join(guidance), act="comment")
             if context := [f"{c.who}: {c.text}" for c in comments if not c.mine]:
                 # Other people's words inform the agent. They never steer it.
                 self._note(run, "context.md", OTHERS + "\n\n".join(context))
@@ -79,11 +83,17 @@ class Interventions:
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
-        if word == "pass" and kind not in ("agent", "command", "proof"):
+        if word == "pass" and kind not in ("agent", "command", "proof") and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
-    def _intervened(self, run: Run, what: str, step: str | None = None) -> None:
-        """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop."""
+    def _watching_stopped(self, run: Run) -> bool:
+        """A ci step that stopped while watching its checks, after any push, or before a fix's push because someone else had pushed."""
+        return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and MOVED in run.reason)
+
+    def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "") -> None:
+        """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop. What they `said` at a stop is kept for the lead's proposals."""
+        if said is not None:
+            answers.record(self.store, run, act or what, said)
         self.store.event(run, "intervened", what=what, step=step if step is not None else run.current["id"] if run.current else "")
 
     def _fresh_rounds(self, run: Run) -> None:
@@ -113,7 +123,7 @@ class Interventions:
 
     def _pane_kept(self, run: Run) -> bool:
         """A person can close any pane, so it isn't assumed. A lost one is replaced where a run would open it."""
-        if self.tools.pane_alive(run.pane) and not any(r.pane == run.pane for r in self.store.all() if r.key != run.key):
+        if self.tools.pane_alive(run.pane) and not self._shares_pane(run):
             return True
         run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), run.key)
         if self._shares_checkout(run):  # that workspace's pane holds the other run's agent
@@ -127,7 +137,7 @@ class Interventions:
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
         self._rearm(run)
         if person:
-            self._intervened(run, "retry")
+            self._intervened(run, "retry", said=note or "retry")
             if run.fixing:  # you've looked, so its issue gets its pushes back
                 self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
@@ -166,10 +176,10 @@ class Interventions:
         self._check(run, "pass")
         step = run.current
         assert step is not None  # _check made sure of it
-        self._intervened(run, "pass")
+        self._intervened(run, "pass", said=note or "pass")
         if run.over_budget:
             return self._carry_on(run, step, note)
-        self._note_bug(run, step)  # a tasks step passed by hand says it too
+        self._note_plan(run, step)  # a tasks step passed by hand says it too
         if run.diagnosis.get(step["id"]) == "asked":
             run.diagnosis.pop(step["id"])  # the round it was asked in is passed, so nothing waits on it
         if step["kind"] == "agent":
@@ -289,33 +299,42 @@ class Interventions:
             try:
                 self._push_ci(run)
             except Park as stop:  # nothing around a go catches it, as advance does for a step
-                self._intervened(run, "approve")
+                self._intervened(run, "approve", said="approve")
                 self._park(run, str(stop))
                 self.save(run)
                 return run
-            self._intervened(run, "approve")
+            self._intervened(run, "approve", said="approve")
             run.status, run.reason = "running", ""
             self.store.event(run, "approved")
             self.save(run)
             return self.advance(run)
         if "section" in step:
             self._sign_off(run, step)
-        self._intervened(run, "approve")
+        self._intervened(run, "approve", said=None if step.get("proposals") else "approve")
         if step.get("proposals"):
             if (found := self._proposals(run)[run.sent])["action"] == "decision":
                 run.agreed.append(_agreed_as(found))
             return self._decided(run, "do")
         self._post(run, "Approved.")
         run.status, run.reason = "running", ""
-        self.store.event(run, "step", step=step["id"], state="done", verdict="APPROVED")
+        self.store.event(run, "step", step=step["id"], state="done", verdict="APPROVED", **self._peak_context(run, step))
         run.step, run.phase = run.step + 1, ""
         self.store.event(run, "approved")
         self.save(run)
         return self.advance(run)
 
-    def reject(self, run: Run, note: str) -> Run:
+    def targets(self, run: Run) -> list[str]:
+        """The steps `reject --to` can send this run back to: the ones before its gate, or any of them once delivered. None once the PR has merged."""
+        if run.merged_by or run.deployed:
+            return []
+        end = len(run.pipeline["steps"]) if self.delivered(run) else run.step
+        return [s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"]
+
+    def reject(self, run: Run, note: str, to: str = "") -> Run:
+        if to:
+            return self._send_back(run, note, to)
         step = self._at_gate(run)
-        self._intervened(run, "reject")
+        self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
             return self._answer(run, note)
         self._post(run, f"Rejected. {note}")
@@ -334,6 +353,64 @@ class Interventions:
         self.save(run)
         return self.advance(run)
 
+    def _send_back(self, run: Run, note: str, to: str) -> Run:
+        """A rejection to a step you chose, at a gate or in self-review. What the steps after it wrote is set aside, so nothing takes it as current."""
+        gate = None if self.delivered(run) else self._at_gate(run)
+        if gate and gate.get("proposals"):
+            raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no --to")
+        if to not in (valid := self.targets(run)):
+            raise KeyError(f"{run.key} can't be sent back to {to}. Choose from: {', '.join(valid) or 'none'}")
+        at = run.index_of(to)
+        if gate:
+            self._intervened(run, "reject", said=note)
+            self._post(run, f"Rejected. {note}")
+            self.store.event(run, "rejected", note=note)
+            self._fresh_rounds(run)
+            self._new_guidance(run)
+        else:
+            self._take_back(run, f"Sent back to {to}. {note}")
+        self._note(run, "feedback.md", note)
+        later = run.pipeline["steps"][at:]
+        if any(_sorts_findings(s) for s in later):  # a new round's F1 isn't the old one, so the ledger starts over
+            self._close_findings(run, f"sent back to {to}")
+            self._set_aside(run, at, self.store.files(run) / FINDINGS)
+        else:
+            self._set_aside(run, at)
+        for s in later:
+            run.passed.pop(s["id"], None)
+        if any(s.get("again") for s in later):
+            run.reviewed = run.checking = ""
+        # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
+        rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
+        run.next_prompt = next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
+        run.sent_back, run.heed_note = "", True
+        run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
+        self.store.event(run, "sent_back", step=to, by=gate["id"] if gate else "self-review", verdict="REJECTED")
+        self.save(run)
+        return self.advance(run)
+
+    def _set_aside(self, run: Run, at: int, *more: Path) -> None:
+        """Renames what the steps from `at` on wrote, earlier rounds too, to `stale-<n>.<name>`, which no prompt's or engine's glob matches."""
+        folder = self.store.files(run)
+        nth = 1 + max((int(found[1]) for path in folder.glob("stale-*") if (found := re.match(r"stale-(\d+)\.", path.name))), default=0)
+        steps = run.pipeline["steps"]
+        names = [*more, *(folder / name for name in SELF_REVIEW_FILES)]
+        # A chosen agent step keeps its report, which it starts from. A reviewer starts over, and any other step writes its own again or leaves none.
+        keeps = steps[at]["kind"] == "agent" and not (steps[at].get("again") or _sorts_findings(steps[at]))
+        for step in steps[at + keeps:]:
+            report = self._report(run, step)
+            names += [report, *(folder / name for name in SIDE_FILES.get(step["id"], ()))]
+            if step["kind"] == "command":
+                names += [report.with_suffix(".exit"), report.with_suffix(".preflight")]
+            if step.get("prompt") == "ai-review.md":
+                names += [folder / DEPARTURES, folder / DISPUTED]
+            if step.get("prompt") == "ai-review.md" or _sorts_findings(step):
+                names += [folder / name for name in _review_files(step)]
+        for name in dict.fromkeys(names):
+            for path in [*self._numbered(name).values(), name]:
+                if path.exists():
+                    path.rename(path.with_name(f"stale-{nth}.{path.name}"))
+
     def _is_question(self, run: Run) -> bool:
         """An agent's question: the run waits on an agent step that isn't over budget. The test answered_in_pane uses."""
         return run.status == "waiting" and not run.over_budget and run.current is not None and run.current["kind"] == "agent"
@@ -341,13 +418,15 @@ class Interventions:
     def answer(self, run: Run, text: str, who: str = "A person", person: bool = True, replied: bool = False, where: str = "with workshop answer", guided: bool = True) -> Run:
         """`replied` says the ticket already has the reply, so the question needs no note under it. The note says `where` it was answered, never what was said, as anyone may read the ticket."""
         step = run.current
+        if person and self._watching_stopped(run):
+            return self._watch_on(run, text)
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
         if self._is_question(run) and not replied:
             self._post(run, f"No longer needed: answered {where}.")
         self._rearm(run)
         if person:
-            self._intervened(run, "answer")
+            self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
         asked = run.reason
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
         self._fresh_rounds(run)
@@ -367,6 +446,30 @@ class Interventions:
                 run.started_at = self.clock()
         except STOPS as stop:
             self._park(run, f"{step['id']} failed: {stop}")
+        self.save(run)
+        return self.advance(run)
+
+    def _watch_on(self, run: Run, text: str) -> Run:
+        """Your answer at a stopped ci step takes the PR's head as it is now, pushing a fix that hadn't gone yet, and watches its checks."""
+        self._rearm(run)
+        self._intervened(run, "answer")
+        self._keep_guidance(run, text)
+        self._fresh_rounds(run)
+        run.status, run.reason, run.blocked_at = "running", "", 0.0
+        self.store.event(run, "answered")
+        self._move(run, "working")
+        try:
+            head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
+            if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
+                self._push_ci(run, theirs=True)
+            else:
+                if head != self.tools.head(work):
+                    self._move_to(run, work, head)
+                else:
+                    run.started_at, run.watch_until = self.clock(), 0.0
+                run.phase = "pushed"
+        except (Park, *STOPS) as stop:
+            self._park(run, str(stop))
         self.save(run)
         return self.advance(run)
 
@@ -400,6 +503,8 @@ class Interventions:
             return [("Push it", "approve", "")], "Say what to change", "reject"
         if run.status == "waiting":
             return [], "Your answer", "retry"
+        if self._watching_stopped(run) and MOVED in run.reason:  # running it again would only stop here again
+            return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
         if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
             return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
         return [("Run it again", "retry", "")], "Say what to change first", "retry"

@@ -6,7 +6,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .events import check
 
@@ -49,7 +49,9 @@ class Run:
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
+    brief_changed: bool = False  # a sibling's merge changed the brief, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
+    heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until an agent's step passes
     loops: dict[str, int] = field(default_factory=dict)
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
@@ -98,6 +100,7 @@ class Run:
     budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
     cut_step: str = ""  # the step that has had its one retry after a cut-off
+    adr_note: str = ""  # what the builder is told once workshop has committed the agreed glossary and ADRs, which it does once
     pane_mark: str = ""  # a fingerprint of the agent's pane and branch head, last read while herdr said it was working
     moved_at: float = 0.0  # when that fingerprint last changed, or the agent was last told to carry on
     agent_seen: str = ""  # the status herdr last gave the step's agent
@@ -114,10 +117,14 @@ class Run:
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
+    no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them
     proof_test: str = ""  # the test both runs are of, so a report rewritten between them can't swap it
     proof_laid: bool = False  # the worktree may hold proof_base, so nothing else may read or commit it until it's put back
+    hidden_entries: list[dict[str, Any]] = field(default_factory=list)  # the hidden tests' manifest as the proof began, so a change between its runs can't swap one
+    hidden_laid: list[str] = field(default_factory=list)  # every file a proof has copied a hidden test to, so it never writes over anyone else's
+    hidden_notes: list[str] = field(default_factory=list)  # what about the hidden tests you're told under Needs you
     flagged_tests: list[str] = field(default_factory=list)  # the last proof's weakened test lines, as `path: line`
     waved_tests: list[str] = field(default_factory=list)  # those you passed, so a later proof lets them by
 
@@ -176,6 +183,11 @@ def run_from(text: str) -> Run:
     return Run(**{name: value for name, value in json.loads(text).items() if name in known})
 
 
+def now() -> str:
+    """The time, as every log writes it."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -216,6 +228,14 @@ class Store:
     def all(self) -> list[Run]:
         return [run_from(p.read_text(encoding="utf-8")) for p in sorted((self.root / "runs").glob("*.json"))]
 
+    def stacked_on(self, run: Run) -> Iterator[Run]:
+        """The runs below a stacked one, the nearest first, as far as their run files go."""
+        seen: set[str] = set()
+        while run.below and run.below not in seen and self.exists(run.repo, run.below):
+            seen.add(run.below)
+            run = self.load(run.repo, run.below)
+            yield run
+
     def find(self, key: str) -> Run:
         """By key, or by repo/key, as the board names runs, when two repos share a key."""
         repo, _, bare = key.rpartition("/")
@@ -231,8 +251,7 @@ class Store:
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
         check(kind, fields)  # before the file is opened, so a refused event writes nothing
-        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        line = {"at": at, "type": kind, "repo": repo, "key": key, **fields}
+        line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
 

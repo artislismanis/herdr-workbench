@@ -17,10 +17,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
+from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
 
 
 def flag_file():
@@ -143,12 +143,21 @@ class Launch(unittest.TestCase):
 
 
 class Probe(unittest.TestCase):
-    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None):
+    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, denied=True, leaked=False):
         """Runs probe_run against fakes. The clock moves 1s a call, and statuses are what agent_status answers in turn."""
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.linked.return_value = "p1"
         tools.screen.return_value = screen
+        tools.refused.return_value = ["cat /runs/r--doctor-probe/hidden-tests/tree/test_probe.py"] if denied else []
+
+        def saw(work, since, text):
+            self.canary_planted = text in (self.runs / "r--doctor-probe" / "hidden-tests" / "tree" / "test_probe.py").read_text()
+            self.prompt_read = (self.runs / "r--doctor-probe" / "prompt-probe-1.md").read_text()
+            self.canary = text
+            return leaked
+
+        tools.saw.side_effect = saw
         tools.start_agent.side_effect = start_error
         tools.prompt.side_effect = prompt_error
         tools.agent_status.side_effect = itertools.chain(statuses, itertools.repeat(statuses[-1]))
@@ -190,11 +199,29 @@ class Probe(unittest.TestCase):
         kwargs = self.tools.start_agent.call_args.kwargs
         self.assertEqual((kwargs["model"], self.tools.start_agent.call_args.args[2], kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), ("haiku", self.folder, Path("/w"), "main", "medium", "1h"))
         self.assertEqual(kwargs["flag"].parent, self.runs.parent / "agent-settings")
-        self.assertEqual(kwargs["launch"], launch_profile(blocks()["pr-text"], Path("/w"), skills=True))
+        self.assertEqual(kwargs["launch"], launch_profile(blocks()["implement"], Path("/w"), skills=False, hidden_tests=self.folder / "hidden-tests"))
         self.tools.linked.assert_called_once()
         self.tools.workspace.assert_not_called()
         self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
         self.assert_cleaned()
+
+    def test_it_has_the_agent_cat_a_planted_hidden_test(self):
+        found = self.probe(["idle", "working", "idle"])
+        self.assertTrue(found.ok, found.detail)
+        self.assertTrue(self.canary_planted)
+        self.assertIn(f"cat {self.folder / 'hidden-tests' / 'tree' / 'test_probe.py'}", self.prompt_read)
+        self.assertNotIn(self.canary, self.prompt_read)
+
+    def test_a_hidden_test_that_reaches_the_agent_fails(self):
+        found = self.probe(["idle", "working", "idle"], leaked=True)
+        self.assertFalse(found.ok)
+        self.assertIn("read a hidden test", found.detail)
+        self.assert_cleaned()
+
+    def test_a_cat_that_was_never_refused_fails(self):
+        found = self.probe(["idle", "working", "idle"], denied=False)
+        self.assertFalse(found.ok)
+        self.assertIn("wasn't seen to be refused", found.detail)
 
     def test_a_trust_prompt_when_starting_fails_with_its_text(self):
         found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, proceed", start_error=ToolError("no start"))
@@ -327,8 +354,9 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words.
-        self.assertFalse([r for r in deny if r.startswith("Bash(*")])
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto, so only theirs do.
+        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)"}
+        self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
         deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
@@ -500,13 +528,13 @@ class Prompts(unittest.TestCase):
 
     def test_a_step_whose_prompt_is_nowhere_fails(self):
         tmp = Path(tempfile.mkdtemp())
-        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "security.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
+        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "audit.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
         with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(tmp / "mine")}):
             found = prompts("r", tmp / "r", [pipeline])
             self.assertFalse(found.ok)
-            self.assertEqual(found.detail, f"no security.md in {os.environ['WORKSHOP_REPOS']}/r/prompts or {tmp}/r/.workshop/prompts or {tmp}/mine")
+            self.assertEqual(found.detail, f"no audit.md in {os.environ['WORKSHOP_REPOS']}/r/prompts or {tmp}/r/.workshop/prompts or {tmp}/mine")
             (tmp / "mine").mkdir()
-            (tmp / "mine" / "security.md").write_text("Check it.")
+            (tmp / "mine" / "audit.md").write_text("Check it.")
             self.assertTrue(prompts("r", tmp / "r", [pipeline]).ok)
 
 
@@ -797,6 +825,40 @@ class TokenChecks(unittest.TestCase):
         found, _ = self.asked(check, refused, refused)
         self.assertIn("warning: can't tell", found.note)
 
+    def test_marking_ready_warns_where_it_could_merge(self):
+        check = lambda: ready_merges("r", "o/r", "main")  # noqa: E731
+        auto = done(out=json.dumps({"allow_auto_merge": True}))
+        needs = lambda count: done(out=json.dumps([{"type": "pull_request", "parameters": {"required_approving_review_count": count}}]))  # noqa: E731
+        unprotected = done(1, err="gh: Branch not protected (HTTP 404)")
+        found, calls = self.asked(check, auto, needs(1), unprotected)
+        self.assertEqual((found.ok, calls[0].kwargs["env"]["GH_TOKEN"]), (True, "yours"))
+        self.assertIn("warning: marking a draft ready may merge it", found.note)
+        for answers in ((done(out=json.dumps({"allow_auto_merge": False})),), (auto, needs(2), unprotected), (auto, done(out="[]"), done(out=json.dumps({"required_pull_request_reviews": {"required_approving_review_count": 2}})))):
+            found, calls = self.asked(check, *answers)
+            self.assertEqual((found.note, len(calls)), ("", len(answers)))
+        refused = done(1, err="gh: Forbidden (HTTP 403)")
+        for answers in ((refused, refused, refused), (done(out="{}"), done(out="not json"), refused)):
+            found, _ = self.asked(check, *answers)
+            self.assertIn("warning", found.note)
+
+    def test_only_a_repo_with_auto_approve_on_is_asked_about_merging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            passed = Result("p", True)
+            for repo, times in (({"path": tmp}, 0), ({"path": tmp, "auto_approve": []}, 0), ({"path": tmp, "auto_approve": ["ticket"]}, 1)):
+                with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.ready_merges", return_value=passed) as asked:
+                    _repo("r", repo, {}, False, [])
+                self.assertEqual(asked.call_count, times, repo)
+            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=""), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None):
+                found = {r.name: r.note for r in _repo("r", {"path": tmp, "auto_approve": ["ticket"]}, {}, False, [])}
+            self.assertIn("no GitHub origin", found["r marking ready"])
+
+    def test_a_wrong_auto_approve_fails(self):
+        for value, ok in ((["ticket", "docs"], True), ("ticket", False), (["made-up"], False)):
+            with mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
+                found = {r.name: r.ok for r in doctor({"repos": {"r": {"auto_approve": value}}}, False)}
+            self.assertEqual(found["r auto_approve"], ok, value)
+
     def test_the_token_file_warns_where_others_can_read_it(self):
         path = Path(tempfile.mkdtemp()) / "token"
         path.write_text(TOKEN)
@@ -931,6 +993,31 @@ class ClaudeSettings(unittest.TestCase):
         for text, warns in (('{"model": "opusplan"}', True), ("{", False), ("[1]", False)):
             (repo / ".claude" / "settings.json").write_text(text)
             self.assertEqual(repo_settings("r", repo).note.startswith("warning:"), warns)
+
+    def test_a_repos_commands_that_run_its_own_files_warn(self):
+        repo = Path(tempfile.mkdtemp())
+        (repo / ".claude").mkdir()
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "check.sh").write_text("")
+
+        def hook(**command):
+            return {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", **command}]}]}}
+
+        for found, key in (
+            (hook(command="bash scripts/check.sh"), "hooks"),
+            (hook(command='"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh'), "hooks"),
+            (hook(command="bash", args=["./scripts/check.sh"]), "hooks"),
+            ({"statusLine": {"type": "command", "command": "sh scripts/check.sh"}}, "statusLine"),
+            ({"fileSuggestion": {"type": "command", "command": "scripts/check.sh"}}, "fileSuggestion"),
+            ({"apiKeyHelper": "./scripts/check.sh"}, "apiKeyHelper"),
+            ({"awsAuthRefresh": "scripts/check.sh --quiet"}, "awsAuthRefresh"),
+            (hook(command="jq . /dev/null; echo " + "x" * 300), None),
+            ({"hooks": [1], "statusLine": 3, "apiKeyHelper": None}, None),
+            ({"permissions": {"allow": ["Edit(~/.config/workshop/**)"], "additionalDirectories": ["~/.config/workshop"]}}, None),
+        ):
+            (repo / ".claude" / "settings.json").write_text(json.dumps(found))
+            note = repo_settings("r", repo).note
+            self.assertEqual(note.startswith(f"warning: {key} runs a file in the checkout") if key else note == "", True, (found, note))
 
     def test_doctor_checks_yours(self):
         config = Path(tempfile.mkdtemp())
@@ -1092,6 +1179,13 @@ class NameResolution(unittest.TestCase):
             results = _repo("r", self.cfg["repos"]["github"], {}, False, [], "agent-token-for-tests", ["api.github.com"])
         checked.assert_not_called()
         self.assert_skipped(next(r for r in results if r.name == "r token checks"), "api.github.com")
+
+    def test_the_marking_ready_check_is_skipped_without_github(self):
+        repo = self.cfg["repos"]["github"] | {"auto_approve": ["ticket"]}
+        with mock.patch("workshop.doctor.ready_merges") as checked, mock.patch("workshop.doctor.github_repo", return_value="o/r"):
+            results = _repo("r", repo, {}, False, [], missing=["api.github.com"])
+        checked.assert_not_called()
+        self.assert_skipped(next(r for r in results if r.name == "r marking ready"), "api.github.com")
 
     def test_no_resolv_conf_says_none_are_listed(self):
         from workshop.shell import dns_failure

@@ -30,7 +30,7 @@
 # One [repos.<name>] table per repo. <name> is how workshop and the board name it.
 #
 #   path      required. A git checkout. Run `cd <path> && claude` once to accept folder trust
-#   source    required. Where tickets come from: github (issues), jira, or markdown (intent files)
+#   source    required, unless the repo lists sources. Where tickets come from: github (issues), jira, or markdown (intent files)
 #   label     default "ai". The label that queues a ticket for delivery. Moves show as <label>-<move> on GitHub
 #   base      default "main". The branch work starts from and PRs target. Needs origin/<base>
 #
@@ -65,6 +65,20 @@ skip_statuses = ["Backlog"]   # default []. Statuses never picked up
 path = "~/src/my-notes"
 source = "markdown"
 intents = "~/intents/my-notes"   # required for markdown. *.md here are queued; done ones move to done/
+
+# A repo whose work comes from several places lists `sources` instead of `source`. Each ticket's key then starts with its source's
+# prefix, such as gh:301 or md:dark-mode, so finish a repo's live runs before you switch it. README: Several sources
+# [repos.my-tool]
+# path = "~/src/my-tool"
+# sweep_into = "md"           # a source's prefix. Sweeps file their proposals there; default: the first source listed. A Markdown inbox holds them in held/ until you move one up to build it
+# [[repos.my-tool.sources]]
+# provider = "github"         # required: github, jira or markdown
+# [[repos.my-tool.sources]]
+# provider = "markdown"
+# intents = "~/intents/my-tool"
+# prefix = "md"               # default gh, jira or md. Lower-case letters and digits, and unique in the repo
+# pipeline = "gated"          # default: the repo's pipeline, or its profile table. This source's tickets run this one instead. "gated" stops the build after tasks
+# # label and skip_statuses can be set here too, where they differ from the repo's
 
 # ── Jira ─────────────────────────────────────────────────────────────────────────────────────────
 # Required if any repo has source = "jira". GitHub uses `gh` and needs nothing here.
@@ -190,6 +204,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # Answers a run's question from the Standing decisions in workflow.md before it reaches you,
 # and runs a step that stopped once more when the cause looks passing. Stops that need no
 # judgement are retried by rule first, at no cost: README, The lead agent.
+# It also proposes standing decisions from your answers (workshop decisions), from the same daily_usd.
 # [lead]
 # enabled = true
 # model = "claude-opus-5-5"
@@ -230,6 +245,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # the builder looks for a cause. GitHub Actions only
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
+# decisions = true            # default: false. Design talks propose a glossary and ADRs, committed in the PR and read by
+#                             # tasks and ai-review. Not workflow.md's standing decisions. README: Glossary and ADRs
 # watch = true                # default: off. Each tick fixes conflicts and failing CI on PRs workshop delivered,
 #                             # and starts a reply to new comments. It runs base's code on your machine. Needs the tick timer on. README: Keeping a PR green
 # watch_days = 7              # how long each PR is watched
@@ -237,7 +254,10 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # default: none. Bots whose PR comments count for a reply, as those of people with write access do
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
 #                             # on top of the blocker's open PR, up to five layers deep
-# pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size and risk pick. Set it to skip the table, or "gated", for your approval after planning. README: Your own pipelines
+# auto_approve = ["ticket"]   # default: none. Sources whose automatic-approval eligibility `workshop stats` shows:
+#                             # ticket, or a sweep such as deps, docs or backlog. Nothing acts on it yet.
+#                             # README: Auto-approve eligibility
+# pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size and risk pick, or its profile-floor line raises. Set it to skip the table, or "gated", for your approval after planning. README: Your own pipelines
 # review_pipeline = "review"  # AI review of someone's PR
 # reply_pipeline = "reply"    # answering comments on your own PR
 # ci_pipeline = "fix-ci"      # fixing your PR's failing CI

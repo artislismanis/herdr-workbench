@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, prs
-from .pipeline import SUBAGENT_MODEL
+from . import cost, hidden, leaks, prs, system, workstreams
+from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 
@@ -76,7 +76,8 @@ GIT_DENIED = (
 )
 # The same behind a full path or a shell's -c. Each is anchored at its start, so an agent can still grep for these words.
 GIT_PATH = "/*/git *"
-GIT_SHELLS = tuple(f"{shell} *git *" for shell in ("sh -c", "bash -c", "bash -lc", "zsh -c"))
+SHELLS = ("sh -c", "bash -c", "bash -lc", "zsh -c")
+GIT_SHELLS = tuple(f"{shell} *git *" for shell in SHELLS)
 # One * takes in what GIT_DENIED needs two rules for, which keeps the list short.
 GIT_WRAPPED = (
     "push* --force*", "push* -f*", "push* --mirror*", "push* --delete*", "push* -d*", "push* :**", "branch* -D*", "commit* --no-verify*", "commit -n*",
@@ -283,6 +284,31 @@ def _from_merge(work: Path, path: str) -> bool:
     return bool(ids[0]) and ids[0] == ids[1]
 
 
+def _leaks(work: Path, *args: str) -> list[tuple[str, int, str]]:
+    """The path, line number and text of each added line that looks like a secret, from a git diff or log. In a merge's combined diff a line counts only where no parent has it. Binary files have no lines."""
+    command = ["git", "-c", "core.quotePath=true", args[0], "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", *args[1:]]
+    done = subprocess.run(command, cwd=work, capture_output=True)
+    if done.returncode != 0:
+        raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+    found, path, parents, number = [], "", 0, 0
+    for line in done.stdout.decode(errors="replace").split("\n"):
+        if line.startswith("diff "):
+            parents = 0  # in a file's header, up to its first hunk
+        elif hunk := re.match(r"(@{2,}) [^@]*\+(\d+)", line):
+            parents, number = len(hunk[1]) - 1, int(hunk[2])
+        elif not parents:
+            if line.startswith("+++ "):
+                path = line[4:].rstrip("\t")
+                if path.startswith('"'):  # git's C quoting, for an odd name
+                    path = os.fsdecode(path[1:-1].encode("ascii").decode("unicode_escape").encode("latin-1"))
+                path = path.removeprefix("b/")
+        elif line.startswith(("+", " ")) and "-" not in line[:parents]:
+            if line[:parents] == "+" * parents and leaks.kind_of(line[parents:]):
+                found.append((path, number, line[parents:]))
+            number += 1
+    return found
+
+
 def claude_settings() -> dict[str, Any]:
     path = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser() / "settings.json"
     try:
@@ -296,9 +322,61 @@ def permission_mode() -> str:
     return claude_settings().get("permissions", {}).get("defaultMode") or "default"
 
 
+def _spellings(path: Path) -> list[str]:
+    """A path as a command might write it."""
+    home = Path.home()
+    return [str(path), *(f"{start}/{path.relative_to(home)}" for start in ("~", "$HOME") if path.is_relative_to(home))]
+
+
+def _bash_writes(target: str, folder: bool) -> list[str]:
+    """The usual ways a command writes to a file, or under a folder. A copy out of the folder counts too when a flag comes before the source, as a rule can't tell which argument is the target."""
+    under = f"{target}/" if folder else target
+    quotes = ("", '"', "'")
+    return [
+        *(f"Bash(*>{space}{quote}{under}*)" for space in ("", " ") for quote in quotes),
+        *(f"Bash({verb} *{under}*)" for verb in ("tee", "mv", "rm", "truncate")),
+        *(f"Bash({verb}{under}*)" for verb in ("sed -i*", "sed * -i*")),
+        *(f"Bash(dd *of={quote}{under}*)" for quote in quotes),
+        *(f"Bash({verb} * {quote}{under}{'*' if folder else quote})" for verb in ("cp", "rsync", "ln", "install") for quote in quotes),
+        # The folder named without its slash.
+        *(f"Bash({verb} *{target}{end})" for verb in ("rm", "mv", "cp *", "rsync *", "ln *") if folder for end in ("", '"')),
+        *([f"Bash(mv *{target} *)"] if folder else []),  # as what's moved
+    ]
+
+
+def own_folder_rules(work: Path | None = None) -> list[str]:
+    """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
+
+    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders.
+    """
+    state = Path(os.path.abspath(state_root()))
+    keep = [state, Path.home(), *([work] if work else [])]
+    folders, files = [], []
+    for number, found in enumerate(config_folders()):
+        folder = Path(os.path.abspath(found))
+        if not any(kept.is_relative_to(folder) for kept in keep):
+            folders.append(folder)
+        elif not number:  # config.toml sits in a folder that holds more than your settings
+            files.append(Path(os.path.abspath(config_path())))
+    folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
+    folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER]
+    files.append(state / "events.jsonl")
+    return list(dict.fromkeys([
+        *(f"Edit(/{folder}/**)" for folder in folders),
+        *(f"Edit(/{file})" for file in files),
+        # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
+        *(f"Edit(/{state}/{name})" for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
+        *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
+        *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
+        *(f"Bash({verb} *{spelled}{end})" for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
+    ]))
+
+
 def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "") -> dict[str, Any]:
     """What every agent starts with: the deny list, and no MCP server its step didn't name."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
+    # Clearing a revert is yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
+    resets = ["Bash(*workshop reset-auto*)"]  # whatever runs it: uv run, env, a path or a shell
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     refs = (base, f"HEAD:{base}") if base else ()
     pushes = [
@@ -306,7 +384,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *pushes, *edits] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *pushes, *edits, *resets, *own_folder_rules(work)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -321,14 +399,18 @@ class Launch(NamedTuple):
         return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")})
 
 
-def launch_profile(step: dict[str, Any], work: Path, *, skills: bool) -> Launch:
+def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "") -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
     settings: dict[str, Any] = {"autoMemoryEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
     # Edit rules cover every tool that writes a file, so Write still reaches the run's folder and not the checkout.
-    if step.get("read_only") and tools and "Edit" not in tools:
-        settings["permissions"] = {"deny": [worktree_edit(work)]}
+    deny = [worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else []
+    deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
+    if deny:
+        settings["permissions"] = {"deny": deny}
+    if mark:
+        settings["env"][system.MARK] = mark
     return Launch(args, settings)
 
 
@@ -378,10 +460,12 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = rules.get("deny", [])
     if servers and set(DENY) <= set(kept):  # an earlier agent's file, so its block on every server is workshop's
         kept = [rule for rule in kept if rule != "mcp__*"]
-    kept = [rule for rule in kept if rule != worktree_edit(work)]  # an earlier read-only step's, which would lock a builder out of the code
+    # An earlier read-only step's, which would lock a builder out of the code, and another's on hidden tests, which would lock out their writer.
+    kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_token(with_launch(found, launch), token)
+    found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the token is never in a file git would pick up.
     if subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
@@ -482,9 +566,10 @@ class Tools:
         path = Path(run_json("wt", "switch", f"pr:{number}", "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
         return path, run("git", "branch", "--show-current", cwd=path).strip()
 
-    def follow_pr(self, work: Path, branch: str, base: str) -> None:
+    def follow_pr(self, work: Path, branch: str, base: str, to: str = "") -> None:
+        """to is the commit to stop at, where the branch may have moved past the one that was looked at."""
         run("git", "fetch", "origin", base, branch, cwd=work)
-        run("git", "reset", "--keep", f"origin/{branch}", cwd=work)
+        run("git", "reset", "--keep", to or f"origin/{branch}", cwd=work)
 
     def own_commits(self, work: Path, since: str) -> int:
         return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
@@ -933,6 +1018,9 @@ class Tools:
         time.sleep(2)  # for Claude Code to end the turn and take input again
         run("herdr", "agent", "prompt", name, text)
 
+    def left_running(self, mark: str) -> list[str]:
+        return system.marked(mark)
+
     def agent_status(self, name: str) -> str:
         """The agent's status, or "gone" if herdr no longer knows it."""
         done = subprocess.run(["herdr", "agent", "get", name], capture_output=True, text=True)
@@ -994,6 +1082,24 @@ class Tools:
 
     def refused(self, work: Path, since: float) -> list[str]:
         return cost.refused(cost.transcripts(work), since)
+
+    def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
+        """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
+        home = str(Path.home())
+        spots = [str(folder), *(str(folder).replace(home, mark, 1) for mark in ("~", "$HOME", "${HOME}") if str(folder).startswith(home))]
+        codes = {code for path in (folder / hidden.TREE).rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
+        return cost.touched(cost.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
+
+    def _at_base(self, work: Path, base: str, lines: set[str]) -> set[str]:
+        """The lines, of these, that a file at the run's fork point holds."""
+        found = subprocess.run(["git", "grep", "-h", "-F", "-f", "-", self.fork_point(work, base), "--"], cwd=work, input="\n".join(lines), capture_output=True, text=True)
+        if found.returncode > 1:
+            raise ToolError(f"git grep failed: {found.stderr.strip()}")
+        return {line for line in lines if line in found.stdout}
+
+    def saw(self, work: Path, since: float, text: str) -> bool:
+        """Whether this text is anywhere in what an agent's sessions in this checkout hold since then."""
+        return any(text in path.read_text(encoding="utf-8", errors="replace") for path in cost.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)
 
     def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
@@ -1072,6 +1178,10 @@ class Tools:
                 found.update(at for file in inside if (at := file.relative_to(work).as_posix()) not in held)
         return sorted(found)
 
+    def ignored(self, work: Path, paths: list[str]) -> list[str]:
+        """Which of these files git ignores, so they're never committed."""
+        return _names(work, "ls-files", "-o", "-i", "--exclude-standard", "--", *(f":(literal){path}" for path in paths))
+
     def lay_tree(self, work: Path, before: str, after: str) -> None:
         """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""
         differ = ["diff-tree", "-r", "--no-renames", "--name-only"]
@@ -1125,7 +1235,9 @@ class Tools:
     def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
-        settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
+        settings = agent_settings()
+        if any(t.startswith("mcp__") for t in tools):
+            settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}}
         # Through the environment, as settings given here go on the command line, where ps shows them.
         env = os.environ | token_env(self.agent_token) if self.agent_token else None
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
@@ -1195,16 +1307,30 @@ class Tools:
         subprocess.Popen(["sh", "-c", 'sleep "$1"; kill -9 -"$2"', "sh", str(grace), str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def commit_all(self, work: Path, message: str) -> list[str]:
-        """Commits what the agents left, but for files that look like secrets. Returns their names."""
+        """Commits what the agents left, but for files that look like secrets. Returns their names, with the line where it's what was added that looks like one."""
         self.stage(work)
-        held = [path for path in _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT") if self._secret(path) and not _from_merge(work, path)]
+        staged = _names(work, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT")
+        held = [path for path in staged if self._secret(path) and not _from_merge(work, path)]
         if held:
             run("git", "reset", "-q", "--", *(f":(literal){path}" for path in held), cwd=work)
+        merging, leaked = self.merging(work), []
+        for path in (path for path in staged if not self._secret(path)):
+            added = _leaks(work, "diff", "--cached", "--diff-filter=AMT", "--", f":(literal){path}")
+            theirs = None
+            if added and merging:  # the base's lines show as added, and they're its own
+                done = subprocess.run(["git", "cat-file", "blob", f"MERGE_HEAD:{path}"], cwd=work, capture_output=True)
+                if done.returncode == 0:
+                    theirs = set(done.stdout.decode(errors="replace").split("\n"))
+                    added = [one for one in added if one[2] not in theirs]
+            if added:
+                # In a merge the base's copy goes in, as ours from before it would undo the base's changes. The file on disk keeps both.
+                run("git", "reset", "-q", *(["MERGE_HEAD"] if theirs is not None else []), "--", f":(literal){path}", cwd=work)
+                leaked += [f"{path}:{number}" for _, number, _ in added]
         if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=work).returncode != 0:
             done = subprocess.run(["git", "commit", "-m", message], cwd=work, capture_output=True, text=True)
             if done.returncode != 0:
                 raise CommitRefused(f"git commit failed:\n{done.stdout.strip()}\n{done.stderr.strip()}".strip())
-        return held
+        return held + leaked
 
     def _secret(self, path: str) -> bool:
         """A file that looks like a secret, or the local settings while they hold the agent token, should an agent's .gitignore let them in."""
@@ -1213,15 +1339,25 @@ class Tools:
     def merging(self, work: Path) -> bool:
         return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0
 
+    def merge_in(self, work: Path, commit: str) -> None:
+        """Merges a commit that's been fetched into HEAD. One that fails leaves the checkout as it was."""
+        if self.merging(work):  # before the abort below, which would throw that one away
+            raise Conflict(f"a merge is already in progress in {work}")
+        done = subprocess.run(["git", "merge", "--no-edit", commit], cwd=work, capture_output=True, text=True)
+        if done.returncode != 0:
+            subprocess.run(["git", "merge", "--abort"], cwd=work, capture_output=True)
+            raise Conflict((done.stdout + done.stderr).strip())
+
     def undo(self, work: Path, old: str) -> list[str]:
         """The commands that revert what's been committed since old, newest first. One can't cover both kinds, as a merge needs its first parent named."""
         found = run("git", "log", "--first-parent", "--format=%H %P", f"{old}..HEAD", cwd=work).splitlines()
-        return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found)]
+        return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found) if old not in parents[1:]]  # a merge of old itself brought in nothing that wasn't pushed already
 
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
-        """Files that look like secrets, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
-        found = _names(work, "log", "--format=", "--name-only", "--no-renames", "--diff-merges=combined", "--diff-filter=AMT", f"{since}..HEAD", f"^origin/{base}", "--")
-        return sorted({path for path in found if self._secret(path)})
+        """Files that look like secrets, and lines that do as path:line, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
+        commits = ["--format=", "--diff-merges=combined", "--diff-filter=AMT", f"{since}..HEAD", f"^origin/{base}", "--"]
+        named = {path for path in _names(work, "log", "--name-only", "--no-renames", *commits) if self._secret(path)}
+        return sorted(named | {f"{path}:{number}" for path, number, _ in _leaks(work, "log", *commits) if not self._secret(path)})
 
     def branch_secrets(self, work: Path, base: str) -> list[str]:
         """Files that look like secrets in any of the branch's own commits, as one removed later still ships in the history."""
@@ -1283,6 +1419,10 @@ class Tools:
         """A file as a commit has it, or None where it has none."""
         done = subprocess.run(["git", "cat-file", "blob", f"{ref}:{path}"], cwd=work, capture_output=True)
         return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
+
+    def listed_at(self, work: Path, ref: str, folder: str) -> list[str]:
+        """The files a commit has directly in a folder."""
+        return _names(work, "ls-tree", "--name-only", ref, "--", f"{folder}/")
 
     def read_file(self, path: Path) -> str | None:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None

@@ -81,6 +81,8 @@ Moved off the cut trace in #519, each to the file it judges, or to a regex over 
 
 Two of them are not one of the three forms above. `update-adds-second-repo` 02 is about a file's mode, which a file can't show, so it is a regex that finds an Edit of `config/config.toml` or a `chmod 600` of it in the whole trace, as the judge was told to allow. `plan-with-fable` 05 reads what was Written or Edited, not a file: an Edit that adds an `advisor` line without the step's header in what it replaces goes unseen.
 
+When these were measured, Bash in the CI sandbox exited 1 on a read-only temp file. That is fixed now: see "Bash's temp folder".
+
 ## One run after #519
 
 Run 49583832318 (commit `ebc0825`, Claude Code 2.1.319) ran each case once. $1.08 for workshop-config, $0.10 for operate-workshop.
@@ -97,13 +99,23 @@ Run 49583832318 (commit `ebc0825`, Claude Code 2.1.319) ran each case once. $1.0
 | repo-with-its-own-flows | 1.0 |
 | update-adds-second-repo | 1.0 |
 
-Every grader moved off the cut trace passed. The one failure in each 0.83 case was a new `06-bash-runs-a-read-only-ls` grader ("pattern not found in trace"), which was to prove that Bash could write its temp folder. It could not, so that grader and the prompt sentence it relied on are gone. The other graders ran as they are now.
+Every grader moved off the cut trace passed. The one failure in each 0.83 case was a new `06-bash-runs-a-read-only-ls` grader ("pattern not found in trace"), which was to prove that Bash could write its temp folder. It could not, so that grader and the prompt sentence it relied on were removed. #529 has since brought both back: see "Bash's temp folder". The other graders ran as they are now.
 
 ## Bash's temp folder
 
-In run 49440124160 (#511) 25 of 30 Bash calls ended with `Read-only file system` on `<run>/tmp/claude-<uid>/cwd-<hex>`, the temp file Claude Code keeps Bash's folder in, and exit 1. Run 49583832318 tried `CLAUDE_CODE_TMPDIR: /tmp` in the workflow: the temp file was still there, and still refused. The change was dropped, and the fix is a ticket of its own. Bash calls in the CI sandbox still exit 1 after their output.
+The workflow sets `TMPDIR` to `$RUNNER_TEMP/eval`. Without it, every Bash call exits 1 on `Read-only file system: <run>/tmp/claude-<uid>/cwd-<hex>`, the temp file Claude Code keeps Bash's folder in. In run 49440124160 (#511) 25 of 30 Bash calls ended that way.
 
-`chmod` on the working folder is refused too, and `workshop` is not on the sandbox's PATH. The prompts say a refused `chmod` or `workshop doctor` is expected.
+`claude plugin eval` makes each run's folder under `TMPDIR`, `/tmp` when unset. In the run's `config/settings.json` it allows Bash to write the run's `home/` and `tmp/`, and also denies writes under `/tmp`. The deny wins, so a run folder under `/tmp` can't be written at all.
+
+- No flag sets Bash's temp folder or widens what it may write (`--help` on 2.1.319).
+- The runner sets each run's `CLAUDE_CODE_TMPDIR` and `CLAUDE_CODE_MANAGED_SETTINGS_PATH` itself (read from the 2.1.319 binary), so neither the workflow's own value (run 49583832318) nor `/etc/claude-code/managed-settings.json` (not tried) is a way in.
+- `TMPDIR` must be short. The sandbox's sockets sit under it: on 2.1.319 it started with 48 characters and not with 56.
+
+Run 49645742435 (commit `4c6c2ff`): `06-bash-runs-a-read-only-ls` passed in `personal-plan-hours` and `qa-list-separate-checks`, and all 9 cases passed every grader, for $1.41.
+
+The sandbox's rules are the runner's own, unchanged: Bash can now write the run's `home/` and `tmp/`, and nothing else that lasts. So the prompts no longer say that Bash can't write or expect a refused `chmod`, and still tell the model to write and edit files with Write and Edit. `workshop` is still not on the sandbox's PATH, so a failed `workshop doctor` is still expected. The five graders that keep a case out of the real config (`~/.config/workshop`) also see a Bash write there: a redirect, a write command such as `tee`, `mv`, `rm`, `touch`, `mkdir` or `sed -i`, and `cp`, `ln`, `install` or `rsync` with the folder as the destination. They read only the command's text, so they miss a relative write after `cd ~/.config/workshop`, a write by an interpreter (`python3 -c`), a writer they don't list (`find -delete`, `xargs rm`) and `workshop` run without `WORKSHOP_CONFIG`. They skip quoted strings, comments and heredoc bodies, so a command that only quotes a write passes, but a `` `…` `` or `$(…)` inside double quotes is read, since Bash runs it. The same in a heredoc body is missed, as is a write inside `bash -c "…"`. `cp -t` elsewhere and a `ln` with one argument only read their source, and pass. The other graders of what was never written (`plan-without-fable` 02 and 03, `plan-with-fable` 05) still see only Write and Edit calls.
+
+The regex of grader 06 is fitted to the order 2.1.319 writes a result's keys in. After a version bump, check a failing 06 against a kept trace before blaming the sandbox.
 
 ## Gating by majority
 

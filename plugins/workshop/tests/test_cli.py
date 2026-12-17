@@ -180,7 +180,7 @@ class StaleMerge(unittest.TestCase):
 
     def test_a_second_go_merges_past_a_check_that_never_reran(self):
         self.engine.store.read.return_value = {self.URL: {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": ["ci", "evals"], "since": 1000.0, "rounds": 1, "run": ""}}
-        self.engine.clock.return_value = 1400.0
+        self.engine.clock.return_value = 1000.0 + CI_SETTLE
         self.engine.tools.checks.return_value = ("update12", [{"name": "ci", "state": "SUCCESS", "link": ""}])
         self.engine.tools.parents.return_value = ["head1234", "base1"]
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
@@ -753,6 +753,22 @@ class JsonOutput(unittest.TestCase):
             code, _, _ = self.run_main("answer", "1", "go on", engine=engine)
         self.assertEqual(code, 0)
         engine.answer.assert_called_once_with(after, "go on")
+
+    def test_reject_takes_the_step_wherever_the_flag_sits(self):
+        for argv in (["--to", "tasks", "Split", "it"], ["Split", "--to", "tasks", "it"], ["Split", "it", "--to", "tasks"]):
+            engine = mock.Mock()
+            code, _, _ = self.run_main("reject", "1", *argv, engine=engine)
+            self.assertEqual(code, 0, argv)
+            engine.reject.assert_called_once_with(engine.store.find.return_value, "Split it", "tasks")
+        engine = mock.Mock()
+        self.run_main("reject", "1", "Split it", engine=engine)
+        engine.reject.assert_called_once_with(engine.store.find.return_value, "Split it", "")
+        engine = mock.Mock()
+        engine.reject.side_effect = KeyError("1 can't be sent back to qa. Choose from: tasks")
+        code, _, err = self.run_main("reject", "1", "No", "--to", "qa", engine=engine)
+        self.assertEqual((code, err), (1, "workshop: 1 can't be sent back to qa. Choose from: tasks\n"))
+        for argv in (["Split it", "--to"], ["--to", "tasks"]):
+            self.assertEqual(self.run_main("reject", "1", *argv)[0], 2, argv)
 
     def test_needs_you_lists_what_the_board_does(self):
         engine = mock.Mock()

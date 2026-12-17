@@ -6,20 +6,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import lead, outcomes
+from . import lead, outcomes, reconcile
 from .backlog import SNAPSHOT, poll
 from .boardview import waiting as runs_waiting
 from .chat import CHAT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
-from .merging import finish_merges
+from .launch import PATIENCE, BadFloor, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
+from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
-from .sources import ReplySource, make_source
+from .sources import MultiSource, ReplySource, failures, for_key, make_source
 from .store import Run
 from .tools import owner_repo
 
@@ -28,6 +28,7 @@ APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a
 WATCH_CALLS = "watch_calls.json"  # each repo's totals since its last watch_read
 WATCH_READ_EVERY = 3600  # one event an hour, as a line a tick would soon be most of the log
 DNS = "dns.json"  # why ticks are doing nothing, empty once names resolve
+UNSTARTED = "unstarted.json"  # why each ticket didn't start, so it's said once and not every tick
 
 def start_sweeps(engine: Engine, cfg: dict[str, Any]) -> None:
     """Sweeps are due by the calendar, but they queue behind the same limits and slots as tickets. One waiting for your answer isn't joined by another."""
@@ -428,11 +429,20 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
             found.append((run.repo, run.key, "question", seen))
         elif stop := lead.consult_stopped(engine, run, settings):
             found.append((run.repo, run.key, "stop", stop))
+    if proposed := lead.consult_proposals(engine, settings):
+        found.append(("", "", "decisions", proposed))
+    found += [("", "", "reconcile", landing) for landing in reconcile.consult(engine, cfg)]
     return found
 
 def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None) -> None:
     """Applies what the lead agent found, only where the run still asks the same thing: you may have answered meanwhile."""
     for repo, key, kind, found in consult_lead(engine, cfg) if consulted is None else consulted:
+        if kind == "decisions":
+            lead.settle_proposals(engine, found)
+            continue
+        if kind == "reconcile":
+            reconcile.settle(engine, found)
+            continue
         run = engine.store.load(repo, key)
         if kind == "question" and lead.question(run) == found["question"]:
             lead.settle(engine, run, found)
@@ -481,6 +491,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     check_approvals(engine)
     approvals = Counter(engine.tools.reads) - before
     finish_merges(engine, cfg)
+    forget_updates(engine)
     restack_all(engine)
     watch_prs(engine, cfg, batch, approvals)
     check_outcomes(engine, cfg, looked)
@@ -489,33 +500,73 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     start_ready(engine, cfg)
     start_sweeps(engine, cfg)
 
+def why_unstarted(pipeline: str, failed: Exception) -> str:
+    """The error, after the pipeline's name where the fault is the pipeline's and its text doesn't name it or a profile cell."""
+    said = str(failed)
+    faulty = isinstance(failed, PipelineError) or isinstance(failed.__cause__, PipelineError)  # a missing prompt arrives as a Park
+    named = said.startswith((f"{pipeline}:", f"{pipeline}.", "profiles.", "profiles ")) or f"{pipeline}.toml" in said or said.endswith(f" {pipeline}")
+    return f"{pipeline} pipeline: {said}" if faulty and not named else said
+
 def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
+    """A ticket or a repo that can't start says why in skipped.json, and the rest go on."""
     if no_room(engine, cfg):
         return
     skipped: dict[str, str] = queue_held(cfg)
+    said, failing = engine.store.read(UNSTARTED), {}
     for name, repo in cfg["repos"].items():
         source = make_source(name, repo, cfg.get("jira", {}))
-        checked = False
-        for key in engine.in_order(name, source.ready()):
+        ready = source.ready()
+        # A repo with several sources notes each that failed, and starts from the rest.
+        skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}
+        checked: dict[str, str] = {}  # what's wrong with each pipeline looked at, or nothing
+        for key in engine.in_order(name, ready):
             if engine.store.exists(name, key) or being_prepared(engine, name, key):
                 continue
             if held := open_prs_held(engine, cfg, name):
                 skipped[f"{name}/{key}"] = held  # by ticket, which status and the board's Backlog both look up
                 continue
-            below = None
-            if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason)):
-                skipped[f"{name}/{key}"] = reason
+            below, ticket = None, f"{name}/{key}"
+            settings = for_key(repo, key)
+            pipeline = settings.get("pipeline", "ticket")
+            try:
+                if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason, key)):
+                    skipped[ticket] = reason
+                    continue
+                if pipeline not in checked:  # before "starting" is said, and once, so a bad file is one line however many tickets are ready
+                    try:
+                        ticket_pipeline(name, settings)
+                        checked[pipeline] = ""
+                    except (PipelineError, OSError) as failed:
+                        where = f"nothing from {key.partition(':')[0]}" if "pipeline" in settings and "sources" in repo else "nothing"
+                        print(f"{name}: {where} starts here, {failed}")
+                        checked[pipeline] = why_unstarted(pipeline, failed)
+                if checked[pipeline]:
+                    skipped[ticket] = checked[pipeline]
+                    continue
+                try:  # here and not around begin, so one ticket's floor never stops the rest
+                    floor = floor_of(engine, cfg, name, key)
+                except BadFloor as bad:
+                    skipped[ticket] = str(bad)
+                    continue
+            except STOPS as failed:
+                if not isinstance(source, MultiSource):
+                    raise
+                skipped[ticket] = str(failed)  # its source can't be read, and the others still start
                 continue
-            if not checked:  # before "starting" is said, and once, so a bad file is one line however many tickets are ready
-                try:
-                    ticket_pipeline(name, repo)
-                except (PipelineError, OSError) as broken:
-                    print(f"{name}: nothing starts here, {broken}")
-                    break
-                checked = True
-            print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
-            begin(engine, cfg, name, key, below=below)
+            if ticket not in said:  # one that failed last time is quiet until it starts or its reason changes
+                print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
+            try:
+                begin(engine, cfg, name, key, below=below, floor=floor)
+            except (Park, PipelineError) as failed:  # both come before the claim, so the next tick can just try again
+                skipped[ticket] = failing[ticket] = why_unstarted(pipeline, failed)
+                if said.get(ticket) != failing[ticket]:
+                    print(f"{name}: {key} didn't start, {failing[ticket]}")
+                continue
+            if said.pop(ticket, None):
+                print(f"{name}: started {key}")
             if no_room(engine, cfg):
                 save_skipped(skipped)
+                engine.store.write(UNSTARTED, said | failing)  # those this tick didn't reach keep theirs
                 return
     save_skipped(skipped)
+    engine.store.write(UNSTARTED, failing)

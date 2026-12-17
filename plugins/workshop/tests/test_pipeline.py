@@ -2,8 +2,10 @@ import isolation  # noqa: F401
 import copy
 import json
 import os
+import re
 import sys
 import tempfile
+import tomllib
 import unittest
 from importlib import resources
 from pathlib import Path
@@ -11,8 +13,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import profiles  # noqa: E402
-from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
+from workshop import hidden, profiles  # noqa: E402
+from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, contract_text, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
 
 
 def agent(**extra):
@@ -40,6 +42,40 @@ class Validate(unittest.TestCase):
                     self.assertEqual(pipeline_source(name), "workshop")
                     self.assertTrue(all(shipped(p) for p in prompts_of(load(name))))
 
+    def test_the_acceptance_tests_step_can_follow_tasks(self):
+        steps = expand({"steps": ["tasks", "acceptance-tests", "implement"]}, "x")
+        self.assertEqual(validate(steps)["steps"][1]["prompt"], "acceptance-tests.md")
+
+    def test_only_the_medium_and_high_m_and_l_cells_write_hidden_tests(self):
+        empty = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": empty, "WORKSHOP_PROMPTS": empty, "WORKSHOP_REPOS": empty}):
+            shipped_pipelines = [load(f.stem) for f in SHIPPED.glob("*.toml")]
+            cells = {name: pipeline for name, (_, pipeline, _) in profiles.table({}).items()}
+        self.assertEqual([p["name"] for p in shipped_pipelines if hidden.in_pipeline(p)], [])
+        self.assertEqual([name for name, p in cells.items() if hidden.in_pipeline(p)], ["M-medium", "M-high", "L-medium", "L-high"])
+        for name, want in (("M-medium", ["tasks", "acceptance-tests", "implement"]), ("L-medium", ["tasks", "acceptance-tests", "implement"]),
+                           ("M-high", ["tasks", "approve", "acceptance-tests", "implement"]), ("L-high", ["tasks", "approve", "acceptance-tests", "implement"])):
+            with self.subTest(name):
+                ids = [s["id"] for s in cells[name]["steps"]]
+                self.assertEqual(ids[ids.index("tasks") : ids.index("implement") + 1], want)
+
+    def test_a_replaced_cell_writes_no_hidden_tests_it_didnt_ask_for(self):
+        empty = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": empty, "WORKSHOP_PROMPTS": empty, "WORKSHOP_REPOS": empty}):
+            _, pipeline, replaced = profiles.table({"profiles": {"M-high": {"insert": {"approve": "tasks"}}}})["M-high"]
+        self.assertTrue(replaced)
+        self.assertFalse(hidden.in_pipeline(pipeline))
+
+    def test_the_planning_prompt_names_a_heading_done_lines_are_found_under(self):
+        [heading] = re.findall(r"heading that is exactly `## ([^`]+)`", contract_text("tasks.md").partition(MARK)[2])
+        self.assertEqual(hidden.done_lines(f"## {heading}\n\n- a\n"), ["a"])
+
+    def test_no_shipped_pipeline_or_profile_cell_has_the_evidence_step(self):
+        empty = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": empty, "WORKSHOP_PROMPTS": empty, "WORKSHOP_REPOS": empty}):
+            built = [load(f.stem) for f in SHIPPED.glob("*.toml")] + [pipeline for _, pipeline, _ in profiles.table({}).values()]
+        self.assertNotIn("evidence", {s["id"] for pipeline in built for s in pipeline["steps"]})
+
     def test_only_a_step_that_proposes_can_learn(self):
         self.rejects({"name": "x", "steps": [agent(learns=True)]}, "learns needs proposes")
         validate({"name": "x", "steps": [agent(learns=True, proposes=True)]})
@@ -49,6 +85,12 @@ class Validate(unittest.TestCase):
             steps = load(f"sweep-{name}")["steps"]
             self.assertTrue(steps[-1]["proposals"])
             self.assertTrue(steps[-2]["read_only"] and steps[-2]["proposes"])
+
+    def test_a_cell_can_insert_the_evidence_step_after_proof(self):
+        steps = profiles.build("M-low", {"insert": {"evidence": "proof"}})["steps"]
+        ids = [s["id"] for s in steps]
+        self.assertEqual(ids[ids.index("proof") + 1], "evidence")
+        self.assertEqual(steps[ids.index("evidence")]["output"], "app-evidence.md")
 
     def test_every_shipped_gate_asks_a_plain_question(self):
         for name in ("gated", "prepare", "sweep-deps", "sweep-docs", "sweep-backlog", "sweep-logs", "sweep-learn"):
@@ -121,8 +163,11 @@ class Validate(unittest.TestCase):
         found = {id: (s.get("model"), s.get("effort"), s.get("advisor", ""), s.get("fresh", False)) for id, s in blocks().items() if s["kind"] == "agent"}
         self.assertEqual(found, {
             "tasks": ("opus", "high", "", False),
+            "acceptance-tests": ("opus", "medium", "", True),
+            "evidence": ("sonnet", "medium", "", True),
             "implement": ("sonnet", "medium", "opus", True),
             "ai-review": ("opus", "high", "", True),
+            "security": ("opus", "high", "", True),
             "pr-text": ("sonnet", "medium", "", True),
             "reply": ("opus", "medium", "", False),
             "requirements": ("opus", "medium", "", True),
@@ -338,6 +383,14 @@ class Prompts(unittest.TestCase):
                 self.assertIn(words, text, name)
             self.assertNotIn("implement.md", text, name)  # it holds the builder's own verdicts
 
+    def test_building_and_fixing_go_up_the_ladder_before_new_code(self):
+        ladder = "Before you write new production code, go up this ladder and take the first rung that does the job: code this repo already has, the standard library, the platform it runs on, a dependency the repo already has, one line of your own, and only then the least new code that works. The ladder is about production code only: it never cuts validation, error handling, security or accessibility, nor any test the change needs. In your report, say which rung each new piece of code stopped at."
+        for name in ("implement.md", "fix.md", "fix-qa.md", "fix-proof.md", "fix-ci.md", "fix-copilot.md", "fix-commit.md"):
+            with self.subTest(name=name):
+                self.assertIn(ladder, prompt_text(name))
+                (self.mine / name).write_text("Do it our way.\n")
+                self.assertNotIn("ladder", prompt_text(name))
+
     def test_the_task_list_says_whether_its_a_bug(self):
         (self.mine / "tasks.md").write_text("Plan it.\n")
         self.assertIn("`Bug: yes` or `Bug: no`", prompt_text("tasks.md"))
@@ -374,6 +427,13 @@ class Prompts(unittest.TestCase):
             for words in ("Write what's wanted, not code", "`**Invariant:**`", "`(needs review)`", "don't guess a `file:line`"):
                 self.assertIn(words, text, name)
             self.assertNotIn("what changes where", text, name)
+
+    def test_the_plans_write_done_as_behaviour_even_with_a_method_of_your_own(self):
+        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md", "draft-plan.md"):
+            (self.mine / name).write_text("Grill them our way.\n")
+            text = prompt_text(name)
+            for words in ("as what a user or a test sees", "beside the value after", "Don't write implementation steps", '"tests pass" lines'):
+                self.assertIn(words, text, name)
 
     def test_prompts_of_your_own_keep_the_sections_workshop_reads(self):
         for name, words in (("implement.md", ("| Criterion | Status | Evidence |", "## Regression test", "## How to revert")), ("pr-text.md", ("`## Testing`", "## How to revert"))):
@@ -420,7 +480,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "premise-reset.md", "same-premise.md", "check-premise.md", "score.md"}:  # the checks and the scorers are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "check-premise.md", "score.md", "visible.md"}:  # the checks and the scorers are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 
@@ -471,6 +531,7 @@ class StepLists(unittest.TestCase):
         self.rejects('steps = ["sweep"]\n', "an agent step needs a prompt")
         self.rejects('steps = ["qa"]\n', "goto names an unknown step: implement")
         self.rejects("steps = []\n", "non-empty")
+        self.rejects('steps = ["implement"]\n[step.implement]\nown = true\n', "`own` is set by workshop")
 
     def test_steps_are_names(self):
         self.rejects('[[steps]]\nid = "build"\nkind = "agent"\nprompt = "implement.md"\n', "steps is a list of step names")
@@ -516,6 +577,42 @@ class Profiles(unittest.TestCase):
     def rules(self, pipeline):
         return {(s["id"], v): r["max"] for s in pipeline["steps"] for v, r in s.get("then", {}).items() if r.get("goto") == "implement" and s["kind"] != "copilot"}
 
+    def test_a_floor_is_a_whole_line_of_its_own(self):
+        for text, floor in (
+            ("profile-floor: M-medium", "M-medium"),
+            ("Why.\r\n\r\n  profile-floor:S-high  \r\nMore.", "S-high"),
+            ("`profile-floor: M-low`", "M-low"),
+            ("{{profile-floor: L-low}}", "L-low"),
+            ("Profile-Floor: L-high", "L-high"),
+            ("profile-floor: L-low\nprofile-floor: S-high", "L-high"),
+            ("A ticket can ask for one, for example `profile-floor: M-medium`. The delivery then runs it.", ""),
+            ("Write profile-floor: M-medium in the ticket.", ""),
+            ("`profile-floor: M-medium` is how you ask.", ""),
+            ("", ""),
+            ("```\nprofile-floor: M-medium\n```", ""),
+            ("~~~text\nprofile-floor: <cell>\n~~~", ""),
+            ("{code:none}\nprofile-floor: <cell>\n{code}", ""),
+            ("{noformat}\nprofile-floor: L-high\n{noformat}", ""),
+            ("```\nprofile-floor: L-high\n```\nprofile-floor: S-medium", "S-medium"),
+            ("{code}x = 1{code}\nprofile-floor: M-low", "M-low"),
+            ('```\nprint("```")\nprofile-floor: L-high\n```', ""),
+            ('~~~\nprint("~~~")\nprofile-floor: L-high\n~~~', ""),
+            ("````\nx\n```\nprofile-floor: L-high\n````\nprofile-floor: S-medium", "S-medium"),
+            ("~~~~\nx\n~~~\nprofile-floor: L-high\n~~~~", ""),
+            ("```\n```python\nprofile-floor: L-high\n```", ""),
+            ("```\nx\n`````\nprofile-floor: M-low", "M-low"),
+            ("`profile-floor: M-medium` or `x`", ""),
+            ("{{profile-floor: M-medium}} and more {{x}}", ""),
+        ):
+            with self.subTest(text):
+                self.assertEqual(profiles.floor_in(text), floor)
+
+    def test_a_floor_line_that_names_no_cell_raises(self):
+        for line in ("profile-floor: XL-high", "profile-floor: M-meduim", "profile-floor:", "profile-floor: M-medium please", "`profile-floor: m`"):
+            with self.subTest(line):
+                with self.assertRaisesRegex(PipelineError, "names no cell: they are S-low"):
+                    profiles.floor_in(f"Text.\n{line}\n")
+
     def test_the_table_has_nine_cells_that_all_load(self):
         self.assertEqual(tuple(profiles.shipped()), profiles.CELLS)
         for name in profiles.CELLS:
@@ -543,7 +640,75 @@ class Profiles(unittest.TestCase):
     def test_the_high_cells_add_the_approve_gate_after_tasks(self):
         for name in ("M-high", "L-high"):
             ids = [s["id"] for s in load("ticket")["steps"]]
-            self.assertEqual([s["id"] for s in self.cell(name)["steps"]], ids[:1] + ["approve"] + ids[1:])
+            want = ids[:1] + ["approve", "acceptance-tests"] + ids[1:]
+            want.insert(want.index("ai-review") + 1, "security")
+            self.assertEqual([s["id"] for s in self.cell(name)["steps"]], want)
+
+    def test_only_medium_and_high_cells_review_security_and_only_high_ones_get_the_rubric(self):
+        for name in profiles.CELLS:
+            with self.subTest(name):
+                steps = self.cell(name)["steps"]
+                ids = [s["id"] for s in steps]
+                self.assertEqual("security" in ids, not name.endswith("-low"))
+                if "security" in ids:
+                    self.assertEqual(ids[ids.index("ai-review") + 1], "security")
+                want = ["ai-review", "security"] if name.endswith("-high") else []
+                self.assertEqual([s["id"] for s in steps if s.get("rubric") == "high-risk"], want)
+
+    def test_a_blocking_security_finding_goes_back_to_implement_under_the_cells_rounds(self):
+        for name, rounds in (("S-medium", 2), ("L-high", 3)):
+            by = {s["id"]: s for s in self.cell(name)["steps"]}
+            self.assertEqual(by["security"]["verdict"], ["PASS", "CHANGES_NEEDED"])
+            self.assertEqual(by["security"]["then"], {"CHANGES_NEEDED": {"goto": "implement", "max": rounds, "prompt": "fix.md"}})
+
+    THEIRS = 'stage = "Test"\nprompt = "security.md"\nfresh = true\nread_only = true\nverdict = ["PASS", "CHANGES_NEEDED"]\nthen.CHANGES_NEEDED = { goto = "implement", max = 2 }\n'
+
+    def own_security(self, table):
+        """Every cell's security step, where the repo's ticket pipeline lists one of its own."""
+        folder = Path(tempfile.mkdtemp())
+        (folder / "ticket.toml").write_text(f'steps = ["tasks", "implement", "qa", "proof", "ai-review", "security", "open-pr"]\n[step.security]\n{table}')
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):
+            return {name: next(s for s in profiles.build(name, profiles.shipped()[name])["steps"] if s["id"] == "security") for name in profiles.CELLS}
+
+    def test_what_a_repos_own_security_step_sets_wins_in_every_cell(self):
+        for name, step in self.own_security(self.THEIRS + 'model = "sonnet"\neffort = "medium"\ntools = ["Read", "Bash"]\n').items():
+            with self.subTest(name):
+                self.assertEqual((step["model"], step["effort"], step["tools"]), ("sonnet", "medium", ["Read", "Bash"]))
+
+    def test_only_cells_that_add_security_fill_what_a_repos_own_step_left_unset(self):
+        for name, step in self.own_security(self.THEIRS).items():
+            with self.subTest(name):
+                if name.endswith("-low"):
+                    self.assertFalse({"model", "effort", "tools"} & set(step))
+                else:
+                    self.assertEqual((step["model"], step["effort"], step["tools"]), ("opus", "high", blocks()["security"]["tools"]))
+                self.assertEqual((step["own"], step["verdict"], step["then"]["CHANGES_NEEDED"]["goto"]), (True, ["PASS", "CHANGES_NEEDED"], "implement"))
+                self.assertEqual("rubric" in step, name.endswith("-high"))
+
+    def test_a_cell_that_replaces_the_steps_lends_what_it_adds(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "ticket.toml").write_text('steps = ["tasks", "implement", "ai-review", "open-pr"]\n')
+        cell = {"steps": ["tasks", "implement", "ai-review", "security", "open-pr"], "step": {"security": {"prompt": "audit.md"}}}
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):
+            step = next(s for s in profiles.build("S-low", cell)["steps"] if s["id"] == "security")
+        self.assertEqual((step["own"], step["prompt"], step["model"]), (True, "audit.md", "opus"))
+
+    def test_a_repos_command_named_security_is_its_alone_in_every_cell(self):
+        for name, step in self.own_security('stage = "Test"\nkind = "command"\nverdict = ["PASS", "FAILED"]\n').items():
+            with self.subTest(name):
+                self.assertEqual((step["kind"], "rubric" in step, "own" in step), ("command", False, False))
+
+    def test_the_shipped_security_rules_ask_only_for_the_shipped_steps_verdicts(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "security.md").write_text("Check for secrets.\n")
+        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(folder), "WORKSHOP_REPOS": str(folder / "repos")}):
+            text = prompt_text("security.md") + contract_text("decision.md")
+        self.assertTrue(text.startswith("Check for secrets."))
+        self.assertEqual(set(re.findall(r"VERDICT: ([A-Z_]+)", text)), {"PASS", "CHANGES_NEEDED"})
+
+    def test_a_rubric_is_one_workshop_knows(self):
+        with self.assertRaisesRegex(PipelineError, "rubric must be one of"):
+            profiles.build("S-high", {"step": {"ai-review": {"rubric": "gentle"}}})
 
     def test_l_low_builds_on_opus_medium(self):
         by = {s["id"]: s for s in self.cell("L-low")["steps"]}
@@ -573,7 +738,7 @@ class Profiles(unittest.TestCase):
         (repo / ".workshop" / "pipelines" / "ticket.toml").write_text('steps = ["tasks", "implement", "security", "qa", "open-pr", "copilot"]\n[step.security]\nkind = "agent"\nprompt = "tasks.md"\nfresh = true\n[step.qa.then]\nFAILED = { goto = "implement", max = 3 }\n')
         base = load("ticket", repo, "r")
         self.assertEqual(profiles.build("M-low", profiles.shipped()["M-low"], repo, "r"), base)
-        for name, want in (("S-low", ["tasks", "implement", "security", "qa", "open-pr"]), ("M-high", ["tasks", "approve", "implement", "security", "qa", "open-pr", "copilot"])):
+        for name, want in (("S-low", ["tasks", "implement", "security", "qa", "open-pr"]), ("M-high", ["tasks", "approve", "acceptance-tests", "implement", "security", "qa", "open-pr", "copilot"])):
             with self.subTest(name):
                 self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], want)
 
@@ -585,15 +750,22 @@ class Profiles(unittest.TestCase):
         repo = folder / "repo"
         (repo / ".workshop" / "pipelines").mkdir(parents=True)
         ticket = repo / ".workshop" / "pipelines" / "ticket.toml"
-        for steps, refused in ((["implement", "qa", "ai-review", "open-pr"], ("M-high", "L-high")), (["tasks", "approve", "implement", "open-pr"], ())):
+        risky = [n for n in profiles.CELLS if not n.endswith("-low")]
+        tested = ("M-medium", "M-high", "L-medium", "L-high")
+        for steps, refused, why in ((["implement", "qa", "ai-review", "open-pr"], tested, "insert (approve|acceptance-tests) after tasks"), (["tasks", "approve", "implement", "open-pr"], risky, "insert security after ai-review")):
             ticket.write_text(f"steps = {json.dumps(steps)}\n")
             for name in profiles.CELLS:
                 with self.subTest(name, steps=steps):
                     if name in refused:  # the gate approves the tasks, so it's never silently left out
-                        with self.assertRaisesRegex(PipelineError, rf"insert approve after tasks.*profiles\.{name}\]"):
+                        with self.assertRaisesRegex(PipelineError, rf"{why}.*profiles\.{name}\]"):
                             profiles.build(name, profiles.shipped()[name], repo, "r")
                     else:
-                        self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], steps)
+                        want = list(steps)
+                        if name in risky and "ai-review" in want:  # never silently left out either
+                            want.insert(want.index("ai-review") + 1, "security")
+                        if name in tested:
+                            want.insert(want.index("approve" if name.endswith("-high") else "tasks") + 1, "acceptance-tests")
+                        self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], want)
 
     def test_a_malformed_cell_is_a_pipeline_error_and_never_another(self):
         for cell in ({"step": {"tasks": "x"}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": {"goto": "implement"}}}}}, {"rounds": 2, "step": {"qa": {"then": {"FAILED": 3}}}}, {"drop": "copilot"}, {"insert": {"approve": "nowhere"}}, {"steps": ["tasks"], "drop": ["tasks"]}):
