@@ -308,6 +308,26 @@ class Several(unittest.TestCase):
         self.assertTrue((self.intents / "claimed" / "add-search.md").exists())
         self.assertFalse((self.intents / "held" / "add-search.md").exists())
 
+    def test_a_tick_claims_your_intent_and_keeps_a_held_proposal_of_the_same_name(self):
+        (self.intents / "held").mkdir()
+        (self.intents / "held" / "add-search.md").write_text("SWEEP text.")
+        (self.intents / "add-search.md").write_text("MINE, edited.")
+        self.start_ready()
+        self.assertEqual((self.intents / "claimed" / "add-search.md").read_text(), "MINE, edited.")
+        self.assertEqual((self.intents / "held" / "add-search.md").read_text(), "SWEEP text.")
+
+    def test_queueing_a_key_with_a_held_proposal_beside_your_intent_refuses_and_changes_nothing(self):
+        from workshop.sources import PrepareSource
+        (self.intents / "held").mkdir()
+        (self.intents / "held" / "add-search.md").write_text("SWEEP text.")
+        (self.intents / "add-search.md").write_text("MINE, edited.")
+        with self.assertRaises(ToolError) as caught:
+            PrepareSource(make_source("r", self.repo, {}), {}).enqueue("md:add-search")
+        self.assertIn(str(self.intents / "held" / "add-search.md"), str(caught.exception))
+        self.assertIn(str(self.intents / "add-search.md"), str(caught.exception))
+        self.assertEqual((self.intents / "held" / "add-search.md").read_text(), "SWEEP text.")
+        self.assertEqual((self.intents / "add-search.md").read_text(), "MINE, edited.")
+
     def test_prepare_still_files_ready_work_into_the_inbox(self):
         make_source("r", self.repo, {}).create("Add search", "Why.", into="md")
         self.assertTrue((self.intents / "add-search.md").exists())

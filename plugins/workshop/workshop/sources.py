@@ -772,9 +772,13 @@ class MarkdownSource:
         return Ticket(key, heading[1] if heading else key, body, str(self._file(key)))
 
     def release(self, key: str) -> None:
-        """Move a held proposal up into the folder, which is what makes it ready."""
-        if (held := self.folder / "held" / f"{key}.md").exists():
+        """Move a held proposal up into the folder, which is what makes it ready. An intent of that name already there stays as it is, and the proposal stays held."""
+        if (held := self.folder / "held" / f"{key}.md").exists() and not (self.folder / f"{key}.md").exists():
             shutil.move(held, self.folder / f"{key}.md")
+
+    def held_beside(self, key: str) -> bool:
+        """A held proposal and an intent of the same name, which release won't choose between."""
+        return (self.folder / "held" / f"{key}.md").exists() and (self.folder / f"{key}.md").exists()
 
     def claim(self, key: str) -> None:
         self.release(key)  # starting a held proposal by its key is you triaging it
@@ -1115,7 +1119,9 @@ class PrepareSource:
 
     def enqueue(self, key: str) -> None:
         if isinstance(inbox := owner(self.ticket, self._key(key))[0], MarkdownSource):
-            inbox.release(owner(self.ticket, self._key(key))[1])  # queueing a held proposal is you triaging it, or nothing would build it
+            if inbox.held_beside(name := owner(self.ticket, self._key(key))[1]):
+                raise ToolError(f"{inbox.folder / 'held' / f'{name}.md'} and {inbox.folder / f'{name}.md'} are both there: close or rename one, and nothing was queued")
+            inbox.release(name)  # queueing a held proposal is you triaging it, or nothing would build it
         if label := getattr(owner(self.ticket, self._key(key))[0], "label", ""):  # a folder of intent files has no queue to join
             self.ticket.tag(self._key(key), label)
         if take := getattr(self.ticket, "take", None):
