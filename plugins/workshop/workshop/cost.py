@@ -68,6 +68,10 @@ def refused(folder: Path, since: float) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+# The wordings of a refusal: a Bash deny rule, a file tool's deny rule, and a Bash path check, which names the path in full.
+REFUSALS = re.compile(r"^Permission to use |File is in a directory that is denied by your permission settings| was blocked by a deny rule")
+
+
 def _result_text(content: object) -> str:
     return content if isinstance(content, str) else plain(content)
 
@@ -97,10 +101,13 @@ def touched(folder: Path, since: float, until: float, spots: list[str], codes: s
                 elif block.get("type") == "tool_result":
                     said = _result_text(block.get("content"))
                     label, named = calls.get(key, ("output", False))
-                    denied = bool(block.get("is_error")) and said.startswith("Permission to use")
+                    denied = bool(block.get("is_error")) and REFUSALS.search(said) is not None
                     if named:
                         (refused if denied else reached)[key] = label
-                    elif since <= at <= until and not denied:
+                    elif since <= at <= until and denied:
+                        if spots[0] in said:  # a call that didn't name the folder, refused by a check that did
+                            refused[key] = label
+                    elif since <= at <= until:
                         if spots[0] in said:
                             reached[key] = label
                         elif found := {code for code in codes if code in said}:

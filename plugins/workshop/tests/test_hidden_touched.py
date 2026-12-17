@@ -78,6 +78,20 @@ class Scanned(unittest.TestCase):
         denied = f"Permission to use Bash with command {command} has been denied."
         self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", denied, error=True)]), ([], [f"Bash: {command}"]))
 
+    def test_a_call_a_file_tool_rule_refused_is_marked_so(self):
+        said = "<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>"
+        for tool, given in (("Write", {"file_path": f"{HIDDEN}/tree/t.py", "content": "x"}), ("Read", {"file_path": f"{HIDDEN}/tree/t.py"})):
+            self.assertEqual(self.scan([call("a", tool, **given), output("a", said, error=True)]), ([], [f"{tool}: {HIDDEN}/tree/t.py"]), tool)
+
+    def test_a_call_that_didnt_name_the_folder_but_a_path_check_refused_is_marked_so(self):
+        command = "cp x ../*/hid*/tree/"
+        said = f"cp to '{HIDDEN}/tree/' was blocked by a deny rule."
+        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", said, error=True)]), ([], [f"Bash: {command}"]))
+
+    def test_a_refusal_that_doesnt_name_the_folder_is_not_flagged(self):
+        said = "Permission to use Bash with command rm -rf x has been denied."
+        self.assertEqual(self.scan([call("a", "Bash", command="rm -rf x"), output("a", said, error=True)]), ([], []))
+
     def test_a_call_outside_the_window_is_left_for_its_own_round(self):
         self.assertEqual(self.scan([call("a", "Bash", minute=30, command=f"cat {HIDDEN}/x"), output("a", "", minute=30)], until=600), ([], []))
 
@@ -97,6 +111,41 @@ class AtBase(unittest.TestCase):
             subprocess.run(["git", "commit", "-qm", "x"], cwd=work, check=True)
             with mock.patch.object(Tools, "fork_point", return_value="HEAD"):
                 self.assertEqual(Tools()._at_base(work, "main", {"assert same_line_in_base()", "assert only_in_a_hidden_test()"}), {"assert same_line_in_base()"})
+
+
+class Wired(unittest.TestCase):
+    """The real `Tools.hidden_touched`, on a throwaway home, run folder, git repo and transcript."""
+
+    BASE = "    assert already_in_the_base_branch(1)"
+    PLAN = "    assert quoted_in_the_plan_itself(2)"
+    HIDDEN = "    assert only_in_a_hidden_test(3)"
+
+    def test_each_way_of_reaching_the_tests_is_flagged_and_the_public_lines_are_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, work = Path(tmp) / "home", Path(tmp) / "work"
+            folder = home / ".local" / "runs" / "r" / "hidden-tests"
+            (folder / "tree").mkdir(parents=True)
+            (folder / "tree" / "test_x.py").write_text("\n".join([self.BASE, self.PLAN, self.HIDDEN]) + "\n", encoding="utf-8")
+            work.mkdir()
+            for step in (["init", "-q"], ["config", "user.email", "a@b"], ["config", "user.name", "a"]):
+                subprocess.run(["git", *step], cwd=work, check=True)
+            (work / "base.py").write_text(self.BASE + "\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-qm", "x"], cwd=work, check=True)
+            (work / "copy.py").write_text(self.HIDDEN + "\n", encoding="utf-8")  # a copy in the worktree doesn't make the line public
+            subprocess.run(["git", "add", "."], cwd=work, check=True)
+            config = Path(tmp) / "claude"
+            with mock.patch.dict("os.environ", {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(config)}), mock.patch.object(Tools, "fork_point", return_value="HEAD"):
+                transcripts = cost.transcripts(work)
+                transcripts.mkdir(parents=True)
+                tilde = "~/.local/runs/r/hidden-tests/tree/test_x.py"
+                (transcripts / "s.jsonl").write_text("\n".join(map(json.dumps, [
+                    call("a", "Bash", command=f"cat {tilde}"), output("a", ""),
+                    call("b", "Bash", command="cat hid*/tree/*"), output("b", self.HIDDEN.strip()),
+                    call("c", "Bash", command="cat plan base"), output("c", f"{self.PLAN.strip()}\n{self.BASE.strip()}"),
+                ])), encoding="utf-8")
+                reached, refused = Tools().hidden_touched(work, START, START + 3600, folder, self.PLAN, "main")
+            self.assertEqual((reached, refused), ([f"Bash: cat {tilde}", "Bash: cat hid*/tree/*"], []))
 
 
 class Flagged(Written):
