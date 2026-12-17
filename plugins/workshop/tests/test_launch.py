@@ -843,6 +843,10 @@ class BeginByProfile(unittest.TestCase):
         call, event = self.begin(label="S")
         self.assertEqual((event.kwargs["cell"], event.kwargs["sized_by"], call.kwargs["budget"]), ("S-low", "label", 5))
 
+    def test_a_repo_with_its_own_pipeline_writes_no_hidden_tests(self):
+        call, _ = self.begin({"pipeline": "ticket"}, sized="L", rated="high")
+        self.assertNotIn("acceptance-tests", self.steps(call))
+
     def test_the_risk_logged_at_prepare_wins_over_the_label(self):
         _, event = self.begin(sized="L", rated="low", risk_label="high")
         self.assertEqual((event.kwargs["cell"], event.kwargs["rated_by"]), ("L-low", "prepare"))
