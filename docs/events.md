@@ -816,6 +816,15 @@ The watch stopped answering one thread on a PR. Since 2026-12-04.
 
 A finished run's worktree and workspace were removed. Since 2026-11-01.
 
+## `unanswered`
+
+herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `reason` | always |  | why, as text |
+
 ## `unparked`
 
 A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step. Since 2026-12-01.

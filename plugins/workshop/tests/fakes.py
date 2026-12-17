@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop.shell import ToolError  # noqa: E402
+from workshop.shell import ToolError, Unanswered  # noqa: E402
 from workshop.sources import MARKER, Ticket  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import Conflict  # noqa: E402
@@ -171,6 +171,7 @@ class FakeTools:
         self.marked = {}
         self.talks, self.focused = [], ""
         self.behind, self.ci_started = 0, []
+        self.unanswered, self.at_work = set(), set()  # agents whose lookup fails, and panes holding an agent at work
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
         self.copilot_on = True
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
@@ -498,7 +499,12 @@ class FakeTools:
         return list(self.left.get(mark, []))
 
     def agent_status(self, name):
+        if name in self.unanswered:
+            raise Unanswered(f"Can't tell whether agent {name} is alive. herdr agent get failed")
         return self.statuses.get(name, "gone")
+
+    def pane_agent_active(self, pane):
+        return pane in self.at_work
 
     def screen(self, pane):
         return self.screens.get(pane, "")

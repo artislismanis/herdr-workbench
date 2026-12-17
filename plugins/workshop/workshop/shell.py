@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -21,6 +22,10 @@ RESOLV = Path("/etc/resolv.conf")
 
 class ToolError(RuntimeError):
     pass
+
+
+class Unanswered(ToolError):
+    """A lookup that got no answer, which is not the same as the answer no. The run is left as it was, to ask again next tick."""
 
 
 class Offline(ToolError):
@@ -90,7 +95,19 @@ def _run_bounded(argv: tuple[str, ...], cwd: Path | str | None, stdin: str | Non
         return subprocess.CompletedProcess(argv, process.returncode, out.read(), err.read())
 
 
+def herdr_socket() -> str:
+    """The server workshop's runs live on. Never taken from the environment: a herdr started for a test would otherwise steer every call."""
+    return str(Path.home() / ".config/herdr/herdr.sock")
+
+
+def herdr_run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+    """subprocess.run for a herdr command, pinned to herdr_socket()."""
+    return subprocess.run(argv, **kwargs, env={**os.environ, "HERDR_SOCKET_PATH": herdr_socket()})
+
+
 def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None, timeout: float | None = None) -> str:
+    if argv[0] == "herdr":
+        env = {**(os.environ if env is None else env), "HERDR_SOCKET_PATH": herdr_socket()}
     for tried in range(1, GH_TRIES + 1):
         try:
             if timeout is None:
