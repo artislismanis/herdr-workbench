@@ -114,6 +114,7 @@ class Keys(unittest.TestCase):
         engine.throttle.hold_new.return_value = ""
         engine.throttle.pace.return_value = {"5h": (10, 3600)}
         engine.choices = lambda found: Engine.choices(engine, found)
+        engine.targets = lambda found: Engine.targets(engine, found)
         self.board = Board(engine, {"repos": {}}, lambda: 500.0)
 
     def tap(self, x, y, width):
@@ -1192,6 +1193,37 @@ class Keys(unittest.TestCase):
         self.board.reload()
         self.board.tab = DELIVERY
         return found
+
+    def test_a_change_at_a_gate_can_go_back_to_a_step_you_choose(self):
+        steps = [{"id": "tasks", "kind": "agent"}, {"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci", "then": {"FAILED": {"goto": "implement"}}}]
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=2, reason="Push the fix?"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = DELIVERY
+        for moves, sent in (([], ("reject", "1", "Rethink it")), ([curses.KEY_DOWN], ("reject", "1", "--to", "tasks", "Rethink it"))):
+            self.board.press(ord("a"))
+            self.type_in("Rethink it")
+            self.board.press(10)
+            self.assertEqual(self.board.asking.question, "Send it back to which step?")
+            self.assertEqual([label for label, _, _ in self.board.asking.options], ["implement, as usual", "tasks"])
+            for key in moves:
+                self.board.press(key)
+            self.assertEqual(self.sent(), sent)
+            self.board.pending.clear()
+
+    def test_leaving_the_step_picker_keeps_your_words_on_the_reject_card(self):
+        steps = [{"id": "tasks", "kind": "agent"}, {"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci", "then": {"FAILED": {"goto": "implement"}}}]
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=2, reason="Push the fix?"))
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab = DELIVERY
+        self.board.press(ord("a"))
+        self.type_in("Rethink it")
+        self.board.press(10)
+        self.board.press(27)
+        self.assertIsNone(self.board.asking)
+        self.board.press(ord("a"))
+        self.assertEqual((self.board.asking.command, self.board.typed), ("reject", "Rethink it"))
 
     def test_a_gate_shows_what_youre_deciding(self):
         found = self.at_gate()

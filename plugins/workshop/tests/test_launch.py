@@ -21,7 +21,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
-from workshop.launch import budget_for  # noqa: E402
+from workshop.launch import adrs_for, budget_for  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
@@ -703,6 +703,13 @@ class WatchSettings(unittest.TestCase):
         for table, name in (({"watch": "yes"}, "watch must"), ({"watch": 1}, "watch must"), ({"watch_days": 0}, "watch_days"), ({"watch_days": 1.5}, "watch_days"), ({"watch_days": True}, "watch_days"), ({"watch_days": "7"}, "watch_days")):
             with self.subTest(table=table):
                 self.assertIn(f"repos.r.{name}", bad_watch({"repos": {"r": table}}))
+
+    def test_decisions_is_a_boolean_off_by_default(self):
+        for table, on in (({}, False), ({"decisions": False}, False), ({"decisions": True}, True)):
+            self.assertEqual(bad_watch({"repos": {"r": table}}), "")
+            self.assertEqual(adrs_for({"repos": {"r": table}})(mock.Mock(repo="r")), on)
+        for value in ("yes", 1):
+            self.assertEqual(bad_watch({"repos": {"r": {"decisions": value}}}), "repos.r.decisions must be true or false")
 
     def test_bots_are_a_list_of_logins(self):
         self.assertEqual(bad_watch({"repos": {"r": {"bots": ["copilot-pull-request-reviewer"]}}}), "")
