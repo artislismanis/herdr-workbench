@@ -70,13 +70,14 @@ intents = "~/intents/my-notes"   # required for markdown. *.md here are queued; 
 # prefix, such as gh:301 or md:dark-mode, so finish a repo's live runs before you switch it. README: Several sources
 # [repos.my-tool]
 # path = "~/src/my-tool"
+# sweep_into = "md"           # a source's prefix. Sweeps file their proposals there; default: the first source listed. A Markdown inbox holds them in held/ until you move one up to build it
 # [[repos.my-tool.sources]]
 # provider = "github"         # required: github, jira or markdown
 # [[repos.my-tool.sources]]
 # provider = "markdown"
 # intents = "~/intents/my-tool"
 # prefix = "md"               # default gh, jira or md. Lower-case letters and digits, and unique in the repo
-# pipeline = "gated"          # default: the repo's pipeline, or its profile table. This source's tickets run this one instead
+# pipeline = "gated"          # default: the repo's pipeline, or its profile table. This source's tickets run this one instead. "gated" stops the build after tasks
 # # label and skip_statuses can be set here too, where they differ from the repo's
 
 # ── Jira ─────────────────────────────────────────────────────────────────────────────────────────

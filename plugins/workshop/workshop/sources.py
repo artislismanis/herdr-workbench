@@ -728,22 +728,30 @@ class MarkdownSource:
     def ready(self) -> list[str]:
         return sorted(p.stem for p in self.folder.glob("*.md"))
 
+    def triage(self) -> list[str]:
+        """Proposals waiting in held/ for you to triage. Moving one up into the folder makes it ready."""
+        return sorted(p.stem for p in (self.folder / "held").glob("*.md"))
+
     def closed(self, key: str) -> bool:
         return False  # moving a file out of claimed/ isn't a signal anyone sends
 
     def has(self, key: str) -> bool:
         """Matched against the files there, as an idea's words can't safely make a path."""
-        return any(path.stem == key for pattern in ("*.md", "claimed/*.md") for path in self.folder.glob(pattern))
+        return any(path.stem == key for pattern in ("*.md", "claimed/*.md", "held/*.md") for path in self.folder.glob(pattern))
 
     def backlog(self) -> list[Item]:
-        return [Item(key, self.get(key).title, [], True, str(self.folder / f"{key}.md")) for key in self.ready()]
+        ready = [Item(key, self.get(key).title, [], True, str(self.folder / f"{key}.md")) for key in self.ready()]
+        # Held proposals are listed so a sweep doesn't propose them again, but they aren't queued: nothing will build them until you move them.
+        return ready + [Item(key, self.get(key).title, [], False, str(self._file(key))) for key in self.triage()]
 
     def _claimed(self, key: str) -> Path:
         return self.folder / "claimed" / f"{key}.md"
 
     def _file(self, key: str) -> Path:
-        path = self._claimed(key)
-        return path if path.exists() else self.folder / f"{key}.md"
+        for path in (self._claimed(key), self.folder / f"{key}.md", self.folder / "held" / f"{key}.md"):
+            if path.exists():
+                return path
+        return self.folder / f"{key}.md"
 
     def body(self, key: str) -> str:
         return self._file(key).read_text(encoding="utf-8")
@@ -751,9 +759,18 @@ class MarkdownSource:
     def rewrite(self, key: str, text: str) -> None:
         self._file(key).write_text(text, encoding="utf-8")
 
-    def create(self, title: str, body: str) -> str:
-        key = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
-        (self.folder / f"{key}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
+    def create(self, title: str, body: str, hold: bool = False) -> str:
+        """With hold, the file waits in held/ instead of being ready work."""
+        stem = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        if not stem:
+            raise ToolError(f"{title!r} has no letters or digits to name a file by")
+        key, n = stem, 1
+        while self.has(key):  # a title that matches an intent already there must not overwrite it
+            n += 1
+            key = f"{stem}-{n}"
+        where = self.folder / "held" if hold else self.folder
+        where.mkdir(exist_ok=True)
+        (where / f"{key}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
         return key
 
     def close(self, key: str, why: str) -> None:
@@ -774,7 +791,19 @@ class MarkdownSource:
         heading = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
         return Ticket(key, heading[1] if heading else key, body, str(self._file(key)))
 
+    def release(self, key: str) -> None:
+        """Move a held proposal up into the folder, which is what makes it ready. An intent of that name already there or claimed stays as it is, and the proposal stays held."""
+        if (held := self.folder / "held" / f"{key}.md").exists() and not self.held_beside(key):
+            shutil.move(held, self.folder / f"{key}.md")
+
+    def held_beside(self, key: str) -> bool:
+        """A held proposal and an intent of the same name, in the folder or claimed, which release won't choose between."""
+        return (self.folder / "held" / f"{key}.md").exists() and ((self.folder / f"{key}.md").exists() or self._claimed(key).exists())
+
     def claim(self, key: str) -> None:
+        self.release(key)  # starting a held proposal by its key is you triaging it
+        if self._claimed(key).exists() and not (self.folder / f"{key}.md").exists():
+            return  # a restart: it was claimed before, and that file is the intent
         self._claimed(key).parent.mkdir(exist_ok=True)
         shutil.move(self.folder / f"{key}.md", self._claimed(key))
 
@@ -1111,6 +1140,10 @@ class PrepareSource:
         return found
 
     def enqueue(self, key: str) -> None:
+        if isinstance(inbox := owner(self.ticket, self._key(key))[0], MarkdownSource):
+            if inbox.held_beside(name := owner(self.ticket, self._key(key))[1]):
+                raise ToolError(f"{inbox.folder / 'held' / f'{name}.md'} and {inbox.folder / f'{name}.md'} are both there: close or rename one, and nothing was queued")
+            inbox.release(name)  # queueing a held proposal is you triaging it, or nothing would build it
         if label := getattr(owner(self.ticket, self._key(key))[0], "label", ""):  # a folder of intent files has no queue to join
             self.ticket.tag(self._key(key), label)
         if take := getattr(self.ticket, "take", None):
@@ -1149,8 +1182,8 @@ class PrepareSource:
 class SweepSource:
     """A scheduled look at a repo. It has no ticket of its own, so its brief is the backlog, and what it proposes goes through act, on your go."""
 
-    def __init__(self, tickets: EditableSource, name: str, declined: list[str]) -> None:
-        self.tickets, self.name, self.declined = tickets, name, declined
+    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "") -> None:
+        self.tickets, self.name, self.declined, self.into = tickets, name, declined, into  # into: the prefix of the source a proposal is filed in
 
     def _all(self) -> list[Item]:
         items = self.tickets.backlog()
@@ -1159,23 +1192,29 @@ class SweepSource:
             raise ToolError(together(failed))
         return items
 
-    def _open(self) -> list[Item]:
-        return [item for item in self._all() if not item.queued]  # queued work is yours, so a sweep can't reach it
-
     def out_of_reach(self, key: str) -> str:
         """Why a ticket can't be touched, or nothing."""
         found = next((item for item in self._all() if item.key == key), None)
         if found is None:
             return "it's no longer open, or it's claimed"
-        return "it's queued" if found.queued else ""
+        if found.queued:
+            return "it's queued"
+        tickets, bare = owner(self.tickets, key)
+        # A comment on a held proposal would go to a log you don't triage from, so it's left for you.
+        return "it's held for you to triage" if isinstance(tickets, MarkdownSource) and (tickets.folder / "held" / f"{bare}.md").exists() else ""
 
     def get(self, key: str) -> Ticket:
-        tickets = [f"- {item.key}: {item.title}" for item in self._open()] or ["None."]
+        # Queued work is yours, so a sweep can't reach it, but it's listed so that it isn't proposed again.
+        tickets = [f"- {item.key}: {item.title}{' (queued)' if item.queued else ''}" for item in self._all()] or ["None."]
         declined = [f"- {title}" for title in self.declined] or ["None."]
         return Ticket(key, f"{self.name} sweep", "\n".join(["Open tickets:", *tickets, "", "Declined before:", *declined]))
 
     def create(self, title: str, body: str) -> str:
-        return self.tickets.create(title, f"{body}\n\nProposed by workshop's {self.name} sweep.")
+        text = f"{body}\n\nProposed by workshop's {self.name} sweep."
+        if isinstance(self.tickets, MultiSource):
+            return self.tickets.create(title, text, into=self.into, hold=True)
+        # A proposal in a Markdown inbox waits there for you to triage, as you've said yes to filing it, not to building it.
+        return self.tickets.create(title, text, hold=True) if isinstance(self.tickets, MarkdownSource) else self.tickets.create(title, text)
 
     def close_ticket(self, key: str, why: str) -> None:
         self.tickets.close(key, why)
@@ -1228,11 +1267,12 @@ def _prefix(entry: dict[str, Any]) -> str:
 
 
 def bad_sources(name: str, repo: dict[str, Any]) -> str:
-    """What's wrong with a repo's sources, or nothing."""
+    """What's wrong with a repo's list of sources, or nothing."""
+    into = repo.get("sweep_into")
     if "intents" in repo and not isinstance(repo["intents"], str):  # Path() of a list or number would crash later
         return f"repos.{name}.intents must be a folder path"
     if "sources" not in repo:
-        return ""
+        return f"repos.{name}.sweep_into needs sources, as a single source has nowhere to choose" if into is not None else ""
     if "source" in repo:
         return f"repos.{name} takes source or sources, not both"
     entries = repo["sources"]
@@ -1255,6 +1295,8 @@ def bad_sources(name: str, repo: dict[str, Any]) -> str:
             return f"repos.{name}.sources: {prefix} needs intents"
         if not isinstance(entry.get("pipeline", ""), str):
             return f"repos.{name}.sources: {prefix}'s pipeline must be a name"
+    if into is not None and into not in seen:
+        return f"repos.{name}.sweep_into must be one of the sources' prefixes: {', '.join(sorted(seen))}"
     return ""
 
 
@@ -1311,10 +1353,11 @@ class MultiSource:
     def backlog(self) -> list[Item]:
         return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: source.backlog())]
 
-    def create(self, title: str, body: str) -> str:
-        """In the first source listed."""
-        prefix = next(iter(self.tables))
-        return self.key(prefix, self.child(prefix).create(title, body))
+    def create(self, title: str, body: str, into: str = "", hold: bool = False) -> str:
+        """In the source `into` names, or the first one listed. With hold, a Markdown source keeps it from being ready work."""
+        prefix = into or next(iter(self.tables))
+        child = self.child(prefix)
+        return self.key(prefix, child.create(title, body, hold=True) if hold and isinstance(child, MarkdownSource) else child.create(title, body))
 
     def get(self, key: str) -> Ticket:
         source, bare = self.owner(key)
