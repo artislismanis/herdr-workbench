@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import time
@@ -70,10 +71,25 @@ def write_private(path: Path, text: str) -> None:
         out.write(text)
 
 
+def _run_bounded(argv: tuple[str, ...], cwd: Path | str | None, stdin: str | None, env: dict[str, str] | None, timeout: float) -> subprocess.CompletedProcess[str]:
+    """subprocess.run with a limit that also kills what the command started, as a timeout alone kills only the command."""
+    with subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True) as process:
+        try:
+            out, err = process.communicate(stdin, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(argv, process.returncode, out, err)
+
+
 def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None, timeout: float | None = None) -> str:
     for tried in range(1, GH_TRIES + 1):
         try:
-            done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True, text=True, env=env, timeout=timeout)
+            if timeout is None:
+                done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True, text=True, env=env)
+            else:
+                done = _run_bounded(argv, cwd, stdin, env, timeout)
         except subprocess.TimeoutExpired:
             raise ToolError(f"{argv[0]} {argv[1] if len(argv) > 1 else ''} ran past {timeout:g} seconds") from None
         offline = done.returncode != 0 and argv[0] == "gh" and bool(OFFLINE.search(done.stderr))

@@ -3,8 +3,10 @@ import contextlib
 import io
 import json
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -133,6 +135,17 @@ class Command(unittest.TestCase):
         self.script.unlink()
         with self.assertRaisesRegex(ToolError, "r source cmd: "):
             self.child().ready()
+
+    def test_a_timeout_kills_what_the_script_started_too(self):
+        (self.root / "hang").write_text("")
+        self.script.write_text(SCRIPT.replace("sleep 30", "sleep 31.7"))  # a child of the shell, found by its odd length
+        with mock.patch("workshop.sources.COMMAND_LIMIT", 0.5), self.assertRaisesRegex(ToolError, "ran past"):
+            self.child().ready()
+        for _ in range(50):
+            if subprocess.run(["pgrep", "-f", "sleep 31.7"], capture_output=True).returncode != 0:
+                break
+            time.sleep(0.1)
+        self.assertNotEqual(subprocess.run(["pgrep", "-f", "sleep 31.7"], capture_output=True).returncode, 0)
 
     def test_a_bad_command_source_leaves_the_other_starting_and_says_why(self):
         (self.root / "out.txt").write_text("oops")
