@@ -180,7 +180,7 @@ class StaleMerge(unittest.TestCase):
 
     def test_a_second_go_merges_past_a_check_that_never_reran(self):
         self.engine.store.read.return_value = {self.URL: {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": ["ci", "evals"], "since": 1000.0, "rounds": 1, "run": ""}}
-        self.engine.clock.return_value = 1400.0
+        self.engine.clock.return_value = 1000.0 + CI_SETTLE
         self.engine.tools.checks.return_value = ("update12", [{"name": "ci", "state": "SUCCESS", "link": ""}])
         self.engine.tools.parents.return_value = ["head1234", "base1"]
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}

@@ -199,7 +199,6 @@ ENVIRONMENTS = {"main": "prod", "master": "prod", "dev": "preprod", "preprod": "
 NO_STEPS = {"none", "n/a", "nothing", "no"}
 CI_SETTLE = 90  # seconds after a push or rerun before the checks count, so ones that haven't registered yet don't read as passed or failed
 READY_POLL = 10  # seconds between looks for a check that marking a draft ready starts, for up to CI_SETTLE
-CI_RERUN_WINDOW = 5 * 60  # seconds after a branch is updated in which each check the approved commit had is waited for. Some only run when a PR is marked ready or labelled, so never rerun
 PROD_CHECK = 30 * 60  # seconds between looks for a preprod merge in prod, as each look fetches and diffs
 CI_MINUTES = 60
 COPILOT_MINUTES = 20
