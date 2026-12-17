@@ -69,7 +69,8 @@ def _sent_back(run: Run) -> str:
     if sender is None:
         return ""
     rule = next((r for r in sender.get("then", {}).values() if r.get("goto") == run.reworking[1] and "max" in r), None)
-    return f"Sent back by {sender['id']}" + (f", round {run.loops.get(sender['id'], 0)} of {rule['max']}" if rule else "") + "."
+    done = int(run.reworking[2]) if len(run.reworking) > 2 and run.reworking[2] else run.loops.get(sender["id"], 0)  # kept with the sender, as a person stepping in clears the count
+    return f"Sent back by {sender['id']}" + (f", round {done} of {rule['max']}" if rule and done else "") + "."
 
 
 def _state(run: Run) -> str:
@@ -98,15 +99,18 @@ def text(run: Run, folder: Path) -> str:
             lines.append(f"Why: {reason}")
         if run.reworking and (note := _sent_back(run)):
             lines.append(note)
-    ran = [s["id"] for s in steps if s["id"] in run.ran]
-    later = [s["id"] for s in steps[: _end(run)] if s["id"] not in run.ran]
+    started = bool(run.phase) or run.status in ("waiting", "parked") or bool(run.wake_at)  # a step under way, stopped partway or waiting has begun
+    kept = run.ran or [s["id"] for s in steps[: run.step]]  # a run saved before `ran` was kept has it from where it is
+    ran = [s["id"] for s in steps if s["id"] in kept]
+    later = [s["id"] for s in steps[: _end(run)] if s["id"] not in kept and not (s is step and started)]
+    writers = [s["id"] for s in steps[: _end(run)] if s["kind"] == "agent" and not s.get("read_only")]
     if step is not None and ran:
         lines.append("Already run: " + ", ".join(f"`{one}`" for one in ran) + ".")
     if step is not None and later:
         lines.append("Not run yet: " + ", ".join(f"`{one}`" for one in later) + ".")
-    if step is not None and "implement" in later:
-        lines.append("Nothing has been built yet: `implement` hasn't run, so the code is as the run found it.")
-    lines.append(f"Last result: `{run.last[0]}` {run.last[1]}." if run.last else "Last result: none yet.")
+    if step is not None and writers and not any(one in kept or step["id"] == one and started for one in writers):
+        lines.append(f"Nothing has been built yet: `{writers[0]}` hasn't started, so the code is as the run found it.")
+    lines.append(f"Last result: `{run.last[0]}` {run.last[1]}." if run.last else "Last result: not kept for this run." if kept else "Last result: none yet.")
     if step is not None:
         lines += ["", f"Where each result of `{step['id']}` goes:", ""]
         verdicts = step.get("verdict") or FAILS.get(step["kind"], [])

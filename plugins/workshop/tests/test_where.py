@@ -343,6 +343,105 @@ class NamesNoPath(unittest.TestCase):
         self.assertEqual((run / where.WHERE).read_text(), where.text(walk.stop("failed-qa", run.resolve()), run.resolve()))
 
 
+class Recorded(unittest.TestCase):
+    """What the engine records where it acts, not what the tests set by hand."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+
+    def start(self, pipeline="ticket"):
+        return self.engine.start("r", "7", self.root, "main", load(pipeline), self.source)
+
+    def at(self, run, step, **fields):
+        run.step, run.phase = run.index_of(step), ""
+        run.ran = [one["id"] for one in run.pipeline["steps"][: run.step]]
+        for name, value in fields.items():
+            setattr(run, name, value)
+        self.engine.save(run)
+        return run
+
+    def ended_with(self, run, verdict):
+        report = self.engine.store.files(run) / f"{run.current['id']}.md"
+        report.write_text(f"VERDICT: {verdict}\n")
+        self.engine._step_done(run, run.current, report, verdict)
+        self.engine.save(run)
+        return run
+
+    def by_hand(self, run):
+        """The pass itself, stopped before the next step is run, which the fakes would fail."""
+        self.engine.advance = lambda run: run
+        run = self.engine.accept(run)
+        self.engine.save(run)
+        return run
+
+    def test_a_first_implement_that_is_working_or_parked_does_not_say_nothing_is_built(self):
+        run = self.at(self.start(), "implement", phase="prompted", status="running")
+        text = read(self.engine, run)
+        self.assertIn("Now: `implement`, working.", text)
+        self.assertNotIn("Nothing has been built", text)
+        self.assertNotIn("Not run yet: `implement`", text)
+        self.engine._park(run, "implement ran past its time limit.")
+        self.engine.save(run)
+        self.assertNotIn("Nothing has been built", read(self.engine, run))
+
+    def test_a_question_in_the_first_round_does_not_say_nothing_is_built(self):
+        run = self.at(self.start(), "implement", phase="prompted", status="waiting", reason="Which one?")
+        self.assertNotIn("Nothing has been built", read(self.engine, run))
+
+    def test_reply_after_fixed_does_not_say_nothing_is_built(self):
+        run = self.ended_with(self.start("reply"), "FIXED")
+        self.assertNotIn("Nothing has been built", read(self.engine, run))
+
+    def test_a_step_passed_by_hand_is_recorded_as_run(self):
+        run = self.at(self.start(), "implement", phase="prompted", status="parked", reason="implement ran past its time limit.")
+        run = self.by_hand(run)
+        self.assertEqual(run.last, ["implement", "passed by hand"])
+        self.assertIn("implement", run.ran)
+        text = read(self.engine, run)
+        self.assertIn("Last result: `implement` passed by hand.", text)
+        self.assertNotIn("Nothing has been built", text)
+
+    def test_a_step_passed_by_hand_ends_its_send_back(self):
+        run = self.at(self.start(), "implement", phase="prompted", status="parked", reason="stopped", reworking=["ai-review", "implement", "1"])
+        run = self.by_hand(run)
+        self.assertNotIn("Sent back by", read(self.engine, run))
+
+    def test_a_rejected_gate_is_the_last_result_and_was_run(self):
+        run = self.at(self.start("reply"), "approve", status="waiting", reason="Is this the right rework?")
+        run = self.engine.reject(run, "no")
+        self.assertEqual(run.last, ["approve", "REJECTED"])
+        text = read(self.engine, run)
+        self.assertIn("Sent back by approve, round 1 of 2.", text)
+        self.assertIn("Last result: `approve` REJECTED.", text)
+        self.assertNotIn("Not run yet: `approve`", text)
+
+    def test_a_run_saved_before_the_record_was_kept_lists_the_steps_before_it_as_run(self):
+        run = self.at(self.start(), "ci", phase="pushed", status="running")
+        run.ran, run.last = [], []
+        self.engine.save(run)
+        text = read(self.engine, run)
+        self.assertIn("Already run: `tasks`, `implement`, `qa`,", text)
+        self.assertNotIn("Not run yet: `tasks`", text)
+        self.assertNotIn("Nothing has been built", text)
+        self.assertNotIn("none yet", text)
+
+    def test_the_round_survives_a_person_clearing_the_count(self):
+        run = self.at(self.start(), "implement", phase="prompted", reworking=["ai-review", "implement", "1"])
+        run.loops = {}
+        self.engine.save(run)
+        self.assertIn("Sent back by ai-review, round 1 of 2.", read(self.engine, run))
+
+    def test_an_answer_in_a_rework_round_keeps_the_round(self):
+        run = self.at(self.start(), "ai-review", phase="prompted")
+        run = self.ended_with(run, "CHANGES_NEEDED")
+        run.phase, run.status, run.reason = "prompted", "waiting", "Which one?"
+        self.engine.save(run)
+        run = self.engine.answer(run, "that one")
+        self.assertIn("Sent back by ai-review, round 1 of 2.", read(self.engine, run))
+
+
 class Kept(unittest.TestCase):
     def test_a_step_that_ends_is_kept_as_the_last_result(self):
         store = Store(Path(tempfile.mkdtemp()))

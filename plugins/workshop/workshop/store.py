@@ -53,7 +53,7 @@ class Run:
     loops: dict[str, int] = field(default_factory=dict)
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
-    reworking: list[str] = field(default_factory=list)  # the [sender, step] of a send-back, until that step ends, for where.md
+    reworking: list[str] = field(default_factory=list)  # the [sender, step, round] of a send-back, until that step ends, for where.md
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
     landed: str = ""  # what became of the PR
@@ -167,6 +167,14 @@ class Run:
     def index_of(self, step_id: str) -> int:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)
 
+    def ended(self, step: str, result: str) -> None:
+        """A step's end, wherever the engine takes it: a verdict, a pass by hand, a rejection or a settled decision. For where.md."""
+        self.last = [step, result]
+        if step not in self.ran:
+            self.ran.append(step)
+        if self.reworking and self.reworking[1] == step:
+            self.reworking = []
+
 
 RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn")
 
@@ -247,11 +255,7 @@ class Store:
 
     def event(self, run: Run, kind: str, /, **fields: Any) -> None:
         if kind == "step" and fields.get("state") == "done":  # saved with the run, which every step end does next
-            run.last = [fields["step"], fields.get("verdict") or "done"]
-            if fields["step"] not in run.ran:
-                run.ran.append(fields["step"])
-            if run.reworking and run.reworking[1] == fields["step"]:
-                run.reworking = []
+            run.ended(fields["step"], fields.get("verdict") or "done")
         self.note(run.repo, run.key, kind, **fields)
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
