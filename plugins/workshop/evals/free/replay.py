@@ -22,13 +22,13 @@ PLUGIN = HERE.parents[1]
 sys.path[:0] = [str(PLUGIN), str(PLUGIN / "tests")]
 
 from fakes import FakeSource, FakeThrottle, FakeTickets, FakeTools  # noqa: E402
-from workshop import __main__ as cli, adr, launch  # noqa: E402
+from workshop import __main__ as cli, adr, launch, reconcile, workstreams  # noqa: E402
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.review import decisions  # noqa: E402
-from workshop.sources import PrepareSource  # noqa: E402
+from workshop.sources import PrepareSource, Ticket, noted  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
-from workshop.tick import check_tickets  # noqa: E402
+from workshop.tick import ask_lead, check_tickets  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 SHIM = HERE / "bin"
@@ -77,6 +77,27 @@ class ReplayTools(FakeTools):
 
 for _name in REAL:
     setattr(ReplayTools, _name, getattr(Tools, _name))
+
+
+class Board(FakeSource):
+    """The tickets of a workstream, as one tracker holds them: each a body, which a note is added to as a real source adds it."""
+
+    def __init__(self, bodies: dict[str, str]) -> None:
+        super().__init__()
+        self.bodies, self.notes = bodies, []
+
+    def __call__(self, name: str, repo: dict[str, Any], jira: dict[str, Any]) -> "Board":  # stands in for make_source
+        return self
+
+    def body(self, key: str) -> str:
+        return self.bodies[key]
+
+    def get(self, key: str) -> Ticket:
+        return Ticket(key, "Title", self.bodies[key])
+
+    def note(self, key: str, origin: str, text: str) -> None:
+        self.bodies[key] = noted(self.bodies[key], origin, text)
+        self.notes.append(key)
 
 
 class Refused(RuntimeError):
@@ -158,6 +179,30 @@ class Case:
             pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] in only]}
         self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url)))
 
+    def seed(self, seed: dict[str, Any]) -> None:
+        """A workstream whose first part has merged, as the engine would have left it: the record, a run for each ticket and the merged event. The pass has been running since long ago."""
+        self.board, self.record = Board(seed["bodies"]), f"{REPO}--{seed['tickets'][0][0]}"
+        workstreams.split(self.engine.store, REPO, [(key, after) for key, after in seed["tickets"]], seed["design"])
+        reconcile.write_state(self.engine, {"since": "2000-01-01T00:00:00Z"})
+        for key, _ in seed["tickets"]:
+            self.sources[key] = self.board
+            run = Run(repo=REPO, key=key, repo_path=str(self.root / "checkout"), base="main", pipeline=load("ticket"), pr="https://github.com/acme/widgets/pull/1" if key == seed["merged"] else "")
+            if key == seed["merged"]:
+                run.merged_by = "someone"
+                for name, text in seed["reports"].items():
+                    (self.engine.store.files(run) / name).write_text(text, encoding="utf-8")
+                self.engine.store.event(run, "merged", by="someone", approved=True)
+            self.engine.save(run)
+
+    def reconcile(self, action: dict[str, Any]) -> None:
+        cfg = {"repos": {REPO: {"path": str(self.root / "checkout"), "source": "github"}}}
+        with mock.patch.object(reconcile, "make_source", self.board):
+            if "reply" in action:
+                self.tools.replies.append(json.dumps(action["reply"]))
+                ask_lead(self.engine, cfg)
+            else:
+                reconcile.decide(self.engine, cfg, *action["answer"].split())
+
     def prepare(self, action: dict[str, Any]) -> None:
         """The design talk about a ticket, up to your yes."""
         key, prep = action["prepare"], f"prep-{action['prepare']}"
@@ -178,6 +223,10 @@ class Case:
             self.adrs = action["decisions"]
         elif "answer" in action:
             self.settle(self.engine.answer(self.load(action["answer"]), action["text"]))
+        elif "seed" in action:
+            self.seed(action["seed"])
+        elif "reconcile" in action:
+            self.reconcile(action["reconcile"])
         elif "tick" in action:
             check_tickets(self.engine)
         elif "merge_listed" in action:
@@ -243,6 +292,8 @@ class Case:
                     right = found == want
                 if not right:
                     wrong.append(f"{key} {what}: wanted {want!r}, got {found!r}")
+        seen = {"log": [f"{e['kind']}: {e['text']}" for e in self.engine.store.read(f"workstreams/{self.record}/record.json")["log"]], "cards": [f"{c['sibling']} {c['state']}" for c in reconcile.read_state(self.engine).get("cards", [])], "notes": self.board.notes} if "workstream" in expect else {}
+        wrong += [f"workstream {what}: wanted {want!r}, got {seen[what]!r}" for what, want in expect.get("workstream", {}).items() if seen[what] != want]
         calls = [" ".join(json.loads(line)["argv"]) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
         for rule in expect.get("gh", []):
             times = sum(call.startswith(rule["call"]) for call in calls)

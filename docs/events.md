@@ -235,6 +235,16 @@ The usage limits began or stopped keeping a run's next step back, or a step they
 |---|---|---|---|
 | `reason` | always |  | why it's held, empty once the hold lifts |
 
+## `hidden_touched`
+
+An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step whose agent did |
+| `reached` | always |  | the first line of each call that got through, with its tool |
+| `refused` | always |  | the same for each call the settings refused |
+
 ## `hooks_accepted`
 
 You retried a run parked over changed hooks, which accepts them for that run. Since 2026-11-29.
@@ -473,6 +483,7 @@ The proof step checked the builder's acceptance criteria, and for a bug ran its 
 | `skipped` | always | 2026-12-13 | true when a bug's test didn't run, as the repo has no `test` command |
 | `base` | always | 2026-12-13 | the test's exit code over the base, or `timeout`, empty if it didn't run |
 | `head` | always | 2026-12-13 | its exit code with the change, or `timeout`, empty if it didn't run |
+| `hidden_failed` | sometimes | 2026-12-17 | how many hidden acceptance tests failed, 0 where none ran |
 
 ## `pushed`
 
@@ -514,6 +525,24 @@ A new ticket was given a risk as its preparing began. Since 2026-12-15.
 ## `ready`
 
 You marked a draft PR ready for review. Since 2026-10-31.
+
+## `reconcile_answered`
+
+You applied or skipped a card that proposes a note for a sibling's ticket. It is logged on the sibling. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `card` | always |  | the card's number |
+| `state` | always |  | `applied` or `skipped` |
+
+## `reconciled`
+
+A part of a workstream merged, and one look at what it changed for the others was settled. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `entries` | always |  | the entries it added to the record's log |
+| `cards` | always |  | the cards it made for siblings |
 
 ## `refused`
 
@@ -728,7 +757,7 @@ You said no to a sweep's proposal. Since 2026-11-01.
 
 ## `spent`
 
-What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
+What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

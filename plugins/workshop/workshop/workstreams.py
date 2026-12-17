@@ -6,13 +6,17 @@ from . import leaks
 from .store import Run, Store
 
 FOLDER = "workstreams"
+KINDS = ("interface", "order", "scope")  # what a log entry can say changed
+# Added to a build's prompt only when its ticket is in a record, so no other run's prompt changes.
+OTHERS_RELY = "\n\nThis ticket is one part of a workstream. In `{run}/implement.md`, add a `## Others rely on` section: the names, shapes and behaviours of what you built that a sibling ticket could rely on, or that differ from the design. Write `None` where there are none."
+BRIEF_CHANGED = "\n\nThe brief in `{run}/brief.md` changed since you last read it, as another part of this workstream merged. Read it again before you carry on."
 
 
 def _ref(repo: str, key: str) -> str:
     return f"{repo}/{key}"
 
 
-def _find(store: Store, ref: str) -> tuple[str, dict[str, Any]]:
+def find(store: Store, ref: str) -> tuple[str, dict[str, Any]]:
     """The record that lists a ticket, the one named for it first, as its name and what it holds, or nothing."""
     own = ref.replace("/", "--")
     for name in sorted((path.parent.name for path in (store.root / FOLDER).glob("*/record.json")), key=lambda name: (name != own, name)):
@@ -39,13 +43,20 @@ def split(store: Store, repo: str, tickets: list[tuple[str, str]], design: str) 
     return kind
 
 
+def append(store: Store, name: str, entries: list[dict[str, Any]]) -> int:
+    """Adds entries after those a record's log holds, and returns the number of the first. No entry already there changes."""
+    old = store.read(f"{FOLDER}/{name}/record.json").get("log", [])
+    _write(store, name, [], log=[*old, *entries])
+    return len(old)
+
+
 def stacked(store: Store, run: Run) -> None:
     """Records a run started on top of another: it joins the record of a layer below, or starts one named for the bottom layer."""
     key = run.key.removeprefix("prep-")
-    if _find(store, _ref(run.repo, key))[0]:
+    if find(store, _ref(run.repo, key))[0]:
         return
     layers = [layer.key for layer in store.stacked_on(run)] or [run.below]
-    start, name, record = next(((n, *found) for n, layer in enumerate(layers) if (found := _find(store, _ref(run.repo, layer)))[0]), (len(layers) - 1, f"{run.repo}--{layers[-1]}", {}))
+    start, name, record = next(((n, *found) for n, layer in enumerate(layers) if (found := find(store, _ref(run.repo, layer)))[0]), (len(layers) - 1, f"{run.repo}--{layers[-1]}", {}))
     listed = {t.get("ticket") for t in record.get("tickets", [])}
     chain = [_ref(run.repo, layer) for layer in [*reversed(layers[: start + 1]), key]]  # nothing below a record's layer joins it
     _write(store, name, [(ref, chain[n - 1] if n else "") for n, ref in enumerate(chain) if ref not in listed])
@@ -53,7 +64,7 @@ def stacked(store: Store, run: Run) -> None:
 
 def for_brief(store: Store, repo: str, key: str, body: str, upstream: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
     """What a ticket's workstream adds to its brief, and what the tickets before it agreed less what that already says. Neither changes outside a workstream."""
-    name, record = _find(store, _ref(repo, key))
+    name, record = find(store, _ref(repo, key))
     if not name:
         return "", upstream
     added = ""
