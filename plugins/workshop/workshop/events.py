@@ -187,6 +187,8 @@ EVENTS = {
     "report_failed": Event("2026-10-31", "A comment couldn't be posted on the ticket or PR.", {"reason": REASON}),
     "rerequest_failed": Event("2026-11-01", "Asking for another review after your replies failed.", {"reason": REASON}),
     "rerequested": Event("2026-11-01", "Those who asked for changes were asked to review again, after your replies, or on your go along with those a push cost an approval."),
+    "reconciled": Event("2026-12-17", "A part of a workstream merged, and one look at what it changed for the others was settled.", {"entries": Field("the entries it added to the record's log"), "cards": Field("the cards it made for siblings")}),
+    "reconcile_answered": Event("2026-12-17", "You applied or skipped a card that proposes a note for a sibling's ticket. It is logged on the sibling.", {"card": Field("the card's number"), "state": Field("`applied` or `skipped`")}),
     "reopened": Event("2026-12-01", "A merged PR's ticket was seen open again within 14 days, after being seen closed.", {"pr": Field("the PR's URL")}),
     "rated": Event(
         "2026-12-15",
@@ -252,7 +254,7 @@ EVENTS = {
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",
-        "What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
+        "What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
         {
             "step": Field("the step's id, `lead`, `score`, or a chat call's name"),
             "turns": Field("the agent's turns"),

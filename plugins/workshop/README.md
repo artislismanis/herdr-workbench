@@ -36,6 +36,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
 | `workshop answers` | Every answer you've given a run, newest first: see [The lead agent](#the-lead-agent) |
+| `workshop reconcile [apply\|skip <number>]` | The notes proposed for the open parts of a workstream when another part merged. `apply` adds the note to the ticket, `skip` leaves it: see [Reconcile on merge](#reconcile-on-merge) |
 | `workshop decisions [go\|no <number>]` | The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](#the-lead-agent) |
 | `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that |
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
@@ -575,6 +576,19 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 - One look per question, one for proposals when there are new answers, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
+
+### Reconcile on merge
+
+A build whose ticket is in a workstream (a split design, or a stack) is asked to add `## Others rely on` to `implement.md`: the names, shapes and behaviours a sibling could rely on. When such a part first merges, the next `tick` makes one model call about it, outside the lock. It reads the design, what the build wrote (`## Decisions I made`, `## Departures`, `## Others rely on`), the PR's changed files and, where there's no `## Others rely on`, its diff cut to a cap, and the text of each open sibling on its tracker.
+
+- It adds log entries to the workstream's record where the build differs from the design: `interface`, `order` or `scope`. The log only grows.
+- It proposes a note for a sibling only where it quotes a sentence of that sibling's ticket that an entry makes wrong. A proposal whose quote isn't in the text it was shown, or that names no entry, is dropped, and so is anything that looks like a secret.
+- You're notified, and `workshop status` counts the cards. `workshop reconcile` shows each with the quote, the change and the log entry. `apply <number>` adds a "Since the design: ..." note under its own heading at the end of the sibling's ticket on GitHub or Jira, naming the merged ticket and PR, and a second apply for the same merge replaces it. The design in the ticket is never rewritten. A sibling with a run that hasn't landed gets its brief written again, and its next prompt says so. A step that's working isn't interrupted. `skip <number>` writes nothing outside workshop's state folder.
+- Only a merge after the pass first ran counts, and each merge is looked at once. A look the usage limit refuses waits for the reset. It waits while `hold_steps` holds. A merge of a ticket in no workstream costs nothing.
+- Cards are in `workstreams/reconcile.json`, which agents can't write. Its spend is logged as `reconcile` on the merged run.
+- `[reconcile]` in `config.toml`: `enabled = false` turns it off, `model` (default `claude-sonnet-5-5`) and `daily_usd` (default 5, as `[lead]`'s) cap it.
+
+Escalation, which asks you to reopen the design after enough deviations, is a later layer.
 
 ### Talk to the lead
 

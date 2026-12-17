@@ -49,6 +49,7 @@ class Run:
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
+    brief_changed: bool = False  # a sibling's merge changed the brief, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     loops: dict[str, int] = field(default_factory=dict)
     pr: str = ""

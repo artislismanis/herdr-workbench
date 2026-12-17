@@ -1,0 +1,55 @@
+{
+  "about": "A part of a workstream merges with a changed name. The pass logs it and proposes a note for the sibling that quotes the old name, and none for the one that doesn't. Only an apply writes to the sibling's ticket, and its brief.",
+  "actions": [
+    {
+      "seed": {
+        "design": "Part 1 builds `Table.load`. Part 2 reads it. Part 3 builds the screen.",
+        "tickets": [["DE-1", ""], ["DE-2", "DE-1"], ["DE-3", ""]],
+        "bodies": {
+          "DE-1": "Build the table.",
+          "DE-2": "Read the table. Call `Table.load` to read it.",
+          "DE-3": "Build the screen."
+        },
+        "merged": "DE-1",
+        "reports": {
+          "implement.md": "## Others rely on\n\n`Table.read` replaces `Table.load`.\n"
+        }
+      }
+    },
+    {
+      "reconcile": {
+        "reply": {
+          "entries": [{"kind": "interface", "text": "`Table.load` is now `Table.read`."}],
+          "proposals": [
+            {"sibling": "widgets/DE-2", "quote": "Call `Table.load` to read it.", "change": "Call `Table.read`.", "entry": 1},
+            {"sibling": "widgets/DE-3", "quote": "Call `Table.fetch`.", "change": "Call `Table.read`.", "entry": 1}
+          ]
+        }
+      }
+    },
+    {
+      "expect": {
+        "workstream": {
+          "log": ["interface: `Table.load` is now `Table.read`."],
+          "cards": ["widgets/DE-2 pending"],
+          "notes": []
+        },
+        "runs": {"DE-2": {"files": {"brief.md": null}}}
+      }
+    },
+    {"reconcile": {"answer": "apply 1"}},
+    {
+      "expect": {
+        "workstream": {
+          "log": ["interface: `Table.load` is now `Table.read`."],
+          "cards": ["widgets/DE-2 applied"],
+          "notes": ["DE-2"]
+        },
+        "runs": {
+          "DE-2": {"files": {"brief.md": "Change: Call `Table.read`."}},
+          "DE-3": {"files": {"brief.md": null}}
+        }
+      }
+    }
+  ]
+}

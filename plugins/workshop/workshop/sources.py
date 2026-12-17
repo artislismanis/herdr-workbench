@@ -169,6 +169,15 @@ def prepared(body: str, section: str, text: str, heading: str = "## ", markup: C
     return "\n\n".join([*written, f"{heading}{ORIGINAL}\n\n{original.strip()}"]).strip() + ("\n" if not original.strip() else "")
 
 
+def noted(body: str, origin: str, text: str, heading: str = "## ", markup: Callable[[str], str] = str) -> str:
+    """A ticket with a note under its own heading for each landing, after all else. A second note from the same landing replaces the first, and the rest stays as it is."""
+    title = f"{heading}Since the design: {origin}"
+    block = f"{title}\n\n{markup(text).strip()}"
+    body = body.replace("\r\n", "\n")
+    earlier = re.compile(rf"^{re.escape(title)}[ \t]*\n.*?(?=^{re.escape(heading)}|\Z)", re.MULTILINE | re.DOTALL)
+    return earlier.sub(lambda _: f"{block}\n\n", body, count=1) if earlier.search(body) else f"{body.rstrip()}\n\n{block}\n"
+
+
 GITHUB_HISTORY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -230,6 +239,10 @@ class GitHubSource:
 
     def retitle(self, key: str, title: str) -> None:
         run("gh", "issue", "edit", key, "--title", title, cwd=self.repo)
+
+    def note(self, key: str, origin: str, text: str) -> None:
+        """What a part that merged changed for this ticket, under its own heading. The ticket's design stays as it was."""
+        self.rewrite(key, noted(self.body(key), origin, text))
 
     def create(self, title: str, body: str) -> str:
         return run("gh", "issue", "create", "--title", title, "--body", body, cwd=self.repo).strip().rsplit("/", 1)[-1]
@@ -546,6 +559,10 @@ class JiraSource:
         body = self.body(target)
         self.rewrite(target, earlier.sub(lambda _: f"{block}\n\n", body, count=1) if earlier.search(body) else f"{body.rstrip()}\n\n{block}")
         self._call("POST", "issueLink", {"type": {"name": "Relates"}, "inwardIssue": {"key": origin}, "outwardIssue": {"key": target}})
+
+    def note(self, key: str, origin: str, text: str) -> None:
+        """As GitHub's, in wiki markup."""
+        self.rewrite(key, noted(self.body(key), origin, text, "h2. ", wiki))
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = ()) -> str:
         """A ticket for work no ticket held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
@@ -1074,6 +1091,11 @@ class PrepareSource:
             raise ToolError("this source can't hand work to another ticket")
         hand_on(self._key(key), target, what)
 
+    def note(self, key: str, origin: str, text: str) -> None:
+        if not (note := getattr(self.ticket, "note", None)):
+            raise ToolError("this source can't add a note to a ticket")
+        note(self._key(key), origin, text)
+
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
@@ -1409,6 +1431,12 @@ class MultiSource:
         if not hand_on:
             raise ToolError("this source can't hand work to another ticket")
         hand_on(bare, target.removeprefix(f"{key.partition(':')[0]}:"), what)
+
+    def note(self, key: str, origin: str, text: str) -> None:
+        note, bare = self._optional(key, "note")
+        if not note:
+            raise ToolError("this source can't add a note to a ticket")
+        note(bare, origin, text)
 
     def hand_on_new(self, key: str, repo: str, title: str, what: str, drop: list[str], **fields: Any) -> str:
         hand_on_new, bare = self._optional(key, "hand_on_new")
