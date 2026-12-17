@@ -732,7 +732,13 @@ class MarkdownSource:
         self._file(key).write_text(text, encoding="utf-8")
 
     def create(self, title: str, body: str) -> str:
-        key = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        stem = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        if not stem:
+            raise ToolError(f"{title!r} has no letters or digits to name a file by")
+        key, n = stem, 1
+        while self.has(key):  # a title that matches an intent already there must not overwrite it
+            n += 1
+            key = f"{stem}-{n}"
         (self.folder / f"{key}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
         return key
 
@@ -1129,8 +1135,8 @@ class PrepareSource:
 class SweepSource:
     """A scheduled look at a repo. It has no ticket of its own, so its brief is the backlog, and what it proposes goes through act, on your go."""
 
-    def __init__(self, tickets: EditableSource, name: str, declined: list[str]) -> None:
-        self.tickets, self.name, self.declined = tickets, name, declined
+    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "") -> None:
+        self.tickets, self.name, self.declined, self.into = tickets, name, declined, into  # into: the prefix of the source a proposal is filed in
 
     def _all(self) -> list[Item]:
         items = self.tickets.backlog()
@@ -1138,9 +1144,6 @@ class SweepSource:
         if failed := failures(self.tickets):
             raise ToolError(together(failed))
         return items
-
-    def _open(self) -> list[Item]:
-        return [item for item in self._all() if not item.queued]  # queued work is yours, so a sweep can't reach it
 
     def out_of_reach(self, key: str) -> str:
         """Why a ticket can't be touched, or nothing."""
@@ -1150,12 +1153,14 @@ class SweepSource:
         return "it's queued" if found.queued else ""
 
     def get(self, key: str) -> Ticket:
-        tickets = [f"- {item.key}: {item.title}" for item in self._open()] or ["None."]
+        # Queued work is yours, so a sweep can't reach it, but it's listed so that it isn't proposed again.
+        tickets = [f"- {item.key}: {item.title}{' (queued)' if item.queued else ''}" for item in self._all()] or ["None."]
         declined = [f"- {title}" for title in self.declined] or ["None."]
         return Ticket(key, f"{self.name} sweep", "\n".join(["Open tickets:", *tickets, "", "Declined before:", *declined]))
 
     def create(self, title: str, body: str) -> str:
-        return self.tickets.create(title, f"{body}\n\nProposed by workshop's {self.name} sweep.")
+        text = f"{body}\n\nProposed by workshop's {self.name} sweep."
+        return self.tickets.create(title, text, into=self.into) if self.into else self.tickets.create(title, text)  # type: ignore[call-arg]  # only several sources have somewhere to file into
 
     def close_ticket(self, key: str, why: str) -> None:
         self.tickets.close(key, why)
@@ -1209,8 +1214,9 @@ def _prefix(entry: dict[str, Any]) -> str:
 
 def bad_sources(name: str, repo: dict[str, Any]) -> str:
     """What's wrong with a repo's list of sources, or nothing."""
+    into = repo.get("sweep_into")
     if "sources" not in repo:
-        return ""
+        return f"repos.{name}.sweep_into needs sources, as a single source has nowhere to choose" if into is not None else ""
     if "source" in repo:
         return f"repos.{name} takes source or sources, not both"
     entries = repo["sources"]
@@ -1231,6 +1237,8 @@ def bad_sources(name: str, repo: dict[str, Any]) -> str:
             return f"repos.{name}.sources: {prefix} needs intents"
         if not isinstance(entry.get("pipeline", ""), str):
             return f"repos.{name}.sources: {prefix}'s pipeline must be a name"
+    if into is not None and into not in seen:
+        return f"repos.{name}.sweep_into must be one of the sources' prefixes: {', '.join(sorted(seen))}"
     return ""
 
 
@@ -1287,9 +1295,9 @@ class MultiSource:
     def backlog(self) -> list[Item]:
         return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: source.backlog())]
 
-    def create(self, title: str, body: str) -> str:
-        """In the first source listed."""
-        prefix = next(iter(self.tables))
+    def create(self, title: str, body: str, into: str = "") -> str:
+        """In the source `into` names, or the first one listed."""
+        prefix = into or next(iter(self.tables))
         return self.key(prefix, self.child(prefix).create(title, body))
 
     def get(self, key: str) -> Ticket:

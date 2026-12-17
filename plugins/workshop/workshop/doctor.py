@@ -594,10 +594,10 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
 
 def source_checks(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> list[Result]:
     """One result for each of the repo's sources."""
-    if "sources" not in repo:
-        return [source_check(name, repo, jira, missing)]
     if wrong := bad_sources(name, repo):
         return [Result(f"{name} source", False, wrong)]
+    if "sources" not in repo:
+        return [source_check(name, repo, jira, missing)]
     listed = MultiSource(name, repo, jira)
     return [source_check(name, table, jira, missing, f"{name} source {prefix}") for prefix, table in listed.tables.items()]
 

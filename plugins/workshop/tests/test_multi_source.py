@@ -240,6 +240,38 @@ class Several(unittest.TestCase):
         sweep.close_ticket("md:dark-mode", "Done already.")
         self.assertTrue(sweep.filed_closed("md:dark-mode"))
 
+    def test_a_sweep_files_into_the_source_the_repo_names_and_not_the_first(self):
+        self.github["create"] = mock.patch.object(GitHubSource, "create", return_value="9", create=True).start()
+        into = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
+        self.assertEqual(into.create("Add search", "Why."), "md:add-search")
+        self.assertIn("Proposed by workshop's docs sweep.", (self.intents / "add-search.md").read_text())
+        self.github["create"].assert_not_called()
+        self.assertEqual(SweepSource(make_source("r", self.repo, {}), "docs", []).create("Other", "Why."), "gh:9")
+
+    def test_a_sweeps_brief_lists_both_sources_with_queued_items_marked(self):
+        self.github["backlog"].return_value = [Item("7", "Seven", ["ai"], True), Item("8", "Eight", [], False)]
+        brief = SweepSource(make_source("r", self.repo, {}), "docs", [], "md").get("sweep-docs-1").body
+        self.assertIn("- gh:7: Seven (queued)\n- gh:8: Eight\n- md:dark-mode: Dark mode (queued)", brief)
+
+    def test_a_queued_item_in_the_brief_is_still_out_of_reach(self):
+        self.assertEqual(SweepSource(make_source("r", self.repo, {}), "docs", []).out_of_reach("md:dark-mode"), "it's queued")
+
+    def test_a_title_that_matches_an_intent_doesnt_overwrite_it(self):
+        source = make_source("r", self.repo, {})
+        source.create = lambda title, body, create=source.create: create(title, body, into="md")
+        (self.intents / "claimed").mkdir()
+        (self.intents / "claimed" / "old.md").write_text("# Old\n")
+        made = [source.create("Dark mode", "New."), source.create("Dark mode", "Again."), source.create("Old", "x")]
+        self.assertEqual(made, ["md:dark-mode-2", "md:dark-mode-3", "md:old-2"])
+        self.assertEqual((self.intents / "dark-mode.md").read_text(), "# Dark mode\n\nAdd it.\n")
+
+    def test_sweep_into_must_name_a_source_of_a_repo_with_several(self):
+        for repo, why in ((self.repo | {"sweep_into": "nope"}, "sweep_into must be one of"), ({"path": "/x", "source": "github", "sweep_into": "gh"}, "sweep_into needs sources")):
+            with self.subTest(why):
+                self.assertIn(why, bad_sources("r", repo))
+                self.assertIn(why, source_checks("r", repo, {})[0].detail)
+        self.assertEqual(bad_sources("r", self.repo | {"sweep_into": "md"}), "")
+
 
 if __name__ == "__main__":
     unittest.main()

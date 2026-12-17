@@ -76,7 +76,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             return PrepareSource(make_source(run.repo, repo, cfg.get("jira", {})), cfg.get("backlog", {}))
         if run.sweeping:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
-            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined)
+            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""))
         if run.replying:
             return ReplySource(path, repo.get("bots", []))
         if run.fixing:
@@ -432,7 +432,7 @@ def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> R
         raise Park(f"The {sweep} sweep on {name} is still going, as {going.key}.")
     seen = engine.store.read(SWEEPS)
     entry = seen.setdefault(f"{name}/{sweep}", {})
-    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [])
+    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [], repo.get("sweep_into", ""))
     entry["last"] = engine.clock()  # before it starts, so one that can't doesn't try again every tick
     engine.store.write(SWEEPS, seen)
     key = f"sweep-{sweep}-{time.strftime('%Y%m%d', time.gmtime(engine.clock()))}"
