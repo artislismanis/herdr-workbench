@@ -6,12 +6,12 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from . import leaks, learn
+from . import leaks, learn, workstreams
 from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
 from .pipeline import workflow_source
 from .review import decisions
-from .sources import Source
+from .sources import MultiSource, Source
 from .store import SNAPSHOT, Run
 from .tools import slug
 
@@ -72,18 +72,20 @@ class Planning:
         if step["label"] == "designed":
             self._move(run, "designed")
         if len(parts) > 1:
-            self._split(run, source, parts, owned, offered)
+            self._split(run, source, parts, owned, offered, text)
 
     def _hand_on(self, run: Run, source: Source, lines: list[str]) -> list[tuple[str, str]]:
         """Work this ticket gave away lands on the ticket that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""
         noted = self.store.files(run) / "handoffs.json"
         done = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else {}
         handed = []
+        # Only a repo with several sources has keys with a prefix.
+        prefix = r"(?:[a-z][a-z0-9]*:)?" if isinstance(getattr(source, "ticket", None), MultiSource) else ""
         for line in lines:
             target, *rest = [piece.strip() for piece in line.split("|")]
             words = target.replace(",", " ").split()  # an agent writes "new, repo" as often as "new repo"
             fresh = words[:1] == ["new"]
-            if not fresh and not re.fullmatch(r"#?[A-Za-z][\w]*-\d+|#?\d+", target):
+            if not fresh and not re.fullmatch(prefix + r"(?:#?[A-Za-z][\w]*-\d+|#?\d+)", target):
                 raise Park(f"A HANDOFF line names {target!r}, which is neither a ticket key nor new. Fix that line in the report, then retry.")
             what = " | ".join(rest[1:] if fresh else rest)
             if line not in done:
@@ -96,7 +98,7 @@ class Planning:
             handed.append((done[line], what))
         return handed
 
-    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool) -> None:
+    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool, design: str) -> None:
         """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
         noted = self.store.files(run) / "parts.json"
         filed = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
@@ -119,6 +121,9 @@ class Planning:
             keys.append(key)
             noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
             self._size_part(source, n, key, size, offered)
+        blockers = [keys[before - 1] if (before := blocked_by(parts, n)) else "" for n in range(1, len(parts) + 1)]
+        if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design):
+            self.store.event(run, "check_failed", reason=f"workstream record: the design holds what looks like {kind}, so the record leaves it out")
         getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the ticket now builds PR 1 alone, so it takes that name
         rest = ", ".join(f"PR {n} is {key}" for n, key in enumerate(keys[1:], 2))
         alone = [key for key, (_, _, by_itself) in zip(keys[1:], parts[1:]) if by_itself]

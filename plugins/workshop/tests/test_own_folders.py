@@ -64,7 +64,7 @@ class Folders(unittest.TestCase):
 class Rules(Folders):
     def test_no_tool_writes_the_config_or_the_state(self):
         deny = self.deny()
-        for path in (self.config / "config.toml", self.config / "repos" / "r" / "workflow.md", self.config / "prompts" / "qa.md", self.state / "events.jsonl", self.state / "usage.jsonl", self.state / "queue.json", self.state / "lock", self.state / "agent-settings" / "a.json", self.state / "lead" / "CLAUDE.md", self.state / "runs" / "my.repo--5.json"):
+        for path in (self.config / "config.toml", self.config / "repos" / "r" / "workflow.md", self.config / "prompts" / "qa.md", self.state / "events.jsonl", self.state / "usage.jsonl", self.state / "queue.json", self.state / "lock", self.state / "agent-settings" / "a.json", self.state / "lead" / "CLAUDE.md", self.state / "workstreams" / "r--7" / "record.json", self.state / "runs" / "my.repo--5.json"):
             self.assertTrue(refused(deny, "Write", str(path)), path)
 
     def test_no_usual_command_writes_them(self):
@@ -78,6 +78,11 @@ class Rules(Folders):
         for folder in (self.config, self.state, self.state / "agent-settings", self.state / "lead"):
             self.assert_refused(deny, f"rm -rf {folder}", f"rm -rf {folder}/", f"mv {folder} /tmp/x")
         self.assert_refused(deny, f"cp /tmp/x {self.config}", f"cp /tmp/x {self.config}/", f"sh -c 'echo x >> {events}'")
+
+    def test_no_command_writes_a_workstream_record(self):
+        deny = self.deny()
+        record = self.state / "workstreams" / "r--7" / "record.json"
+        self.assert_refused(deny, f"echo x > {record}", f"echo x | tee {record}", f"rm {record}", f"mv /tmp/x {record}", f"rm -rf {self.state / 'workstreams'}")
 
     def test_the_run_folder_reads_and_workshops_own_commands_stay_open(self):
         deny, run = self.deny(), self.run_folder

@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from . import shadow
+from . import app_evidence, shadow
 from .engine_base import PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line
 from .pipeline import approvals_source
 from .review import load_notes, load_replies, place, review_report, risk_view, section
@@ -172,6 +172,7 @@ class Reviews:
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
         said = [*said, *self._unverified(run, events)]  # a passed run shows you this, not the review's Needs you
+        said = [*said, *self._shown_in_app(run)]
         # This round's only, and never its verdict: seeing that would colour yours, and the two are compared.
         rated = next((e for e in reversed(events) if e["type"] in ("claimed", "rework") or e["type"] == "shadow" and e["step"] == "handover"), None)
         if rated and rated.get("percentile") is not None:  # none until there are enough past runs
@@ -180,6 +181,16 @@ class Reviews:
             labels = (("rules", "Sets rules"), ("checks", "Changes checks"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
             said += [f"- {label}: {', '.join(found[name])}" for name, label in labels if found.get(name)]
         return "\n".join(said)
+
+    def _shown_in_app(self, run: Run) -> list[str]:
+        """Where the evidence step's captures are, and each criterion it had nothing to see for."""
+        step = next((s for s in run.pipeline["steps"] if s["id"] == app_evidence.STEP), None)
+        if not step or not (report := self._report(run, step)).exists():
+            return []
+        captures, wanted = self.store.files(run) / app_evidence.CAPTURES, self._criteria(run)
+        count = sum(path.is_file() for path in captures.rglob("*"))
+        unseen = app_evidence.not_visible(report.read_text(encoding="utf-8", errors="replace"))
+        return [f"- Captures from the app: {count} in {captures}", *(f"- Not visible in the app: {wanted[n - 1]}" for n in unseen if 0 < n <= len(wanted))]
 
     def _security_handover(self, run: Run) -> list[str]:
         """What security found and sent nothing back for. It writes no `## Handover`, as only one report's is shown."""

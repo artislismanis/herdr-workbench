@@ -19,7 +19,7 @@ from workshop.engine_base import blocked_by, check_overlap, owned_files, part, s
 from workshop.launch import size_of  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import Item, MarkdownSource, PrepareSource, SweepSource  # noqa: E402
+from workshop.sources import Item, MarkdownSource, PrepareSource, SweepSource, Ticket  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from fakes import Case, FakeThrottle, FakeTickets, FakeTools, acted, to_draft  # noqa: E402
 
@@ -1245,6 +1245,92 @@ class Prepare(unittest.TestCase):
         self.ticket.upstream = lambda key: [("5", "### Out of scope\n\nThe edge cases go to 7.")]
         run = self.start()
         self.assertIn("### 5\n\n### Out of scope\n\nThe edge cases go to 7.", (self.engine.store.files(run) / "brief.md").read_text())
+
+    ALONE = "### How\n\nIn three PRs.\n\nPR: One\nPR: Two\nPR: Three | alone\nQUEUE: hold\nVERDICT: READY\n"
+
+    def record(self, name="r--7"):
+        return self.engine.store.read(f"workstreams/{name}/record.json")
+
+    def brief(self, key="8"):
+        run = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=load("ticket"))
+        with mock.patch.object(self.engine, "source_for", lambda _: self.source):
+            self.engine._write_brief(run)
+        return (self.engine.store.files(run) / "brief.md").read_text(encoding="utf-8")
+
+    def test_a_split_records_the_design_and_the_tickets_in_order(self):
+        self.splitting()
+        self.design(self.ALONE)
+        record = self.record()
+        self.assertEqual(record["design"], "### How\n\nIn three PRs.")
+        self.assertEqual(record["tickets"], [{"ticket": "r/7", "after": ""}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": ""}])
+        self.assertEqual(record["log"], [])
+
+    def test_a_resumed_split_lists_each_ticket_once_and_keeps_the_log(self):
+        self.splitting()
+        self.ticket.retitle = mock.Mock(side_effect=[ToolError("Jira down"), None])
+        run = self.design(self.ALONE)
+        self.assertEqual(run.status, "parked")
+        entry = {"ticket": "r/8", "kind": "order", "text": "Moved."}
+        self.engine.store.write("workstreams/r--7/record.json", self.record() | {"log": [entry], "budget": 1})
+        self.engine.resume(run)
+        record = self.record()
+        self.assertEqual(([t["ticket"] for t in record["tickets"]], record["log"], record["budget"]), (["r/7", "r/8", "r/9"], [entry], 1))
+
+    def test_a_design_with_a_secret_is_published_but_not_recorded(self):
+        filed, _ = self.splitting()
+        token = "ghp_" + "a1B2" * 9
+        self.design(self.ALONE.replace("In three PRs.", f"Use {token} to call it."))
+        self.assertIn(token, self.ticket.text)
+        self.assertEqual((len(filed), self.record()["design"], len(self.record()["tickets"])), (2, "", 3))
+        failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+        self.assertIn("a GitHub token", failed[-1])
+        self.assertNotIn(token, failed[-1])
+
+    def test_a_parts_brief_holds_the_design_once_and_the_originals_adds_none(self):
+        self.splitting()
+        self.design(self.ALONE)
+        brief = self.brief()
+        self.assertIn("## The design this ticket comes from", brief)
+        self.assertEqual(brief.count("In three PRs."), 1)
+        self.assertNotIn("In three PRs.", self.brief("7"))
+        self.assertIn("## The design", self.brief("prep-8"))
+
+    def test_on_jira_a_design_the_part_already_holds_appears_once(self):
+        self.splitting()
+        self.design(self.ALONE)
+        design = self.record()["design"]
+        self.ticket.get = lambda key: Ticket(key, "Title", f"## Design in full, from design.md\n\n{design}")
+        self.ticket.upstream = lambda key: [("7", design)]
+        brief = self.brief()
+        self.assertEqual(brief.count("In three PRs."), 1)
+        self.assertNotIn("## The design this ticket comes from", brief)
+        self.assertNotIn("What the tickets before it agreed", brief)
+
+    def test_what_the_record_does_not_cover_stays_agreed_upstream(self):
+        self.splitting()
+        self.design(self.ALONE)
+        design = self.record()["design"]
+        self.ticket.upstream = lambda key: [("7", f"### Plan\n\nStep one.\n\n{design}"), ("5", design)]
+        brief = self.brief()
+        self.assertIn("### 7\n\n### Plan\n\nStep one.\n\n### 5\n", brief)
+        self.assertIn(f"### 5\n\n{design}\n", brief)
+
+    def test_a_brief_holds_only_its_own_tickets_log_entries(self):
+        self.splitting()
+        self.design(self.ALONE)
+        entries = [{"ticket": "r/8", "kind": "interface", "text": "Renamed it.", "pr": "https://example.test/pr/1"}, {"ticket": "r/9", "kind": "scope", "text": "Dropped."}]
+        self.engine.store.write("workstreams/r--7/record.json", self.record() | {"log": entries})
+        brief = self.brief()
+        self.assertIn("## Changes since the design\n\n- interface: Renamed it. (https://example.test/pr/1)\n", brief)
+        self.assertNotIn("Dropped.", brief)
+
+    def test_outside_a_workstream_the_brief_is_as_it_was(self):
+        self.assertEqual(self.brief(), "# 8: Title\n\nBody\n")
+        self.ticket.upstream = lambda key: [("5", "Edges go to 8.")]
+        self.assertEqual(
+            self.brief(),
+            "# 8: Title\n\nBody\n\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n\n### 5\n\nEdges go to 8.\n",
+        )
 
     def test_one_pr_files_nothing_more(self):
         filed, _ = self.splitting()

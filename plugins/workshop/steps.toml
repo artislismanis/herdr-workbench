@@ -21,7 +21,8 @@ report = "tasks"
 then.REJECTED = { goto = "tasks", max = 2, prompt = "revise.md" }
 
 # Writes tests from the plan's done lines before the build, and keeps them in the run's folder, where the run's
-# other agents are refused. Nothing runs them yet, and no shipped pipeline or profile cell has this step.
+# other agents are refused. proof runs them against the build. The M and L profile cells at medium and high risk have
+# this step, after the approve gate where they have one (profiles.toml). No shipped pipeline file lists it.
 # Its verdict is never only READY, so a second round writes the tests again, even on an unchanged tree.
 [step.acceptance-tests]
 stage = "Build"
@@ -50,6 +51,22 @@ stage = "Test"
 kind = "command"
 verdict = ["PASS", "FAILED"]
 then.FAILED = { goto = "implement", max = 2, prompt = "fix-qa.md" }
+
+# Runs the app and drives it through the plan's done lines, saving captures in the run's folder. Off by default: no
+# shipped pipeline or profile cell has it, so insert it after proof. Its report mustn't be evidence.md, which is proof's.
+[step.evidence]
+stage = "Test"
+kind = "agent"
+prompt = "evidence.md"
+output = "app-evidence.md"
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "sonnet"
+effort = "medium"
+verdict = ["PASS", "NOT_SHOWN", "COULD_NOT_RUN"]
+then.NOT_SHOWN = { goto = "implement", max = 2 }
+then.COULD_NOT_RUN = { park = "The app couldn't be run to show the change." }
 
 # Holds the builder to its acceptance criteria table, and writes the reviewer the evidence without its verdicts.
 # For a bug it also runs the regression test at the base, where it has to fail, and with the change, where it has
