@@ -630,6 +630,7 @@ class Steps:
             run.started_at = self.clock()
             if step["id"] == app_evidence.STEP:
                 self.tools.prompt(run.step_agent or run.agent, f"The rows in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Couldn't run beats not shown, and it's `PASS` only where every row is shown. Put right whichever is wrong, the rows or the verdict, and keep the rest as it is.")
+                return
             self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's {self._verdict_rule(step)}. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
         wrong, told, _ = self._left_problems(run, step)

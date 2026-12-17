@@ -92,8 +92,14 @@ class AppEvidence(Case):
                 self.assertIn(told, run.reason)
 
     def test_a_verdict_that_disagrees_is_told_once_then_the_rows_decide(self):
-        run = self.finish(self.to_evidence(), said(MISSING, "PASS"), ())
-        self.assertIn("call for `VERDICT: NOT_SHOWN`", self.tools.prompts[-1][1])
+        run = self.to_evidence()
+        before = len(self.tools.prompts)
+        run = self.finish(run, said(MISSING, "PASS"), ())
+        sent = self.tools.prompts[before:]
+        self.assertEqual(len(sent), 1)
+        self.assertIn("call for `VERDICT: NOT_SHOWN`", sent[0][1])
+        self.assertIn("Couldn't run beats not shown", sent[0][1])
+        self.assertNotIn("### F1", sent[0][1])
         run = self.finish(run, said(MISSING, "PASS"), ())
         self.assertEqual(run.current["id"], "implement")
 
