@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import profiles  # noqa: E402
+from workshop import hidden, profiles  # noqa: E402
 from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, contract_text, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
 
 
@@ -46,11 +46,35 @@ class Validate(unittest.TestCase):
         steps = expand({"steps": ["tasks", "acceptance-tests", "implement"]}, "x")
         self.assertEqual(validate(steps)["steps"][1]["prompt"], "acceptance-tests.md")
 
-    def test_no_shipped_pipeline_or_profile_cell_has_an_opt_in_step(self):
+    def test_only_the_medium_and_high_m_and_l_cells_write_hidden_tests(self):
+        empty = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": empty, "WORKSHOP_PROMPTS": empty, "WORKSHOP_REPOS": empty}):
+            shipped_pipelines = [load(f.stem) for f in SHIPPED.glob("*.toml")]
+            cells = {name: pipeline for name, (_, pipeline, _) in profiles.table({}).items()}
+        self.assertEqual([p["name"] for p in shipped_pipelines if hidden.in_pipeline(p)], [])
+        self.assertEqual([name for name, p in cells.items() if hidden.in_pipeline(p)], ["M-medium", "M-high", "L-medium", "L-high"])
+        for name, want in (("M-medium", ["tasks", "acceptance-tests", "implement"]), ("L-medium", ["tasks", "acceptance-tests", "implement"]),
+                           ("M-high", ["tasks", "approve", "acceptance-tests", "implement"]), ("L-high", ["tasks", "approve", "acceptance-tests", "implement"])):
+            with self.subTest(name):
+                ids = [s["id"] for s in cells[name]["steps"]]
+                self.assertEqual(ids[ids.index("tasks") : ids.index("implement") + 1], want)
+
+    def test_a_replaced_cell_writes_no_hidden_tests_it_didnt_ask_for(self):
+        empty = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": empty, "WORKSHOP_PROMPTS": empty, "WORKSHOP_REPOS": empty}):
+            _, pipeline, replaced = profiles.table({"profiles": {"M-high": {"insert": {"approve": "tasks"}}}})["M-high"]
+        self.assertTrue(replaced)
+        self.assertFalse(hidden.in_pipeline(pipeline))
+
+    def test_the_planning_prompt_names_a_heading_done_lines_are_found_under(self):
+        [heading] = re.findall(r"heading that is exactly `## ([^`]+)`", contract_text("tasks.md").partition(MARK)[2])
+        self.assertEqual(hidden.done_lines(f"## {heading}\n\n- a\n"), ["a"])
+
+    def test_no_shipped_pipeline_or_profile_cell_has_the_evidence_step(self):
         empty = tempfile.mkdtemp()
         with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": empty, "WORKSHOP_PROMPTS": empty, "WORKSHOP_REPOS": empty}):
             built = [load(f.stem) for f in SHIPPED.glob("*.toml")] + [pipeline for _, pipeline, _ in profiles.table({}).values()]
-        self.assertFalse({"acceptance-tests", "evidence"} & {s["id"] for pipeline in built for s in pipeline["steps"]})
+        self.assertNotIn("evidence", {s["id"] for pipeline in built for s in pipeline["steps"]})
 
     def test_only_a_step_that_proposes_can_learn(self):
         self.rejects({"name": "x", "steps": [agent(learns=True)]}, "learns needs proposes")
@@ -616,7 +640,7 @@ class Profiles(unittest.TestCase):
     def test_the_high_cells_add_the_approve_gate_after_tasks(self):
         for name in ("M-high", "L-high"):
             ids = [s["id"] for s in load("ticket")["steps"]]
-            want = ids[:1] + ["approve"] + ids[1:]
+            want = ids[:1] + ["approve", "acceptance-tests"] + ids[1:]
             want.insert(want.index("ai-review") + 1, "security")
             self.assertEqual([s["id"] for s in self.cell(name)["steps"]], want)
 
@@ -714,7 +738,7 @@ class Profiles(unittest.TestCase):
         (repo / ".workshop" / "pipelines" / "ticket.toml").write_text('steps = ["tasks", "implement", "security", "qa", "open-pr", "copilot"]\n[step.security]\nkind = "agent"\nprompt = "tasks.md"\nfresh = true\n[step.qa.then]\nFAILED = { goto = "implement", max = 3 }\n')
         base = load("ticket", repo, "r")
         self.assertEqual(profiles.build("M-low", profiles.shipped()["M-low"], repo, "r"), base)
-        for name, want in (("S-low", ["tasks", "implement", "security", "qa", "open-pr"]), ("M-high", ["tasks", "approve", "implement", "security", "qa", "open-pr", "copilot"])):
+        for name, want in (("S-low", ["tasks", "implement", "security", "qa", "open-pr"]), ("M-high", ["tasks", "approve", "acceptance-tests", "implement", "security", "qa", "open-pr", "copilot"])):
             with self.subTest(name):
                 self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], want)
 
@@ -727,7 +751,8 @@ class Profiles(unittest.TestCase):
         (repo / ".workshop" / "pipelines").mkdir(parents=True)
         ticket = repo / ".workshop" / "pipelines" / "ticket.toml"
         risky = [n for n in profiles.CELLS if not n.endswith("-low")]
-        for steps, refused, why in ((["implement", "qa", "ai-review", "open-pr"], ("M-high", "L-high"), "insert approve after tasks"), (["tasks", "approve", "implement", "open-pr"], risky, "insert security after ai-review")):
+        tested = ("M-medium", "M-high", "L-medium", "L-high")
+        for steps, refused, why in ((["implement", "qa", "ai-review", "open-pr"], tested, "insert (approve|acceptance-tests) after tasks"), (["tasks", "approve", "implement", "open-pr"], risky, "insert security after ai-review")):
             ticket.write_text(f"steps = {json.dumps(steps)}\n")
             for name in profiles.CELLS:
                 with self.subTest(name, steps=steps):
@@ -738,6 +763,8 @@ class Profiles(unittest.TestCase):
                         want = list(steps)
                         if name in risky and "ai-review" in want:  # never silently left out either
                             want.insert(want.index("ai-review") + 1, "security")
+                        if name in tested:
+                            want.insert(want.index("approve" if name.endswith("-high") else "tasks") + 1, "acceptance-tests")
                         self.assertEqual([s["id"] for s in profiles.build(name, profiles.shipped()[name], repo, "r")["steps"]], want)
 
     def test_a_malformed_cell_is_a_pipeline_error_and_never_another(self):
