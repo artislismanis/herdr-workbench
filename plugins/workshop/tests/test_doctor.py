@@ -491,6 +491,16 @@ class RepoTrusted(unittest.TestCase):
     def test_trust_on_a_folder_above_covers_it(self):
         self.assertTrue(self.check({"/src": {"hasTrustDialogAccepted": True}}).ok)
 
+    def test_a_path_through_a_symlink_is_trusted_by_its_real_path(self):
+        real = Path(tempfile.mkdtemp()).resolve()
+        (real / "app").mkdir()
+        link = real / "link"
+        link.symlink_to(real / "app")
+        config = Path(tempfile.mkdtemp())
+        (config / ".claude.json").write_text(json.dumps({"projects": {str(real): {"hasTrustDialogAccepted": True}}}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.assertTrue(repo_trusted("app", link).ok)
+
     def test_the_repo_checks_fail_an_untrusted_checkout_without_launching(self):
         tmp = Path(tempfile.mkdtemp())
         (tmp / ".git").mkdir()
