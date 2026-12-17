@@ -299,12 +299,23 @@ class Restack(Reconcile):
         self.assertIn("<design>\nNone.\n</design>", self.tools.asked[0]["prompt"])
 
     def test_one_push_costs_one_call_however_many_layers_sit_above_it(self):
+        self.tracker.bodies.update({"DE-1": "Part one.", "DE-4": "Part four."})
+        self.tools.own_changes = {"b1": "same", "b2": "same"}  # DE-2 only moved
         self.move("DE-2", "DE-1", "a1", "a2", head="b2")
         self.move("DE-3", "DE-1", "a1", "a2", head="c2")  # two layers on the same one
         self.run_of("DE-4", below="DE-2")
         self.move("DE-4", "DE-2", "b1", "b2", head="d2")  # and one above the layer that moved
         self.look(DEVIATION)
         self.assertEqual(len(self.tools.asked), 1)
+        self.assertEqual([e for e in self.store.history() if e["type"] == "check_failed"], [])  # no look ended as unread
+        self.assertIn("repo/DE-2@b2", reconcile.read_state(self.engine)["looked"])  # skipped as the same work
+
+    def test_a_layer_moved_and_reworked_and_the_layer_above_it_moving_onto_its_new_head_are_two_calls(self):
+        self.tracker.bodies["DE-1"] = "Part one."
+        self.move("DE-2", "DE-1", "a1", "a2", head="b2")
+        self.move("DE-3", "DE-2", "b1", "b2", head="c2")
+        self.look(DEVIATION, {"entries": [], "proposals": []})
+        self.assertEqual(len(self.tools.asked), 2)
 
     def test_a_move_that_only_took_in_the_layers_base_costs_no_call(self):
         self.tools.own_changes = {"a1": "same", "a2": "same"}

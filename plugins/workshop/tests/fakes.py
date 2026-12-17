@@ -200,7 +200,7 @@ class FakeTools:
 
     own_changes = {}  # a commit's own change, by commit: a commit with none listed is its own
 
-    def own_change(self, work, commit, base):
+    def own_change(self, work, commit, base, sat=()):
         return self.own_changes.get(commit, commit)
 
     def refused(self, work, since):

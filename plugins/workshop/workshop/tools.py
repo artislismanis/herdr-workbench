@@ -1466,10 +1466,12 @@ class Tools:
         run("git", "fetch", "origin", branch, cwd=work)
         return run("git", "rev-parse", f"origin/{branch}", cwd=work).strip()
 
-    def own_change(self, work: Path, commit: str, base: str) -> str:
-        """What a branch adds to its base, as the patch ids of its commits the base lacks, so moving it or taking in its base leaves it as it was. A merge counts as what its resolution changed. The base is fetched first, as a look may run before anything else has."""
+    def own_change(self, work: Path, commit: str, base: str, sat: tuple[str, ...] = ()) -> str:
+        """What a branch adds to the commit it sat on then, as the patch ids of its commits (made with no context, so a change nearby leaves them as they were), so moving it or taking in what it sat on leaves it as it was. `sat` holds the commits it has sat on, and the nearest one that is an ancestor of `commit` counts, else the base. A merge counts as what its resolution changed. The base is fetched first, as a look may run before anything else has."""
         run("git", "fetch", "origin", base, cwd=work)
-        log = run("git", "log", "--cherry-pick", "--right-only", "--remerge-diff", "-p", f"origin/{base}...{commit}", cwd=work)
+        under = [f"origin/{base}"] + [c for c in sat if c and subprocess.run(["git", "merge-base", "--is-ancestor", c, commit], cwd=work, capture_output=True).returncode == 0]
+        nearest = min(under, key=lambda c: int(run("git", "rev-list", "--count", f"{c}..{commit}", cwd=work)))
+        log = run("git", "log", "--cherry-pick", "--right-only", "--remerge-diff", "-U0", "-p", f"{nearest}...{commit}", cwd=work)
         return " ".join(line.split()[0] for line in run("git", "patch-id", "--stable", cwd=work, stdin=log).splitlines())
 
     def move_onto(self, work: Path, base: str, old: str) -> None:

@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.tools import Tools  # noqa: E402
 
 
-class OwnChange(unittest.TestCase):
-    """What a branch adds to its base stays the same when it is rebased or takes the base in, and differs when its work does."""
+class Repo(unittest.TestCase):
+    """A throwaway repo with a layer branch off main, and an origin."""
 
     def setUp(self):
         self.work = Path(tempfile.mkdtemp())
@@ -36,8 +36,12 @@ class OwnChange(unittest.TestCase):
         self.git("commit", "-q", "-m", text)
         return self.git("rev-parse", "HEAD")
 
-    def own(self, commit):
-        return Tools().own_change(self.work, commit, "main")
+    def own(self, commit, *sat):
+        return Tools().own_change(self.work, commit, "main", sat)
+
+
+class OwnChange(Repo):
+    """What a branch adds to its base stays the same when it is rebased or takes the base in, and differs when its work does."""
 
     def test_a_rebase_onto_the_new_base_is_the_same_change(self):
         self.git("checkout", "-q", "layer")
@@ -80,6 +84,64 @@ class OwnChange(unittest.TestCase):
     def test_more_work_is_another_change(self):
         self.git("checkout", "-q", "layer")
         self.assertNotEqual(self.own(self.commit("more.txt", "more")), self.own(self.old))
+
+
+class MiddleLayer(Repo):
+    """A layer above another, which only moved when the one below was rewritten: its own change is the same, as each commit is compared with what it sat on then."""
+
+    def setUp(self):
+        super().setUp()
+        self.git("checkout", "-q", "-b", "lower", "main")
+        (self.work / "f.txt").write_text("".join(f"line {n}\n" for n in range(1, 11)))
+        self.git("add", "f.txt")
+        self.git("commit", "-q", "-m", "lower one")
+        self.commit("lower.txt", "lower two")
+        self.lower = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "middle")
+        self.mid = self.git("rev-parse", "HEAD")
+        (self.work / "f.txt").write_text("".join(f"line {n}\n" if n != 9 else "nine, changed\n" for n in range(1, 11)))
+        self.git("add", "f.txt")
+        self.git("commit", "-q", "-m", "middle")
+        self.old = self.git("rev-parse", "HEAD")
+
+    def push(self, branch):
+        self.git("push", "-q", "-f", "origin", f"{branch}:{branch}")
+        self.git("fetch", "-q", "origin")
+
+    def test_the_layer_below_squash_merged_is_the_same_change(self):
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--squash", "lower")
+        self.git("commit", "-q", "-m", "lower squashed")
+        self.push("main")
+        self.git("checkout", "-q", "middle")
+        self.git("rebase", "-q", "--onto", "origin/main", self.lower)
+        self.assertEqual(self.own(self.git("rev-parse", "HEAD"), self.lower), self.own(self.old, self.lower))
+
+    def test_the_layer_below_amended_is_the_same_change(self):
+        self.git("checkout", "-q", "lower")
+        (self.work / "lower.txt").write_text("amended")
+        self.git("commit", "-q", "-a", "--amend", "-m", "lower two, amended")
+        amended = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "middle")
+        self.git("rebase", "-q", "--onto", "lower", self.lower)
+        self.assertEqual(self.own(self.git("rev-parse", "HEAD"), self.lower, amended), self.own(self.old, self.lower, amended))
+
+    def test_the_layer_below_changing_a_line_near_its_own_is_the_same_change(self):
+        self.git("checkout", "-q", "lower")
+        (self.work / "f.txt").write_text("".join(f"line {n}\n" if n != 7 else "seven, changed\n" for n in range(1, 11)))
+        self.git("commit", "-q", "-a", "-m", "lower, near")
+        near = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "middle")
+        self.git("rebase", "-q", "--onto", "lower", self.lower)
+        self.assertEqual(self.own(self.git("rev-parse", "HEAD"), self.lower, near), self.own(self.old, self.lower, near))
+
+    def test_more_work_in_the_middle_layer_is_another_change_even_with_the_layer_below_rewritten(self):
+        self.git("checkout", "-q", "lower")
+        self.git("commit", "-q", "--amend", "-m", "lower two, reworded")
+        new = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "middle")
+        self.git("rebase", "-q", "--onto", "lower", self.lower)
+        self.assertNotEqual(self.own(self.commit("more.txt", "more"), self.lower, new), self.own(self.old, self.lower, new))
 
 
 if __name__ == "__main__":
