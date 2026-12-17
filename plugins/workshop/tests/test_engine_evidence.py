@@ -29,6 +29,9 @@ class AppEvidence(Case):
         run = self.finish_agent(run, "ws-de-1", "tasks", tasks)
         return self.finish_agent(run, run.step_agent, "implement", report)
 
+    def mark(self, run):
+        return f"{self.kept()}/{run.step_agent}"
+
     def finish(self, run, report=None, captures=("save.png",)):
         for name in captures:
             (self.kept() / "captures" / name).write_bytes(b"png")
@@ -180,28 +183,31 @@ class AppEvidence(Case):
 
     def test_a_process_left_running_stops_and_is_named(self):
         run = self.to_evidence()
-        self.tools.left = ["41 node vite", "42 chrome --headless"]
+        self.tools.left = {self.mark(run): ["41 node vite", "42 chrome --headless"]}
         closed = list(self.tools.closed)
         run = self.finish(run)
         self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
         self.assertIn("41 node vite; 42 chrome --headless", run.reason)
-        self.assertEqual(self.tools.marks, [str(self.kept())])
+        self.assertEqual(self.tools.marks, [self.mark(run)])
         self.assertEqual(self.tools.closed, closed)  # closing its pane could end what's named
 
     def test_the_mark_goes_to_the_evidence_agent_alone(self):
         run = self.to_evidence()
         marks = {name: launch.settings["env"].get("WORKSHOP_STEP_MARK") for name, launch in self.tools.launches.items()}
-        self.assertEqual({name: mark for name, mark in marks.items() if mark}, {run.step_agent: str(self.kept())})
+        self.assertEqual({name: mark for name, mark in marks.items() if mark}, {run.step_agent: self.mark(run)})
 
     def test_after_either_stop_a_retry_runs_the_step_afresh(self):
         for stop in ("changed", "left"):
             with self.subTest(stop=stop):
                 self.setUp()
                 run = self.to_evidence()
-                setattr(self.tools, stop, [" M yarn.lock"] if stop == "changed" else ["41 node vite"])
+                if stop == "changed":
+                    self.tools.changed = [" M yarn.lock"]
+                else:
+                    self.tools.left = {self.mark(run): ["41 node vite"]}  # still running through the next round
                 run = self.finish(run)
                 first = run.step_agent
-                self.tools.changed, self.tools.left = [], []
+                self.tools.changed = []
                 run = self.engine.retry(run)
                 self.assertEqual((run.status, run.current["id"], run.phase), ("running", "evidence", "prompted"))
                 self.assertNotEqual(run.step_agent, first)

@@ -30,7 +30,7 @@ class Steps:
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        mark = str(self.store.files(run)) if step.get("id") == app_evidence.STEP else ""
+        mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark)
         run.launched_at = self.clock()
         waits = iter(rules.BUSY_WAITS)
@@ -45,6 +45,10 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _mark(self, run: Run, agent: str) -> str:
+        """What tells this attempt's processes from all others, as each attempt's agent has its own name."""
+        return f"{self.store.files(run)}/{agent}"
 
     def _kept_from(self, run: Run, step: dict[str, Any]) -> Path | None:
         """The hidden tests' folder, where this step's agent is to be refused it: every agent of a run that writes them, but their writer."""
@@ -602,7 +606,7 @@ class Steps:
         """Stops the run where a step changed a lockfile or left a process running. Before its agent is let go, as that can end what it started."""
         before = {line[3:] for line in run.baseline}
         locks = app_evidence.lockfiles([line[3:] for line in self.tools.changes(Path(run.worktree)) if line[3:] not in before])
-        running = self.tools.left_running(str(self.store.files(run)))
+        running = self.tools.left_running(self._mark(run, run.step_agent))
         if not locks and not running:
             return
         kept = self._kept_edits(run, step)  # puts back what it may, so a resume starts clean
