@@ -225,8 +225,9 @@ class LongSections(unittest.TestCase):
         read = mock.MagicMock()
         read.return_value.__enter__.return_value.read.return_value = b"The whole design"
         with mock.patch.object(source, "_call", return_value={"fields": fields}), mock.patch("workshop.sources.urllib.request.urlopen", read):
-            body = source.get("AB-1").body
-        self.assertIn("The whole design", body)
+            ticket = source.get("AB-1")
+        self.assertIn("The whole design", ticket.body)
+        self.assertEqual(ticket.design_file, "The whole design")
         self.assertEqual(read.call_args[0][0].full_url, "https://x.test/new")
         self.assertEqual(read.call_count, 1)
 
