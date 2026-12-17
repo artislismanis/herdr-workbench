@@ -126,6 +126,35 @@ class Reconcile(Case):
         self.assertEqual((len(self.tools.asked), self.cards()), (1, []))
         self.assertIn("check_failed", [e["type"] for e in self.store.history()])
 
+    def test_a_reply_with_odd_types_is_dropped_once_and_never_asked_again(self):
+        self.merge()
+        odd = {"entries": DEVIATION["entries"], "proposals": [DEVIATION["proposals"][0] | {"entry": [1]}, DEVIATION["proposals"][0] | {"sibling": ["repo/DE-2"]}]}
+        self.look(odd)
+        self.look(odd)
+        self.assertEqual((len(self.tools.asked), len(self.log()), self.cards()), (1, 1, []))
+
+    def test_a_sibling_read_that_fails_before_any_spend_is_tried_again_later(self):
+        self.merge()
+        real = self.tracker.body
+        self.tracker.body = mock.Mock(side_effect=ToolError("gh: HTTP 502"))
+        self.look(DEVIATION)
+        self.assertEqual((len(self.tools.asked), self.cards()), (0, []))
+        self.assertIn("check_failed", [e["type"] for e in self.store.history()])
+        self.tracker.body = real
+        self.look()  # waits out the put-off
+        self.assertEqual(len(self.tools.asked), 0)
+        self.now = self.now + RETRY_AFTER + 1
+        self.look(DEVIATION)
+        self.assertEqual(len(self.cards()), 1)
+
+    def test_a_sibling_that_can_never_be_read_is_given_up_after_a_few_tries(self):
+        self.merge()
+        self.tracker.body = mock.Mock(side_effect=ToolError("gh: HTTP 404"))
+        for _ in range(reconcile.TRIES + 1):
+            self.look(DEVIATION)
+            self.now = self.now + RETRY_AFTER + 1
+        self.assertEqual(self.tracker.body.call_count, reconcile.TRIES)
+
     def test_nothing_is_asked_while_steps_are_held_or_the_day_is_spent(self):
         self.merge()
         self.throttle.held = "5h limit"

@@ -61,6 +61,13 @@ class Several(unittest.TestCase):
         self.assertTrue((self.intents / "done" / "dark-mode.md").exists())
         self.github["move"].assert_called_with("7", "merged")
 
+    def test_a_note_goes_to_the_source_the_key_names(self):
+        with mock.patch.object(GitHubSource, "note", create=True) as note:
+            make_source("r", self.repo, {}).note("gh:7", "r/DE-1", "Text.")
+        note.assert_called_once_with("7", "r/DE-1", "Text.")
+        with self.assertRaises(ToolError):
+            make_source("r", self.repo, {}).note("md:dark-mode", "r/DE-1", "Text.")
+
     def test_a_single_source_keeps_its_bare_keys(self):
         self.cfg["repos"]["r"] = self.repo = {"path": str(self.root), "source": "github"}
         runs, _ = self.start_ready()

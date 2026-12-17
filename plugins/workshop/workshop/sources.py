@@ -1091,11 +1091,6 @@ class PrepareSource:
             raise ToolError("this source can't hand work to another ticket")
         hand_on(self._key(key), target, what)
 
-    def note(self, key: str, origin: str, text: str) -> None:
-        if not (note := getattr(self.ticket, "note", None)):
-            raise ToolError("this source can't add a note to a ticket")
-        note(self._key(key), origin, text)
-
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")

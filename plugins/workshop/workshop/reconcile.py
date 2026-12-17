@@ -17,6 +17,7 @@ from .tools import UsageLimit
 STATE = f"{workstreams.FOLDER}/reconcile.json"  # when the pass began, the landings it looked at, the cards and when it may look again
 MODEL = "claude-sonnet-5-5"
 DAILY_USD = lead.DAILY_USD
+TRIES = 3  # reads of the siblings that may fail before a landing is given up
 PART, DIFF = 12_000, 20_000  # characters of one ticket's text, and of a diff read where the build wrote no `## Others rely on`
 
 LOOK = """You are the lead engineer on a team. A ticket that is one part of a workstream has merged. Tell what its build changed that the other open tickets of the workstream rely on. Compare it with the design below.
@@ -102,6 +103,10 @@ def consult(engine: Engine, cfg: dict[str, Any]) -> list[dict[str, Any]]:
         run, shown, failed = engine.store.load(event["repo"], event["key"]), {}, ""
         try:
             shown = siblings(engine, cfg, record, ref)
+        except STOPS as unread:  # nothing was spent, so the landing isn't looked at yet
+            found.append({"landed": ref, "unread": f"reconcile: {unread}"})
+            continue
+        try:
             holds = "\n".join(f'<sibling ref="{r}">\n{text}\n</sibling>' for r, text in shown.items())
             reply = engine.tools.claude(LOOK.format(design=record.get("design") or "None.", landed=ref, pr=run.pr, reports=reports_of(engine, run, event.get("commit", "")), siblings=holds or "None."), settings.get("model", MODEL), [])
             engine.store.event(run, "spent", step="reconcile", **{k: v for k, v in reply.items() if k != "result"})
@@ -148,13 +153,26 @@ def settle(engine: Engine, found: dict[str, Any]) -> None:
     repo, _, key = found["landed"].partition("/")
     if found["landed"] in state.get("looked", []):
         return
+    if found.get("unread"):  # a read that failed before any spend: try again later, and give up after a few
+        tries = state.setdefault("tries", {})
+        tries[found["landed"]] = tries.get(found["landed"], 0) + 1
+        engine.store.note(repo, key, "check_failed", reason=found["unread"])
+        if tries[found["landed"]] < TRIES:
+            write_state(engine, state | {"after": engine.clock() + RETRY_AFTER})
+        else:
+            write_state(engine, state | {"looked": [*state.get("looked", []), found["landed"]]})
+        return
     entries, numbers, proposals, reason = judged(found)
+    write_state(engine, state | {"looked": [*state.get("looked", []), found["landed"]], "after": 0})  # before anything else, so nothing below can bring the paid look back
     first = workstreams.append(engine.store, found["name"], entries) if entries else 0
+    state = read_state(engine)
     cards = state.setdefault("cards", [])
     taken, made = set(), 0
     for one in proposals:
         sibling, quote, change = one.get("sibling"), squash(str(one.get("quote") or "")), str(one.get("change") or "").strip()
-        entry = numbers.get(one.get("entry"))
+        if not isinstance(sibling, str) or type(one.get("entry")) is not int:
+            continue
+        entry = numbers.get(one["entry"])
         if sibling in taken or sibling not in found["shown"] or entry is None or not change or not quote or quote not in squash(found["shown"][sibling]):
             continue
         if kind := unsafe(quote, change):
@@ -163,7 +181,7 @@ def settle(engine: Engine, found: dict[str, Any]) -> None:
         cards.append({"id": len(cards) + 1, "workstream": found["name"], "sibling": sibling, "landed": found["landed"], "pr": found["pr"], "entry": first + entry, "quote": quote, "change": change, "state": "pending"})
         taken.add(sibling)
         made += 1
-    write_state(engine, state | {"looked": [*state.get("looked", []), found["landed"]]} | {"after": 0})
+    write_state(engine, state)
     if reason:  # the kind of secret, never its text
         engine.store.note(repo, key, "check_failed", reason=reason)
     engine.store.note(repo, key, "reconciled", entries=len(entries), cards=made)
