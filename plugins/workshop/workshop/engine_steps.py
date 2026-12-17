@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import app_evidence, findings as ledger, hidden, learn, rules
+from . import app_evidence, findings as ledger, hidden, learn, rules, workstreams
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
@@ -122,13 +122,14 @@ class Steps:
             else ""
         )
         decided = source.upstream(run.key) if hasattr(type(source), "upstream") else []
+        workstream, decided = workstreams.for_brief(self.store, run.repo, run.key.removeprefix("prep-"), ticket.body, decided)
         before = (
             "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"
             + "".join(f"\n### {key}\n\n{text.strip()}\n" for key, text in decided)
             if decided
             else ""
         )
-        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{before}", encoding="utf-8")
+        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{workstream}{before}", encoding="utf-8")
         if ticket.context:  # written over, not added to, as the ticket holds all of it
             (self.store.files(run) / "context.md").write_text(f"{OTHERS}{ticket.context}\n", encoding="utf-8")
 
@@ -283,7 +284,7 @@ class Steps:
         run.your_turn = False
         if status == "gone" and step.get("queues") and "section" not in step and not self._agreed(run, step):
             # Walking away from only "queue it?" means not now, and nothing was lost. A design talk has its design to lose.
-            self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot())
+            self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot(), **self._peak_context(run, step))
             run.step, run.phase = run.step + 1, ""
             return
         if status == "gone" and not self._agreed(run, step):
@@ -432,13 +433,8 @@ class Steps:
 
     def _root_base(self, run: Run) -> str:
         """The base branch at the bottom of the run's stack, as a PR below could relax the rules. `HEAD`, the default branch, where a run below is gone."""
-        seen: set[str] = set()
-        while run.below:
-            if run.below in seen or not self.store.exists(run.repo, run.below):
-                return "HEAD"
-            seen.add(run.below)
-            run = self.store.load(run.repo, run.below)
-        return run.base
+        bottom = [run, *self.store.stacked_on(run)][-1]
+        return "HEAD" if bottom.below else bottom.base
 
     def _standards(self, run: Run) -> Path:
         """Writes the standards this run is judged by into its folder, afresh each time, so an agent's edit to the copy doesn't last."""
@@ -697,13 +693,23 @@ class Steps:
             spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
 
+    def _peak_context(self, run: Run, step: dict[str, Any]) -> dict[str, int]:
+        """The largest of the step's rounds since it last ended, as a `done` event's field, or nothing where no round has one."""
+        peaks: list[int] = []
+        for e in self.store.events(run):
+            if e["type"] == "claimed" or e["type"] == "step" and e["step"] == step["id"] and e["state"] == "done":
+                peaks = []
+            elif e["type"] == "spent" and e["step"] == step["id"] and "peak_context" in e:
+                peaks.append(e["peak_context"])
+        return {"peak_context": max(peaks)} if peaks else {}
+
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
         run.cut_step, run.deadline_from = "", 0.0
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
-        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
+        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
         if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted

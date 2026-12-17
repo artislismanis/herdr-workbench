@@ -267,9 +267,10 @@ def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:
             continue
 
 
-def messages(folder: Path, since: float, until: float) -> dict[str, dict[str, Any]]:
+def messages(folder: Path, since: float, until: float, pattern: str = "**/*.jsonl") -> dict[str, dict[str, Any]]:
+    """Each message sent in this window, by id. The default pattern takes in subagents' transcripts, which `*.jsonl` leaves out."""
     found: dict[str, dict[str, Any]] = {}
-    for path in folder.glob("**/*.jsonl"):
+    for path in folder.glob(pattern):
         for at, message in turns(path):
             if since <= at <= until and "id" in message:
                 found[message["id"]] = message  # One message spans several lines; the last holds its final count.
@@ -287,12 +288,18 @@ def setup(folder: Path, since: float, until: float) -> int | None:
     return min(new)[1] if new else None
 
 
+def peak(folder: Path, since: float, until: float) -> int:
+    """The largest input to any one turn of the step's own sessions, so how full its context got. A subagent has a context of its own. 0 with no turns."""
+    return max((input_tokens(m) for m in messages(folder, since, until, "*.jsonl").values() if m.get("model") != SYNTHETIC), default=0)
+
+
 def spent(work: Path, since: float, until: float) -> dict[str, Any]:
     folder = transcripts(work)
     sent = [m for m in messages(folder, since, until).values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
     written = [writes(m.get("usage", {})) for m in sent]
     first = setup(folder, since, until)
+    most_held = peak(folder, since, until)
     return {
         "turns": len(sent),
         "model": most[0][0] if (most := Counter(m.get("model", "") for m in sent).most_common(1)) else "",
@@ -301,6 +308,7 @@ def spent(work: Path, since: float, until: float) -> dict[str, Any]:
         "cache_write_5m": sum(short for short, _ in written),
         "cache_write_1h": sum(long for _, long in written),
         **({} if first is None else {"setup_tokens": first}),
+        **({"peak_context": most_held} if most_held else {}),
         "minutes": round((until - since) / 60, 1),
         "usd": None if None in prices else round(sum(p or 0 for p in prices), 4),
     }

@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import hidden  # noqa: E402
+from workshop import hidden, profiles  # noqa: E402
 from workshop.pipeline import blocks, expand, validate  # noqa: E402
 from fakes import Case  # noqa: E402
 
@@ -53,6 +53,22 @@ class Written(Case):
         self.leave(GOOD)
         run = self.finish(run)
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+
+    def test_a_rejected_plan_is_revised_and_approved_before_tests_are_written(self):
+        empty = self.root / "none"
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(empty), "WORKSHOP_PROMPTS": str(empty), "WORKSHOP_REPOS": str(empty)}):
+            for name in ("M-high", "L-high"):
+                with self.subTest(name):
+                    self.setUp()
+                    run = self.writing(profiles.build(name, profiles.shipped()[name]))
+                    self.assertEqual(run.current["id"], "approve")
+                    run = self.engine.reject(run, "Say less.")
+                    self.assertEqual(run.current["id"], "tasks")
+                    run = self.finish_agent(run, "ws-de-1", "tasks", TASKS + "VERDICT: READY\n")
+                    self.assertEqual(run.current["id"], "approve")
+                    self.assertFalse([p for _, p in self.tools.prompts if "hidden-tests/manifest.json" in p])
+                    run = self.engine.approve(run)
+                    self.assertEqual(run.current["id"], "acceptance-tests")
 
     def test_the_prompt_names_each_test_command_and_no_other_prompt_is_filled(self):
         folder = self.root / "mine"
@@ -161,9 +177,11 @@ class Problems(Case):
                 self.assertEqual(hidden.problems(folder, TASKS, f"1. {line} Has tests.\n", ticket), [])
 
     def test_done_lines_are_read_under_the_headings_and_bullets_plans_use(self):
-        for heading in ("Done when", "Done looks like", "What done looks like", "Done looks like, and the test that shows each part"):
+        for heading in ("Done when", "Done looks like", "What done looks like", "Done", "Done when (PR 1)", "Done looks like, and the test that shows each part"):
             with self.subTest(heading=heading):
                 self.assertEqual(hidden.done_lines(f"## {heading}\n\n- a\n+ b\n  - nested\n* c\n1. d\n2) e\n\n## Risks\n\n- no\n"), ["a", "b - nested", "c", "d", "e"])
+        numbered = "## Done when\n\nEach part has a test.\n\n1. a\n   - nested\n   Test: one\n2. b\n   Test: two\n"
+        self.assertEqual(hidden.done_lines(numbered), ["a - nested Test: one", "b Test: two"])
         table = "## Done looks like\n\n| Outcome | Test |\n| :--- | ---: |\n| a `x\\|y` | one |\n\n| b | two |\n\n## Risks\n\n| R | S |\n|---|---|\n| no | no |\n"
         self.assertEqual(hidden.done_lines(table), ["a `x|y`", "b"])
         self.assertEqual(hidden.done_lines("## Risks\n\n- no\n"), [])
