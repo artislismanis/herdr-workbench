@@ -1,11 +1,12 @@
 import isolation  # noqa: F401
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from isolation import ROOT
+from isolation import DAY, ROOT, sweep
 from workshop import launch, pipeline, schedule, throttle
 
 NAMES = ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS")
@@ -33,6 +34,17 @@ class Isolation(unittest.TestCase):
 
     def test_temp_folders_land_under_the_root(self):
         self.assertTrue(tempfile.mkdtemp().startswith(ROOT))
+
+    def test_the_sweep_removes_roots_a_day_old_and_leaves_fresher_ones(self):
+        folder = Path(tempfile.mkdtemp())
+        old, fresh, other = (folder / name for name in ("workshop-tests-old", "workshop-tests-fresh", "bats-run-old"))
+        for path in (old, fresh, other):
+            (path / "deep").mkdir(parents=True)
+            (path / "deep" / "file").write_text("x")
+        os.utime(old, (time.time() - DAY - 60,) * 2)
+        os.utime(other, (time.time() - DAY - 60,) * 2)
+        sweep(folder)
+        self.assertEqual((old.exists(), fresh.exists(), other.exists()), (False, True, True))
 
     def test_every_test_module_imports_isolation_first(self):
         for module in sorted(Path(__file__).parent.glob("test_*.py")):

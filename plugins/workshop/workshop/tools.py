@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
@@ -485,6 +486,24 @@ def temp_folder() -> str:
     """Where your Claude settings keep temp files, so the checks workshop runs keep theirs there too and off a /tmp held in memory."""
     env = claude_settings().get("env", {})
     return env.get("TMPDIR") or env.get("CLAUDE_CODE_TMPDIR") or ""
+
+
+SCRATCHPAD = re.compile(r"claude-(\d+)/s/[^/]+")
+
+
+def temp_roots() -> set[Path]:
+    """Where Claude Code puts its temp folders: its own setting, then the process's, then /tmp."""
+    named = [temp_folder(), os.environ.get("CLAUDE_CODE_TMPDIR", ""), tempfile.gettempdir(), "/tmp"]
+    return {Path(name).resolve() for name in named if name}
+
+
+def scratchpad_under(where: str) -> Path:
+    """The path with symlinks resolved, if it is a claude-<uid>/s/<id> folder, or inside one, under a temp root and yours. Anything else raises: a transcript names it, and so an agent could."""
+    path = Path(where).resolve()
+    for root in temp_roots():
+        if path.is_relative_to(root) and (found := SCRATCHPAD.fullmatch("/".join(path.relative_to(root).parts[:3]))) and int(found[1]) == os.getuid():
+            return path
+    raise ToolError(f"{where} isn't a scratchpad under the temp folder, so it stays")
 
 
 class Tools:
@@ -1104,6 +1123,19 @@ class Tools:
     def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
         return cost.unread(cost.transcripts(work), since)
+
+    def scratchpads(self, work: Path, files: Path) -> list[str]:
+        """The scratchpads of the sessions in this checkout that were given the run's folder."""
+        return cost.scratchpads(cost.transcripts(work), files)
+
+    def remove_scratchpad(self, where: str) -> subprocess.Popen[bytes] | None:
+        """Moves a scratchpad aside, so it's gone at once, and deletes it in the background: one can hold 300,000 files, and a tick holds the lock."""
+        path = scratchpad_under(where)
+        if not path.is_dir():
+            return None  # an earlier sweep took it
+        aside = path.with_name(f"{path.name}.removing-{uuid.uuid4().hex[:8]}")
+        path.rename(aside)
+        return subprocess.Popen(["rm", "-rf", "--", str(aside)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def talk(self, pane: str, files: Path, text: str) -> None:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""

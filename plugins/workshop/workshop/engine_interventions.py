@@ -272,6 +272,7 @@ class Interventions:
         run.status, run.landed, run.reason, run.blocked_at, run.your_turn = "done", "dropped", reason, 0.0, False
         self._move(run, "dropped")
         self.save(run)
+        self._sweep_scratchpads(run)  # the worktree stays, but its agents' work is over
         if run.preparing or run.sweeping:
             self._tidy(run)  # it never holds work
         return run
