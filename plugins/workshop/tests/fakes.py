@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop.shell import ToolError, Unanswered  # noqa: E402
+from workshop import shell  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+
+Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
 from workshop.sources import MARKER, Ticket  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import Conflict  # noqa: E402

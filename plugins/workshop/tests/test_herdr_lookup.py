@@ -11,9 +11,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import shell, tools  # noqa: E402
-from workshop.shell import Unanswered  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
-from fakes import Case  # noqa: E402
+from fakes import Case, Unanswered  # noqa: E402
 
 NOT_FOUND = '{"error":{"code":"agent_not_found","message":"agent target x not found"},"id":"cli:agent:get"}'
 NO_SERVER = '{"error":{"code":"server_not_running","message":"no server"},"id":"cli:agent:get"}'
