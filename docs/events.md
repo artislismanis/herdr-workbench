@@ -643,7 +643,7 @@ A read-only step was skipped, as nothing had changed since it last passed. Since
 
 ## `rework`
 
-Changes agreed in your self-review sent the run back to build. Since 2026-11-22.
+Your self-review sent the run back: changes you agreed there to build, or `reject --to` to a step you chose. Since 2026-11-22.
 
 ## `rule_retried`
 
@@ -672,13 +672,13 @@ A scorer graded a sampled delivery. Nothing acts on it. Since 2026-12-14.
 
 ## `sent_back`
 
-A step's verdict sent the work back to an earlier step. Since 2026-11-08.
+A step's verdict, or your `reject --to`, sent the work back to an earlier step. Since 2026-11-08.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `step` | always |  | the step it went back to |
-| `by` | always |  | the step that sent it |
-| `verdict` | always |  | what that step said |
+| `by` | always |  | the step that sent it, the gate you rejected at, or `self-review` |
+| `verdict` | always |  | what that step said, `REJECTED` for your no |
 
 ## `settings_restored`
 
