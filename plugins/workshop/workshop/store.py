@@ -50,6 +50,7 @@ class Run:
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
+    heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until an agent's step passes
     loops: dict[str, int] = field(default_factory=dict)
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
@@ -98,6 +99,7 @@ class Run:
     budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
     cut_step: str = ""  # the step that has had its one retry after a cut-off
+    adr_note: str = ""  # what the builder is told once workshop has committed the agreed glossary and ADRs, which it does once
     pane_mark: str = ""  # a fingerprint of the agent's pane and branch head, last read while herdr said it was working
     moved_at: float = 0.0  # when that fingerprint last changed, or the agent was last told to carry on
     agent_seen: str = ""  # the status herdr last gave the step's agent
@@ -114,6 +116,7 @@ class Run:
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
+    no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them
     proof_test: str = ""  # the test both runs are of, so a report rewritten between them can't swap it

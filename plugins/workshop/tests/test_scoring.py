@@ -221,6 +221,13 @@ class Scoring(Case):
         self.assertIn("I built the thing.", self.tools.asked[0]["prompt"])
         self.assertNotIn("After your rework.", self.tools.asked[0]["prompt"])
 
+    def test_a_report_a_later_send_back_set_aside_is_still_graded(self):
+        self.delivered()
+        (self.kept() / "implement.md").rename(self.kept() / "stale-1.implement.md")
+        self.tools.replies = ["good"]
+        self.score()
+        self.assertIn("I built the thing.", self.tools.asked[0]["prompt"])
+
     def test_a_scorer_with_a_rubric_is_graded_on_it(self):
         rubric = self.root / "rubric.md"
         rubric.write_text("Scope is kept.", encoding="utf-8")

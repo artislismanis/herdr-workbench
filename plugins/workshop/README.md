@@ -35,6 +35,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
+| `workshop reject <key> <note> --to <step>` | [Sends the work back](#sending-work-back) to a step you choose, at a gate or in your self-review |
 | `workshop answers` | Every answer you've given a run, newest first: see [The lead agent](#the-lead-agent) |
 | `workshop decisions [go\|no <number>]` | The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](#the-lead-agent) |
 | `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that |
@@ -163,6 +164,14 @@ Turning `watch` off ends the watches already going, at the next tick. Turned on 
 - `block_failing_ci = true` under `[review]` takes approving away while CI fails. Unresolved Copilot comments only warn.
 - `copilot = true` under `[review]` adds the `copilot` step to a delivery. It asks Copilot to review the draft and waits up to 20 minutes. Copilot's open threads go back to `implement` once, with `fix-copilot.md`. After the push, workshop replies to each thread with what changed or why not, marked with your `comment_prefix`, and resolves it. A thread with no reply stops the run.
 
+## Sending work back
+
+A rejection goes where the gate's own rule points, which at `approve` is `tasks`. When the plan itself is wrong, or you want another step run again, name it: `workshop reject <key> <note> --to tasks`. It works at a gate, for any step before it, and in self-review on a delivered run, for any step of its pipeline. A gate is no target, and a proposal's no takes no `--to`. On the board, a change you type at a gate asks which step, with the gate's own first, where there's another to choose. The board has no control for it in self-review.
+
+Workshop runs on from that step. Your note goes to `feedback.md`, and the prompts point at it until a step passes. What the later steps wrote, earlier rounds included, is renamed `stale-<n>.<name>` in the run folder, `n` counting your send-backs, so no later step reads it: reports, line notes, PR text and the findings record. A reviewer you send it back to starts over, so its own are renamed too. The next review is a first one. The branch's commits stay. From self-review it counts as a rework: the PR goes back to draft if you'd opened it.
+
+Only `--to` renames anything. The loops that send work to `implement` by themselves, and a plan you agree in self-review, read the round before on purpose.
+
 ## Pipelines
 
 A pipeline is a list of steps, and `steps.toml` says what each step does. Set one per repo with `pipeline = "<name>"`. The shipped ones are in `pipelines/`:
@@ -204,7 +213,7 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
-**Evidence from the running app (off by default).** The `evidence` step goes after `proof`, so no browser is run on a build that `proof` would send back. No shipped pipeline or profile cell has it: list it in a pipeline of your own, or add it to a cell with `insert = { evidence = "proof" }`. A fresh read-only agent starts the app as the repo's README, `CLAUDE.md` and skills say, drives it with Playwright through the bullets or table rows under the plan's `## Done…` heading (or, with none, the rows of the builder's acceptance-criteria table), and saves captures in `captures/` in the run's folder, emptied each round. Its report, `app-evidence.md`, has a row for each criterion that can be seen in the app, and lists the rest as not visible. Workshop reads the rows, not the verdict line: all `shown` goes on; any `not shown` goes back to the builder, counted like other send-backs; any `couldn't run` stops for you, even beside a `not shown`. A criterion left out, or a `shown` row whose capture is missing, is told to the agent once and then stops the run, as does a run with nothing to check. The handover names the captures folder, how many files it holds and each criterion not visible in the app. Nothing is uploaded or posted to GitHub. Playwright and its browser are fetched as needed, and a machine that can't get them stops the run.
+**Evidence from the running app (off by default).** The `evidence` step goes after `proof`, so no browser is run on a build that `proof` would send back. No shipped pipeline or profile cell has it: list it in a pipeline of your own, or add it to a cell with `insert = { evidence = "proof" }`. A fresh read-only agent starts the app as the repo's README, `CLAUDE.md` and skills say, drives it with Playwright through the bullets or table rows under the plan's `## Done…` heading (or, with none, the rows of the builder's acceptance-criteria table), and saves captures in `captures/` in the run's folder, emptied each round. Its report, `app-evidence.md`, has a row for each criterion that can be seen in the app, and lists the rest as not visible. Workshop reads the rows, not the verdict line: all `shown` goes on; any `not shown` goes back to the builder, counted like other send-backs; any `couldn't run` stops for you, even beside a `not shown`. A criterion left out, or a `shown` row whose capture is missing, is told to the agent once and then stops the run, as does a run with nothing to check. A report with every criterion listed as not visible stops the run at once and names them, unless the task list says `Visible in the app: no`, a line the planner is asked for only in a pipeline with this step, and read as the planning step ends. The handover names the captures folder, how many files it holds and each criterion not visible in the app. After the step, workshop stops the run where it changed or created a lockfile git can see (put back in a worktree the run owns), or where a process it started is still running: the stop names each by pid and command, and workshop stops none of them. Processes are found by a variable in the environment of the commands the agent runs, which `nohup`, `setsid` and a double fork keep. Not seen: what a daemon starts for the agent, such as a Docker container or a `tmux` window; a program that moves or clears its environment, as Chromium does (Playwright's browser ends with the script that drives it, which is seen, but one started by itself isn't); and an agent herdr brings back with a bare `claude --resume`. The step needs `fresh = true` and `read_only = true`. Nothing is uploaded or posted to GitHub. Playwright and its browser are fetched as needed, and a machine that can't get them stops the run.
 
 #### A floor for one ticket
 
@@ -414,6 +423,41 @@ The copies stay in the PR as ordinary tests, apart from any at a path git ignore
 **Replacing a step's whole method.** Put a file with its prompt's name, such as `ai-review.md`, in a `prompts/` folder above. It replaces workshop's method for that step, so it can be just `/our-review`, and the skill does the rest. A first line that's a skill command is typed as one, so the skill runs. A skill can hand work to a subagent. Workshop always adds its part underneath: where the agent reads and writes, the verdict, how to ask you, what it may commit and push, and that it doesn't post. Your file can't change those. To start from workshop's own, copy it from `workshop/prompts/`: only the part above `<!-- workshop -->` counts. Skill choices that aren't a whole method belong in `workflow.md`.
 
 **The high-risk rubric.** In the high cells, `ai-review` and `security` are also held to a stricter bar. It's the `## High risk` section of the repo's `REVIEW.md`, or where there's none, of workshop's [`rubric-high.md`](rubric-high.md). Like the standards, it's copied into the run's folder, as `rubric.md`, and read from `origin/<base>`, so a change can't relax the rubric it's judged by. Keep the section to what should block a risky change: reviewers in every cell read `REVIEW.md`, high risk or not.
+
+## Glossary and ADRs
+
+A repo can keep what its design talks settle in two reviewed files: `docs/GLOSSARY.md` for terms, and short architecture decision records (ADRs) in `docs/adr/`. It's off by default:
+
+```toml
+[repos.my-repo]
+decisions = true
+```
+
+These are not the standing decisions of `workflow.md`, which `workshop keep`, `workshop decisions` and the lead agent use. The `decisions` key changes none of those.
+
+- **Proposed.** The design talk, the M talk and its [draft](#a-draft-instead-of-the-talk) read what's there, and propose new or changed terms and one ADR for each decision that will outlive the ticket. Your yes to the playback, or your go on the draft, covers them. The requirements talk doesn't, and an S ticket has no talk.
+- **On the ticket.** The agreed text is part of the Design section, under `Glossary and ADRs`. Workshop also keeps its own copy, in `adrs.json` in its state folder, and that copy is what the PR gets, so editing the ticket afterwards changes nothing in the PR. A later design talk on the ticket replaces it. A delivery that finds them in the ticket's Design section but has no copy, such as one on another machine, stops before the builder starts. Copy the entry from that machine's `adrs.json` and retry, or check the text on the ticket and retry, and the builder writes the files from it.
+- **Committed.** Before the builder starts, workshop writes the files and commits them in the delivery's checkout, so they're reviewed with the code. It writes only `docs/GLOSSARY.md` and new files directly under `docs/adr/`, and never through a link. An ADR whose name is already there is left as it is, as is a glossary entry that changed on the base since the talk, and the builder is told to reconcile it. Where a design is split, they go in the first PR, the ticket that had the talk.
+- **Read.** `tasks` gets the glossary and a list of the ADRs with their paths, and reads those that touch what it plans to change. `ai-review` gets the glossary and the ADRs whose paths overlap the change's files, and a change that contradicts one is a blocking finding. Both read them at the base branch, so a change can't rewrite what it's judged by. On a stack that's the base at the bottom, so an ADR not yet merged there isn't listed.
+
+The glossary has one line for each term:
+
+```markdown
+- **Term**: what it means, in a sentence or two
+```
+
+An ADR is `docs/adr/NNNN-short-name.md`, numbered by workshop, in about 20 lines:
+
+```markdown
+# What was decided, as a title
+Paths: the files, folders ending in `/`, or globs it applies to, separated by commas
+Context: why it came up
+Decision: what was chosen
+Alternatives: what was dropped, and why
+Consequences: what follows from it
+```
+
+A proposal out of shape, such as one with no `Paths:` line, one over 25 lines or one with a second heading, stops your yes before anything is written. The reason names it: fix it in the report, then retry. Two deliveries in flight can each take the same next number. Their names differ, so git merges both without a conflict: renumber one when you see it.
 
 ## What an agent is kept from
 
@@ -723,7 +767,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 |---|---|
 | First pass | Finished tickets where no step ran twice. A round that stopped to ask you something doesn't count |
 | First pass by the machine | Finished tickets no step sent back on its own verdict, such as `ai-review`, `qa`, `ci` or `copilot`. Your feedback doesn't count against it |
-| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
+| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews, `--to` included. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
 | Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
 | Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
 | Prepare cost by size | For each size, drafted tickets apart from talked ones, how many tickets, what preparing one cost on average, the size and risk reads included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |

@@ -38,6 +38,7 @@ class Ticket:
     url: str = ""
     context: str = ""  # other people's words, as background that never steers the agent
     bug: bool = False  # the tracker marks it one
+    design_file: str = ""  # the attached design.md alone, as nothing in the body marks where it ends
 
 
 @dataclass
@@ -505,13 +506,15 @@ class JiraSource:
     def get(self, key: str) -> Ticket:
         f = self._call("GET", f"issue/{key}?fields=summary,description,comment,attachment,issuetype")["fields"]
         comments = [f"{c['author']['displayName']}: {c['body']}" for c in f["comment"]["comments"]]
-        body = "\n\n".join([f.get("description") or "", *self._sections(f.get("attachment") or []), *comments])
-        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=(f.get("issuetype") or {}).get("name", "").lower() == "bug")
+        attached = self._attached(f.get("attachment") or [])
+        body = "\n\n".join([f.get("description") or "", *self._sections(attached), *comments])
+        bug = (f.get("issuetype") or {}).get("name", "").lower() == "bug"
+        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""))
 
-    def _sections(self, attached: list[dict[str, Any]]) -> list[str]:
+    def _sections(self, attached: dict[str, str]) -> list[str]:
         """A section too long for the description is attached in full, and the agent needs all of it. The newest copy of each wins."""
         names = {f"{name.lower()}.md": name for name in SECTIONS}
-        return [f"## {names[name]} in full, from {name}\n\n{text}" for name, text in self._attached(attached).items()]
+        return [f"## {names[name]} in full, from {name}\n\n{text}" for name, text in attached.items()]
 
     def _attached(self, attached: list[dict[str, Any]]) -> dict[str, str]:
         names = {f"{name.lower()}.md" for name in SECTIONS}
@@ -1330,6 +1333,8 @@ def _bad_command(name: str, prefix: str, entry: dict[str, Any]) -> str:
 
 def bad_sources(name: str, repo: dict[str, Any]) -> str:
     """What's wrong with a repo's list of sources, or nothing."""
+    if "intents" in repo and not isinstance(repo["intents"], str):  # Path() of a list or number would crash later
+        return f"repos.{name}.intents must be a folder path"
     if repo.get("source") == "command":
         return f"repos.{name}: command is a provider in sources, not a source"
     if "sources" not in repo:
@@ -1350,6 +1355,8 @@ def bad_sources(name: str, repo: dict[str, Any]) -> str:
         if prefix in seen:
             return f"repos.{name}.sources has the prefix {prefix} twice, so give one its own prefix"
         seen.add(prefix)
+        if not isinstance(entry.get("intents", ""), str):
+            return f"repos.{name}.sources: {prefix}'s intents must be a folder path"
         if entry["provider"] == "markdown" and "intents" not in {**repo, **entry}:
             return f"repos.{name}.sources: {prefix} needs intents"
         if entry["provider"] == "command" and (wrong := _bad_command(name, prefix, entry)):
