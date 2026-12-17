@@ -473,6 +473,7 @@ class FakeTools:
         return self.api_failed
 
     def hidden_touched(self, work, since, until, folder, public, base):
+        self.hidden_public = public
         return list(self.hidden_calls), list(self.hidden_refused)
 
     def spent(self, work, since, until):

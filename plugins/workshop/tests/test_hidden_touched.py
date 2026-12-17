@@ -167,6 +167,14 @@ class Flagged(Written):
         self.assertEqual([(e["step"], e["reached"], e["refused"]) for e in self.events()], [("implement", ["Bash: cat hid*/tree/*"], [])])
         self.assertNotIn("hidden", run.reason.lower())  # a flag, not a stop
 
+    def test_the_scan_is_given_the_task_list_and_the_brief_as_the_public_text(self):
+        run = self.writing()
+        (self.kept() / "brief.md").write_text("a line only the brief holds\n")
+        (self.kept() / "tasks.md").write_text("a line only the tasks hold\n")
+        self.reach(run)
+        self.assertIn("a line only the brief holds", self.tools.hidden_public)
+        self.assertIn("a line only the tasks hold", self.tools.hidden_public)
+
     def test_a_round_that_ends_in_a_question_is_scanned_too(self):
         run = self.reach(self.writing(), ask=True)
         self.assertEqual(run.status, "waiting")
