@@ -529,7 +529,9 @@ class Steps:
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             text += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
         if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
-            text, run.brief_changed = text + workstreams.BRIEF_CHANGED, False
+            own = [s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")]
+            text = text + workstreams.BRIEF_CHANGED
+            run.brief_changed = bool(step.get("fresh") and len(own) > 1)  # where the run's own agent has more steps to take, such as fixes sent back to it, a fresh reviewer doesn't use the line up
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}

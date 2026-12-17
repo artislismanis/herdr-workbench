@@ -313,6 +313,11 @@ class Restack(Reconcile):
         self.look(DEVIATION)
         self.assertEqual((self.tools.asked, self.log()), ([], []))
 
+    def test_a_restack_onto_the_layers_new_head_is_still_a_call_when_its_own_work_changed(self):
+        self.move("DE-2", "DE-1", "a1", "a2", head="a2")  # the layer was moved and also reworked
+        self.look(DEVIATION)
+        self.assertEqual(len(self.tools.asked), 1)
+
     def test_a_restack_the_layer_below_caused_by_merging_makes_no_call_and_its_merge_is_still_looked_at(self):
         self.move(merged=True)
         self.look(DEVIATION)

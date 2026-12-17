@@ -22,7 +22,10 @@ class OwnChange(unittest.TestCase):
         self.old = self.commit("layer.txt", "layer")
         self.git("checkout", "-q", "main")
         self.commit("main.txt", "main moved on")
-        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.origin = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
+        self.git("remote", "add", "origin", str(self.origin))
+        self.git("push", "-q", "origin", "main")
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.work, check=True, capture_output=True, text=True).stdout.strip()
@@ -45,6 +48,34 @@ class OwnChange(unittest.TestCase):
         self.git("checkout", "-q", "layer")
         self.git("merge", "-q", "--no-edit", "main")
         self.assertEqual(self.own(self.git("rev-parse", "HEAD")), self.own(self.old))
+
+    def test_a_merge_that_took_the_base_in_with_a_conflict_counts_what_the_resolution_changed(self):
+        self.git("checkout", "-q", "layer")
+        (self.work / "main.txt").write_text("layer's own")
+        self.git("add", "main.txt")
+        self.git("commit", "-q", "-m", "layer has main.txt")
+        before = self.git("rev-parse", "HEAD")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.work, capture_output=True)
+        (self.work / "main.txt").write_text("resolved, and changed")
+        self.git("add", "main.txt")
+        self.git("commit", "-q", "--no-edit")
+        self.assertNotEqual(self.own(self.git("rev-parse", "HEAD")), self.own(before))
+
+    def test_a_base_the_checkout_has_not_fetched_is_fetched_first(self):
+        other = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(other)], check=True)
+        for args in (["config", "user.name", "t"], ["config", "user.email", "t@example.test"]):
+            subprocess.run(["git", *args], cwd=other, check=True)
+        (other / "later.txt").write_text("later")
+        subprocess.run(["git", "add", "later.txt"], cwd=other, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "later"], cwd=other, check=True)
+        subprocess.run(["git", "push", "-q", "origin", "main"], cwd=other, check=True)
+        self.git("checkout", "-q", "layer")
+        self.git("fetch", "-q", "origin", "main")
+        self.git("merge", "-q", "--no-edit", "origin/main")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.git("rev-parse", "main"))  # as the checkout last had it, behind
+        self.assertEqual(self.own(merged), self.own(self.old))
 
     def test_more_work_is_another_change(self):
         self.git("checkout", "-q", "layer")
