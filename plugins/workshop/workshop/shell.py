@@ -70,9 +70,12 @@ def write_private(path: Path, text: str) -> None:
         out.write(text)
 
 
-def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None) -> str:
+def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None, timeout: float | None = None) -> str:
     for tried in range(1, GH_TRIES + 1):
-        done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True, text=True, env=env)
+        try:
+            done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True, text=True, env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"{argv[0]} {argv[1] if len(argv) > 1 else ''} ran past {timeout:g} seconds") from None
         offline = done.returncode != 0 and argv[0] == "gh" and bool(OFFLINE.search(done.stderr))
         if not offline or tried == GH_TRIES:
             break

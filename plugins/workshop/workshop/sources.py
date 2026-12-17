@@ -19,13 +19,15 @@ from .chat import Chat
 from .engine_base import STOPS
 from .prs import FAILING
 from .guard import Change, check
-from .pipeline import RISKS, SECTIONS, SIZES, STAGES
+from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
 from .quarantine import label_for, refusal
 from .shell import ToolError, run, run_json
 from .tools import Tools
 
 
 T = TypeVar("T")
+COMMAND_LIMIT = 60  # seconds for each call to a command source's script, as a tick reads every repo in turn
+SAFE_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")  # what slug() leaves alone, so two ids never share a branch or run folder
 
 
 @dataclass
@@ -777,6 +779,114 @@ class MarkdownSource:
         return ""  # local files you put there yourself
 
 
+class CommandSource:
+    """Any script you own as a source. It runs as `<command> list`, `claim <id>` and `close <id>`, and `list` prints a JSON array of {id, title, body, labels?}."""
+
+    def __init__(self, repo: str, prefix: str, command: list[str], trusted: bool = False) -> None:
+        self.name, self.command, self.trusted = f"{repo} source {prefix}", command, trusted
+        self.saved = state_root() / "commands" / repo / prefix  # as listed when claimed, as the script stops listing a claimed item
+
+    def _call(self, *args: str) -> str:
+        argv = [str(Path(self.command[0]).expanduser()), *self.command[1:], *args]
+        try:
+            return run(*argv, timeout=COMMAND_LIMIT)
+        except (ToolError, OSError) as failed:
+            raise ToolError(f"{self.name}: {failed}") from None
+
+    def _bad(self, why: str) -> ToolError:
+        return ToolError(f"{self.name}: list {why}")
+
+    def _listed(self) -> dict[str, dict[str, Any]]:
+        try:
+            found = json.loads(self._call("list"))
+        except ValueError:
+            raise self._bad("didn't print JSON") from None
+        if not isinstance(found, list):
+            raise self._bad("must print an array")
+        items: dict[str, dict[str, Any]] = {}
+        for n, one in enumerate(found, 1):
+            if not isinstance(one, dict) or not all(isinstance(one.get(field), str) for field in ("id", "title", "body")):
+                raise self._bad(f"item {n} needs an id, title and body, each text")
+            labels = one.get("labels", [])
+            if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+                raise self._bad(f"item {n}'s labels must be a list of text")
+            if not SAFE_ID.fullmatch(one["id"]) or len(one["id"]) > 64:
+                raise self._bad(f"item {n}'s id {one['id']!r} must be 1 to 64 lower-case letters and digits, joined by single hyphens")
+            if one["id"] in items:
+                raise self._bad(f"has the id {one['id']} twice")
+            items[one["id"]] = {"title": one["title"], "body": one["body"], "labels": labels}
+        return items
+
+    def _item(self, key: str) -> dict[str, Any]:
+        """As listed now, or as saved at its claim once the script stops listing it."""
+        if not SAFE_ID.fullmatch(key) or len(key) > 64:
+            raise ToolError(f"{self.name}: {key!r} isn't an id the script could list")
+        if key in (items := self._listed()):
+            return items[key]
+        try:
+            return json.loads((self.saved / f"{key}.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise ToolError(f"{self.name}: {key} isn't listed, and was never claimed") from None
+
+    def ready(self) -> list[str]:
+        return list(self._listed())
+
+    def backlog(self) -> list[Item]:
+        return [Item(key, one["title"], one["labels"], True) for key, one in self._listed().items()]
+
+    def get(self, key: str) -> Ticket:
+        one = self._item(key)
+        return Ticket(key, one["title"], one["body"])
+
+    def body(self, key: str) -> str:
+        return str(self._item(key)["body"])
+
+    def labels(self, key: str) -> list[str]:
+        return list(self._item(key)["labels"])
+
+    def claim(self, key: str) -> None:
+        one = self._item(key)
+        self.saved.mkdir(parents=True, exist_ok=True)
+        (self.saved / f"{key}.json").write_text(json.dumps(one), encoding="utf-8")
+        self._call("claim", key)
+
+    def close(self, key: str, why: str) -> None:
+        self._call("close", key)
+
+    def move(self, key: str, move: str) -> None:
+        if move == "merged":  # the fix has landed, so an upstream item such as a Sentry issue can be resolved
+            self.close(key, move)
+
+    def guard(self, key: str, below: str = "") -> str:
+        if self.trusted:
+            return ""
+        return f"{self.name}'s items are other people's words: set trusted = true on its entry to run them, or start one with --override"
+
+    def closed(self, key: str) -> bool:
+        return False  # an item the script stops listing after its claim is normal
+
+    def rewrite(self, key: str, text: str) -> None:
+        raise ToolError(f"{self.name}: a command source's items can't be edited")
+
+    def create(self, title: str, body: str) -> str:
+        raise ToolError(f"{self.name}: a command source can't file tickets")
+
+    def report(self, key: str, text: str) -> None:
+        pass
+
+    def finish(self, key: str) -> None:
+        pass
+
+    def tag(self, key: str, label: str) -> None:
+        pass
+
+    def untag(self, key: str, label: str) -> None:
+        pass
+
+    def comments(self, key: str, since: float) -> list[Comment]:
+        return []
+
+
 def _who(node: dict[str, Any]) -> str:
     return (node["author"] or {}).get("login", "ghost")
 
@@ -1199,7 +1309,7 @@ class SweepSource:
 
 
 # Each kind a repo's `sources` can list, with the prefix its keys get unless the entry names one.
-PREFIXES = {"github": "gh", "jira": "jira", "markdown": "md"}
+PREFIXES = {"github": "gh", "jira": "jira", "markdown": "md", "command": "cmd"}
 RESERVED = {"pr", "reply", "ci", "conflict", "sweep", "prep"}  # runs that are no ticket start their keys with these
 
 
@@ -1207,8 +1317,21 @@ def _prefix(entry: dict[str, Any]) -> str:
     return entry.get("prefix") or PREFIXES[entry["provider"]]
 
 
+def _bad_command(name: str, prefix: str, entry: dict[str, Any]) -> str:
+    command = entry.get("command")
+    if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command):
+        return f"repos.{name}.sources: {prefix} needs command, a list of text that starts with the script"
+    if not Path(command[0]).expanduser().is_absolute():
+        return f"repos.{name}.sources: {prefix}'s command must start with a full path, or one from ~"
+    if not isinstance(entry.get("trusted", False), bool):
+        return f"repos.{name}.sources: {prefix}'s trusted must be true or false"
+    return ""
+
+
 def bad_sources(name: str, repo: dict[str, Any]) -> str:
     """What's wrong with a repo's list of sources, or nothing."""
+    if repo.get("source") == "command":
+        return f"repos.{name}: command is a provider in sources, not a source"
     if "sources" not in repo:
         return ""
     if "source" in repo:
@@ -1229,6 +1352,8 @@ def bad_sources(name: str, repo: dict[str, Any]) -> str:
         seen.add(prefix)
         if entry["provider"] == "markdown" and "intents" not in {**repo, **entry}:
             return f"repos.{name}.sources: {prefix} needs intents"
+        if entry["provider"] == "command" and (wrong := _bad_command(name, prefix, entry)):
+            return wrong
         if not isinstance(entry.get("pipeline", ""), str):
             return f"repos.{name}.sources: {prefix}'s pipeline must be a name"
     return ""
@@ -1249,7 +1374,8 @@ class MultiSource:
             raise ValueError(wrong)
         self.name, self.jira = name, jira
         shared = {k: v for k, v in repo.items() if k != "sources"}
-        self.tables = {_prefix(entry): shared | entry | {"source": entry["provider"]} for entry in repo["sources"]}
+        # A command and its trusted come from the entry alone, so a repo-level trusted can't opt in every source at once.
+        self.tables = {_prefix(entry): shared | entry | {"source": entry["provider"]} | ({"prefix": _prefix(entry), "trusted": entry.get("trusted", False)} if entry["provider"] == "command" else {}) for entry in repo["sources"]}
         self.failed: dict[str, str] = {}  # why each source the last ready, held or backlog couldn't read failed
 
     def child(self, prefix: str) -> EditableSource:
@@ -1439,6 +1565,8 @@ def folder_gone(source: Any) -> str:
 def make_source(name: str, repo: dict[str, Any], jira: dict[str, Any]) -> EditableSource:
     if "sources" in repo:
         return MultiSource(name, repo, jira)
+    if repo.get("source") == "command" and "prefix" not in repo:  # a listed source's table has its prefix
+        raise ValueError(bad_sources(name, repo))
     path = Path(repo["path"]).expanduser()
     label = repo.get("label", "ai")
     match repo["source"]:
@@ -1448,4 +1576,6 @@ def make_source(name: str, repo: dict[str, Any], jira: dict[str, Any]) -> Editab
             return JiraSource(name, label, repo.get("skip_statuses", []), jira)
         case "markdown":
             return MarkdownSource(Path(repo["intents"]).expanduser())
+        case "command":
+            return CommandSource(name, repo["prefix"], repo["command"], repo["trusted"])
     raise ValueError(f"{name}: unknown source {repo['source']}")
