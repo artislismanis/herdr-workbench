@@ -6,7 +6,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .events import check
 
@@ -223,6 +223,14 @@ class Store:
 
     def all(self) -> list[Run]:
         return [run_from(p.read_text(encoding="utf-8")) for p in sorted((self.root / "runs").glob("*.json"))]
+
+    def stacked_on(self, run: Run) -> Iterator[Run]:
+        """The runs below a stacked one, the nearest first, as far as their run files go."""
+        seen: set[str] = set()
+        while run.below and run.below not in seen and self.exists(run.repo, run.below):
+            seen.add(run.below)
+            run = self.load(run.repo, run.below)
+            yield run
 
     def find(self, key: str) -> Run:
         """By key, or by repo/key, as the board names runs, when two repos share a key."""
