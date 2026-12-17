@@ -19,38 +19,67 @@ def _next(run: Run, at: int) -> str:
     return steps[at + 1]["id"] if at + 1 < _end(run) else "the end of the run"
 
 
+def _spent(run: Run, step: dict[str, Any], rule: dict[str, Any]) -> bool:
+    """The engine parks once a route has been taken more than `max` times."""
+    return run.loops.get(step["id"], 0) >= rule["max"]
+
+
 def _used(run: Run, step: dict[str, Any], rule: dict[str, Any]) -> str:
     return f"{run.loops.get(step['id'], 0)} of {rule['max']} used"
 
 
-def _route(run: Run, step: dict[str, Any], rule: dict[str, Any] | None) -> str:
-    """Where one result of a step goes, as `_follow` takes it."""
+PARKS = "parks the run, and a person decides"
+
+
+def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:
+    """Where one result of a step goes, as `_follow` takes it, and as the other kinds of step take it with no rule."""
     if rule is None:
-        return f"goes on to {_next(run, run.index_of(step['id']))}"
+        stops = step["kind"] in FAILS or (step["kind"] == "command" and verdict == "FAILED")  # these park where an agent's verdict goes on
+        return PARKS if stops else f"goes on to {_next(run, run.index_of(step['id']))}"
     if "park" in rule:
-        return "parks the run, and a person decides"
+        return PARKS
     if "hand" in rule:
         return f"waits for a person, in a step called {step['id']}-by-hand"
     if "wait" in rule:
-        return f"runs {step['id']} again after a wait ({_used(run, step, rule)})"
+        return PARKS + f", as all {rule['max']} tries are used" if _spent(run, step, rule) else f"runs {step['id']} again after a wait ({_used(run, step, rule)})"
     ends = f", and the run ends after {rule['last']}" if "last" in rule else ""
     if "goto" not in rule:
         return f"ends the run after {rule['last']}"
     if run.index_of(rule["goto"]) <= run.index_of(step["id"]):
+        if _spent(run, step, rule):
+            return PARKS + f", as all {rule['max']} rounds are used"
         return f"goes back to {rule['goto']} ({_used(run, step, rule)}){ends}"
     return f"skips ahead to {rule['goto']}{ends}"
 
 
-def _sent_back(run: Run, step: dict[str, Any]) -> str:
-    sender = next((s for s in run.pipeline["steps"] if s["id"] == run.sent_back), None)
-    rule = next((r for r in (sender or {}).get("then", {}).values() if r.get("goto") == step["id"] and "max" in r), None)
-    return f"Sent back by {run.sent_back}" + (f", round {run.loops.get(run.sent_back, 0)} of {rule['max']}" if rule else "") + "." if sender else ""
+def _opened(run: Run, step: dict[str, Any]) -> list[str]:
+    """What opening the PR does, which the engine decides in code and no rule."""
+    ids = [s["id"] for s in run.pipeline["steps"]]
+    lines = [f"- the PR opens: goes on to {_next(run, run.index_of(step['id']))}"]
+    if "pr-text" in ids:
+        lines.append(f"- the PR text is refused: " + (PARKS + ", as its round is used" if run.loops.get(step["id"], 0) >= 1 else "goes back to pr-text (0 of 1 used)"))
+    if "implement" in ids:
+        left = run.loops.get(step["id"], 0)
+        lines.append("- a commit check refuses the work: " + (PARKS + ", as all 2 rounds are used" if left >= 2 else f"goes back to implement ({left} of 2 used)"))
+    return lines
 
 
-def _ran(run: Run) -> int:
-    """How many steps from the start have run at least once: all before the current one, and a sender sent work back from further on."""
-    sender = next((at for at, s in enumerate(run.pipeline["steps"]) if s["id"] == run.sent_back), -1)
-    return max(run.step, sender + 1)
+def _sent_back(run: Run) -> str:
+    sender = next((s for s in run.pipeline["steps"] if s["id"] == run.reworking[0]), None)
+    if sender is None:
+        return ""
+    rule = next((r for r in sender.get("then", {}).values() if r.get("goto") == run.reworking[1] and "max" in r), None)
+    return f"Sent back by {sender['id']}" + (f", round {run.loops.get(sender['id'], 0)} of {rule['max']}" if rule else "") + "."
+
+
+def _state(run: Run) -> str:
+    if run.status in ("done", "parked"):
+        return "finished" if run.status == "done" else "parked"
+    if run.status == "waiting":
+        return "waiting for a person"
+    if run.wake_at:
+        return "waiting to run again later"
+    return "working" if run.phase else "not started"  # the phases between are a step under way: prompted, a check running, a push watched
 
 
 def text(run: Run, folder: Path) -> str:
@@ -64,24 +93,27 @@ def text(run: Run, folder: Path) -> str:
     if step is None:
         lines.append("Now: finished. No step is left to run.")
     else:
-        state = "finished" if run.status == "done" else "parked" if run.status == "parked" else "waiting for a person" if run.status == "waiting" else "working" if run.phase == "prompted" else "not started"
-        lines.append(f"Now: `{step['id']}`, {state}.")
+        lines.append(f"Now: `{step['id']}`, {_state(run)}.")
         if reason and run.status in ("parked", "waiting"):
             lines.append(f"Why: {reason}")
-        if run.sent_back and (note := _sent_back(run, step)):
+        if run.reworking and (note := _sent_back(run)):
             lines.append(note)
-    ran = run.pipeline["steps"][: _ran(run)]
+    ran = [s["id"] for s in steps if s["id"] in run.ran]
+    later = [s["id"] for s in steps[: _end(run)] if s["id"] not in run.ran]
     if step is not None and ran:
-        lines.append("Already run: " + ", ".join(f"`{s['id']}`" for s in ran) + ".")
-    later = [s["id"] for s in steps[_ran(run) : _end(run)]]
+        lines.append("Already run: " + ", ".join(f"`{one}`" for one in ran) + ".")
     if step is not None and later:
         lines.append("Not run yet: " + ", ".join(f"`{one}`" for one in later) + ".")
+    if step is not None and "implement" in later:
+        lines.append("Nothing has been built yet: `implement` hasn't run, so the code is as the run found it.")
     lines.append(f"Last result: `{run.last[0]}` {run.last[1]}." if run.last else "Last result: none yet.")
     if step is not None:
         lines += ["", f"Where each result of `{step['id']}` goes:", ""]
         verdicts = step.get("verdict") or FAILS.get(step["kind"], [])
-        lines += [f"- {verdict}: {_route(run, step, step.get('then', {}).get(verdict))}" for verdict in verdicts]
-        if not step.get("verdict"):
+        lines += [f"- {verdict}: {_route(run, step, verdict, step.get('then', {}).get(verdict))}" for verdict in verdicts]
+        if step["kind"] == "draft_pr":
+            lines += _opened(run, step)
+        elif not step.get("verdict"):
             lines.append(f"- any other result: goes on to {_next(run, run.step)}")
         if run.status == "parked":
             lines += ["", f"A person retries from the board, which runs `{step['id']}` again, or answers the stop another way."]

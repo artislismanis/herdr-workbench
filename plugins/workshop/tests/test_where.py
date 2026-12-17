@@ -38,6 +38,7 @@ class Written(unittest.TestCase):
     def ended(self, run, step, verdict):
         """A step's end as the engine takes it, from its report."""
         run.step = run.index_of(step)
+        run.ran = [one["id"] for one in run.pipeline["steps"][: run.step]]  # the steps before it ended as the run came here
         report = self.engine.store.files(run) / f"{step}.md"
         report.write_text(f"VERDICT: {verdict}\n")
         self.engine._step_done(run, run.current, report, verdict)
@@ -84,6 +85,25 @@ class Written(unittest.TestCase):
         self.assertIn("Sent back by ai-review, round 1 of 2.", text)
         self.assertIn("Last result: `ai-review` CHANGES_NEEDED.", text)
         self.same_as_fixture(run, "changes-needed")
+
+    def test_a_sent_back_step_that_is_prompted_still_says_what_ran_and_who_sent_it(self):
+        run = self.ended(self.ticket(), "ai-review", "CHANGES_NEEDED")
+        self.tools.statuses[run.agent] = "idle"
+        run = self.engine.advance(run)
+        text = read(self.engine, run)
+        self.assertIn("Now: `implement`, working.\nSent back by ai-review, round 1 of 2.\n", text)
+        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`.", text)
+        self.assertIn("Not run yet: `pr-text`,", text)
+        self.assertIn("Last result: `ai-review` CHANGES_NEEDED.", text)
+        self.assertNotIn("Nothing has been built", text)
+
+    def test_a_step_with_no_verdict_still_is_the_last_result(self):
+        run = self.ended(self.ticket(), "implement", "")
+        self.assertIn("Last result: `implement` done.", read(self.engine, run))
+
+    def test_before_implement_has_run_it_says_nothing_is_built(self):
+        run = self.ended(self.ticket(), "tasks", "READY")
+        self.assertIn("Nothing has been built yet", read(self.engine, run))
 
     def test_a_working_step_says_so(self):
         run = self.ticket()
@@ -185,6 +205,54 @@ class Routes(unittest.TestCase):
         self.assertIn("- REJECTED: ", text)
         self.assertIn("- any other result: goes on to ", text)
 
+    def test_a_step_under_way_is_working_whatever_its_phase(self):
+        run = self.run_of([{"id": "a", **self.AGENT}])
+        for phase in ("prompted", "proof-base", "pushed", "asked", "finished"):
+            run.phase = phase
+            self.assertIn("Now: `a`, working.", where.text(run, self.root), phase)
+        run.phase, run.wake_at = "", 5.0
+        self.assertIn("Now: `a`, waiting to run again later.", where.text(run, self.root))
+
+    def test_a_failure_the_engine_parks_on_says_so(self):
+        for kind, verdict in (("ci", "FAILED"), ("copilot", "COMMENTS"), ("proof", "FAILED"), ("gate", "REJECTED")):
+            run = self.run_of([{"id": "a", "kind": kind}, {"id": "b", **self.AGENT}])
+            self.assertIn(f"- {verdict}: parks the run", where.text(run, self.root), kind)
+        run = self.run_of([{"id": "a", "kind": "command", "verdict": ["PASS", "FAILED"]}, {"id": "b", **self.AGENT}])
+        text = where.text(run, self.root)
+        self.assertIn("- PASS: goes on to b", text)
+        self.assertIn("- FAILED: parks the run", text)
+
+    def test_a_gate_with_no_rule_says_rejecting_it_parks(self):
+        gate = {"id": "g-by-hand", "kind": "gate", "stage": "x"}
+        text = where.text(self.run_of([gate]), self.root)
+        self.assertIn("- REJECTED: parks the run", text)
+
+    def test_the_last_round_is_the_one_before_it_parks(self):
+        steps = [{"id": "build", **self.AGENT}, {"id": "audit", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "NO"], "then": {"NO": {"goto": "build", "max": 2}}}]
+        run = self.run_of(steps)
+        run.step = 1
+        for _ in range(2):
+            self.engine._follow(run, steps[1], steps[1]["then"]["NO"], "NO", "")
+            run.step = 1
+        self.assertIn("- NO: parks the run, and a person decides, as all 2 rounds are used", where.text(run, self.root))
+        from workshop.engine import Park  # noqa: PLC0415
+
+        with self.assertRaises(Park):
+            self.engine._follow(run, steps[1], steps[1]["then"]["NO"], "NO", "")
+        self.assertIn("as all 2 rounds are used", where.text(run, self.root))
+
+    def test_a_wait_with_its_tries_used_parks(self):
+        steps = [{"id": "a", **self.AGENT, "verdict": ["LATER"], "then": {"LATER": {"wait": 60, "max": 1}}}]
+        run = self.run_of(steps)
+        self.engine._follow(run, steps[0], steps[0]["then"]["LATER"], "LATER", "")
+        self.assertIn("parks the run, and a person decides, as all 1 tries are used", where.text(run, self.root))
+
+    def test_opening_the_pr_says_where_a_refusal_goes(self):
+        text = where.text(Run(repo="r", key="1", repo_path="/", base="main", pipeline=load("ticket"), step=load("ticket")["steps"].index(next(s for s in load("ticket")["steps"] if s["id"] == "open-pr"))), self.root)
+        self.assertIn("- the PR opens: goes on to ci", text)
+        self.assertIn("- the PR text is refused: goes back to pr-text (0 of 1 used)", text)
+        self.assertIn("- a commit check refuses the work: goes back to implement (0 of 2 used)", text)
+
     def test_a_run_cut_short_by_until_ends_there(self):
         steps = [{"id": "a", **self.AGENT}, {"id": "b", **self.AGENT}, {"id": "c", **self.AGENT}]
         run = self.run_of(steps)
@@ -281,5 +349,6 @@ class Kept(unittest.TestCase):
         run = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": []})
         store.event(run, "step", step="qa", state="done", verdict="FAILED")
         self.assertEqual(run.last, ["qa", "FAILED"])
-        store.event(run, "step", step="proof", state="done", verdict="")
-        self.assertEqual(run.last, ["qa", "FAILED"])
+        store.event(run, "step", step="implement", state="done")
+        self.assertEqual(run.last, ["implement", "done"])
+        self.assertEqual(run.ran, ["qa", "implement"])

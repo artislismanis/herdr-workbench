@@ -52,6 +52,8 @@ class Run:
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     loops: dict[str, int] = field(default_factory=dict)
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
+    ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
+    reworking: list[str] = field(default_factory=list)  # the [sender, step] of a send-back, until that step ends, for where.md
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
     landed: str = ""  # what became of the PR
@@ -244,8 +246,12 @@ class Store:
         return found[0]
 
     def event(self, run: Run, kind: str, /, **fields: Any) -> None:
-        if kind == "step" and fields.get("state") == "done" and fields.get("verdict"):
-            run.last = [fields["step"], fields["verdict"]]  # saved with the run, which every step end does next
+        if kind == "step" and fields.get("state") == "done":  # saved with the run, which every step end does next
+            run.last = [fields["step"], fields.get("verdict") or "done"]
+            if fields["step"] not in run.ran:
+                run.ran.append(fields["step"])
+            if run.reworking and run.reworking[1] == fields["step"]:
+                run.reworking = []
         self.note(run.repo, run.key, kind, **fields)
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
