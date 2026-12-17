@@ -37,6 +37,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
 | `workshop reject <key> <note> --to <step>` | [Sends the work back](#sending-work-back) to a step you choose, at a gate or in your self-review |
 | `workshop answers` | Every answer you've given a run, newest first: see [The lead agent](#the-lead-agent) |
+| `workshop reconcile [apply\|skip <number>]` | The notes proposed for the open parts of a workstream when another part merged. `apply` adds the note to the ticket, `skip` leaves it: see [Reconcile on merge](#reconcile-on-merge) |
 | `workshop decisions [go\|no <number>]` | The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](#the-lead-agent) |
 | `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that |
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
@@ -213,7 +214,7 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
-**Evidence from the running app (off by default).** The `evidence` step goes after `proof`, so no browser is run on a build that `proof` would send back. No shipped pipeline or profile cell has it: list it in a pipeline of your own, or add it to a cell with `insert = { evidence = "proof" }`. A fresh read-only agent starts the app as the repo's README, `CLAUDE.md` and skills say, drives it with Playwright through the bullets or table rows under the plan's `## Done…` heading (or, with none, the rows of the builder's acceptance-criteria table), and saves captures in `captures/` in the run's folder, emptied each round. Its report, `app-evidence.md`, has a row for each criterion that can be seen in the app, and lists the rest as not visible. Workshop reads the rows, not the verdict line: all `shown` goes on; any `not shown` goes back to the builder, counted like other send-backs; any `couldn't run` stops for you, even beside a `not shown`. A criterion left out, or a `shown` row whose capture is missing, is told to the agent once and then stops the run, as does a run with nothing to check. The handover names the captures folder, how many files it holds and each criterion not visible in the app. Nothing is uploaded or posted to GitHub. Playwright and its browser are fetched as needed, and a machine that can't get them stops the run.
+**Evidence from the running app (off by default).** The `evidence` step goes after `proof`, so no browser is run on a build that `proof` would send back. No shipped pipeline or profile cell has it: list it in a pipeline of your own, or add it to a cell with `insert = { evidence = "proof" }`. A fresh read-only agent starts the app as the repo's README, `CLAUDE.md` and skills say, drives it with Playwright through the bullets or table rows under the plan's `## Done…` heading (or, with none, the rows of the builder's acceptance-criteria table), and saves captures in `captures/` in the run's folder, emptied each round. Its report, `app-evidence.md`, has a row for each criterion that can be seen in the app, and lists the rest as not visible. Workshop reads the rows, not the verdict line: all `shown` goes on; any `not shown` goes back to the builder, counted like other send-backs; any `couldn't run` stops for you, even beside a `not shown`. A criterion left out, or a `shown` row whose capture is missing, is told to the agent once and then stops the run, as does a run with nothing to check. A report with every criterion listed as not visible stops the run at once and names them, unless the task list says `Visible in the app: no`, a line the planner is asked for only in a pipeline with this step, and read as the planning step ends. The handover names the captures folder, how many files it holds and each criterion not visible in the app. After the step, workshop stops the run where it changed or created a lockfile git can see (put back in a worktree the run owns), or where a process it started is still running: the stop names each by pid and command, and workshop stops none of them. Processes are found by a variable in the environment of the commands the agent runs, which `nohup`, `setsid` and a double fork keep. Not seen: what a daemon starts for the agent, such as a Docker container or a `tmux` window; a program that moves or clears its environment, as Chromium does (Playwright's browser ends with the script that drives it, which is seen, but one started by itself isn't); and an agent herdr brings back with a bare `claude --resume`. The step needs `fresh = true` and `read_only = true`. Nothing is uploaded or posted to GitHub. Playwright and its browser are fetched as needed, and a machine that can't get them stops the run.
 
 #### A floor for one ticket
 
@@ -424,6 +425,41 @@ The copies stay in the PR as ordinary tests, apart from any at a path git ignore
 
 **The high-risk rubric.** In the high cells, `ai-review` and `security` are also held to a stricter bar. It's the `## High risk` section of the repo's `REVIEW.md`, or where there's none, of workshop's [`rubric-high.md`](rubric-high.md). Like the standards, it's copied into the run's folder, as `rubric.md`, and read from `origin/<base>`, so a change can't relax the rubric it's judged by. Keep the section to what should block a risky change: reviewers in every cell read `REVIEW.md`, high risk or not.
 
+## Glossary and ADRs
+
+A repo can keep what its design talks settle in two reviewed files: `docs/GLOSSARY.md` for terms, and short architecture decision records (ADRs) in `docs/adr/`. It's off by default:
+
+```toml
+[repos.my-repo]
+decisions = true
+```
+
+These are not the standing decisions of `workflow.md`, which `workshop keep`, `workshop decisions` and the lead agent use. The `decisions` key changes none of those.
+
+- **Proposed.** The design talk, the M talk and its [draft](#a-draft-instead-of-the-talk) read what's there, and propose new or changed terms and one ADR for each decision that will outlive the ticket. Your yes to the playback, or your go on the draft, covers them. The requirements talk doesn't, and an S ticket has no talk.
+- **On the ticket.** The agreed text is part of the Design section, under `Glossary and ADRs`. Workshop also keeps its own copy, in `adrs.json` in its state folder, and that copy is what the PR gets, so editing the ticket afterwards changes nothing in the PR. A later design talk on the ticket replaces it. A delivery that finds them in the ticket's Design section but has no copy, such as one on another machine, stops before the builder starts. Copy the entry from that machine's `adrs.json` and retry, or check the text on the ticket and retry, and the builder writes the files from it.
+- **Committed.** Before the builder starts, workshop writes the files and commits them in the delivery's checkout, so they're reviewed with the code. It writes only `docs/GLOSSARY.md` and new files directly under `docs/adr/`, and never through a link. An ADR whose name is already there is left as it is, as is a glossary entry that changed on the base since the talk, and the builder is told to reconcile it. Where a design is split, they go in the first PR, the ticket that had the talk.
+- **Read.** `tasks` gets the glossary and a list of the ADRs with their paths, and reads those that touch what it plans to change. `ai-review` gets the glossary and the ADRs whose paths overlap the change's files, and a change that contradicts one is a blocking finding. Both read them at the base branch, so a change can't rewrite what it's judged by. On a stack that's the base at the bottom, so an ADR not yet merged there isn't listed.
+
+The glossary has one line for each term:
+
+```markdown
+- **Term**: what it means, in a sentence or two
+```
+
+An ADR is `docs/adr/NNNN-short-name.md`, numbered by workshop, in about 20 lines:
+
+```markdown
+# What was decided, as a title
+Paths: the files, folders ending in `/`, or globs it applies to, separated by commas
+Context: why it came up
+Decision: what was chosen
+Alternatives: what was dropped, and why
+Consequences: what follows from it
+```
+
+A proposal out of shape, such as one with no `Paths:` line, one over 25 lines or one with a second heading, stops your yes before anything is written. The reason names it: fix it in the report, then retry. Two deliveries in flight can each take the same next number. Their names differ, so git merges both without a conflict: renumber one when you see it.
+
 ## What an agent is kept from
 
 **What an agent can't do.** Every agent starts with a deny list for what git history can't undo, and what speaks for you:
@@ -443,7 +479,7 @@ The git rules hold after `git -C` and `git -c` too, behind a full path such as `
 
 These rules match a command's text, so they stop mistakes and ordinary injected instructions, not a determined agent. These get past them, among other wordings: `-n` further along a commit, such as `git commit -a -n` or `-an`, `-uf`, `git push origin +branch`, `feature:main`, a bare `git push` while on the base, another shell or option order such as `bash -e -c`, `env git`, a relative path such as `./git`, a script, and a hook an agent writes into its settings, which Claude reloads while it runs. Inside a shell's `-c`, a base push with more of the command after the branch gets past too. `workshop doctor` checks the list on a real launched agent. It also has that agent run a short background command, and fails if its transcript lacks a field that `workshop/cost.py` reads for cost or for work still running, naming it. If the agent runs no background command, doctor says what went unchecked. The fields of Claude Code's usage-limit refusal and of its own "Usage limit reached" notice are only checked on a launch that meets the limit. Stopping a task, background agents and a notice taken up mid-turn are never checked.
 
-In a run with the `acceptance-tests` step, every other step's agent is also refused the `Read` and `Edit` of `hidden-tests/` in the run's folder, and any Bash command that names `hidden-tests`, at launch and on a resume. That covers `cat`, `head`, `grep`, `cp` and an interpreter given the path, however the path is spelled. It also refuses a command that only mentions the name, such as a `grep` of the code for `hidden-tests` or a commit message holding it. A command that reaches the tests without naming the folder still gets past: a glob such as `hidden-*`, `grep -r` or `find` over the run folder, a variable, or a script. A talk beside a stopped run and the Lead tab aren't refused them at all. Only Claude Code's sandbox would close these, and workshop's agents run without it. To check the refusal on a real agent, run `workshop doctor --probe`.
+In a run with the `acceptance-tests` step, every other step's agent is also refused the `Read` and `Edit` of `hidden-tests/` in the run's folder, and any Bash command that names `hidden-tests`, at launch and on a resume. That covers `cat`, `head`, `grep`, `cp` and an interpreter given the path, however the path is spelled. It also refuses a command that only mentions the name, such as a `grep` of the code for `hidden-tests` or a commit message holding it. A command that reaches the tests without naming the folder still gets past: a glob such as `hidden-*`, `grep -r` or `find` over the run folder, a variable, or a script. Workshop doesn't block those, but flags them: after each round of a step, from the tests' being written until proof copies them in, it reads that round's transcripts, and logs a `hidden_touched` event when a call names the folder (in full, with `~` or with `$HOME`) or an output holds a line of a test that isn't in the plan, the brief or the code at the base. The run's card shows it as `Hidden tests:` and so does the handover, saying where a call was refused. It reads no more than that: a call that names the folder some other way is caught only when its output quotes a test, and once proof has copied the tests in, nothing is read, in a rework or a restart too. A talk beside a stopped run and the Lead tab aren't refused them at all. Only Claude Code's sandbox would close these, and workshop's agents run without it. To check the refusal on a real agent, run `workshop doctor --probe`.
 
 ### A token that can't act as you
 
@@ -585,6 +621,19 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
 
+### Reconcile on merge
+
+A build whose ticket is in a workstream (a split design, or a stack) is asked to add `## Others rely on` to `implement.md`: the names, shapes and behaviours a sibling could rely on. When such a part first merges, the next `tick` makes one model call about it, outside the lock. It reads the design, what the build wrote (`## Decisions I made`, `## Departures`, `## Others rely on`), the PR's changed files and, where there's no `## Others rely on`, its diff cut to a cap, and the text of each open sibling on its tracker.
+
+- It adds log entries to the workstream's record where the build differs from the design: `interface`, `order` or `scope`. The log only grows.
+- It proposes a note for a sibling only where it quotes a sentence of that sibling's ticket that an entry makes wrong. A proposal whose quote isn't in the text it was shown, or that names no entry, is dropped, and so is anything that looks like a secret.
+- You're notified, and `workshop status` counts the cards. `workshop reconcile` shows each with the quote, the change and the log entry. `apply <number>` adds a "Since the design: ..." note under its own heading at the end of the sibling's ticket on GitHub or Jira, naming the merged ticket and PR, and a second apply for the same merge replaces it. The design in the ticket is never rewritten. A sibling with a run that hasn't landed gets its brief written again, and its next prompt says so. A step that's working isn't interrupted. `skip <number>` writes nothing outside workshop's state folder.
+- Only a merge after the pass first ran counts, and each merge is looked at once. A look the usage limit refuses waits for the reset. It waits while `hold_steps` holds. A merge of a ticket in no workstream costs nothing.
+- Cards are in `workstreams/reconcile.json`, which agents can't write. Its spend is logged as `reconcile` on the merged run.
+- `[reconcile]` in `config.toml`: `enabled = false` turns it off, `model` (default `claude-sonnet-5-5`) and `daily_usd` (default 5, as `[lead]`'s) cap it.
+
+Escalation, which asks you to reopen the design after enough deviations, is a later layer.
+
 ### Talk to the lead
 
 `L` on the board opens a Lead tab beside the board, with a Claude session to talk to. Ask it what is going on, what to do next or to fix a stuck run. It reads the state and runs `workshop` commands for you, and asks before it merges, posts or touches preprod or prod. `workshop lead` and the herdr action do the same. A second press goes back to the tab. Closing it loses nothing: the next one picks up the last talk. The first time, Claude asks you to trust the folder.
@@ -627,7 +676,7 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 
 - **Your go carries over** to that update without asking again, only where its parents are exactly the commit that was updated and the base commit merged in. It adds nothing but what has already landed on the base. Any other commit is someone's push, and refuses the merge.
 - **A conflict** is never merged. Run `workshop fix-conflict <url>`, then `M` again at the new head. Where `watch` is on, the next tick starts the fix itself.
-- **It merges** once none of the update's checks is running or failed. Those that start on the update count, and so do the ones the base's rulesets or branch protection require, started or not. Each check the approved commit had is waited for over the first 5 minutes. After that, one that hasn't started and isn't required, such as one that only runs when a PR is marked ready or labelled, doesn't hold the merge. Where the approved commit had checks, it keeps waiting until at least one of them is on the update, however many others are. Where workshop can't read what's required, it waits for every earlier check. The wait is given up after 60 minutes, and you're told. All the other rules of `M` are checked again when it merges.
+- **It merges** once none of the update's checks is running or failed. Those that start on the update count, and so do the ones the base's rulesets or branch protection require, started or not. Once 90 seconds have passed since the update, an earlier check that hasn't started and isn't required, such as one that only runs when a PR is marked ready or labelled, doesn't hold the merge. Where the approved commit had checks, it keeps waiting until at least one of them is on the update, however many others are. Where workshop can't read what's required, it waits for every earlier check. The wait is given up after 60 minutes, and you're told. All the other rules of `M` are checked again when it merges.
 - **It's given up, and you're told,** where a check fails, the checks take over an hour, GitHub doesn't update the branch, someone pushes, or the base has moved again after three updates. A failing PR keeps its red checks for `fix-ci` or the watch.
 - **Where the repo dismisses approvals on a push,** the update costs the PR its approval, so approve it again on GitHub, then `M`. `merge-listed` approves it again itself. A repo with `merge = "admin"` isn't affected.
 - **The checkout of the run** doesn't have GitHub's update until you pull there.

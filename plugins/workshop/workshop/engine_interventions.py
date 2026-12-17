@@ -179,7 +179,7 @@ class Interventions:
         self._intervened(run, "pass", said=note or "pass")
         if run.over_budget:
             return self._carry_on(run, step, note)
-        self._note_bug(run, step)  # a tasks step passed by hand says it too
+        self._note_plan(run, step)  # a tasks step passed by hand says it too
         if run.diagnosis.get(step["id"]) == "asked":
             run.diagnosis.pop(step["id"])  # the round it was asked in is passed, so nothing waits on it
         if step["kind"] == "agent":

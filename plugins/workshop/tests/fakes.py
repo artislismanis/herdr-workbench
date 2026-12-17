@@ -67,9 +67,13 @@ class FakeTickets(FakeSource):
         super().__init__()
         self.text, self.tags, self.labelled = "Body", [], []
         self.label, self.queue = "", []
+        self.reads_text = False  # get() returns text, as a ticket that was signed off does
 
     def ready(self):
         return self.queue
+
+    def get(self, key):
+        return Ticket(key, "Title", self.text if self.reads_text else "Body")
 
     def body(self, key):
         return self.text
@@ -136,6 +140,7 @@ class FakeTools:
         self.identity = True
         self.statuses = {}
         self.screens = {}
+        self.left, self.marks = {}, []  # the processes running under each mark, and each mark asked about
         self.panes, self.nudges = {}, []  # what each pane shows in full, and the agents told to carry on
         self.models = {}
         self.advisors = {}
@@ -159,6 +164,7 @@ class FakeTools:
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denied = []
+        self.hidden_calls, self.hidden_refused = [], []
         self.heads, self.ancestor = ["one", "two"], True
         self.behind_pr = False
         self.ci, self.ci_head = [], ""
@@ -471,6 +477,10 @@ class FakeTools:
     def api_error(self, work, since):
         return self.api_failed
 
+    def hidden_touched(self, work, since, until, folder, public, base):
+        self.hidden_public = public
+        return list(self.hidden_calls), list(self.hidden_refused)
+
     def spent(self, work, since, until):
         return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25, "peak_context": 600}
 
@@ -482,6 +492,10 @@ class FakeTools:
 
     def point_review(self, work, pane):
         self.pointed = [*getattr(self, "pointed", []), pane]
+
+    def left_running(self, mark):
+        self.marks.append(mark)
+        return list(self.left.get(mark, []))
 
     def agent_status(self, name):
         return self.statuses.get(name, "gone")
@@ -564,6 +578,9 @@ class FakeTools:
 
     def file_at(self, work, ref, path):
         return self.files_at.get((ref, path), self.files_at.get(ref))
+
+    def listed_at(self, work, ref, folder):
+        return sorted(path for at, path in (key for key in self.files_at if isinstance(key, tuple)) if at == ref and path.startswith(f"{folder}/"))
 
     diff: list = []
 

@@ -36,6 +36,7 @@ class Ticket:
     url: str = ""
     context: str = ""  # other people's words, as background that never steers the agent
     bug: bool = False  # the tracker marks it one
+    design_file: str = ""  # the attached design.md alone, as nothing in the body marks where it ends
 
 
 @dataclass
@@ -169,6 +170,15 @@ def prepared(body: str, section: str, text: str, heading: str = "## ", markup: C
     return "\n\n".join([*written, f"{heading}{ORIGINAL}\n\n{original.strip()}"]).strip() + ("\n" if not original.strip() else "")
 
 
+def noted(body: str, origin: str, text: str, heading: str = "## ", markup: Callable[[str], str] = str) -> str:
+    """A ticket with a note under its own heading for each landing, after all else. A second note from the same landing replaces the first, and the rest stays as it is."""
+    title = f"{heading}Since the design: {origin}"
+    block = f"{title}\n\n{markup(text).strip()}"
+    body = body.replace("\r\n", "\n")
+    earlier = re.compile(rf"^{re.escape(title)}[ \t]*\n.*?(?=^{re.escape(heading)}|\Z)", re.MULTILINE | re.DOTALL)
+    return earlier.sub(lambda _: f"{block}\n\n", body, count=1) if earlier.search(body) else f"{body.rstrip()}\n\n{block}\n"
+
+
 GITHUB_HISTORY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -230,6 +240,10 @@ class GitHubSource:
 
     def retitle(self, key: str, title: str) -> None:
         run("gh", "issue", "edit", key, "--title", title, cwd=self.repo)
+
+    def note(self, key: str, origin: str, text: str) -> None:
+        """What a part that merged changed for this ticket, under its own heading. The ticket's design stays as it was."""
+        self.rewrite(key, noted(self.body(key), origin, text))
 
     def create(self, title: str, body: str) -> str:
         return run("gh", "issue", "create", "--title", title, "--body", body, cwd=self.repo).strip().rsplit("/", 1)[-1]
@@ -503,13 +517,15 @@ class JiraSource:
     def get(self, key: str) -> Ticket:
         f = self._call("GET", f"issue/{key}?fields=summary,description,comment,attachment,issuetype")["fields"]
         comments = [f"{c['author']['displayName']}: {c['body']}" for c in f["comment"]["comments"]]
-        body = "\n\n".join([f.get("description") or "", *self._sections(f.get("attachment") or []), *comments])
-        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=(f.get("issuetype") or {}).get("name", "").lower() == "bug")
+        attached = self._attached(f.get("attachment") or [])
+        body = "\n\n".join([f.get("description") or "", *self._sections(attached), *comments])
+        bug = (f.get("issuetype") or {}).get("name", "").lower() == "bug"
+        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""))
 
-    def _sections(self, attached: list[dict[str, Any]]) -> list[str]:
+    def _sections(self, attached: dict[str, str]) -> list[str]:
         """A section too long for the description is attached in full, and the agent needs all of it. The newest copy of each wins."""
         names = {f"{name.lower()}.md": name for name in SECTIONS}
-        return [f"## {names[name]} in full, from {name}\n\n{text}" for name, text in self._attached(attached).items()]
+        return [f"## {names[name]} in full, from {name}\n\n{text}" for name, text in attached.items()]
 
     def _attached(self, attached: list[dict[str, Any]]) -> dict[str, str]:
         names = {f"{name.lower()}.md" for name in SECTIONS}
@@ -546,6 +562,10 @@ class JiraSource:
         body = self.body(target)
         self.rewrite(target, earlier.sub(lambda _: f"{block}\n\n", body, count=1) if earlier.search(body) else f"{body.rstrip()}\n\n{block}")
         self._call("POST", "issueLink", {"type": {"name": "Relates"}, "inwardIssue": {"key": origin}, "outwardIssue": {"key": target}})
+
+    def note(self, key: str, origin: str, text: str) -> None:
+        """As GitHub's, in wiki markup."""
+        self.rewrite(key, noted(self.body(key), origin, text, "h2. ", wiki))
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = ()) -> str:
         """A ticket for work no ticket held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
@@ -1208,7 +1228,9 @@ def _prefix(entry: dict[str, Any]) -> str:
 
 
 def bad_sources(name: str, repo: dict[str, Any]) -> str:
-    """What's wrong with a repo's list of sources, or nothing."""
+    """What's wrong with a repo's sources, or nothing."""
+    if "intents" in repo and not isinstance(repo["intents"], str):  # Path() of a list or number would crash later
+        return f"repos.{name}.intents must be a folder path"
     if "sources" not in repo:
         return ""
     if "source" in repo:
@@ -1227,6 +1249,8 @@ def bad_sources(name: str, repo: dict[str, Any]) -> str:
         if prefix in seen:
             return f"repos.{name}.sources has the prefix {prefix} twice, so give one its own prefix"
         seen.add(prefix)
+        if not isinstance(entry.get("intents", ""), str):
+            return f"repos.{name}.sources: {prefix}'s intents must be a folder path"
         if entry["provider"] == "markdown" and "intents" not in {**repo, **entry}:
             return f"repos.{name}.sources: {prefix} needs intents"
         if not isinstance(entry.get("pipeline", ""), str):
@@ -1409,6 +1433,12 @@ class MultiSource:
         if not hand_on:
             raise ToolError("this source can't hand work to another ticket")
         hand_on(bare, target.removeprefix(f"{key.partition(':')[0]}:"), what)
+
+    def note(self, key: str, origin: str, text: str) -> None:
+        note, bare = self._optional(key, "note")
+        if not note:
+            raise ToolError("this source can't add a note to a ticket")
+        note(bare, origin, text)
 
     def hand_on_new(self, key: str, repo: str, title: str, what: str, drop: list[str], **fields: Any) -> str:
         hand_on_new, bare = self._optional(key, "hand_on_new")

@@ -74,6 +74,16 @@ def file_in(tree: Path, name: Any) -> bool:
     return path.is_file() and path.resolve().is_relative_to(tree.resolve())  # a link out of the folder isn't one of its files
 
 
+def public_text(tasks: str, brief: str = "") -> str:
+    """What the builder reads, so a test may quote it. `done_lines` has each wrapped done line whole."""
+    return "\n".join([tasks, brief, *done_lines(tasks)])
+
+
+def code_lines(path: Path, public: str) -> list[str]:
+    """The lines of a test file that tell it from other text: long enough not to match by chance, and not in what the builder reads."""
+    return [code for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if len(code := line.strip()) >= CODE_LINE and code not in public]
+
+
 def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str]:
     """What's wrong with what the step left, each as a line for its agent."""
     try:
@@ -102,9 +112,9 @@ def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str
             else:
                 found.append(f"Line {number}: {json.dumps(name)} isn't a file under `{tree}`, named by its path from the repo's root.")
     found += [f"Done line {n} has neither tests nor a reason: {text}" for n, text in enumerate(wanted, 1) if n not in seen]
-    public = "\n".join([tasks, brief, *wanted])  # the builder reads these, so a test may quote them. `wanted` has each wrapped done line whole
+    public = public_text(tasks, brief)
     for path in dict.fromkeys(files):
-        if any(len(code := line.strip()) >= CODE_LINE and code in report and code not in public for line in path.read_text(encoding="utf-8", errors="replace").splitlines()):
+        if any(code in report for code in code_lines(path, public)):
             found.append(f"The report holds a line of `{path.relative_to(tree)}`. The builder reads it, so take all test code out of it.")
     return found
 

@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -66,6 +66,57 @@ def refused(folder: Path, since: float) -> list[str]:
                     if isinstance(said, str) and DENIED.match(said) and at >= since:
                         found.append(commands[block["tool_use_id"]].splitlines()[0][:120])
     return list(dict.fromkeys(found))
+
+
+# The wordings of a refusal: a Bash deny rule, a file tool's deny rule, and a Bash path check, which names the path in full.
+REFUSALS = re.compile(r"^Permission to use |File is in a directory that is denied by your permission settings| was blocked by a deny rule")
+
+
+def _result_text(content: object) -> str:
+    return content if isinstance(content, str) else plain(content)
+
+
+def touched(folder: Path, since: float, until: float, spots: list[str], codes: set[str], known: Callable[[set[str]], set[str]]) -> tuple[list[str], list[str]]:
+    """The calls in this window, in the session's transcripts and its subagents', that reached the hidden tests, each as its tool and the first line of its input: those that got through, then those the settings refused. A call counts when its input names the folder in any of its `spots`, or its output holds the folder's full path or a line from `codes`, unless `known` says that line is already at the base. Only calls and their outputs are read: Claude Code copies the deny rules, which name the folder, into every transcript.  No output goes in the result, as the builder reads what's recorded."""
+    reached: dict[str, str] = {}
+    refused: dict[str, str] = {}
+    pending: list[tuple[str, str, set[str]]] = []
+    calls: dict[str, tuple[str, bool]] = {}  # by transcript and id: its label, and whether its input names the folder
+    for path in folder.glob("**/*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        for entry in entries(path):
+            try:
+                at = datetime.fromisoformat(str(entry.get("timestamp", "")).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            content = fields(entry.get("message")).get("content")
+            for block in map(fields, content) if isinstance(content, list) else ():
+                key = f"{path}:{block.get('tool_use_id') or block.get('id')}"
+                if block.get("type") == "tool_use":
+                    given = fields(block.get("input"))
+                    first = str(given.get("command") or given.get("file_path") or given.get("pattern") or "").strip().splitlines()[:1]
+                    shown = "" if not first or any(code in first[0] for code in codes) else f": {first[0][:120]}"  # a line of a test never goes in the log
+                    calls[key] = (f"{block.get('name', 'tool')}{shown}", since <= at <= until and any(spot in json.dumps(given, ensure_ascii=False) for spot in spots))
+                elif block.get("type") == "tool_result":
+                    said = _result_text(block.get("content"))
+                    label, named = calls.get(key, ("output", False))
+                    denied = bool(block.get("is_error")) and REFUSALS.search(said) is not None
+                    if named:
+                        (refused if denied else reached)[key] = label
+                    elif since <= at <= until and denied:
+                        if spots[0] in said:  # a call that didn't name the folder, refused by a check that did
+                            refused[key] = label
+                    elif since <= at <= until:
+                        if spots[0] in said:
+                            reached[key] = label
+                        elif found := {code for code in codes if code in said}:
+                            pending.append((key, label, found))
+    old = known({code for _, _, found in pending for code in found}) if pending else set()
+    for key, label, found in pending:
+        if found - old:
+            reached[key] = label
+    return list(dict.fromkeys(reached.values())), list(dict.fromkeys(refused.values()))
 
 
 def entries(path: Path) -> Iterator[dict[str, Any]]:

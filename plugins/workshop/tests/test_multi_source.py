@@ -61,6 +61,13 @@ class Several(unittest.TestCase):
         self.assertTrue((self.intents / "done" / "dark-mode.md").exists())
         self.github["move"].assert_called_with("7", "merged")
 
+    def test_a_note_goes_to_the_source_the_key_names(self):
+        with mock.patch.object(GitHubSource, "note", create=True) as note:
+            make_source("r", self.repo, {}).note("gh:7", "r/DE-1", "Text.")
+        note.assert_called_once_with("7", "r/DE-1", "Text.")
+        with self.assertRaises(ToolError):
+            make_source("r", self.repo, {}).note("md:dark-mode", "r/DE-1", "Text.")
+
     def test_a_single_source_keeps_its_bare_keys(self):
         self.cfg["repos"]["r"] = self.repo = {"path": str(self.root), "source": "github"}
         runs, _ = self.start_ready()
@@ -113,6 +120,16 @@ class Several(unittest.TestCase):
                 self.assertIn(why, bad_sources("r", repo))
                 self.assertIn(why, source_checks("r", repo, {})[0].detail)
         self.assertEqual(bad_sources("r", self.repo), "")
+
+    def test_an_intents_that_is_not_a_string_is_refused_naming_it(self):
+        for bad in (["a"], 5, {"a": "b"}, True):
+            single = {"source": "markdown", "intents": bad}
+            repo_wide = {"intents": bad, "sources": [{"provider": "markdown"}]}
+            entry = {"sources": [{"provider": "github"}, {"provider": "markdown", "intents": bad}]}
+            for repo, where in ((single, "repos.r.intents"), (repo_wide, "repos.r.intents"), (entry, "md's intents")):
+                with self.subTest(repr(bad), where=where):
+                    self.assertIn(where, bad_sources("r", repo))
+        self.assertEqual(bad_sources("r", {"source": "markdown", "intents": "/x"}), "")
 
     def test_a_typed_key_is_found_in_its_source_and_words_go_to_the_first(self):
         with mock.patch.object(GitHubSource, "create", return_value="8") as create:
