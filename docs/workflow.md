@@ -126,7 +126,7 @@ Nothing is searched for. A sweep only sees what its `[repos.<name>]` table in th
 | `logs` | Whatever the repo's `logs` command prints, such as a Databricks or `az` query. Without one it proposes nothing | `[repos.<name>.commands]` |
 | `learn` | The rounds that failed on that repo in the last 90 days, and what people said on its PRs, as workshop kept them. It proposes a ticket for a guard against what recurs on two PRs or more, and standing decisions for `workflow.md` | The repo's runs on this machine |
 
-Every sweep also gets the repo's open tickets, so it doesn't propose what's already there. Tickets in the delivery queue are listed, marked as queued, so they aren't proposed again, and can't be touched, nor can those being worked on. With [several sources](../plugins/workshop/README.md#several-sources) the list covers all of them, and the repo's `sweep_into` says which one a proposal is filed in, the first listed by default. Into a Markdown inbox, a proposal waits in its `held/` folder, and a tick doesn't build it until you move it up into the intent folder.
+Every sweep also gets the repo's open tickets, so it doesn't propose what's already there. Tickets in the delivery queue are listed, marked as queued, so they aren't proposed again, and can't be touched, nor can those being worked on. With [several sources](../plugins/workshop/README.md#several-sources) the list covers all of them, and the repo's `sweep_into` says which one a proposal is filed in, the first listed by default. Into a Markdown inbox, a proposal waits in its `held/` folder, and a tick doesn't build it until you move it up into the intent folder, or start or queue it by its key.
 
 ## From outside the board
 

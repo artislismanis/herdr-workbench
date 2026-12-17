@@ -277,6 +277,37 @@ class Several(unittest.TestCase):
         sweep.close_ticket(key, "No.")
         self.assertTrue(sweep.filed_closed(key))
 
+    def test_a_sweep_in_a_repo_with_one_markdown_source_holds_its_proposal(self):
+        single = {"path": str(self.root), "source": "markdown", "intents": str(self.intents)}
+        sweep = SweepSource(make_source("r", single, {}), "docs", [])
+        key = sweep.create("Add search", "Why.")
+        self.assertEqual(key, "add-search")
+        self.assertTrue((self.intents / "held" / "add-search.md").exists())
+        self.assertEqual(make_source("r", single, {}).ready(), ["dark-mode"])
+        (self.intents / "held" / "add-search.md").rename(self.intents / "add-search.md")
+        self.assertEqual(make_source("r", single, {}).ready(), ["add-search", "dark-mode"])
+
+    def test_a_comment_on_a_held_proposal_is_left_alone_and_doesnt_stop_the_sweep(self):
+        sweep = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
+        key = sweep.create("Add search", "Why.")
+        self.assertFalse((self.intents / "claimed").exists())
+        self.assertEqual(sweep.out_of_reach(key), "it's held for you to triage")
+
+    def test_queueing_a_held_proposal_by_its_key_releases_it_to_be_built(self):
+        from workshop.sources import PrepareSource
+        source = make_source("r", self.repo, {})
+        key = SweepSource(source, "docs", [], "md").create("Add search", "Why.")
+        PrepareSource(source, {}).enqueue(key)
+        self.assertTrue((self.intents / "add-search.md").exists())
+        self.assertIn("md:add-search", source.ready())
+
+    def test_starting_a_held_proposal_by_its_key_builds_it(self):
+        source = make_source("r", self.repo, {})
+        key = SweepSource(source, "docs", [], "md").create("Add search", "Why.")
+        source.claim(key)
+        self.assertTrue((self.intents / "claimed" / "add-search.md").exists())
+        self.assertFalse((self.intents / "held" / "add-search.md").exists())
+
     def test_prepare_still_files_ready_work_into_the_inbox(self):
         make_source("r", self.repo, {}).create("Add search", "Why.", into="md")
         self.assertTrue((self.intents / "add-search.md").exists())

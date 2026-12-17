@@ -771,7 +771,13 @@ class MarkdownSource:
         heading = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
         return Ticket(key, heading[1] if heading else key, body, str(self._file(key)))
 
+    def release(self, key: str) -> None:
+        """Move a held proposal up into the folder, which is what makes it ready."""
+        if (held := self.folder / "held" / f"{key}.md").exists():
+            shutil.move(held, self.folder / f"{key}.md")
+
     def claim(self, key: str) -> None:
+        self.release(key)  # starting a held proposal by its key is you triaging it
         self._claimed(key).parent.mkdir(exist_ok=True)
         shutil.move(self.folder / f"{key}.md", self._claimed(key))
 
@@ -1108,6 +1114,8 @@ class PrepareSource:
         return found
 
     def enqueue(self, key: str) -> None:
+        if isinstance(inbox := owner(self.ticket, self._key(key))[0], MarkdownSource):
+            inbox.release(owner(self.ticket, self._key(key))[1])  # queueing a held proposal is you triaging it, or nothing would build it
         if label := getattr(owner(self.ticket, self._key(key))[0], "label", ""):  # a folder of intent files has no queue to join
             self.ticket.tag(self._key(key), label)
         if take := getattr(self.ticket, "take", None):
@@ -1161,7 +1169,11 @@ class SweepSource:
         found = next((item for item in self._all() if item.key == key), None)
         if found is None:
             return "it's no longer open, or it's claimed"
-        return "it's queued" if found.queued else ""
+        if found.queued:
+            return "it's queued"
+        tickets, bare = owner(self.tickets, key)
+        # A comment on a held proposal would go to a log you don't triage from, so it's left for you.
+        return "it's held for you to triage" if isinstance(tickets, MarkdownSource) and (tickets.folder / "held" / f"{bare}.md").exists() else ""
 
     def get(self, key: str) -> Ticket:
         # Queued work is yours, so a sweep can't reach it, but it's listed so that it isn't proposed again.
