@@ -147,6 +147,35 @@ class Command(unittest.TestCase):
             time.sleep(0.1)
         self.assertNotEqual(subprocess.run(["pgrep", "-f", "sleep 31.7"], capture_output=True).returncode, 0)
 
+    def test_a_timeout_returns_on_time_when_a_descendant_left_the_group(self):
+        (self.root / "hang").write_text("")
+        self.script.write_text(SCRIPT.replace("sleep 30;", "{ setsid sleep 6.43 & sleep 30.9; };"))
+        started = time.monotonic()
+        with mock.patch("workshop.sources.COMMAND_LIMIT", 0.5), self.assertRaisesRegex(ToolError, "ran past"):
+            self.child().ready()
+        self.assertLess(time.monotonic() - started, 4)
+        subprocess.run(["pkill", "-f", "sleep 6.43"])
+
+    def test_an_interrupt_kills_what_the_script_started_too(self):
+        (self.root / "hang").write_text("")
+        self.script.write_text(SCRIPT.replace("sleep 30", "sleep 29.3"))
+        real = subprocess.Popen.wait
+        calls = []
+
+        def interrupted(process, timeout=None):  # Ctrl-C while waiting, then the real wait for the kill
+            calls.append(timeout)
+            if len(calls) == 1:
+                raise KeyboardInterrupt
+            return real(process, timeout)
+
+        with mock.patch("workshop.shell.subprocess.Popen.wait", interrupted), self.assertRaises(KeyboardInterrupt):
+            self.child().ready()
+        for _ in range(50):
+            if subprocess.run(["pgrep", "-f", "sleep 29.3"], capture_output=True).returncode != 0:
+                break
+            time.sleep(0.1)
+        self.assertNotEqual(subprocess.run(["pgrep", "-f", "sleep 29.3"], capture_output=True).returncode, 0)
+
     def test_a_bad_command_source_leaves_the_other_starting_and_says_why(self):
         (self.root / "out.txt").write_text("oops")
         (self.intents / "dark-mode.md").write_text("# Dark mode\n")
