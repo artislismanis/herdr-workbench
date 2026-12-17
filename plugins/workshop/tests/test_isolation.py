@@ -1,5 +1,7 @@
 import isolation  # noqa: F401
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -45,6 +47,16 @@ class Isolation(unittest.TestCase):
         os.utime(other, (time.time() - DAY - 60,) * 2)
         sweep(folder)
         self.assertEqual((old.exists(), fresh.exists(), other.exists()), (False, True, True))
+
+    def test_importing_isolation_sweeps_the_old_roots_in_the_temp_folder(self):
+        folder = Path(tempfile.mkdtemp())
+        old, fresh = folder / "workshop-tests-old", folder / "workshop-tests-fresh"
+        for path in (old, fresh):
+            path.mkdir()
+        os.utime(old, (time.time() - DAY - 60,) * 2)
+        code = f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r}); import isolation"
+        subprocess.run([sys.executable, "-c", code], env={**os.environ, "TMPDIR": str(folder)}, check=True)
+        self.assertEqual((old.exists(), fresh.exists()), (False, True))
 
     def test_every_test_module_imports_isolation_first(self):
         for module in sorted(Path(__file__).parent.glob("test_*.py")):

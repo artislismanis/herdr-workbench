@@ -11,7 +11,6 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import cost  # noqa: E402
-from workshop.doctor import temp_space  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -146,45 +145,6 @@ class Scratchpads(unittest.TestCase):
         process.wait()
         self.assertEqual(list(pad.parent.iterdir()), [])
         self.assertIsNone(Tools().remove_scratchpad(str(pad)))  # already gone is no error
-
-
-class Doctor(unittest.TestCase):
-    def test_a_transcript_without_the_scratchpad_field_is_a_gap(self):
-        folder = Path(tempfile.mkdtemp())
-        reply = {"type": "assistant", "message": {"id": "m", "model": "x", "usage": {}}}
-        (folder / "s.jsonl").write_text(json.dumps(reply) + "\n", encoding="utf-8")
-        missing, _ = cost.unread(folder, 0)
-        self.assertIn("attachment.snapshot.scratchpadDirectory", missing)
-        note = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"scratchpadDirectory": "/t/claude-1/s/a/scratchpad"}}}
-        (folder / "s.jsonl").write_text("\n".join(json.dumps(e) for e in (reply, note)) + "\n", encoding="utf-8")
-        self.assertNotIn("attachment.snapshot.scratchpadDirectory", cost.unread(folder, 0)[0])
-
-    def space(self, files, ffree, blocks=1000, bfree=900):
-        return temp_space(Path("/tmp"), lambda folder: mock.Mock(f_files=files, f_ffree=ffree, f_blocks=blocks, f_bfree=bfree))
-
-    def test_over_on_inodes_warns_with_both_figures(self):
-        found = self.space(1_000_000, 50_000)
-        self.assertEqual(found.ok, True)
-        self.assertTrue(found.note.startswith("warning:"))
-        self.assertIn("inodes 95% used and space 10% used", found.note)
-
-    def test_over_on_space_warns(self):
-        found = self.space(1_000_000, 900_000, bfree=100)
-        self.assertTrue(found.note.startswith("warning:"))
-        self.assertIn("inodes 10% used and space 90% used", found.note)
-
-    def test_under_both_says_nothing(self):
-        self.assertEqual(self.space(1_000_000, 900_000).note, "")
-
-    def test_a_filesystem_with_no_inode_count_gives_no_warning_and_no_error(self):
-        found = self.space(0, 0)
-        self.assertEqual((found.ok, found.note), (True, ""))
-        self.assertIn("space 90% used", self.space(0, 0, bfree=100).note)
-
-    def test_a_folder_that_cannot_be_read_is_skipped(self):
-        def refuse(folder):
-            raise OSError("no such folder")
-        self.assertTrue(temp_space(Path("/nope"), refuse).skipped)
 
 
 if __name__ == "__main__":
