@@ -81,18 +81,16 @@ class FinishMerges(unittest.TestCase):
 
     def test_a_check_that_never_starts_on_the_update_stops_holding_the_merge(self):
         self.approved_with_evals()
-        self.now = 1000.0 + 299
+        self.now = 1000.0 + CI_SETTLE - 1
         self.assertIn(self.URL, self.finish())
         self.tools.merge.assert_not_called()
-        self.now = 1000.0 + 300
+        self.now = 1000.0 + CI_SETTLE
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
 
-    def test_a_check_that_starts_late_is_waited_for(self):
+    def test_a_check_that_has_started_holds_the_merge_past_the_settle_time(self):
         self.approved_with_evals()
-        self.now = 1000.0 + 200
-        self.assertIn(self.URL, self.finish())
-        for now in (1000.0 + 250, 1000.0 + 400):
+        for now in (1000.0 + CI_SETTLE, 1000.0 + 400):
             self.checks, self.now = self.evals("IN_PROGRESS"), now
             self.assertIn(self.URL, self.finish())
         self.tools.merge.assert_not_called()

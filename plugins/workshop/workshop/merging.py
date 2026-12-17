@@ -10,7 +10,7 @@ from typing import Any
 
 from . import tools
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_RERUN_WINDOW, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, listed_prs, merge_heads, unfinished
+from .engine_base import CI_MINUTES, CI_SETTLE, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, listed_prs, merge_heads, unfinished
 from .launch import repo_of
 from .shell import Offline, ToolError
 from .store import Run
@@ -126,14 +126,13 @@ def carries(engine: Engine, url: str, pending: dict[str, Any], head: str) -> boo
 def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks: list[dict[str, str]]) -> bool:
     """Whether the update's checks are all in. Right after a push the list is empty or partial, so each check the approved commit had is waited for.
 
-    One still absent after CI_RERUN_WINDOW isn't, once at least one other of them is back, unless the base requires it.
+    One that hasn't started once CI_SETTLE has passed isn't, as long as at least one other of them is back, unless the base requires it.
+    Some only run when a PR is marked ready or labelled, so never come back. One that has started holds the merge until it finishes.
     The base's required checks count whether or not they've started.
     """
     waited = engine.clock() - pending["since"]
     before, present = set(pending["checks"]), {c["name"] for c in checks}
     if waited < CI_SETTLE or unfinished(checks) or before and not before & present:
-        return False
-    if not before <= present and waited < CI_RERUN_WINDOW:
         return False
     try:
         required = set(engine.tools.required_checks(url, pending["branch"]))
