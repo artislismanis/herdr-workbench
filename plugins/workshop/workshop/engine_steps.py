@@ -13,9 +13,12 @@ from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROO
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
-from .shell import ToolError
+from .shell import TRUST, ToolError, on_screen
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
+
+
+BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
 
 def _kept_verdict(step: dict[str, Any]) -> str:
@@ -42,6 +45,8 @@ class Steps:
                 # A pane just made may not be a free shell yet, and is a few seconds later.
                 wait = next(waits, None) if re.search(r"\bagent_pane_busy\b", str(refused)) else None
                 if wait is None:
+                    if re.search(r"\bagent_not_ready\b", str(refused)) and on_screen(self.tools.screen(pane)) == TRUST:
+                        raise Park(f"{step['id']} {BLOCKED_AT_TRUST} Run `claude` in {run.repo_path}, accept, then /exit, and retry.") from refused
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
@@ -495,8 +500,14 @@ class Steps:
             agent = run.step_agent
         else:
             agent = run.agent
-            if self.tools.agent_status(agent) == "gone":
+            status = self.tools.agent_status(agent)
+            if status == "gone":
                 self._pane_kept(run)
+                self._start_agent(run, agent, run.pane, step)
+            elif status == "blocked":  # a start that failed at a prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and is used as it is
+                self._pane_kept(run)
+                old, run.pane = run.pane, self.tools.split(run.pane, work)  # the new pane first, as the last pane closing takes the workspace
+                self.tools.close_pane(old)
                 self._start_agent(run, agent, run.pane, step)
             elif hidden.in_pipeline(run.pipeline):
                 self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs

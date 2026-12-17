@@ -21,6 +21,17 @@ class ToolError(RuntimeError):
     pass
 
 
+TRUST = "a folder-trust prompt"
+
+
+def on_screen(text: str) -> str:
+    """What kind of prompt a screen shows, by its wording."""
+    lowered = text.lower()
+    if "trust" in lowered:
+        return TRUST
+    return "plan mode" if "plan mode" in lowered else "a prompt"
+
+
 class Offline(ToolError):
     """gh couldn't reach GitHub, which passes. An answer from GitHub, such as a 4xx, is a plain ToolError."""
 

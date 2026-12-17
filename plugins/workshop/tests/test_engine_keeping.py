@@ -1657,6 +1657,62 @@ class RetryRules(Case):
         self.tools.statuses["ws-de-1"] = "unknown"
         self.assertEqual(self.later(run, STEP_TIMEOUT).status, "running")
 
+class BlockedAtTrust(RetryRules):
+    NOT_READY = 'herdr agent failed: {"error":{"code":"agent_not_ready","message":"agent claude in pane p1 blocked during startup"},"id":"cli:agent:start"}'
+
+    def blocked(self, screen="Is this a project you trust? 1. Yes, I trust this folder"):
+        self.tools.blocked_start, self.tools.screens["p1"] = self.NOT_READY, screen
+        return self.start()
+
+    def fixed(self):
+        """The person trusted the folder, so the start works now."""
+        self.tools.blocked_start = ""
+
+    def test_the_trust_prompt_parks_in_words_naming_it_and_the_checkout(self):
+        run = self.blocked()
+        self.assertEqual((run.status, self.source.moves[-1]), ("parked", "blocked"))
+        self.assertIn("trust prompt", run.reason)
+        self.assertIn(run.repo_path, run.reason)
+        self.assertNotIn("agent_not_ready", run.reason)
+        self.assertNotIn('{"error"', run.reason)
+
+    def test_another_screen_is_not_called_the_trust_prompt(self):
+        run = self.blocked("Select a model | 1. Sonnet")
+        self.parks(run, "agent_not_ready")
+        self.assertNotIn("trust prompt", run.reason)
+
+    def test_the_lead_agent_leaves_it_to_the_person(self):
+        run = self.blocked()
+        self.assertEqual(lead.stopped(run), "")
+
+    def test_a_retry_closes_the_blocked_pane_before_the_new_agent_starts(self):
+        run = self.blocked()
+        self.fixed()
+        self.tools.closed.clear()
+        starts = []
+        start = self.tools.start_agent
+        self.tools.start_agent = lambda *a, **k: (starts.append(list(self.tools.closed)), start(*a, **k))[1]
+        run = self.engine.retry(run)
+        self.assertEqual((starts, run.status, run.step, self.tools.closed), ([["p1"]], "running", 0, ["p1"]))
+        self.assertEqual((self.tools.started, run.phase, run.pane), ([run.agent], "prompted", "p2"))
+
+    def test_a_retry_with_a_note_and_a_resume_close_it_too(self):
+        for how in (lambda run: self.engine.retry(run, "go"), lambda run: self.engine.resume(run, person=True)):
+            with self.subTest(how=how):
+                self.setUp()
+                run = self.blocked()
+                self.fixed()
+                run = how(run)
+                self.assertEqual((self.tools.closed, run.status, run.pane), (["p1"], "running", "p2"))
+
+    def test_an_agent_answered_in_its_pane_is_used_as_it_is(self):
+        run = self.blocked()
+        self.fixed()
+        self.tools.statuses[run.agent] = "idle"
+        run = self.engine.retry(run)
+        self.assertEqual((self.tools.closed, self.tools.started, run.pane), ([], [], "p1"))
+
+
 class FlakyChecks(Case):
     RUN = "https://github.com/o/r/actions/runs/5/job/6"
     RED = {"name": "e2e", "state": "FAILURE", "link": RUN}
