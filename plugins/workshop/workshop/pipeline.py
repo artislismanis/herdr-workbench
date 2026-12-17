@@ -250,6 +250,8 @@ def validate(raw: Any) -> dict[str, Any]:
             if verdict not in {"gate": ["REJECTED"], "ci": ["FAILED"], "proof": ["FAILED"], "copilot": ["COMMENTS"]}.get(step["kind"], step.get("verdict", [])):
                 raise PipelineError(f"{where}: then names {verdict}, which isn't in verdict")
             _check_rule(f"{where}.then.{verdict}", rule, set(ids))
+        if step["id"] == "evidence" and not (step.get("fresh") and step.get("read_only")):
+            raise PipelineError(f"{where}: needs fresh = true and read_only = true, as workshop checks what its own agent left behind")
     # They share the main agent, which has one model, one effort, one advisor and one launch.
     for key, unset in (("model", None), ("effort", EFFORT), ("advisor", None), ("tools", None), ("skills", None), ("subagent_model", None), ("read_only", False)):
         if len({str(s.get(key, unset)) for s in steps if s["kind"] == "agent" and not s.get("fresh")}) > 1:

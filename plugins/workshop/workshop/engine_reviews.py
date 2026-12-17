@@ -243,10 +243,7 @@ class Reviews:
         plan = self.store.files(run) / "rework.md"
         if not self.delivered(run) or not plan.exists() or "implement" not in [s["id"] for s in run.pipeline["steps"]]:
             return run
-        if run.opened:  # back to a draft, so reviewers wait and the result comes back to you before it reopens
-            self.tools.mark_draft(Path(run.worktree), run.pr)
-            run.opened = False
-        self.self_review(run)  # the plan came out of it, however you opened it
+        self._take_back(run, "Building the changes agreed in self-review.")
         kept = self.store.files(run) / "rework-plan.md"
         self._keep_earlier(kept)
         plan.rename(kept)
@@ -254,15 +251,22 @@ class Reviews:
             notes = self.store.files(run) / name
             self._keep_earlier(notes)
             notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
+        run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""
+        run.next_prompt, run.sent_back = "rework.md", ""
+        self.save(run)
+        return self.advance(run)
+
+    def _take_back(self, run: Run, said: str) -> None:
+        """A delivery goes back into the pipeline on your word in self-review."""
+        if run.opened:  # back to a draft, so reviewers wait and the result comes back to you before it reopens
+            self.tools.mark_draft(Path(run.worktree), run.pr)
+            run.opened = False
+        self.self_review(run)  # it came out of your review, however you opened it
         self._fresh_rounds(run)
         self._forget_tests(run)
         self._new_guidance(run)
         run.loops["rework#"] = run.loops.get("rework#", 0) + 1
         run.reworked = True
-        run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""
-        run.next_prompt, run.sent_back = "rework.md", ""
         self.store.event(run, "rework")
-        self._post(run, "Building the changes agreed in self-review.")
+        self._post(run, said)
         self._move(run, "working")
-        self.save(run)
-        return self.advance(run)
