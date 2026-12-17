@@ -119,7 +119,8 @@ class AppEvidence(Case):
                 run = self.to_evidence()
                 told = len(self.tools.prompts)
                 run = self.finish(run, said("", verdict, NO_ROWS), ())
-                self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
+                self.assertEqual(run.status, "parked")  # first, as a run that went on has no current step
+                self.assertEqual(run.current["id"], "evidence")
                 self.assertIn("1. The button saves.; 2. The API logs it.", run.reason)
                 self.assertEqual(len(self.tools.prompts), told)  # a person settles it, not the agent again
 
