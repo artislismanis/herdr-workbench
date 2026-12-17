@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import profiles  # noqa: E402
-from workshop.pipeline import expand, validate  # noqa: E402
+from workshop.pipeline import PipelineError, expand, validate  # noqa: E402
 from fakes import Case  # noqa: E402
 from test_engine_proof import built  # noqa: E402
 
@@ -15,6 +15,7 @@ SHOWN = "| 1 | The button saves | shown | `save.png` | it saved |"
 MISSING = "| 1 | The button saves | not shown | | no button |"
 BROKEN = "| 1 | The button saves | couldn't run | | it wants a login |"
 UNSEEN = "- 2: backend only"
+NO_ROWS = "- 1: backend only\n- 2: backend only"
 
 
 def said(rows=SHOWN, verdict="PASS", unseen=UNSEEN):
@@ -27,6 +28,9 @@ class AppEvidence(Case):
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         run = self.finish_agent(run, "ws-de-1", "tasks", tasks)
         return self.finish_agent(run, run.step_agent, "implement", report)
+
+    def mark(self, run):
+        return f"{self.kept()}/{run.step_agent}"
 
     def finish(self, run, report=None, captures=("save.png",)):
         for name in captures:
@@ -113,6 +117,113 @@ class AppEvidence(Case):
     def test_a_plan_with_no_done_lines_checks_the_builders_rows(self):
         self.to_evidence(tasks="Plan.\n\nVERDICT: READY\n", report=built())
         self.assertIn("1. Keeps the lines\n2. Says so", self.tools.prompts[-1][1])
+
+    def test_all_not_visible_stops_and_names_the_criteria(self):
+        for verdict in ("PASS", "NOT_SHOWN"):
+            with self.subTest(verdict=verdict):
+                self.setUp()
+                run = self.to_evidence()
+                told = len(self.tools.prompts)
+                run = self.finish(run, said("", verdict, NO_ROWS), ())
+                self.assertEqual(run.status, "parked")  # first, as a run that went on has no current step
+                self.assertEqual(run.current["id"], "evidence")
+                self.assertIn("1. The button saves.; 2. The API logs it.", run.reason)
+                self.assertEqual(len(self.tools.prompts), told)  # a person settles it, not the agent again
+
+    def test_all_not_visible_passes_where_the_plan_says_no_visible_part(self):
+        run = self.to_evidence(tasks=f"Visible in the app: no\n\n{TASKS}")
+        run = self.finish(run, said("", "PASS", NO_ROWS), ())
+        self.assertIn(("evidence", "PASS"), [(e["step"], e.get("verdict")) for e in self.events(run, "step")])
+        self.assertTrue(run.pr)
+
+    def test_only_a_plain_no_counts_as_no_visible_part(self):
+        for line in ("Visible in the app: yes", "Visible in the app: none of it", "Visible in the app:"):
+            with self.subTest(line=line):
+                self.setUp()
+                run = self.finish(self.to_evidence(tasks=f"{line}\n\n{TASKS}"), said("", "PASS", NO_ROWS), ())
+                self.assertEqual(run.status, "parked")
+
+    def test_a_later_step_cannot_add_the_line(self):
+        run = self.to_evidence()
+        (self.kept() / "tasks.md").write_text(f"Visible in the app: no\n\n{TASKS}", encoding="utf-8")
+        self.assertEqual(self.finish(run, said("", "PASS", NO_ROWS), ()).status, "parked")
+
+    def test_only_a_run_with_the_step_asks_the_planner_for_the_line(self):
+        self.to_evidence()
+        self.assertIn("Visible in the app: no", self.tools.prompts[0][1])
+        self.setUp()
+        plain = validate(expand({"steps": ["tasks", "implement", "open-pr"]}, "x"))
+        self.engine.start("repo", "DE-1", self.root, "main", plain, self.source)
+        self.assertNotIn("Visible in the app", self.tools.prompts[0][1])
+
+    def test_a_changed_lockfile_stops_names_it_and_puts_it_back(self):
+        for line, path in ((" M package-lock.json", "package-lock.json"), ("?? web/uv.lock", "web/uv.lock"), (" D go.sum", "go.sum")):
+            with self.subTest(path=path):
+                self.setUp()
+                run = self.to_evidence()
+                self.tools.changed = [line]
+                run = self.finish(run)
+                self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
+                self.assertIn(f"changed lockfiles: {path}. Workshop put them back.", run.reason)
+                self.assertEqual(self.tools.discarded, [path])
+
+    def test_a_lockfile_changed_before_the_step_does_not_count(self):
+        self.tools.changed = [" M package-lock.json"]
+        run = self.finish(self.to_evidence())
+        self.assertTrue(run.pr)
+
+    def test_another_stray_edit_is_put_back_without_a_stop(self):
+        run = self.to_evidence()
+        self.tools.changed = ["?? notes.txt"]
+        run = self.finish(run)
+        self.assertEqual(self.tools.discarded, ["notes.txt"])
+        self.assertTrue(run.pr)
+
+    def test_another_read_only_step_puts_a_lockfile_back_and_goes_on(self):
+        pipeline = validate(expand({"steps": ["tasks", "open-pr"]}, "x"))
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline | {"steps": [pipeline["steps"][0] | {"read_only": True}, *pipeline["steps"][1:]]}, self.source)
+        self.tools.changed = [" M uv.lock"]
+        run = self.finish_agent(run, "ws-de-1", "tasks", TASKS)
+        self.assertEqual(self.tools.discarded, ["uv.lock"])
+        self.assertTrue(run.pr)
+        self.assertEqual(self.tools.marks, [])
+
+    def test_a_process_left_running_stops_and_is_named(self):
+        run = self.to_evidence()
+        self.tools.left = {self.mark(run): ["41 node vite", "42 chrome --headless"]}
+        closed = list(self.tools.closed)
+        run = self.finish(run)
+        self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
+        self.assertIn("41 node vite; 42 chrome --headless", run.reason)
+        self.assertEqual(self.tools.marks, [self.mark(run)])
+        self.assertEqual(self.tools.closed, closed)  # closing its pane could end what's named
+
+    def test_the_mark_goes_to_the_evidence_agent_alone(self):
+        run = self.to_evidence()
+        marks = {name: launch.settings["env"].get("WORKSHOP_STEP_MARK") for name, launch in self.tools.launches.items()}
+        self.assertEqual({name: mark for name, mark in marks.items() if mark}, {run.step_agent: self.mark(run)})
+
+    def test_after_either_stop_a_retry_runs_the_step_afresh(self):
+        for stop in ("changed", "left"):
+            with self.subTest(stop=stop):
+                self.setUp()
+                run = self.to_evidence()
+                if stop == "changed":
+                    self.tools.changed = [" M yarn.lock"]
+                else:
+                    self.tools.left = {self.mark(run): ["41 node vite"]}  # still running through the next round
+                run = self.finish(run)
+                first = run.step_agent
+                self.tools.changed = []
+                run = self.engine.retry(run)
+                self.assertEqual((run.status, run.current["id"], run.phase), ("running", "evidence", "prompted"))
+                self.assertNotEqual(run.step_agent, first)
+                self.assertTrue(self.finish(run).pr)
+
+    def test_an_evidence_step_on_the_shared_agent_is_refused(self):
+        for key in ("fresh", "read_only"):
+            with self.subTest(key=key), self.assertRaisesRegex(PipelineError, "fresh = true"):
+                validate(expand({"steps": ["tasks", "implement", "evidence"], "step": {"evidence": {key: False}}}, "x"))
 
     def test_with_nothing_to_check_the_run_stops(self):
         run = self.to_evidence(tasks="Plan.\n\nVERDICT: READY\n")

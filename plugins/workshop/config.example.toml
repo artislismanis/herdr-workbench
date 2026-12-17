@@ -244,6 +244,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # the builder looks for a cause. GitHub Actions only
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
+# decisions = true            # default: false. Design talks propose a glossary and ADRs, committed in the PR and read by
+#                             # tasks and ai-review. Not workflow.md's standing decisions. README: Glossary and ADRs
 # watch = true                # default: off. Each tick fixes conflicts and failing CI on PRs workshop delivered,
 #                             # and starts a reply to new comments. It runs base's code on your machine. Needs the tick timer on. README: Keeping a PR green
 # watch_days = 7              # how long each PR is watched
