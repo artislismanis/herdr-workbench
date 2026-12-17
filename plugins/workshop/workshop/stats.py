@@ -35,15 +35,18 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
     return lines
 
 
+def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The tickets prepare-draft prepared, as its step is what ran."""
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == "draft-plan"}
+
+
 def _by_size(events: list[dict[str, Any]]) -> list[str]:
     """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
     sizes: dict[tuple[str, str], str] = {}
     rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    blocked, drafted = set(), set()
+    blocked, drafted = set(), _drafted(events)
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
-        if e.get("step") == "draft-plan":  # prepare-draft's step, so what ran says how it was prepared
-            drafted.add(ticket)
         if e["type"] == "sized":
             sizes[ticket] = e["size"]  # the last one, as you can choose again
         elif e["type"] == "spent" and e["key"].startswith("prep-"):

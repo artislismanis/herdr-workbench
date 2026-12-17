@@ -80,6 +80,17 @@ class Proved(Hidden):
         self.assertNotIn(CODE.strip(), proof)
         self.assertEqual(list(self.kept().glob("proof-*.log")), [])  # where the builder could read them
 
+    def proofs(self):
+        return [e["hidden_failed"] for e in self.engine.store.history() if e["type"] == "proof"]
+
+    def test_the_proof_event_counts_the_hidden_tests_that_failed(self):
+        self.ran(self.ran(self.to_proof(), "hidden-0", 1), "hidden-1", "timeout")
+        self.assertEqual(self.proofs(), [2])
+
+    def test_the_proof_event_counts_none_where_they_pass(self):
+        self.both(self.to_proof())
+        self.assertEqual(self.proofs(), [0])
+
     def test_green_hidden_tests_move_on_and_stay_in_the_worktree(self):
         run = self.to_proof()
         self.assertEqual((run.phase, self.tools.envs[-1]["TEST"]), ("proof-hidden-0", "tests/test_lock.py::test_locks"))

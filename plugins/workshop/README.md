@@ -47,7 +47,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop fix-conflict <url>` | Merges the base into your conflicting PR: see Keeping a PR green |
 | `workshop list [--json]` | Ready tickets |
 | `workshop schedule [<every>\|off]` | Shows, sets or stops the tick timer |
-| `workshop stats [--json]` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
+| `workshop stats [--json \| --share [--since <date>]]` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop reset-auto <repo> <source>` | Starts a source's [auto-approve record](#auto-approve-eligibility) again, such as after a revert. Yours alone: every agent is denied it |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
@@ -721,6 +721,8 @@ All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a
 - Some spend isn't seen: a step that times out or whose agent goes records none, unless a rule starts it again, and a model with no price counts as 0, which the breakdown marks `plus unpriced`.
 
 The run's detail on the board shows its spend against the budget, and the sidebar shows the spend.
+
+`workshop stats --share [--since <date>]` writes one JSON file of counts, rates, medians and money, to carry from one machine to another, such as from a work instance to the repo where trials are written up. `stats --json` can't be shared, as it names repos and tickets. The file holds no repo names, ticket keys, titles, branches, paths, URLs, people or free text: repos are `repo-1`, `repo-2` and so on, in the order they first appear in the log, and a step, model, sweep or scorer that workshop doesn't ship reads as `other`. It goes in `shares/` under the state folder, named by the day, and its path is printed. A second export on the same day replaces it. `--since` takes a day such as `2026-12-01`, in UTC, and counts that day: a ticket counts when it finished from then on, with all its spend, and stops, send-backs and the like by their own day. A `--since` that isn't a day, or comes without `--share`, is refused. **Read the file through before you share it**: a group with one ticket in it shows that ticket's cost. [docs/field-stats.md](../../docs/field-stats.md) explains each field and lists the exports that write-ups cite. Nothing is sent anywhere.
 
 `workshop stats` also shows:
 

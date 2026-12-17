@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -29,6 +29,7 @@ from .pipeline import RISKS, PipelineError, load
 from .remind import remind
 from .review import needs_you
 from .schedule import schedule
+from .share import parse as parse_share, write as write_share
 from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, failures, make_source, together
 from .stats import stats, stats_data
@@ -192,6 +193,12 @@ def main(argv: list[str]) -> int:
     if command not in COMMANDS or len(argv) <= COMMANDS[command] or command == "reject" and "--to" in argv:
         print(__doc__, file=sys.stderr)
         return 2
+    sharing, since = False, ""
+    if command == "stats" and ("--share" in argv or "--since" in argv):
+        sharing, since, bad = parse_share(argv[1:], as_json)
+        if bad:
+            print(f"workshop: {bad}", file=sys.stderr)
+            return 2
     if command in ("advance", "sample") and not config_path().exists():
         return 0  # herdr fires this for everyone who has the plugin, configured or not
     if "TMPDIR" not in os.environ and (folder := temp_folder()):
@@ -337,7 +344,9 @@ def main(argv: list[str]) -> int:
                 print(schedule(argv[1:]))
             case "stats":
                 history = engine.store.history()
-                if as_json:
+                if sharing:
+                    print(write_share(root, history, since))
+                elif as_json:
                     print(json.dumps(stats_data(history, work_of(cfg)), indent=2))
                 else:
                     print("\n".join([stats(history, work_of(cfg)), *autoapprove.lines(history, cfg, time.time())]))
