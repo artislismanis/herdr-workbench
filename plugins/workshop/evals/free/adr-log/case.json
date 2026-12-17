@@ -1,0 +1,124 @@
+{
+  "about": "The glossary and ADRs from a design talk to a later ticket: the talk is asked for them, its delivery commits what you agreed, and the next tasks step is pointed at the ADR. The stand-in checkout is also what its base has, as after a merge. The stand-ins say only what they're scripted to, so this shows what workshop gives an agent, not what a model does with it.",
+  "actions": [
+    {
+      "decisions": true
+    },
+    {
+      "prepare": "DE-1",
+      "agent": {
+        "design": [
+          {
+            "design.md": "### Summary\n\nOne file for the list.\n\n### Glossary and ADRs\n\n```glossary\n- **Widget**: a thing on the list.\n```\n\n```adr one-widget-file\n# Keep the widget list in one file\nPaths: src/widgets.py\nContext: two copies drifted.\nDecision: one file holds the list.\nAlternatives: a database, which is more to run.\nConsequences: edits to it can collide.\n```\n\nQUEUE: hold\nVERDICT: READY\n"
+          }
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "prep-DE-1": {
+            "status": "done",
+            "prompted": [
+              "```glossary",
+              "```adr short-name"
+            ],
+            "ticket": [
+              "## Design",
+              "- **Widget**: a thing on the list.",
+              "# Keep the widget list in one file\nPaths: src/widgets.py\nContext: two copies drifted.\nDecision: one file holds the list.\nAlternatives: a database, which is more to run.\nConsequences: edits to it can collide."
+            ]
+          }
+        }
+      }
+    },
+    {
+      "start": "DE-1",
+      "steps": [
+        "implement"
+      ],
+      "agent": {
+        "implement": [
+          {
+            "implement.md": "Adds the list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n"
+          }
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-1": {
+            "status": "done",
+            "committed": [
+              "Record the glossary terms and ADRs agreed for DE-1"
+            ],
+            "worktree": {
+              "docs/GLOSSARY.md": "- **Widget**: a thing on the list.",
+              "docs/adr/0001-one-widget-file.md": "# Keep the widget list in one file\nPaths: src/widgets.py\nContext: two copies drifted.\nDecision: one file holds the list.\nAlternatives: a database, which is more to run.\nConsequences: edits to it can collide.\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "start": "DE-2",
+      "steps": [
+        "tasks"
+      ],
+      "agent": {
+        "tasks": [
+          {
+            "tasks.md": "Sort the list, within docs/adr/0001-one-widget-file.md.\n\nVERDICT: READY\n"
+          }
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-2": {
+            "status": "done",
+            "prompted": [
+              "glossary.md",
+              "`docs/adr/0001-one-widget-file.md`: Keep the widget list in one file. Paths: src/widgets.py"
+            ],
+            "files": {
+              "glossary.md": "- **Widget**: a thing on the list.",
+              "tasks.md": "docs/adr/0001-one-widget-file.md"
+            }
+          }
+        }
+      }
+    },
+    {
+      "decisions": false
+    },
+    {
+      "start": "DE-3",
+      "steps": [
+        "tasks"
+      ],
+      "agent": {
+        "tasks": [
+          {
+            "tasks.md": "Sort the list.\n\nVERDICT: READY\n"
+          }
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-3": {
+            "status": "done",
+            "unprompted": [
+              "glossary",
+              "docs/adr/"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

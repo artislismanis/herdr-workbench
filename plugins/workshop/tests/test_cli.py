@@ -754,6 +754,22 @@ class JsonOutput(unittest.TestCase):
         self.assertEqual(code, 0)
         engine.answer.assert_called_once_with(after, "go on")
 
+    def test_reject_takes_the_step_wherever_the_flag_sits(self):
+        for argv in (["--to", "tasks", "Split", "it"], ["Split", "--to", "tasks", "it"], ["Split", "it", "--to", "tasks"]):
+            engine = mock.Mock()
+            code, _, _ = self.run_main("reject", "1", *argv, engine=engine)
+            self.assertEqual(code, 0, argv)
+            engine.reject.assert_called_once_with(engine.store.find.return_value, "Split it", "tasks")
+        engine = mock.Mock()
+        self.run_main("reject", "1", "Split it", engine=engine)
+        engine.reject.assert_called_once_with(engine.store.find.return_value, "Split it", "")
+        engine = mock.Mock()
+        engine.reject.side_effect = KeyError("1 can't be sent back to qa. Choose from: tasks")
+        code, _, err = self.run_main("reject", "1", "No", "--to", "qa", engine=engine)
+        self.assertEqual((code, err), (1, "workshop: 1 can't be sent back to qa. Choose from: tasks\n"))
+        for argv in (["Split it", "--to"], ["--to", "tasks"]):
+            self.assertEqual(self.run_main("reject", "1", *argv)[0], 2, argv)
+
     def test_needs_you_lists_what_the_board_does(self):
         engine = mock.Mock()
         engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
