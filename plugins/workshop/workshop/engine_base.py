@@ -241,6 +241,16 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
     return owned
 
 
+def _within(path: str, owner: str) -> bool:
+    """Whether a path is the file or folder `owner` names, or lies under it, a folder's name ending in `/`."""
+    return path == owner or (owner.endswith("/") and path.startswith(owner))
+
+
+def outside_plan(changed: list[str], owned: list[str]) -> int:
+    """How many of the changed files neither are in a PR's `OWNS:` list nor lie under a folder in it."""
+    return sum(not any(_within(path, owner) for owner in owned) for path in set(changed))
+
+
 def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]]) -> None:
     """Parks where two PRs that can run at the same time own one path."""
     waits_on: dict[int, set[int]] = {}
@@ -252,7 +262,7 @@ def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]
                 continue
             for ours in owned.get(m, []):
                 for theirs in owned.get(n, []):
-                    if ours == theirs or (ours.endswith("/") and theirs.startswith(ours)) or (theirs.endswith("/") and ours.startswith(theirs)):
+                    if _within(theirs, ours) or _within(ours, theirs):
                         both = max(ours, theirs, key=len)  # the file, or the folder inside the other one
                         raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
 

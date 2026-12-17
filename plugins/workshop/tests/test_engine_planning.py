@@ -1265,6 +1265,20 @@ class Prepare(unittest.TestCase):
         self.assertEqual(record["tickets"], [{"ticket": "r/7", "after": ""}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": ""}])
         self.assertEqual(record["log"], [])
 
+    def test_a_split_keeps_each_parts_files_and_a_part_with_none_gets_no_key(self):
+        self.splitting()
+        self.design(self.owning(["One", "Two", "Three"], "1 a.py b/", "3 c.py"))
+        self.assertEqual(self.record()["tickets"], [{"ticket": "r/7", "after": "", "owns": ["a.py", "b/"]}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": "r/8", "owns": ["c.py"]}])
+
+    def test_a_split_resumed_part_way_still_keeps_every_parts_files(self):
+        self.splitting(fail_on=2)
+        run = self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
+        self.assertEqual(run.status, "parked")
+        self.assertEqual(self.record().get("tickets"), None)
+        self.ticket.add_part = lambda original, blocker, title, body: "9"
+        self.engine.resume(run)
+        self.assertEqual([t["owns"] for t in self.record()["tickets"]], [["a.py"], ["b.py"], ["c.py"]])
+
     def test_a_resumed_split_lists_each_ticket_once_and_keeps_the_log(self):
         self.splitting()
         self.ticket.retitle = mock.Mock(side_effect=[ToolError("Jira down"), None])

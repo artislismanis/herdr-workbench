@@ -9,7 +9,7 @@ from typing import Any
 from . import workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, pr_text, template_headings
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, outside_plan, pr_text, template_headings
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
 from .engine_landing import Landing
@@ -324,6 +324,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if self.tools.ahead(work, run.base) == 0:
             raise Park("The agents changed nothing, so there is no PR to open.")
         self._push(run, work)
+        counted = bool(run.pr)  # a round of rework opens no new PR
         run.pr = self.tools.find_pr(work, run.branch)
         if run.pr and body:  # a round after rework rewrites the text too
             self.tools.edit_pr(work, run.pr, title, body)
@@ -331,8 +332,21 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             reports = [self._report(run, s) for s in run.pipeline["steps"] if s.get("publish") == "pr"]
             body = body or (reports[0].read_text(encoding="utf-8") if reports and reports[0].exists() else f"Delivers {ticket.key}.")
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, body)
+        if not counted:
+            self._count_outside_plan(run, work)
         self.store.event(run, "step", step=run.current["id"], state="done", pr=run.pr)
         run.step, run.phase = run.step + 1, ""
+
+    def _count_outside_plan(self, run: Run, work: Path) -> None:
+        """For a split's part, how many files its PR changes beyond the ones its design talk gave it. Only a measure, so a failure never stops the PR."""
+        if (owned := workstreams.planned(self.store, run.repo, run.key)) is None:
+            return
+        try:
+            outside = outside_plan([path for path, _, _ in self.tools.changed_lines(work, run.base)], owned)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"files outside the plan: {failed}")
+            return
+        self.store.event(run, "files_outside_plan", outside=outside)
 
     def _push(self, run: Run, work: Path) -> None:
         """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""

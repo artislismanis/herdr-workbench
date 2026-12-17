@@ -173,6 +173,14 @@ A stopped run was ended without finishing. Since 2026-10-31.
 |---|---|---|---|
 | `reason` | always |  | why, as text |
 
+## `files_outside_plan`
+
+A split part's PR was opened, with how many of the files its branch changes are outside the files its design talk gave it, as `OWNS:` lines. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `outside` | always |  | the count, 0 where all are inside |
+
 ## `finding`
 
 A finding of a delivery's `ai-review` or `security` step got its outcome. Once a finding in each claim. Since 2026-12-13.

@@ -26,21 +26,26 @@ def find(store: Store, ref: str) -> tuple[str, dict[str, Any]]:
     return "", {}
 
 
-def _write(store: Store, name: str, tickets: list[tuple[str, str]], **changes: Any) -> None:
-    """Adds to what the record holds: its log, any other field and every ticket already listed stay."""
+def _write(store: Store, name: str, tickets: list[tuple[str, str]], owns: dict[str, list[str]] | None = None, **changes: Any) -> None:
+    """Adds to what the record holds: its log, any other field and every ticket already listed stay. A ticket in `owns` keeps that list of files it plans to change."""
     record = store.read(f"{FOLDER}/{name}/record.json")
     listed = {t.get("ticket"): t for t in record.get("tickets", [])}
     for ticket, after in tickets:
-        listed[ticket] = {**listed.get(ticket, {}), "ticket": ticket, "after": after}
+        listed[ticket] = {**listed.get(ticket, {}), "ticket": ticket, "after": after, **({"owns": owns[ticket]} if owns and ticket in owns else {})}
     (store.root / FOLDER / name).mkdir(parents=True, exist_ok=True)
     store.write(f"{FOLDER}/{name}/record.json", {"log": [], "design": "", **record, **changes, "tickets": list(listed.values())})
 
 
-def split(store: Store, repo: str, tickets: list[tuple[str, str]], design: str) -> str:
-    """Records a split, from each part's key and the key it's blocked by, the original ticket first. A design that looks to hold a secret is left out, and the kind of secret returned."""
+def split(store: Store, repo: str, tickets: list[tuple[str, str]], design: str, owns: dict[str, list[str]] | None = None) -> str:
+    """Records a split, from each part's key and the key it's blocked by, the original ticket first, and the files each key plans to change. A design that looks to hold a secret is left out, and the kind of secret returned."""
     kind = next((found for line in design.splitlines() if (found := leaks.kind_of(line))), "")
-    _write(store, f"{repo}--{tickets[0][0]}", [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], design="" if kind else design.strip())
+    _write(store, f"{repo}--{tickets[0][0]}", [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip())
     return kind
+
+
+def planned(store: Store, repo: str, key: str) -> list[str] | None:
+    """The files a ticket's part planned to change, as its split's sign-off kept them, or None where it has no list."""
+    return next((t["owns"] for t in find(store, _ref(repo, key))[1].get("tickets", []) if t.get("ticket") == _ref(repo, key) and t.get("owns")), None)
 
 
 def append(store: Store, name: str, entries: list[dict[str, Any]]) -> int:
