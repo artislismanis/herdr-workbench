@@ -525,6 +525,24 @@ A new ticket was given a risk as its preparing began. Since 2026-12-15.
 
 You marked a draft PR ready for review. Since 2026-10-31.
 
+## `reconcile_answered`
+
+You applied or skipped a card that proposes a note for a sibling's ticket. It is logged on the sibling. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `card` | always |  | the card's number |
+| `state` | always |  | `applied` or `skipped` |
+
+## `reconciled`
+
+A part of a workstream merged, and one look at what it changed for the others was settled. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `entries` | always |  | the entries it added to the record's log |
+| `cards` | always |  | the cards it made for siblings |
+
 ## `refused`
 
 An agent asked a question after the settings refused it a command. Since 2026-12-03.
@@ -738,7 +756,7 @@ You said no to a sweep's proposal. Since 2026-11-01.
 
 ## `spent`
 
-What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
+What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

@@ -110,9 +110,9 @@ def stopped(run: Run) -> str:
     return run.reason
 
 
-def spent_today(engine: Engine) -> float:
+def spent_today(engine: Engine, step: str = "lead") -> float:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
-    return sum(e.get("usd") or 0.0 for e in engine.store.history() if e["type"] == "spent" and e.get("step") == "lead" and e["at"].startswith(today))
+    return sum(e.get("usd") or 0.0 for e in engine.store.history() if e["type"] == "spent" and e.get("step") == step and e["at"].startswith(today))
 
 
 def read(path: Path, limit: int = 0) -> str:

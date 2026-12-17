@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.sources import PERMISSIONS, GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, prepared, shortened, wiki  # noqa: E402
+from workshop.sources import PERMISSIONS, GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, noted, prepared, shortened, wiki  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import slug  # noqa: E402
 
@@ -418,6 +418,17 @@ class TicketWrites(unittest.TestCase):
         source.hand_on("AB-1", "AB-2", "Test y.")
         self.assertEqual(body[0], "h2. Requirements\n\nR\n\nh2. Original ticket\n\nO\n\nh2. Taken over from AB-1\n\nTest y.\n\n")
         self.assertIn(("POST", "issueLink", {"type": {"name": "Relates"}, "inwardIssue": {"key": "AB-1"}, "outwardIssue": {"key": "AB-2"}}), calls)
+
+    def test_a_note_goes_under_its_own_heading_after_all_else_and_a_second_from_the_same_landing_replaces_it(self):
+        for source, heading, first in ((self.jira(), "h2. ", "h2. Original ticket\n\nO"), (GitHubSource(Path("."), "ai"), "## ", "## Original ticket\n\nO")):
+            body = [f"{first}\n\n{heading}Since the design: AB-3\n\nOther.\n"]
+            source.body, source.rewrite = lambda key, body=body: body[0], lambda key, text, body=body: body.__setitem__(0, text)
+            source.note("AB-2", "AB-1", "Quote `x`.")
+            source.note("AB-2", "AB-1", "Quote y.")
+            self.assertEqual(body[0].count("Since the design: AB-1"), 1)
+            self.assertTrue(body[0].startswith(f"{first}\n\n{heading}Since the design: AB-3\n\nOther.\n"))
+            self.assertTrue(body[0].rstrip().endswith("Quote y."))
+        self.assertIn("{{x}}", noted("O", "AB-1", "Quote `x`.", "h2. ", wiki))
 
     def test_jira_files_work_handed_on_in_the_repo_named_without_its_stage(self):
         source, calls = self.jira(), []
