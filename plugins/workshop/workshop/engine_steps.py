@@ -278,7 +278,7 @@ class Steps:
         run.your_turn = False
         if status == "gone" and step.get("queues") and "section" not in step and not self._agreed(run, step):
             # Walking away from only "queue it?" means not now, and nothing was lost. A design talk has its design to lose.
-            self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot())
+            self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot(), **self._peak_context(run, step))
             run.step, run.phase = run.step + 1, ""
             return
         if status == "gone" and not self._agreed(run, step):
@@ -671,13 +671,23 @@ class Steps:
             spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
 
+    def _peak_context(self, run: Run, step: dict[str, Any]) -> dict[str, int]:
+        """The largest of the step's rounds since it last ended, as a `done` event's field, or nothing where no round has one."""
+        peaks: list[int] = []
+        for e in self.store.events(run):
+            if e["type"] == "claimed" or e["type"] == "step" and e["step"] == step["id"] and e["state"] == "done":
+                peaks = []
+            elif e["type"] == "spent" and e["step"] == step["id"] and "peak_context" in e:
+                peaks.append(e["peak_context"])
+        return {"peak_context": max(peaks)} if peaks else {}
+
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
         run.cut_step, run.deadline_from = "", 0.0
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
-        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
+        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
         if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted

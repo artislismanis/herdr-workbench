@@ -100,6 +100,16 @@ def _setup(rounds: list[dict[str, Any]]) -> list[str]:
     return ["Setup tokens by step:", *lines] if lines else []
 
 
+def _peak_context(events: list[dict[str, Any]]) -> list[str]:
+    """How full each agent step's context got, over the times it ended. A step that ran no agent, or from before it was recorded, has none."""
+    by_step = defaultdict(list)
+    for e in events:
+        if e["type"] == "step" and "peak_context" in e:
+            by_step[e["step"]].append(e["peak_context"])
+    lines = [f"  {name}: median {median(n):,.0f}, max {max(n):,} ({len(n)})" for name, n in sorted(by_step.items())]
+    return ["Peak context by step, input tokens:", *lines] if lines else []
+
+
 def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]:
     """From each stop to the first thing you did about it: the working seconds, and whether all of it was out of hours."""
     stopped: dict[tuple[str, str], float] = {}
@@ -447,7 +457,7 @@ def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any]:
-    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, and the scorers' grades come with both."""
+    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, peak context, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, and the scorers' grades come with both."""
     spent = [e for e in events if e["type"] == "spent"]
     head, _, _ = _headline(events, spent)
     interventions, _ = _intervention_figures(events, work)
@@ -497,7 +507,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     lines += _by_size(events)
     if done:
         lines += _split(ticket_rounds, done)
-    lines += _cache_writes(spent) + _setup(spent) + _corrected(events)
+    lines += _cache_writes(spent) + _setup(spent) + _peak_context(events) + _corrected(events)
     if stops := _stops(events):
         lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.items())]
     return "\n".join(lines)
