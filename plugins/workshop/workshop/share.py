@@ -11,6 +11,7 @@ from statistics import median
 from typing import Any
 
 from . import cost
+from .engine_base import AFTER_MERGE_STEP, RESTACK_STEP
 from .learn import STOPPED
 from .pipeline import RISKS, SHIPPED, SIZES, blocks
 from .shell import ToolError, run
@@ -21,7 +22,7 @@ SPREAD = ("n", "median", "p90", "max")  # a figure's sample size, median, neares
 FIELDS = {
     "schema", "exported", "since", "first_day", "last_day", "workshop_version", "claude_code_version",
     "models[].model", "models[].rounds",
-    "tickets.finished", "tickets.other_runs_finished", "tickets.cost_usd", "tickets.rounds", "tickets.minutes",
+    "tickets.finished", "tickets.other_runs_finished", "tickets.unpriced", "tickets.cost_usd", "tickets.rounds", "tickets.minutes",
     "cells[].cell", "cells[].tickets", "cells[].cost_usd", "cells[].rounds", "cells[].minutes",
     "repos[].repo", "repos[].tickets", "repos[].cost_usd",
     "send_backs[].by", "send_backs[].count", "self_review_reworks",
@@ -34,9 +35,9 @@ FIELDS = {
     "acceptance_tests.rounds", "acceptance_tests.cost_usd", "acceptance_tests.proof_hidden_test_failed", "acceptance_tests.proof_other", "acceptance_tests.proof_not_recorded",
 }  # the dotted path of each field, `[]` for a list of records. A figure that is a spread has no fields under it in this list
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number
-NOT_A_TICKET = re.compile(r"(?:ci|conflict|reply|pr|sweep)-")  # runs on a PR, a review and a sweep also log `finished`
+NOT_A_TICKET = re.compile(r"(?:ci|conflict|reply|pr)-\d+|sweep-.+-\d{8}")  # runs on a PR, a review and a sweep also log `finished`, under the keys launch.py gives them
 WHAT = {"answer", "retry", "pass", "drop", "resume", "approve", "reject", "talk", "override", "restart", "self-review"}
-STEPS = {*blocks(), "lead", "score", "self-review", "handover"}
+STEPS = {*blocks(), "lead", "score", "self-review", "handover", "size", "risk", AFTER_MERGE_STEP["id"], RESTACK_STEP["id"]}  # the last four are defined in code, not in a pipeline
 SOURCES = {"ticket", *(path.stem.removeprefix("sweep-") for path in SHIPPED.glob("sweep-*.toml"))}
 CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {"none"}
 MODELS = set(cost.RATES)
@@ -61,19 +62,26 @@ def parse(args: list[str], as_json: bool = False) -> tuple[bool, str, str]:
     """Whether to share, from which day, and what's wrong with the words, if anything."""
     if as_json:
         return False, "", "--share writes a file, so it doesn't take --json"
-    since = ""
-    if "--since" in args:
-        at = args.index("--since")
-        since = args[at + 1] if at + 1 < len(args) else ""
+    since, asked, share = "", False, False
+    words = iter(args)
+    for found in words:
+        if found == "--share":
+            share = True
+        elif found == "--since" or found.startswith("--since="):
+            asked = True
+            since = found.removeprefix("--since=") if "=" in found else next(words, "")
+        else:
+            return False, "", f"stats --share doesn't take {found}"
+    if asked:
+        if not DAY.fullmatch(since):
+            return False, "", "--since takes a date, such as 2026-12-01"
         try:
             date.fromisoformat(since)
         except ValueError:
             return False, "", "--since takes a date, such as 2026-12-01"
-        if not DAY.fullmatch(since):
-            return False, "", "--since takes a date, such as 2026-12-01"
-        if "--share" not in args:
+        if not share:
             return False, "", "--since goes with --share"
-    return "--share" in args, since, ""
+    return share, since, ""
 
 
 def versions() -> tuple[str | None, str | None]:
@@ -94,7 +102,7 @@ def _tickets(events: list[dict[str, Any]], numbers: dict[str, str], since: str) 
     finished = {(e["repo"], e["key"]): e["at"][:10] for e in events if e["type"] == "finished" and e["repo"] in numbers}
     paid = {(e["repo"], e["key"]) for e in events if e["type"] == "spent" and not e.get("scorer")}  # a grade alone makes no ticket
     found = {run for run in finished.keys() & paid if finished[run] >= since}
-    tickets = {run for run in found if not NOT_A_TICKET.match(run[1])}
+    tickets = {run for run in found if not NOT_A_TICKET.fullmatch(run[1])}
     return tickets, len(found) - len(tickets)
 
 
@@ -109,7 +117,7 @@ def _listed(counts: dict[str, int], allowed: set[str], name: str, count: str = "
 def _steps(inside: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rounds: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for e in inside:
-        if e["type"] == "spent" and e["repo"] != "chat" and not e.get("check"):
+        if e["type"] == "spent" and e["repo"] != "chat" and (not e.get("check") or e.get("scorer")):  # a scorer's grade is a check, and is the one that shows
             rounds[word(e["step"], STEPS)].append(e)
     peaks: dict[str, list[int]] = defaultdict(list)
     for e in inside:
@@ -141,7 +149,9 @@ def _splits(events: list[dict[str, Any]], inside: list[dict[str, Any]], by_ticke
             runs = [(e["repo"], key) for key in [e["key"].removeprefix("prep-"), *e["parts"]]]
             parts.append(len(runs))
             if all(run in ended for run in runs):
-                spend.append(sum(_totals(by_ticket[f"{repo}/{key}"])["usd"] for repo, key in runs))
+                rows = [e for repo, key in runs for e in by_ticket[f"{repo}/{key}"]]
+                if any(e["usd"] is not None for e in rows):  # a split with no priced round is left out, not costed at 0
+                    spend.append(_totals(rows)["usd"])
                 wall.append((max(ended[run] for run in runs) - min(began[run] for run in runs)) / 60)
     return {"count": len(parts), "parts": spread(parts), "spend_usd": spread(spend), "wall_minutes": spread(wall), "files_outside_plan": "not recorded"}
 
@@ -151,7 +161,7 @@ def _prepare(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
     drafted = _drafted(events)
     sized: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     signed: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    prep: dict[tuple[str, str], float] = defaultdict(float)
+    prep: dict[tuple[str, str], float] = {}  # only for tickets with a priced preparing round
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
         if e["type"] == "sized":
@@ -159,12 +169,14 @@ def _prepare(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
         elif e["type"] == "signed_off":
             signed[ticket].append(e)
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
-            prep[ticket] += e["usd"] or 0
+            if e["usd"] is not None:
+                prep[ticket] = prep.get(ticket, 0) + e["usd"]
     found: dict[tuple[str, bool], tuple[list[float], list[float]]] = {(size, style): ([], []) for size in SIZES for style in (True, False)}
     for ticket, chosen in sized.items():
         if ticket in signed and chosen[-1]["size"] in SIZES and signed[ticket][-1]["at"][:10] >= since:  # the last size chosen, and the whole of the time to sign off
             costs, minutes = found[chosen[-1]["size"], ticket in drafted]
-            costs.append(prep[ticket])
+            if ticket in prep:
+                costs.append(prep[ticket])
             minutes.append((spent_at(signed[ticket][-1]) - spent_at(chosen[0])) / 60)
     return [{"size": size, "style": "drafted" if style else "talked", "cost_usd": spread(found[size, style][0]), "minutes": spread(found[size, style][1])} for size in SIZES for style in (True, False)]
 
@@ -197,10 +209,13 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
 
     def figures(runs: list[tuple[str, str]]) -> dict[str, Any]:
         rows = [by_ticket[f"{repo}/{key}"] for repo, key in runs]
-        return {"cost_usd": spread([_totals(some)["usd"] for some in rows]), "rounds": spread([_count([e for e in some if not e["key"].startswith("prep-")]) for some in rows]), "minutes": spread([_totals(some)["minutes"] for some in rows])}
+        return {"cost_usd": spread([_totals(some)["usd"] for some in rows if any(e["usd"] is not None for e in some)]), "rounds": spread([_count([e for e in some if not e["key"].startswith("prep-")]) for some in rows]), "minutes": spread([_totals(some)["minutes"] for some in rows])}
 
     days = sorted(e["at"][:10] for e in inside)
-    models = Counter(e["model"] for e in inside if e["type"] == "spent" and e.get("model"))
+    models: Counter[str] = Counter()
+    for e in inside:
+        if e["type"] == "spent" and e.get("model"):
+            models[e["model"]] += int(e["repo"] != "chat" and not e.get("check"))  # a model used only for checks stays listed, with 0 rounds
     steps = _steps(inside)
     proof = _proof_send_backs(events, since)
     return {
@@ -212,7 +227,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "workshop_version": workshop,
         "claude_code_version": claude,
         "models": _listed(models, MODELS, "model", "rounds"),
-        "tickets": {"finished": len(tickets), "other_runs_finished": other_runs, **figures(sorted(tickets))},
+        "tickets": {"finished": len(tickets), "other_runs_finished": other_runs, "unpriced": sum(_totals(by_ticket[f"{repo}/{key}"])["unpriced"] for repo, key in tickets), **figures(sorted(tickets))},
         "cells": [{"cell": cell, "tickets": len(runs), **figures(runs)} for cell in sorted({cells.get(run, "none") for run in tickets}) for runs in [sorted(run for run in tickets if cells.get(run, "none") == cell)]],
         "repos": [{"repo": name, "tickets": len(runs), "cost_usd": figures(runs)["cost_usd"]} for repo, name in numbers.items() for runs in [sorted(run for run in tickets if run[0] == repo)]],
         "send_backs": _listed(_senders(inside), STEPS | {"you"}, "by"),

@@ -194,7 +194,7 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     sharing, since = False, ""
-    if command == "stats" and ("--share" in argv or "--since" in argv):
+    if command == "stats" and any(word == "--share" or word.startswith("--since") for word in argv[1:]):
         sharing, since, bad = parse_share(argv[1:], as_json)
         if bad:
             print(f"workshop: {bad}", file=sys.stderr)
