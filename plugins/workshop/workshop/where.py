@@ -100,7 +100,7 @@ def text(run: Run, folder: Path) -> str:
         if run.reworking and (note := _sent_back(run)):
             lines.append(note)
     started = bool(run.phase) or run.status in ("waiting", "parked") or bool(run.wake_at)  # a step under way, stopped partway or waiting has begun
-    kept = run.ran or [s["id"] for s in steps[: run.step]]  # a run saved before `ran` was kept has it from where it is
+    kept = run.kept()
     ran = [s["id"] for s in steps if s["id"] in kept]
     later = [s["id"] for s in steps[: _end(run)] if s["id"] not in kept and not (s is step and started)]
     writers = [s["id"] for s in steps[: _end(run)] if s["kind"] == "agent" and not s.get("read_only")]

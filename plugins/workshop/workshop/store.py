@@ -167,13 +167,17 @@ class Run:
     def index_of(self, step_id: str) -> int:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)
 
+    def kept(self) -> list[str]:
+        """The steps that have run: `ran`, or for a run saved before it was kept, the steps before this one and up to the furthest that sent one back."""
+        if self.ran:
+            return self.ran
+        ids = [s["id"] for s in self.pipeline["steps"]]
+        return ids[: max([self.step, *(ids.index(k) + 1 for k, n in self.loops.items() if k in ids and n > 0)])]
+
     def ended(self, step: str, result: str) -> None:
         """A step's end, wherever the engine takes it: a verdict, a pass by hand, a rejection or a settled decision. For where.md."""
         self.last = [step, result]
-        if not self.ran:  # a run saved before `ran` was kept: the steps before this one, and up to the furthest that sent one back
-            ids = [s["id"] for s in self.pipeline["steps"]]
-            sent = [ids.index(k) for k, n in self.loops.items() if k in ids and n > 0]
-            self.ran = ids[: max([ids.index(step) if step in ids else self.step, *sent]) + 1]
+        self.ran = self.kept()
         if step not in self.ran:
             self.ran.append(step)
         if self.reworking and self.reworking[1] == step:

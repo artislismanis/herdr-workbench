@@ -461,6 +461,30 @@ class Recorded(unittest.TestCase):
         self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
         self.assertNotIn("Not run yet: `tasks`", text)
 
+    def test_an_old_run_in_a_rework_round_is_described_at_its_first_save_before_any_step_ends(self):
+        run = self.old("implement", loops={"ai-review": 1})
+        text = read(self.engine, run)
+        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertNotIn("Not run yet: `qa`", text)
+        run.phase = ""
+        self.engine.save(run)
+        text = read(self.engine, run)
+        self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", text)
+        self.assertNotIn("Nothing has been built", text)
+
+    def test_an_old_run_keeps_the_steps_between_two_restacks(self):
+        run = self.old("ci")
+        steps = run.pipeline["steps"]
+        restack = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "verdict": ["DONE", "FAILED"]}
+        at = [s["id"] for s in steps].index("ci")
+        steps[at:at] = [dict(restack)]
+        steps[at + 2 : at + 2] = [dict(restack)]  # ci, then another restack before what follows it
+        run.step, run.phase, run.ran = at + 2, "prompted", []
+        run = self.ended_with(run, "DONE")
+        text = read(self.engine, run)
+        ids = [s["id"] for s in steps[: at + 3]]
+        self.assertIn("Already run: " + ", ".join(f"`{one}`" for one in ids) + ".", text)
+
     def test_the_round_survives_a_person_clearing_the_count(self):
         run = self.at(self.start(), "implement", phase="prompted", reworking=["ai-review", "implement", "1"])
         run.loops = {}
