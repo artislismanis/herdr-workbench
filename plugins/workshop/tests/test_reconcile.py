@@ -230,8 +230,7 @@ class Reconcile(Case):
         self.assertIn("brief is written again", reconcile.decide(self.engine, CFG, "apply", "1"))
         self.assertTrue(self.store.load("repo", "DE-2").brief_changed)
         again = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source, restart=True)
-        prompts = "".join(path.read_text(encoding="utf-8") for path in self.store.files(again).glob("prompt-*.md"))
-        self.assertTrue("brief.md` changed" in prompts or again.brief_changed)  # said in the first prompt the agent gets, or waiting for it
+        self.assertIn("brief.md` changed", (self.store.files(again) / "prompt-tasks-2.md").read_text(encoding="utf-8"))  # the first prompt the sent-back work gets
 
     def test_skip_marks_the_card_and_writes_nothing_else(self):
         self.merge()
@@ -372,6 +371,21 @@ class Restack(Reconcile):
             body = noted(body, origin, text)
         self.assertIn("Table.read", body)
         self.assertIn("Table.write", body)
+
+    def test_two_cards_for_one_sibling_from_one_log_entry_keep_both_notes(self):
+        self.tracker.bodies["DE-2"] = "Part two. Call `Table.load` to read it. Call `Table.save` to write."
+        self.move()
+        self.look(DEVIATION)
+        self.move(was="a2", now="a3")
+        self.look(DEVIATION | {"proposals": [DEVIATION["proposals"][0] | {"quote": "Call `Table.save` to write.", "change": "Call `Table.write`."}]})  # the entry is the one the log holds
+        self.assertEqual(([c["id"] for c in self.cards()], len(self.log())), ([1, 2], 1))
+        body = "Part two."
+        for number in ("1", "2"):
+            reconcile.decide(self.engine, CFG, "apply", number)
+        for _, origin, text in self.tracker.notes:
+            body = noted(body, origin, text)
+        self.assertIn("Call `Table.read`.", body)
+        self.assertIn("Call `Table.write`.", body)
 
     def test_a_held_or_refused_look_is_handled_as_a_merges_is(self):
         self.move()

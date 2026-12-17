@@ -299,7 +299,7 @@ def decide(engine: Engine, cfg: dict[str, Any], word: str, number: str) -> str:
             raise leaks.SecretRefused(leaks.refusal(kind))
         if not (note := getattr(source, "note", None)):
             raise ToolError(f"{repo}'s tickets can't take a note, so add it by hand, or skip.")
-        note(key, card["landed"] if happened(card) == "merged" else f"{card['landed']}, log entry {card['entry'] + 1}", text)  # a note replaces one from the same origin, and a layer can change more than once
+        note(key, card["landed"] if happened(card) == "merged" else f"{card['landed']}, card {card['id']}", text)  # a note replaces one from the same origin, so a card of a layer that changed again has its own
         said = f"Added the note to {card['sibling']}."
         if engine.store.exists(repo, key) and not (run := engine.store.load(repo, key)).landed:
             engine._write_brief(run)  # a running step carries on as it was, and only its next prompt says it changed
