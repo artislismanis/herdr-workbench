@@ -708,22 +708,30 @@ class MarkdownSource:
     def ready(self) -> list[str]:
         return sorted(p.stem for p in self.folder.glob("*.md"))
 
+    def triage(self) -> list[str]:
+        """Proposals waiting in held/ for you to triage. Moving one up into the folder makes it ready."""
+        return sorted(p.stem for p in (self.folder / "held").glob("*.md"))
+
     def closed(self, key: str) -> bool:
         return False  # moving a file out of claimed/ isn't a signal anyone sends
 
     def has(self, key: str) -> bool:
         """Matched against the files there, as an idea's words can't safely make a path."""
-        return any(path.stem == key for pattern in ("*.md", "claimed/*.md") for path in self.folder.glob(pattern))
+        return any(path.stem == key for pattern in ("*.md", "claimed/*.md", "held/*.md") for path in self.folder.glob(pattern))
 
     def backlog(self) -> list[Item]:
-        return [Item(key, self.get(key).title, [], True, str(self.folder / f"{key}.md")) for key in self.ready()]
+        ready = [Item(key, self.get(key).title, [], True, str(self.folder / f"{key}.md")) for key in self.ready()]
+        # Held proposals are listed so a sweep doesn't propose them again, but they aren't queued: nothing will build them until you move them.
+        return ready + [Item(key, self.get(key).title, [], False, str(self._file(key))) for key in self.triage()]
 
     def _claimed(self, key: str) -> Path:
         return self.folder / "claimed" / f"{key}.md"
 
     def _file(self, key: str) -> Path:
-        path = self._claimed(key)
-        return path if path.exists() else self.folder / f"{key}.md"
+        for path in (self._claimed(key), self.folder / f"{key}.md", self.folder / "held" / f"{key}.md"):
+            if path.exists():
+                return path
+        return self.folder / f"{key}.md"
 
     def body(self, key: str) -> str:
         return self._file(key).read_text(encoding="utf-8")
@@ -731,7 +739,8 @@ class MarkdownSource:
     def rewrite(self, key: str, text: str) -> None:
         self._file(key).write_text(text, encoding="utf-8")
 
-    def create(self, title: str, body: str) -> str:
+    def create(self, title: str, body: str, hold: bool = False) -> str:
+        """With hold, the file waits in held/ instead of being ready work."""
         stem = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
         if not stem:
             raise ToolError(f"{title!r} has no letters or digits to name a file by")
@@ -739,7 +748,9 @@ class MarkdownSource:
         while self.has(key):  # a title that matches an intent already there must not overwrite it
             n += 1
             key = f"{stem}-{n}"
-        (self.folder / f"{key}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
+        where = self.folder / "held" if hold else self.folder
+        where.mkdir(exist_ok=True)
+        (where / f"{key}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
         return key
 
     def close(self, key: str, why: str) -> None:
@@ -1160,7 +1171,10 @@ class SweepSource:
 
     def create(self, title: str, body: str) -> str:
         text = f"{body}\n\nProposed by workshop's {self.name} sweep."
-        return self.tickets.create(title, text, into=self.into) if self.into else self.tickets.create(title, text)  # type: ignore[call-arg]  # only several sources have somewhere to file into
+        if isinstance(self.tickets, MultiSource):
+            return self.tickets.create(title, text, into=self.into, hold=True)
+        # A proposal in a Markdown inbox waits there for you to triage, as you've said yes to filing it, not to building it.
+        return self.tickets.create(title, text, hold=True) if isinstance(self.tickets, MarkdownSource) else self.tickets.create(title, text)
 
     def close_ticket(self, key: str, why: str) -> None:
         self.tickets.close(key, why)
@@ -1295,10 +1309,11 @@ class MultiSource:
     def backlog(self) -> list[Item]:
         return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: source.backlog())]
 
-    def create(self, title: str, body: str, into: str = "") -> str:
-        """In the source `into` names, or the first one listed."""
+    def create(self, title: str, body: str, into: str = "", hold: bool = False) -> str:
+        """In the source `into` names, or the first one listed. With hold, a Markdown source keeps it from being ready work."""
         prefix = into or next(iter(self.tables))
-        return self.key(prefix, self.child(prefix).create(title, body))
+        child = self.child(prefix)
+        return self.key(prefix, child.create(title, body, hold=True) if hold and isinstance(child, MarkdownSource) else child.create(title, body))
 
     def get(self, key: str) -> Ticket:
         source, bare = self.owner(key)

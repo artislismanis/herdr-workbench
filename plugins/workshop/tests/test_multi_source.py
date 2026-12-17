@@ -244,9 +244,42 @@ class Several(unittest.TestCase):
         self.github["create"] = mock.patch.object(GitHubSource, "create", return_value="9", create=True).start()
         into = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
         self.assertEqual(into.create("Add search", "Why."), "md:add-search")
-        self.assertIn("Proposed by workshop's docs sweep.", (self.intents / "add-search.md").read_text())
+        self.assertIn("Proposed by workshop's docs sweep.", (self.intents / "held" / "add-search.md").read_text())
         self.github["create"].assert_not_called()
         self.assertEqual(SweepSource(make_source("r", self.repo, {}), "docs", []).create("Other", "Why."), "gh:9")
+
+    def test_the_repos_sweep_into_setting_decides_where_a_sweep_files(self):
+        from workshop.launch import source_for
+        self.github["create"] = mock.patch.object(GitHubSource, "create", return_value="9", create=True).start()
+        run = mock.Mock(repo="r", sweeping="docs", preparing=False)
+        into = source_for({"repos": {"r": self.repo | {"sweep_into": "md"}}})(run)
+        self.assertEqual(into.create("Add search", "Why."), "md:add-search")
+        self.github["create"].assert_not_called()
+        self.assertEqual(source_for(self.cfg)(run).create("Other", "Why."), "gh:9")
+
+    def test_a_sweep_proposal_in_the_inbox_waits_until_moved(self):
+        sweep = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
+        self.assertEqual(sweep.create("Add search", "Why."), "md:add-search")
+        self.assertTrue((self.intents / "held" / "add-search.md").exists())
+        self.assertFalse((self.intents / "add-search.md").exists())
+        runs, _ = self.start_ready()
+        self.assertEqual(sorted(runs), ["gh:7", "md:dark-mode"])  # a tick leaves it alone
+        self.assertIn("- md:add-search: Add search\n", sweep.get("sweep-docs-1").body)  # and it isn't proposed again
+        sweep.create("Add search", "Again.")
+        self.assertTrue((self.intents / "held" / "add-search-2.md").exists())  # nor overwritten
+        (self.intents / "held" / "add-search.md").rename(self.intents / "add-search.md")
+        runs, _ = self.start_ready()
+        self.assertIn("md:add-search", runs)
+
+    def test_a_held_proposal_moved_to_closed_reads_as_closed(self):
+        sweep = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
+        key = sweep.create("Add search", "Why.")
+        sweep.close_ticket(key, "No.")
+        self.assertTrue(sweep.filed_closed(key))
+
+    def test_prepare_still_files_ready_work_into_the_inbox(self):
+        make_source("r", self.repo, {}).create("Add search", "Why.", into="md")
+        self.assertTrue((self.intents / "add-search.md").exists())
 
     def test_a_sweeps_brief_lists_both_sources_with_queued_items_marked(self):
         self.github["backlog"].return_value = [Item("7", "Seven", ["ai"], True), Item("8", "Eight", [], False)]
