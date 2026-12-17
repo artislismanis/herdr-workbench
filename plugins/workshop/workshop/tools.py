@@ -1418,6 +1418,10 @@ class Tools:
         done = subprocess.run(["git", "cat-file", "blob", f"{ref}:{path}"], cwd=work, capture_output=True)
         return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
 
+    def listed_at(self, work: Path, ref: str, folder: str) -> list[str]:
+        """The files a commit has directly in a folder."""
+        return _names(work, "ls-tree", "--name-only", ref, "--", f"{folder}/")
+
     def read_file(self, path: Path) -> str | None:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 

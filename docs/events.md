@@ -14,6 +14,14 @@ Every line has:
 | `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
 | `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
 
+## `adrs_written`
+
+Workshop committed the glossary entries and ADRs a ticket's design talk agreed, before its builder started. Since 2026-12-16.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `paths` | always |  | the files written |
+
 ## `after_merge`
 
 A PR merged and lists checks to make after the merge, so its run went back to make them. Since 2026-11-23.
