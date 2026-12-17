@@ -67,9 +67,13 @@ class FakeTickets(FakeSource):
         super().__init__()
         self.text, self.tags, self.labelled = "Body", [], []
         self.label, self.queue = "", []
+        self.reads_text = False  # get() returns text, as a ticket that was signed off does
 
     def ready(self):
         return self.queue
+
+    def get(self, key):
+        return Ticket(key, "Title", self.text if self.reads_text else "Body")
 
     def body(self, key):
         return self.text
@@ -569,6 +573,9 @@ class FakeTools:
 
     def file_at(self, work, ref, path):
         return self.files_at.get((ref, path), self.files_at.get(ref))
+
+    def listed_at(self, work, ref, folder):
+        return sorted(path for at, path in (key for key in self.files_at if isinstance(key, tuple)) if at == ref and path.startswith(f"{folder}/"))
 
     diff: list = []
 

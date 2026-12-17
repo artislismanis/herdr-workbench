@@ -21,12 +21,12 @@ HERE = Path(__file__).resolve().parent
 PLUGIN = HERE.parents[1]
 sys.path[:0] = [str(PLUGIN), str(PLUGIN / "tests")]
 
-from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
-from workshop import __main__ as cli, launch, reconcile, workstreams  # noqa: E402
+from fakes import FakeSource, FakeThrottle, FakeTickets, FakeTools  # noqa: E402
+from workshop import __main__ as cli, adr, launch, reconcile, workstreams  # noqa: E402
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.review import decisions  # noqa: E402
-from workshop.sources import Ticket, noted  # noqa: E402
+from workshop.sources import PrepareSource, Ticket, noted  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tick import ask_lead, check_tickets  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -63,6 +63,16 @@ class ReplayTools(FakeTools):
         for file, content in files.items():
             (folder / file).write_text(content, encoding="utf-8")
         self.statuses[name] = "idle"
+
+
+    # The stand-in checkout is also what its base has, so what one run commits is there for the next, as after a merge.
+    def file_at(self, work: Path, ref: str, path: str) -> str | None:
+        if not path.startswith("docs/"):
+            return super().file_at(work, ref, path)
+        return (self.work / path).read_text(encoding="utf-8") if (self.work / path).is_file() else None
+
+    def listed_at(self, work: Path, ref: str, folder: str) -> list[str]:
+        return sorted(f"{folder}/{found.name}" for found in (self.work / folder).glob("*"))
 
 
 for _name in REAL:
@@ -140,8 +150,10 @@ class Case:
     def __init__(self, root: Path) -> None:
         self.root, self.now = root, 1000.0
         self.tools = ReplayTools(root)
-        self.sources: dict[str, FakeSource] = {}
-        self.engine = Engine(self.tools, Store(root / "state"), lambda run: self.sources[run.key], FakeThrottle(), clock=lambda: self.now)
+        self.sources: dict[str, Any] = {}
+        self.tickets: dict[str, FakeTickets] = {}  # by key: one a talk was held about, which its delivery reads too
+        self.adrs = False  # the repo's `decisions` key
+        self.engine = Engine(self.tools, Store(root / "state"), lambda run: self.sources[run.key], FakeThrottle(), clock=lambda: self.now, keeps_adrs=lambda run: self.adrs)
         (root / "checkout").mkdir()
 
     def load(self, key: str) -> Run:
@@ -160,7 +172,7 @@ class Case:
 
     def start(self, action: dict[str, Any]) -> None:
         key, url = action["start"], action.get("fix", "")
-        self.sources[key] = FakeSource()
+        self.sources[key] = self.tickets.get(key) or FakeSource()
         self.tools.scripts[key] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
         pipeline = load("fix-ci" if url else action.get("pipeline", "ticket"))
         if only := action.get("steps"):
@@ -191,10 +203,24 @@ class Case:
             else:
                 reconcile.decide(self.engine, cfg, *action["answer"].split())
 
+    def prepare(self, action: dict[str, Any]) -> None:
+        """The design talk about a ticket, up to your yes."""
+        key, prep = action["prepare"], f"prep-{action['prepare']}"
+        ticket = self.tickets[key] = FakeTickets()
+        self.sources[prep] = PrepareSource(ticket, {})
+        self.tools.scripts[prep] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
+        pipeline = load("prepare")
+        at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == "design")
+        self.settle(self.engine.start(REPO, prep, self.root / "checkout", "main", pipeline, self.sources[prep], preparing=True, at=at, until=at + 1))
+
     def act(self, action: dict[str, Any], log: Path) -> list[str]:
         """What a failed expectation says. Every other action only moves the case on."""
         if "start" in action:
             self.start(action)
+        elif "prepare" in action:
+            self.prepare(action)
+        elif "decisions" in action:
+            self.adrs = action["decisions"]
         elif "answer" in action:
             self.settle(self.engine.answer(self.load(action["answer"]), action["text"]))
         elif "seed" in action:
@@ -229,6 +255,10 @@ class Case:
             return source.reports
         if what == "prompted":
             return self.tools.said.get(key, [])
+        if what == "ticket":
+            return [self.tickets[key.removeprefix("prep-")].text]
+        if what == "committed":
+            return self.tools.commits
         raise AssertionError(f"unknown expectation: {what}")
 
     def check(self, expect: dict[str, Any], log: Path) -> list[str]:
@@ -242,10 +272,20 @@ class Case:
                         if (found is not None) if holds is None else (found is None or holds not in found):
                             wrong.append(f"{key} {name}: wanted {'no file' if holds is None else repr(holds)}, got {found!r}")
                     continue
+                if what == "worktree":  # what the stand-in checkout holds
+                    for name, holds in want.items():
+                        path = self.tools.work / name
+                        found = path.read_text(encoding="utf-8") if path.is_file() else ""
+                        if holds not in found:
+                            wrong.append(f"{key} {name}: wanted {holds!r}, got {found!r}")
+                    continue
+                if what == "unprompted":  # none of these anywhere among them
+                    wrong += [f"{key} prompted with {part!r}" for part in want for text in self.tools.said.get(key, []) if part in text]
+                    continue
                 found = self.seen(key, what)
                 if what == "reason":
                     right = want in found
-                elif what in ("said", "prompted"):  # each of these somewhere among them
+                elif what in ("said", "prompted", "ticket", "committed"):  # each of these somewhere among them
                     right = all(any(part in text for text in found) for part in want)
                     found = f"{len(found)} without it"
                 else:

@@ -37,6 +37,7 @@ ONTO = Field("the branch it moved onto, or tried to")
 PROPOSAL = Field("the proposal's number in its run, from 1")
 
 EVENTS = {
+    "adrs_written": Event("2026-12-16", "Workshop committed the glossary entries and ADRs a ticket's design talk agreed, before its builder started.", {"paths": Field("the files written")}),
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),

@@ -36,6 +36,7 @@ class Ticket:
     url: str = ""
     context: str = ""  # other people's words, as background that never steers the agent
     bug: bool = False  # the tracker marks it one
+    design_file: str = ""  # the attached design.md alone, as nothing in the body marks where it ends
 
 
 @dataclass
@@ -516,13 +517,15 @@ class JiraSource:
     def get(self, key: str) -> Ticket:
         f = self._call("GET", f"issue/{key}?fields=summary,description,comment,attachment,issuetype")["fields"]
         comments = [f"{c['author']['displayName']}: {c['body']}" for c in f["comment"]["comments"]]
-        body = "\n\n".join([f.get("description") or "", *self._sections(f.get("attachment") or []), *comments])
-        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=(f.get("issuetype") or {}).get("name", "").lower() == "bug")
+        attached = self._attached(f.get("attachment") or [])
+        body = "\n\n".join([f.get("description") or "", *self._sections(attached), *comments])
+        bug = (f.get("issuetype") or {}).get("name", "").lower() == "bug"
+        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""))
 
-    def _sections(self, attached: list[dict[str, Any]]) -> list[str]:
+    def _sections(self, attached: dict[str, str]) -> list[str]:
         """A section too long for the description is attached in full, and the agent needs all of it. The newest copy of each wins."""
         names = {f"{name.lower()}.md": name for name in SECTIONS}
-        return [f"## {names[name]} in full, from {name}\n\n{text}" for name, text in self._attached(attached).items()]
+        return [f"## {names[name]} in full, from {name}\n\n{text}" for name, text in attached.items()]
 
     def _attached(self, attached: list[dict[str, Any]]) -> dict[str, str]:
         names = {f"{name.lower()}.md" for name in SECTIONS}

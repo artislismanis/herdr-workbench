@@ -100,6 +100,7 @@ class Run:
     budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
     cut_step: str = ""  # the step that has had its one retry after a cut-off
+    adr_note: str = ""  # what the builder is told once workshop has committed the agreed glossary and ADRs, which it does once
     pane_mark: str = ""  # a fingerprint of the agent's pane and branch head, last read while herdr said it was working
     moved_at: float = 0.0  # when that fingerprint last changed, or the agent was last told to carry on
     agent_seen: str = ""  # the status herdr last gave the step's agent
