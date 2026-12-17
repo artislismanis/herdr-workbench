@@ -235,6 +235,16 @@ The usage limits began or stopped keeping a run's next step back, or a step they
 |---|---|---|---|
 | `reason` | always |  | why it's held, empty once the hold lifts |
 
+## `hidden_touched`
+
+An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step whose agent did |
+| `reached` | always |  | the first line of each call that got through, with its tool |
+| `refused` | always |  | the same for each call the settings refused |
+
 ## `hooks_accepted`
 
 You retried a run parked over changed hooks, which accepts them for that run. Since 2026-11-29.
