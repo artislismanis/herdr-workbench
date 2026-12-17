@@ -620,7 +620,7 @@ def trusted(path: Path) -> bool:
     except (OSError, ValueError):
         projects = {}
     # Claude Code records the real path, and the install records the run folder as written.
-    return any(projects.get(str(folder), {}).get("hasTrustDialogAccepted") for each in (path, path.resolve()) for folder in (each, *each.parents))
+    return any(projects.get(str(folder), {}).get("hasTrustDialogAccepted") for each in (path, Path(os.path.realpath(path))) for folder in (each, *each.parents))
 
 
 def repo_trusted(name: str, path: Path) -> Result:

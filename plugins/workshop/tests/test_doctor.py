@@ -472,6 +472,14 @@ class RunFolder(unittest.TestCase):
     def test_an_untrusted_run_folder_fails(self):
         self.assertFalse(self.check({"/s/workshop/runs/x": {"hasTrustDialogAccepted": True}, "/s/workshop": {}}))
 
+    def test_a_run_folder_that_links_to_itself_fails_the_check_and_does_not_crash(self):
+        loop = Path(tempfile.mkdtemp()) / "runs"
+        loop.symlink_to(loop)
+        config = Path(tempfile.mkdtemp())
+        (config / ".claude.json").write_text("{}")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.assertFalse(run_folder(loop).ok)
+
 
 class RepoTrusted(unittest.TestCase):
     def check(self, projects):
@@ -494,7 +502,7 @@ class RepoTrusted(unittest.TestCase):
     def test_a_path_through_a_symlink_is_trusted_by_its_real_path(self):
         real = Path(tempfile.mkdtemp()).resolve()
         (real / "app").mkdir()
-        link = real / "link"
+        link = Path(tempfile.mkdtemp()) / "link"
         link.symlink_to(real / "app")
         config = Path(tempfile.mkdtemp())
         (config / ".claude.json").write_text(json.dumps({"projects": {str(real): {"hasTrustDialogAccepted": True}}}))
