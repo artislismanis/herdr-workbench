@@ -76,6 +76,45 @@ class Opening(Case):
         self.assertEqual((run.status, self.tools.created, self.counts()), ("done", 1, []))
         self.assertEqual(failed, ["files outside the plan: git diff failed: bad revision"])
 
+    def test_a_second_sign_off_without_a_parts_list_drops_the_old_one_and_so_logs_nothing(self):
+        self.plan(["a.py"])
+        self.plan(None)
+        self.assertIsNone(workstreams.planned(self.engine.store, "repo", "DE-1"))
+        self.tools.diff = [("b.py", 1, 0)]
+        self.opened()
+        self.assertEqual(self.counts(), [])
+
+    def test_a_log_entry_keeps_the_lists(self):
+        self.plan(["a.py"])
+        workstreams.append(self.engine.store, "repo--DE-1", [{"ticket": "repo/DE-1", "kind": "order", "text": "Moved."}])
+        self.assertEqual(workstreams.planned(self.engine.store, "repo", "DE-1"), ["a.py"])
+
+    def test_a_pr_that_was_closed_and_opened_again_is_counted_again(self):
+        self.plan(["a.py"])
+        self.tools.diff = [("b.py", 1, 0)]
+        run = self.opened()
+        self.tools.pr = ""  # closed, so find_pr lists nothing
+        self.tools.create_pr = lambda work, branch, base, title, body: "https://example.test/pr/2"
+        run.step, run.phase = next(n for n, step in enumerate(run.pipeline["steps"]) if step["id"] == "open-pr"), ""
+        self.engine._draft_pr(run)
+        self.assertEqual((run.pr, self.counts()), ("https://example.test/pr/2", [1, 1]))
+
+    def test_a_pr_an_agent_opened_itself_is_counted(self):
+        self.plan(["a.py"])
+        self.tools.diff = [("b.py", 1, 0)]
+        self.tools.pr = "https://example.test/pr/9"
+        self.opened()
+        self.assertEqual((self.tools.created, self.counts()), (0, [1]))
+
+    def test_a_record_that_cant_be_read_still_opens_the_pr_and_says_why(self):
+        bad = self.engine.store.root / workstreams.FOLDER / "other"
+        run = self.to_verify()
+        bad.mkdir(parents=True)
+        (bad / "record.json").write_text("{not json", encoding="utf-8")
+        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files")]
+        self.assertEqual((run.status, self.tools.created, self.counts(), len(failed)), ("done", 1, [], 1))
+
 
 def event(kind, key, at="2026-12-05T10:00:00Z", **more):
     return {"at": at, "type": kind, "repo": "r", "key": key, **more}
@@ -100,3 +139,8 @@ class Reporting(unittest.TestCase):
         self.assertEqual(stats._outside_plan(self.LOG), ["Files outside a split's plan: median 4.5, max 5 (2 splits)"])
         self.assertEqual(stats._outside_plan([e for e in self.LOG if e["key"] in ("6", "7", "prep-6", "prep-8", "9")]), [])
         self.assertEqual(stats._outside_plan([]), [])
+
+    def test_workshop_stats_prints_the_line_only_with_a_full_split(self):
+        base = [event("spent", "1", step="implement", turns=1, tokens_in=1, tokens_out=1, minutes=1.0, usd=0.5)]
+        self.assertIn("Files outside a split's plan: median 4.5, max 5 (2 splits)", stats.stats([*base, *self.LOG]))
+        self.assertNotIn("Files outside", stats.stats([*base, *[e for e in self.LOG if e["key"] in ("6", "7", "prep-6", "prep-8", "9")]]))

@@ -324,7 +324,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if self.tools.ahead(work, run.base) == 0:
             raise Park("The agents changed nothing, so there is no PR to open.")
         self._push(run, work)
-        counted = bool(run.pr)  # a round of rework opens no new PR
+        before = run.pr  # a round of rework opens no new PR, but a closed one is replaced by a new one
         run.pr = self.tools.find_pr(work, run.branch)
         if run.pr and body:  # a round after rework rewrites the text too
             self.tools.edit_pr(work, run.pr, title, body)
@@ -332,16 +332,16 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             reports = [self._report(run, s) for s in run.pipeline["steps"] if s.get("publish") == "pr"]
             body = body or (reports[0].read_text(encoding="utf-8") if reports and reports[0].exists() else f"Delivers {ticket.key}.")
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, body)
-        if not counted:
+        if run.pr != before:
             self._count_outside_plan(run, work)
         self.store.event(run, "step", step=run.current["id"], state="done", pr=run.pr)
         run.step, run.phase = run.step + 1, ""
 
     def _count_outside_plan(self, run: Run, work: Path) -> None:
         """For a split's part, how many files its PR changes beyond the ones its design talk gave it. Only a measure, so a failure never stops the PR."""
-        if (owned := workstreams.planned(self.store, run.repo, run.key)) is None:
-            return
         try:
+            if (owned := workstreams.planned(self.store, run.repo, run.key)) is None:
+                return
             outside = outside_plan([path for path, _, _ in self.tools.changed_lines(work, run.base)], owned)
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"files outside the plan: {failed}")

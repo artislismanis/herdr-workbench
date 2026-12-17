@@ -27,11 +27,12 @@ def find(store: Store, ref: str) -> tuple[str, dict[str, Any]]:
 
 
 def _write(store: Store, name: str, tickets: list[tuple[str, str]], owns: dict[str, list[str]] | None = None, **changes: Any) -> None:
-    """Adds to what the record holds: its log, any other field and every ticket already listed stay. A ticket in `owns` keeps that list of files it plans to change."""
+    """Adds to what the record holds: its log, any other field and every ticket already listed stay. A ticket in `owns` keeps that list of files it plans to change. Where `owns` is given, a ticket it leaves out loses any list it had."""
     record = store.read(f"{FOLDER}/{name}/record.json")
     listed = {t.get("ticket"): t for t in record.get("tickets", [])}
     for ticket, after in tickets:
-        listed[ticket] = {**listed.get(ticket, {}), "ticket": ticket, "after": after, **({"owns": owns[ticket]} if owns and ticket in owns else {})}
+        kept = {k: v for k, v in listed.get(ticket, {}).items() if owns is None or k != "owns"}  # a sign-off's lists replace the earlier talk's
+        listed[ticket] = {**kept, "ticket": ticket, "after": after, **({"owns": owns[ticket]} if owns and ticket in owns else {})}
     (store.root / FOLDER / name).mkdir(parents=True, exist_ok=True)
     store.write(f"{FOLDER}/{name}/record.json", {"log": [], "design": "", **record, **changes, "tickets": list(listed.values())})
 
