@@ -472,7 +472,7 @@ class FakeTools:
         return self.api_failed
 
     def spent(self, work, since, until):
-        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
+        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25, "peak_context": 600}
 
     def close_pane(self, pane):
         self.closed.append(pane)

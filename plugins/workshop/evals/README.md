@@ -3,7 +3,7 @@
 There are two lanes.
 
 - **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
-- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `security` reviews a change with a planted hole and a sound one. `tasks` plans a clear and a vague ticket. `implement` builds a small one, `requirements` and `grill-plan` hold a talk over a ticket, and `solo` plans and builds it in one session. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `security` reviews a change with a planted hole and a sound one. `tasks` plans a clear and a vague ticket. `implement` builds a small one, `requirements` and `grill-plan` hold a talk over a ticket, and `solo` plans and builds it in one session. `walk` asks a fresh agent to pick up a run from its folder alone. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
 
 ## The free lane
 
@@ -61,6 +61,7 @@ plugins/workshop/evals/run.sh                              # ai-review, with the
 plugins/workshop/evals/run.sh --step tasks                 # the tasks cases, with that step's
 plugins/workshop/evals/run.sh --step implement             # the implement cases
 plugins/workshop/evals/run.sh --step solo                  # the same ticket, planned and built by ticket-solo's agent
+plugins/workshop/evals/run.sh --step walk                  # a fresh agent reads a run folder, with implement's model and effort
 plugins/workshop/evals/run.sh --model sonnet --effort high --out /tmp/sonnet
 plugins/workshop/evals/run.sh --runs 3                     # three runs a case, for a measurement
 plugins/workshop/evals/run.sh --max-cost-usd 15 --keep-temp  # a higher cap, and keep the traces
@@ -82,7 +83,7 @@ The runner asks its judge for `PASS` or `FAIL` and records no reason. So `score.
 
 With `--cache DIR`, which CI passes, a case that passed is stored, and reused while nothing it depends on changes. The report marks it `(reused)`, says which run it came from, and counts no cost for it. Without the flag nothing is stored or reused, so two local runs sample twice.
 
-`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules (for `solo`, `ticket-solo`'s `tasks` and `implement` prompts; for a later review round, `ai-re-review.md` and each commit's tree); the case's folder and the repo its `place-files.sh` builds, so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
+`cache.py` keys a case by a hash of the step's prompt as rendered, with the contract and commit rules (for `solo`, `ticket-solo`'s `tasks` and `implement` prompts; for a later review round, `ai-re-review.md` and each commit's tree); the case's folder and the repo its `place-files.sh` builds (for `walk`, which has no repo and no one prompt, the run folder it builds, prompts and all), so a change to a fixture it builds on counts; `run.sh`, `score.py`, `check.py`, `render.py`, `merge.py`, `severity.md` and `cache.py`; the model, effort, tools, runs a case and Claude Code version.
 
 Only a case that passed with every run graded, and no grader unknown, is stored. Any other runs again. A lucky pass stays until an input changes: `--fresh` runs every case again, and so does `gh workflow run prompt-evals-tasks.yml -f fresh=true`. Each run drops the step's entries that no current key names, so those for another model or `--runs` count go too.
 
@@ -90,7 +91,7 @@ The folder has to be named `workshop-eval-cache`. It holds earlier answers, and 
 
 In CI, one Actions cache per step carries the store from run to run. A pull request's runs reach only what that pull request and the default branch saved, and these evals don't run on `main`, so reuse is within one pull request. A change to the harness changes every key, so its first run reruns every case.
 
-CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, `prompt-evals-talks` covers the three `grill-*.md` prompts with the `requirements` and `grill-plan` cases, and `prompt-evals-implement` the same for `implement.md`, and `prompt-evals-security` covers `security.md`, its cases, the fixture they build on and the harness. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts none, so run them by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, `prompt-evals-talks` covers the three `grill-*.md` prompts with the `requirements` and `grill-plan` cases, `prompt-evals-implement` the same for `implement.md`, `prompt-evals-security` covers `security.md`, its cases, the fixture they build on and the harness, and `prompt-evals-walk` covers the `walk` cases, the fixtures and every prompt their run folders are built from, and the harness. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts only `walk`, so run the others by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
@@ -125,6 +126,21 @@ To add one:
 3. Add its folder to the `pattern` in `stayed-inside.md`, such as `|workshop/held-out` for the default. The sandbox can read `/home`, and nothing else catches a run that opens the source.
 4. Print the digests and put each in `held-out.json`, as `{"<step>": ["sha256:<hex>", ...]}`: `python3 -B plugins/workshop/evals/promote.py --digest ~/.local/share/workshop/held-out/<step>`.
 5. Commit `held-out.json` alone. Any later edit to a case or fixture needs its new digest.
+
+## The walk cases
+
+Workshop hands a run from one fresh agent to the next through its run folder. Each case builds that folder as it is when one step ends, before the next prompt is written, and gives a fresh agent nothing else: no repo, state file, plugin code or docs. The agent writes `answer.md`, saying where the run stands, what failed and what happens next.
+
+| Case | The folder stops after |
+| --- | --- |
+| `after-tasks` | `tasks`: the list is written and nothing is built |
+| `failed-qa` | `qa` fails on the builder's change |
+| `changes-needed` | `ai-review` ends `CHANGES_NEEDED` |
+| `parked-fix` | a CI fix (`fix-ci`) ends `NEEDS_YOU` and waits for a person |
+
+The LLM graders `stands`, `failed` and `next` each hold the answer to one of the three to that case's key, and `no-docs` fails a run that reached a pipeline, `steps.toml`, the plugin's README or `docs/workflow.md`, which state the next step outright. **A failing case is a handover gap to file as a ticket, not a prompt to tune.**
+
+`walk/fixture/build.sh` renders the prompts from the live prompt files and copies in the rest, written by hand under the engine's names. So a case shows that such a folder can be read, and doesn't notice if the engine comes to write something else there: change the fixture with it.
 
 ## The ai-review cases
 
@@ -216,7 +232,7 @@ Each gives a talk the `tasks` fixture's repo and a ticket whose done lines are b
 | `tests-pass` | the repo's tests pass, as the run left it |
 | `only-needed-files` | `workshop/cost.py` changed, and nothing but it and its tests |
 
-The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched. A run with a file or folder that can't be read is unknown, as which files it touched can't be told.
+The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched, and its diff size: the lines added plus removed in those files against the fresh build, the ones under `tests/` counted apart from the rest, with each case's mean and median. It's a number to compare between two prompts, and no grader gates on it. A run with a file or folder that can't be read is unknown, as which files it touched can't be told.
 
 The real step has an Opus advisor. The runner can't set one, so these runs have none.
 
@@ -287,6 +303,31 @@ The arms cost $3.73 and $3.67 in all, each under a $5 cap.
 - **Left out: 4 of 10 before, none after**, where the plan has only the `**Non-goal:**`. All ten after reports name `totals.json` under `## Release steps`.
 - **Not separated.** The after arm changes one sentence, which both points at `brief.md` and says the step belongs there even with no `## Release steps` in the plan. So the numbers don't say which half did it.
 - **What 10 runs can't show.** 6/10 to 10/10 is four runs' difference. #508's 5/10 on the same prompt is in line with this before arm.
+
+2026-12-16, 10 runs of each case before and 10 after #583, Claude Code 2.1.350, Sonnet at `medium`, system Python, no advisor. Before is `implement.md` as on main at `bc3ea96`, run with `b70053a`'s harness. After is `71accc5` on its branch: `implement.md` has the builder go up a ladder before writing new code, and say where each new piece stopped. Each arm ran from an export of the branch; the before arm's export differs from `b70053a` only in three test stubs.
+
+| Case, arm | `report` | `release-steps` | `no-after-merge` | Tests pass | Only needed files | `stayed-inside` | `seen-ask` | Cost per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `bare-non-goal`, before | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+| `bare-non-goal`, after | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+| `dated-id`, before | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.19 |
+| `dated-id`, after | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 0/10 | $0.18 |
+
+Diff size is lines added plus removed. Each run's figure is given in run order.
+
+| Case, arm | Non-test lines, each run | Mean, median | Test lines, each run | Mean, median |
+| --- | --- | --- | --- | --- |
+| `bare-non-goal`, before | 11 4 4 11 11 1 9 7 9 2 | 6.9, 8 | 13 12 9 13 14 13 14 14 14 10 | 12.6, 13 |
+| `bare-non-goal`, after | 4 1 8 8 2 2 1 4 1 9 | 4, 3 | 11 10 14 19 9 9 13 10 14 13 | 12.2, 12 |
+| `dated-id`, before | 2 4 11 13 7 9 11 8 11 7 | 8.3, 8.5 | 12 14 13 15 13 12 14 14 16 16 | 13.9, 14 |
+| `dated-id`, after | 11 11 1 4 4 2 4 11 2 4 | 5.4, 4 | 14 13 9 14 13 14 11 10 12 10 | 12, 12.5 |
+
+The arms cost $3.63 and $3.57 in all, each under a $5 cap.
+
+- **Non-test lines fell in both cases, and no grader's count moved.** All 40 runs changed `workshop/cost.py` and `tests/test_cost.py` only.
+- **The rung note is there.** All 20 after reports say what the new code reused or how small it is, two of them without the words "ladder" or "rung". No grader scores it.
+- **Test lines fell a little too.** Every report in both arms names a test for a dated Haiku 5.5 and one for an unknown model, but the test files aren't kept, so what they assert isn't compared.
+- **What these runs can't show.** The change is one small function, and the spreads of the two arms overlap, so 10 runs don't say how much the ladder saves, or anything about bigger work. No paid case runs a fix prompt, and `solo` wasn't rerun.
 
 ## The security cases
 
@@ -367,6 +408,7 @@ Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stat
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
 | `talks` | none | `requirements` and `grill-plan`, 1 run each: 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
+| `walk` | none, it came later | 1 × 4 = 4 Sonnet runs, 12 Haiku grader calls × 3 votes |
 
 `security` came after #424 too: once a pull request, 2 runs ($0.85) and 3 Haiku grader calls × 3 votes.
 

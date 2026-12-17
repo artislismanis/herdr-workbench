@@ -1,0 +1,3 @@
+{
+  "F1": {"id": "F1", "kind": "blocking", "summary": "`splitlines()` loses real starts and notices", "files": ["workshop/cost.py"], "step": "ai-review", "round": 1, "model": "claude-opus-5-5", "outcome": "", "reason": "", "settled": 0, "tree": "", "logged": false}
+}

@@ -46,6 +46,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(run.current["id"], "after")
         done = [e for e in self.engine.store.events(run) if e.get("step") == "qa"]
         self.assertEqual(done[-1]["verdict"], "SKIPPED")
+        self.assertNotIn("peak_context", done[-1])
 
     def test_it_runs_in_the_background_and_waits(self):
         run = self.at_qa({"qa": "make test"})
