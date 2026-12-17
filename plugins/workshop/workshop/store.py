@@ -115,6 +115,7 @@ class Run:
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
+    no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them
     proof_test: str = ""  # the test both runs are of, so a report rewritten between them can't swap it

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, prs, workstreams
+from . import cost, hidden, leaks, prs, system, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -399,7 +399,7 @@ class Launch(NamedTuple):
         return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")})
 
 
-def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None) -> Launch:
+def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "") -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
@@ -409,6 +409,8 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
     if deny:
         settings["permissions"] = {"deny": deny}
+    if mark:
+        settings["env"][system.MARK] = mark
     return Launch(args, settings)
 
 
@@ -463,6 +465,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_token(with_launch(found, launch), token)
+    found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the token is never in a file git would pick up.
     if subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
@@ -1014,6 +1017,9 @@ class Tools:
         run("herdr", "pane", "send-keys", pane, "esc")
         time.sleep(2)  # for Claude Code to end the turn and take input again
         run("herdr", "agent", "prompt", name, text)
+
+    def left_running(self, mark: str) -> list[str]:
+        return system.marked(mark)
 
     def agent_status(self, name: str) -> str:
         """The agent's status, or "gone" if herdr no longer knows it."""
