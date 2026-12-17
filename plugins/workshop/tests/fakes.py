@@ -67,12 +67,13 @@ class FakeTickets(FakeSource):
         super().__init__()
         self.text, self.tags, self.labelled = "Body", [], []
         self.label, self.queue = "", []
+        self.reads_text = False  # get() returns text, as a ticket that was signed off does
 
     def ready(self):
         return self.queue
 
     def get(self, key):
-        return Ticket(key, "Title", self.text)
+        return Ticket(key, "Title", self.text if self.reads_text else "Body")
 
     def body(self, key):
         return self.text
@@ -139,6 +140,7 @@ class FakeTools:
         self.identity = True
         self.statuses = {}
         self.screens = {}
+        self.left, self.marks = {}, []  # the processes running under each mark, and each mark asked about
         self.panes, self.nudges = {}, []  # what each pane shows in full, and the agents told to carry on
         self.models = {}
         self.advisors = {}
@@ -475,7 +477,7 @@ class FakeTools:
         return self.api_failed
 
     def spent(self, work, since, until):
-        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
+        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25, "peak_context": 600}
 
     def close_pane(self, pane):
         self.closed.append(pane)
@@ -485,6 +487,10 @@ class FakeTools:
 
     def point_review(self, work, pane):
         self.pointed = [*getattr(self, "pointed", []), pane]
+
+    def left_running(self, mark):
+        self.marks.append(mark)
+        return list(self.left.get(mark, []))
 
     def agent_status(self, name):
         return self.statuses.get(name, "gone")

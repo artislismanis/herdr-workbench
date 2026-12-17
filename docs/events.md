@@ -633,7 +633,7 @@ A read-only step was skipped, as nothing had changed since it last passed. Since
 
 ## `rework`
 
-Changes agreed in your self-review sent the run back to build. Since 2026-11-22.
+Your self-review sent the run back: changes you agreed there to build, or `reject --to` to a step you chose. Since 2026-11-22.
 
 ## `rule_retried`
 
@@ -662,13 +662,13 @@ A scorer graded a sampled delivery. Nothing acts on it. Since 2026-12-14.
 
 ## `sent_back`
 
-A step's verdict sent the work back to an earlier step. Since 2026-11-08.
+A step's verdict, or your `reject --to`, sent the work back to an earlier step. Since 2026-11-08.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `step` | always |  | the step it went back to |
-| `by` | always |  | the step that sent it |
-| `verdict` | always |  | what that step said |
+| `by` | always |  | the step that sent it, the gate you rejected at, or `self-review` |
+| `verdict` | always |  | what that step said, `REJECTED` for your no |
 
 ## `settings_restored`
 
@@ -743,6 +743,7 @@ What a round of an agent step, a lead agent's look, a chat call, a check of a re
 | `cache_write_5m` | sometimes | 2026-11-28 | input tokens written to the 5-minute cache |
 | `cache_write_1h` | sometimes | 2026-11-28 | input tokens written to the 1-hour cache |
 | `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it |
+| `peak_context` | sometimes | 2026-12-16 | the largest input to any one turn of an agent step's round, cache writes and reads included, subagents' turns left out |
 | `launch` | sometimes | 2026-12-06 | `trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory |
 | `models` | sometimes | 2026-11-29 | every model a chat call, a lead agent's look or a finding check used |
 | `check` | sometimes | 2026-12-07 | `true` for the check of a review's blocking findings a judging of fix premises or a scorer's grade, none of which is a round of a step |
@@ -767,6 +768,7 @@ A step started or ended. Since 2026-10-31.
 | `verdict` | sometimes |  | how it ended, which may be empty |
 | `usage` | sometimes |  | the usage limits as they stood, by window |
 | `pr` | sometimes |  | the PR's URL, from the step that opens it |
+| `peak_context` | sometimes | 2026-12-16 | the largest `peak_context` of an agent step's rounds, on `done` |
 
 ## `swept`
 

@@ -119,7 +119,7 @@ Each cell lists runs 1, 2 and 3. Tokens in count fresh input, cache writes and c
 - `tokens_in` is nearly all cache. Over 619 rounds ($434.87) that could be split, fresh input was about 0%, cache writes 48M tokens (49% of the money), cache reads 732M (24%), and output 27%. 7 more rounds didn't solve, as they likely mixed models.
 - A handover (a step's prompt and every run file it names) is about 5,300 tokens at the median and 6,100 at the mean, over 741 prompts, counting 4 bytes a token.
 - Writing that once and reading it on every later turn comes to $33.38 of $463.15: **7.2% at most**. It's high, as it counts the instructions and the files a step writes. Halving handovers would save under 4%.
-- So most spend is context that builds up within a step, plus output. Summarising handovers can't reach it.
+- So most spend is context that builds up within a step, plus output. Summarising handovers can't reach it. Whether a fuller context also lowers quality was checked later: see [peak-context.md](peak-context.md).
 
 ## What compression would lose
 

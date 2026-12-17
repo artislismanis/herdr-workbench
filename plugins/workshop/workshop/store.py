@@ -6,7 +6,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .events import check
 
@@ -50,6 +50,7 @@ class Run:
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
+    heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until an agent's step passes
     loops: dict[str, int] = field(default_factory=dict)
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
@@ -115,6 +116,7 @@ class Run:
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
+    no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them
     proof_test: str = ""  # the test both runs are of, so a report rewritten between them can't swap it
@@ -224,6 +226,14 @@ class Store:
 
     def all(self) -> list[Run]:
         return [run_from(p.read_text(encoding="utf-8")) for p in sorted((self.root / "runs").glob("*.json"))]
+
+    def stacked_on(self, run: Run) -> Iterator[Run]:
+        """The runs below a stacked one, the nearest first, as far as their run files go."""
+        seen: set[str] = set()
+        while run.below and run.below not in seen and self.exists(run.repo, run.below):
+            seen.add(run.below)
+            run = self.load(run.repo, run.below)
+            yield run
 
     def find(self, key: str) -> Run:
         """By key, or by repo/key, as the board names runs, when two repos share a key."""

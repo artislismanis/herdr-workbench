@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, findings as ledger, hidden, learn, rules
+from . import adr, app_evidence, findings as ledger, hidden, learn, rules, workstreams
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
@@ -30,7 +30,8 @@ class Steps:
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step))
+        mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark)
         run.launched_at = self.clock()
         waits = iter(rules.BUSY_WAITS)
         while True:
@@ -44,6 +45,10 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _mark(self, run: Run, agent: str) -> str:
+        """What tells this attempt's processes from all others, as each attempt's agent has its own name."""
+        return f"{self.store.files(run)}/{agent}"
 
     def _kept_from(self, run: Run, step: dict[str, Any]) -> Path | None:
         """The hidden tests' folder, where this step's agent is to be refused it: every agent of a run that writes them, but their writer."""
@@ -117,13 +122,14 @@ class Steps:
             else ""
         )
         decided = source.upstream(run.key) if hasattr(type(source), "upstream") else []
+        workstream, decided = workstreams.for_brief(self.store, run.repo, run.key.removeprefix("prep-"), ticket.body, decided)
         before = (
             "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"
             + "".join(f"\n### {key}\n\n{text.strip()}\n" for key, text in decided)
             if decided
             else ""
         )
-        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{before}", encoding="utf-8")
+        (self.store.files(run) / "brief.md").write_text(f"# {ticket.key}: {ticket.title}\n\n{ticket.body}\n{marked}{stack}{workstream}{before}", encoding="utf-8")
         if ticket.context:  # written over, not added to, as the ticket holds all of it
             (self.store.files(run) / "context.md").write_text(f"{OTHERS}{ticket.context}\n", encoding="utf-8")
 
@@ -278,7 +284,7 @@ class Steps:
         run.your_turn = False
         if status == "gone" and step.get("queues") and "section" not in step and not self._agreed(run, step):
             # Walking away from only "queue it?" means not now, and nothing was lost. A design talk has its design to lose.
-            self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot())
+            self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot(), **self._peak_context(run, step))
             run.step, run.phase = run.step + 1, ""
             return
         if status == "gone" and not self._agreed(run, step):
@@ -427,13 +433,8 @@ class Steps:
 
     def _root_base(self, run: Run) -> str:
         """The base branch at the bottom of the run's stack, as a PR below could relax the rules. `HEAD`, the default branch, where a run below is gone."""
-        seen: set[str] = set()
-        while run.below:
-            if run.below in seen or not self.store.exists(run.repo, run.below):
-                return "HEAD"
-            seen.add(run.below)
-            run = self.store.load(run.repo, run.below)
-        return run.base
+        bottom = [run, *self.store.stacked_on(run)][-1]
+        return "HEAD" if bottom.below else bottom.base
 
     def _standards(self, run: Run) -> Path:
         """Writes the standards this run is judged by into its folder, afresh each time, so an agent's edit to the copy doesn't last."""
@@ -521,6 +522,8 @@ class Steps:
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
         if "rubric" in step:
             method += f"\n\n{contract_text('rubric.md').strip()}"
+        if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
+            method += f"\n\n{contract_text('visible.md').strip()}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
         text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
@@ -537,6 +540,8 @@ class Steps:
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
             text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
+        if run.heed_note and "feedback.md" not in text:
+            text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
         for mark, value in fills.items():
             text = text.replace(mark, value)
         # After the marks, as a path in an ADR could hold one.
@@ -580,7 +585,11 @@ class Steps:
             if verdict not in allowed:
                 raise Park(f"{step['id']} gave no valid verdict.")
         if step["id"] == app_evidence.STEP:  # the rows decide, whatever the last line says
-            verdict = app_evidence.route(report.read_text(encoding="utf-8", errors="replace"))
+            said = report.read_text(encoding="utf-8", errors="replace")
+            verdict = app_evidence.route(said)
+            if app_evidence.nothing_shown(said) and not run.no_visible_part:
+                listed = "; ".join(f"{number}. {line}" for number, line in enumerate(self._criteria(run), 1))
+                raise Park(f"{step['id']} showed nothing: every criterion is listed as not visible in the app, and the plan doesn't say the change has no visible part. {listed} See {report}. Pass it if that's right, or retry saying what to look at.")
         if self._over_budget(run, step, verdict):
             return
         if step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
@@ -594,6 +603,23 @@ class Steps:
             self._open_fix_pr(run, report)
         self._record_attempt(run, step)
         self._step_done(run, step, report, verdict)
+
+    def _check_left(self, run: Run, step: dict[str, Any]) -> None:
+        """Stops the run where a step changed a lockfile or left a process running. Before its agent is let go, as that can end what it started."""
+        before = {line[3:] for line in run.baseline}
+        locks = app_evidence.lockfiles([line[3:] for line in self.tools.changes(Path(run.worktree)) if line[3:] not in before])
+        running = self.tools.left_running(self._mark(run, run.step_agent))
+        if not locks and not running:
+            return
+        kept = self._kept_edits(run, step)  # puts back what it may, so a resume starts clean
+        said = []
+        if locks:
+            said.append(f"{step['id']} changed lockfiles: {', '.join(locks)}." + ("" if kept else " Workshop put them back."))
+        if kept:
+            said.append(f"{step['id']} is read-only but changed files. Look in {run.worktree}.")
+        if running:
+            said.append(f"{step['id']} left processes running. Stop them, then retry: {'; '.join(running)}")
+        raise Park(" ".join(said))
 
     def _kept_edits(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether a read-only step left changes behind. Files it changed that were clean before it go back as HEAD has them, so its report still counts."""
@@ -648,6 +674,8 @@ class Steps:
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
+        if step["id"] == app_evidence.STEP:
+            self._check_left(run, step)
         if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
 
@@ -671,13 +699,23 @@ class Steps:
             spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
 
+    def _peak_context(self, run: Run, step: dict[str, Any]) -> dict[str, int]:
+        """The largest of the step's rounds since it last ended, as a `done` event's field, or nothing where no round has one."""
+        peaks: list[int] = []
+        for e in self.store.events(run):
+            if e["type"] == "claimed" or e["type"] == "step" and e["step"] == step["id"] and e["state"] == "done":
+                peaks = []
+            elif e["type"] == "spent" and e["step"] == step["id"] and "peak_context" in e:
+                peaks.append(e["peak_context"])
+        return {"peak_context": max(peaks)} if peaks else {}
+
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
         run.cut_step, run.deadline_from = "", 0.0
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
-        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot())
+        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
         if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted
@@ -688,12 +726,13 @@ class Steps:
         run.seen = ""
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
-        self._note_bug(run, step)
+        self._note_plan(run, step)
         self._say_unverified(run, step)
         self._say_standards_changed(run, step)
         self._say_weakened(run, step)
         rule = step.get("then", {}).get(verdict)
         if rule is None:
+            run.heed_note = False
             self._check_passed(run, step["id"])
             if step.get("publish") == "ticket":
                 self._post(run, report.read_text(encoding="utf-8"))
@@ -701,11 +740,13 @@ class Steps:
         else:
             self._follow(run, step, rule, verdict, f"See {report}.")
 
-    def _note_bug(self, run: Run, step: dict[str, Any]) -> None:
-        """Read as the tasks step ends, as a later step could rewrite the file to skip the proof."""
+    def _note_plan(self, run: Run, step: dict[str, Any]) -> None:
+        """Read as the tasks step ends, as a later step could rewrite the file to skip the proof or the evidence."""
         report = self._report(run, step)
         if step["id"] == "tasks" and report.exists():
-            run.bug = run.bug or bug_flag(report.read_text(encoding="utf-8", errors="replace"))
+            tasks = report.read_text(encoding="utf-8", errors="replace")
+            run.bug = run.bug or bug_flag(tasks)
+            run.no_visible_part = app_evidence.no_visible_part(tasks)  # a revised plan can take it back
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> bool:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do."""
@@ -726,8 +767,8 @@ class Steps:
             text = report.read_text(encoding="utf-8", errors="replace")
             said = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)[-1:]
             wanted = app_evidence.route(text)
-            # A report with problems is put right first, as its rows say nothing yet.
-            if not said or said[0] not in step["verdict"] or said[0] == wanted or self._evidence_problems(run, step):
+            # A report with problems is put right first, as its rows say nothing yet. One with no rows is a person's to settle, or passes.
+            if not said or said[0] not in step["verdict"] or said[0] == wanted or app_evidence.nothing_shown(text) or self._evidence_problems(run, step):
                 return ""
             run.loops[asked] = 1
             return wanted

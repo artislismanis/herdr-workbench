@@ -1,0 +1,70 @@
+"""One record for each split design or stack, so a part's build sees the design it comes from. Only the engine writes it: agents are denied its folder."""
+
+from typing import Any
+
+from . import leaks
+from .store import Run, Store
+
+FOLDER = "workstreams"
+
+
+def _ref(repo: str, key: str) -> str:
+    return f"{repo}/{key}"
+
+
+def _find(store: Store, ref: str) -> tuple[str, dict[str, Any]]:
+    """The record that lists a ticket, the one named for it first, as its name and what it holds, or nothing."""
+    own = ref.replace("/", "--")
+    for name in sorted((path.parent.name for path in (store.root / FOLDER).glob("*/record.json")), key=lambda name: (name != own, name)):
+        record = store.read(f"{FOLDER}/{name}/record.json")
+        if any(t.get("ticket") == ref for t in record.get("tickets", [])):
+            return name, record
+    return "", {}
+
+
+def _write(store: Store, name: str, tickets: list[tuple[str, str]], **changes: Any) -> None:
+    """Adds to what the record holds: its log, any other field and every ticket already listed stay."""
+    record = store.read(f"{FOLDER}/{name}/record.json")
+    listed = {t.get("ticket"): t for t in record.get("tickets", [])}
+    for ticket, after in tickets:
+        listed[ticket] = {**listed.get(ticket, {}), "ticket": ticket, "after": after}
+    (store.root / FOLDER / name).mkdir(parents=True, exist_ok=True)
+    store.write(f"{FOLDER}/{name}/record.json", {"log": [], "design": "", **record, **changes, "tickets": list(listed.values())})
+
+
+def split(store: Store, repo: str, tickets: list[tuple[str, str]], design: str) -> str:
+    """Records a split, from each part's key and the key it's blocked by, the original ticket first. A design that looks to hold a secret is left out, and the kind of secret returned."""
+    kind = next((found for line in design.splitlines() if (found := leaks.kind_of(line))), "")
+    _write(store, f"{repo}--{tickets[0][0]}", [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], design="" if kind else design.strip())
+    return kind
+
+
+def stacked(store: Store, run: Run) -> None:
+    """Records a run started on top of another: it joins the record of a layer below, or starts one named for the bottom layer."""
+    key = run.key.removeprefix("prep-")
+    if _find(store, _ref(run.repo, key))[0]:
+        return
+    layers = [layer.key for layer in store.stacked_on(run)] or [run.below]
+    start, name, record = next(((n, *found) for n, layer in enumerate(layers) if (found := _find(store, _ref(run.repo, layer)))[0]), (len(layers) - 1, f"{run.repo}--{layers[-1]}", {}))
+    listed = {t.get("ticket") for t in record.get("tickets", [])}
+    chain = [_ref(run.repo, layer) for layer in [*reversed(layers[: start + 1]), key]]  # nothing below a record's layer joins it
+    _write(store, name, [(ref, chain[n - 1] if n else "") for n, ref in enumerate(chain) if ref not in listed])
+
+
+def for_brief(store: Store, repo: str, key: str, body: str, upstream: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
+    """What a ticket's workstream adds to its brief, and what the tickets before it agreed less what that already says. Neither changes outside a workstream."""
+    name, record = _find(store, _ref(repo, key))
+    if not name:
+        return "", upstream
+    added = ""
+    design = record.get("design", "").strip()
+    original = name.removeprefix(f"{repo}--")
+    if design and key != original:  # the original's own body holds it, as sign-off wrote it there
+        members = {t.get("ticket") for t in record.get("tickets", [])}
+        # Jira attaches a long design to each part, so the body or a blocker's text may hold it already.
+        upstream = [(blocker, rest) for blocker, text in upstream if (rest := text.replace(design, "").strip() if _ref(repo, blocker) in members else text)]
+        if design not in body:
+            added = f"\n## The design this ticket comes from\n\nThis ticket builds one part of the design of {original}, as signed off.\n\n{design}\n"
+    if entries := [e for e in record.get("log", []) if e.get("ticket") == _ref(repo, key)]:
+        added += "\n## Changes since the design\n\n" + "".join(f"- {e.get('kind', '')}: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
+    return added, upstream

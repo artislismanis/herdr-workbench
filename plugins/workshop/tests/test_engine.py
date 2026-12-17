@@ -654,6 +654,19 @@ class Steps(Case):
         first, later = [e for e in self.engine.store.events(run) if e["type"] == "spent"]
         self.assertEqual(("setup_tokens" in first, "setup_tokens" in later, later["launch"]), (True, False, "trimmed"))
 
+    def test_a_steps_done_event_has_the_largest_peak_context_of_its_rounds(self):
+        spent, peaks = self.tools.spent, iter([900, 400])
+        self.tools.spent = lambda *window: {**spent(*window), "peak_context": next(peaks)}
+        run = self.start_with(self.pipeline())
+        ask = self.engine.store.files(run) / "ask.md"
+        ask.write_text("Which?")
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "")
+        ask.unlink()
+        run = self.engine.answer(run, "That one.")
+        self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
+        done = [e for e in self.engine.store.events(run) if e["type"] == "step" and e["state"] == "done"]
+        self.assertEqual([(e["step"], e["peak_context"]) for e in done], [("tasks", 900)])
+
     def test_a_steps_own_limit_replaces_the_default(self):
         run = self.start_with(self.pipeline(minutes=5))
         self.now += 5 * 60 + 1

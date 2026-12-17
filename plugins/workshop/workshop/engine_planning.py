@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from . import adr, leaks, learn
+from . import adr, leaks, learn, workstreams
 from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
 from .pipeline import workflow_source
@@ -76,7 +76,7 @@ class Planning:
         if step["label"] == "designed":
             self._move(run, "designed")
         if len(parts) > 1:
-            self._split(run, source, parts, owned, offered)
+            self._split(run, source, parts, owned, offered, text)
 
     def _agreed_adrs(self, run: Run, report: Path) -> dict[str, Any]:
         glossary = Path(run.worktree) / adr.GLOSSARY
@@ -153,7 +153,7 @@ class Planning:
             handed.append((done[line], what))
         return handed
 
-    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool) -> None:
+    def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool, design: str) -> None:
         """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
         noted = self.store.files(run) / "parts.json"
         filed = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
@@ -176,6 +176,9 @@ class Planning:
             keys.append(key)
             noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
             self._size_part(source, n, key, size, offered)
+        blockers = [keys[before - 1] if (before := blocked_by(parts, n)) else "" for n in range(1, len(parts) + 1)]
+        if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design):
+            self.store.event(run, "check_failed", reason=f"workstream record: the design holds what looks like {kind}, so the record leaves it out")
         getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the ticket now builds PR 1 alone, so it takes that name
         rest = ", ".join(f"PR {n} is {key}" for n, key in enumerate(keys[1:], 2))
         alone = [key for key, (_, _, by_itself) in zip(keys[1:], parts[1:]) if by_itself]
