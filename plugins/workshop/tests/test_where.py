@@ -170,6 +170,10 @@ class Routes(unittest.TestCase):
         self.engine._follow(run, run.current, {"goto": "b", "max": 1}, "PASS", "")  # as a step with no rule is done
         self.assertEqual(run.current["id"], "b")
 
+    def test_a_route_to_a_step_the_pipeline_lacks_is_said_so_and_does_not_break(self):
+        run = self.run_of([{"id": "a", **self.AGENT, "verdict": ["FAIL"], "then": {"FAIL": {"goto": "implement", "max": 2}}}])
+        self.assertIn("- FAIL: would go to implement, which this pipeline doesn't have", where.text(run, self.root))
+
     def test_the_last_step_goes_to_the_end(self):
         run = self.run_of([{"id": "a", **self.AGENT, "verdict": ["PASS"]}])
         self.assertIn("- PASS: goes on to the end of the run", where.text(run, self.root))

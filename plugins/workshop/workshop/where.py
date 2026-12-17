@@ -45,6 +45,8 @@ def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | 
     ends = f", and the run ends after {rule['last']}" if "last" in rule else ""
     if "goto" not in rule:
         return f"ends the run after {rule['last']}"
+    if rule["goto"] not in [s["id"] for s in run.pipeline["steps"]]:
+        return f"would go to {rule['goto']}, which this pipeline doesn't have"
     if run.index_of(rule["goto"]) <= run.index_of(step["id"]):
         if _spent(run, step, rule):
             return PARKS + f", as all {rule['max']} rounds are used"
