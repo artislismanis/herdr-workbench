@@ -198,6 +198,11 @@ class FakeTools:
     def patch(self, work, before, after):
         return f"diff {before} {after}"
 
+    own_changes = {}  # a commit's own change, by commit: a commit with none listed is its own
+
+    def own_change(self, work, commit, base):
+        return self.own_changes.get(commit, commit)
+
     def refused(self, work, since):
         return list(self.denied)
     def unresolved(self, hosts):

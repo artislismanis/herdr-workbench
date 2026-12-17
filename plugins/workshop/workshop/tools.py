@@ -1466,6 +1466,11 @@ class Tools:
         run("git", "fetch", "origin", branch, cwd=work)
         return run("git", "rev-parse", f"origin/{branch}", cwd=work).strip()
 
+    def own_change(self, work: Path, commit: str, base: str) -> str:
+        """What a branch adds to its base, as the patch ids of its commits the base lacks, so moving it or taking in its base leaves it as it was."""
+        log = run("git", "log", "--cherry-pick", "--right-only", "--no-merges", "-p", f"origin/{base}...{commit}", cwd=work)
+        return " ".join(line.split()[0] for line in run("git", "patch-id", "--stable", cwd=work, stdin=log).splitlines())
+
     def move_onto(self, work: Path, base: str, old: str) -> None:
         """The commits after old, replayed onto the base. A conflict leaves the branch as it was."""
         if subprocess.run(["git", "rebase", "--onto", f"origin/{base}", old], cwd=work, capture_output=True).returncode != 0:

@@ -528,7 +528,7 @@ class Steps:
         text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             text += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
-        if run.brief_changed:
+        if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
             text, run.brief_changed = text + workstreams.BRIEF_CHANGED, False
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)

@@ -180,18 +180,23 @@ class Case:
         self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url)))
 
     def seed(self, seed: dict[str, Any]) -> None:
-        """A workstream whose first part has merged, as the engine would have left it: the record, a run for each ticket and the merged event. The pass has been running since long ago."""
+        """A workstream whose first part has merged, or whose lower layer has new work, as the engine would have left it: the record, a run for each ticket and the merged or restacked event. The pass has been running since long ago."""
         self.board, self.record = Board(seed["bodies"]), f"{REPO}--{seed['tickets'][0][0]}"
         workstreams.split(self.engine.store, REPO, [(key, after) for key, after in seed["tickets"]], seed["design"])
         reconcile.write_state(self.engine, {"since": "2000-01-01T00:00:00Z"})
+        moved = seed.get("moved")  # the PR of a layer got new work, and the layer above moved onto it
+        landed = seed.get("merged") or moved["layer"]
         for key, _ in seed["tickets"]:
             self.sources[key] = self.board
-            run = Run(repo=REPO, key=key, repo_path=str(self.root / "checkout"), base="main", pipeline=load("ticket"), pr="https://github.com/acme/widgets/pull/1" if key == seed["merged"] else "")
-            if key == seed["merged"]:
-                run.merged_by = "someone"
+            run = Run(repo=REPO, key=key, repo_path=str(self.root / "checkout"), base="main", pipeline=load("ticket"), pr="https://github.com/acme/widgets/pull/1" if key == landed else "", below=moved["layer"] if moved and key == moved["above"] else "")
+            if key == landed:
+                run.merged_by = "someone" if "merged" in seed else ""
                 for name, text in seed["reports"].items():
                     (self.engine.store.files(run) / name).write_text(text, encoding="utf-8")
-                self.engine.store.event(run, "merged", by="someone", approved=True)
+                if "merged" in seed:
+                    self.engine.store.event(run, "merged", by="someone", approved=True)
+            if moved and key == moved["above"]:
+                self.engine.store.event(run, "restacked", onto=f"workshop/{moved['layer'].lower()}", below=moved["layer"], was="a1", now="a2", merged=False, head="b2")
             self.engine.save(run)
 
     def reconcile(self, action: dict[str, Any]) -> None:

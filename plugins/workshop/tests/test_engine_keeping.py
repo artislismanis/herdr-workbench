@@ -1893,6 +1893,63 @@ class Stacked(Case):
             self.assertEqual(self.compare({})[run.pr]["had"], ["ana"])
         self.assertEqual(self.compare({}, after=0)[run.pr]["lost"], ["ana"])
 
+    def moves(self, kind):
+        return [e for e in self.engine.store.history() if e["type"] == kind]
+
+    def test_a_restack_records_the_layer_below_where_it_sat_and_where_it_went(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
+        self.engine.restack(run)
+        (moved,) = self.moves("restacked")
+        self.assertEqual((moved["below"], moved["was"], moved["now"], moved["merged"], moved["head"]), ("DE-0", "abc123", "new", False, self.tools.heads[0]))
+
+    def test_a_conflict_records_the_same_move_as_the_restack_after_it_will(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        self.tools.tips, self.tools.ancestor, self.tools.conflict = {"workshop/de-0": "new"}, False, True
+        self.engine.restack(run)
+        (moved,) = self.moves("conflict")
+        self.assertEqual((moved["below"], moved["was"], moved["now"], moved["merged"]), ("DE-0", "abc123", "new", False))
+
+    def test_a_merge_is_recorded_as_one_with_the_layer_it_replaced(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        self.below(merged_by="me")
+        self.tools.tips, self.tools.ancestor = {"main": "merged"}, False
+        self.engine.restack(run)
+        (moved,) = self.moves("restacked")
+        self.assertEqual((moved["below"], moved["merged"], moved["onto"]), ("DE-0", True, "main"))
+
+    def test_once_the_layer_below_merges_the_brief_stops_saying_it_starts_from_that_branch_and_the_next_prompt_says_so(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        self.assertIn("starts from `workshop/de-0`", (self.kept() / "brief.md").read_text(encoding="utf-8"))
+        self.below(merged_by="me")
+        self.tools.tips, self.tools.ancestor = {"main": "merged"}, False
+        run = self.engine.restack(run)
+        self.assertNotIn("starts from `workshop/de-0`", (self.kept() / "brief.md").read_text(encoding="utf-8"))
+        self.assertTrue(self.engine.store.load("repo", "DE-1").brief_changed)
+
+    def test_a_brief_that_cant_be_written_after_the_move_leaves_the_move_standing_and_is_logged(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        self.below(merged_by="me")
+        self.tools.tips, self.tools.ancestor = {"main": "merged"}, False
+        with mock.patch.object(self.source, "get", side_effect=ToolError("no answer")):
+            run = self.engine.restack(run)
+        self.assertEqual((run.base, run.below_head, self.engine.store.load("repo", "DE-1").brief_changed), ("main", "", False))
+        self.assertIn("the brief after the move: no answer", [e.get("reason") for e in self.engine.store.history()])
+
+    def test_a_move_onto_the_layer_below_leaves_the_brief_alone(self):
+        run = self.stacked(pr="https://example.test/pr/1")
+        self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
+        self.engine.restack(run)
+        self.assertFalse(self.engine.store.load("repo", "DE-1").brief_changed)
+
+    def test_the_agent_that_resolves_a_conflict_leaves_the_changed_brief_for_the_one_that_read_the_old(self):
+        run = self.stacked(pr="https://example.test/pr/1", brief_changed=True)
+        run.step = len(run.pipeline["steps"])
+        self.tools.tips, self.tools.ancestor, self.tools.conflict = {"workshop/de-0": "new"}, False, True
+        run = self.engine.advance(self.engine.restack(run))
+        self.assertNotIn("brief.md` changed", " ".join(text for _, text in self.tools.prompts))
+        self.assertTrue(self.engine.store.load("repo", "DE-1").brief_changed)
+
     def test_a_merged_prs_approvals_are_forgotten(self):
         self.restacked_with_approvals({"https://example.test/pr/1": ["ana"]})
         run = self.engine.store.load("repo", "DE-1")
