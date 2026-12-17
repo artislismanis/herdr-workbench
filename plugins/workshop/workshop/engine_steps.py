@@ -531,6 +531,8 @@ class Steps:
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
             text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
+        if run.heed_note and "feedback.md" not in text:
+            text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
         for mark, value in fills.items():
             text = text.replace(mark, value)
         if self._is_fix(run, step, prompt, run.sent_back):
@@ -696,6 +698,7 @@ class Steps:
         self._say_weakened(run, step)
         rule = step.get("then", {}).get(verdict)
         if rule is None:
+            run.heed_note = False
             self._check_passed(run, step["id"])
             if step.get("publish") == "ticket":
                 self._post(run, report.read_text(encoding="utf-8"))

@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.board import Board  # noqa: E402
-from workshop.boardview import pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
+from workshop.boardview import FILE_NOTES, home_step, pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from board_fakes import PIPELINE, WIDE, event, joined, pr, run, texts  # noqa: E402
@@ -755,6 +755,18 @@ class PRs(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertIn("round 1", next(text for text in lines if "reply-1.md" in text))
         self.assertIn("draft replies", next(text for text in lines if "replies-1.json" in text))
+
+    def test_set_aside_files_stay_with_their_step_as_older_rounds(self):
+        draft = run("7", "done")
+        draft.pipeline = {"name": "x", "steps": [{"id": "pr-text", "kind": "agent"}, {"id": "open-pr", "kind": "command"}]}
+        self.assertEqual(home_step("/x/stale-1.pr.md", draft, []), 0)
+        files = ("/x/brief.md", "/x/stale-1.pr.md", "/x/stale-1.rework-plan.md")
+        shut = [line.text for line in timeline(draft, [], files, WIDE)]
+        self.assertFalse([text for text in shut if "stale-" in text])
+        opened = [line.text for line in timeline(draft, [], files, WIDE, earlier=True)]
+        row = next(text for text in opened if "stale-1.rework-plan.md" in text)
+        self.assertIn(FILE_NOTES["rework-plan.md"], row)
+        self.assertGreater(opened.index(row), next(i for i, text in enumerate(opened) if "open-pr" in text))
 
     def test_a_step_of_your_own_after_the_review_leaves_its_notes_with_it(self):
         done = run("7", "done")
