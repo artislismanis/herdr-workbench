@@ -50,6 +50,34 @@ class Lookup(unittest.TestCase):
                 self.assertEqual(calls, tools.LOOKUP_TRIES)
 
 
+def pane(status=None, agent="claude"):
+    info = {"cwd": "/w", "pane_id": "wFV:p4", "agent": agent, **({"agent_status": status} if status else {})}
+    return answer(0, json.dumps({"id": "cli:pane:get", "result": {"pane": info, "type": "pane_info"}}))
+
+
+class PaneAgent(unittest.TestCase):
+    """The pane answer as herdr 0.9.5 gives it: agent a string, agent_status beside it."""
+
+    def active(self, got):
+        with mock.patch.object(tools, "herdr_run", return_value=got):
+            return Tools().pane_agent_active("wFV:p4")
+
+    def test_working_and_blocked_are_busy(self):
+        self.assertTrue(self.active(pane("working")))
+        self.assertTrue(self.active(pane("blocked")))
+
+    def test_idle_and_no_agent_are_free(self):
+        self.assertFalse(self.active(pane("idle")))
+        self.assertFalse(self.active(pane(None, agent=None)))
+
+    def test_a_pane_herdr_has_not_is_free(self):
+        self.assertFalse(self.active(answer(1, "", '{"error":{"code":"pane_not_found","message":"pane nosuch:pane not found"},"id":"cli:pane:get"}')))
+
+    def test_an_unreadable_answer_is_no_answer(self):
+        with self.assertRaises(Unanswered):
+            self.active(answer(0, "not json"))
+
+
 class Pinned(unittest.TestCase):
     """Whatever the caller's environment says, herdr is asked on the server the runs live on."""
 
@@ -125,6 +153,27 @@ class Alive(Case):
         run = self.engine.advance(run)
         self.assertEqual((run.status, self.tools.started, self.tools.closed), ("running", started, []))
         self.assertIn("unanswered", [e["type"] for e in self.engine.store.events(run)])
+
+    def test_a_fresh_step_held_for_a_busy_pane_keeps_what_the_agent_wrote(self):
+        run = self.to_verify()
+        self.assertEqual(run.current["id"], "ai-review")
+        report = self.kept() / "ai-review.md"
+        report.write_text("VERDICT: PASS\n", encoding="utf-8")
+        run.phase = ""  # the step starts again
+        self.tools.at_work = {run.step_pane}
+        started = list(self.tools.started)
+        run = self.engine.advance(run)
+        self.assertIn("unanswered", [e["type"] for e in self.engine.store.events(run)])
+        self.assertEqual((self.tools.started, report.exists(), (self.kept() / "ai-review-1.md").exists()), (started, True, False))
+
+    def test_answering_while_herdr_is_silent_does_not_park(self):
+        run = self.start()
+        (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: Which API?\n", encoding="utf-8")
+        run.status, run.reason = "waiting", "tasks asks: Ask: Which API?"
+        self.tools.unanswered = {run.agent}
+        run = self.engine.answer(run, "v2")
+        self.assertNotEqual(run.status, "parked")
+        self.assertEqual(run.phase, "")
 
     def test_a_free_pane_still_starts_one(self):
         run = self.start()

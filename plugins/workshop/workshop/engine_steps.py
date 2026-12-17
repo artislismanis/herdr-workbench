@@ -456,6 +456,14 @@ class Steps:
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
+        # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
+        gone = False
+        if step.get("fresh"):
+            self._guard_pane(run, run.step_pane)  # its pane is closed next
+        else:
+            gone = self.tools.agent_status(run.agent) == "gone"
+            if gone:
+                self._guard_pane(run, run.pane)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
         wanted = self._criteria(run) if step["id"] == app_evidence.STEP else []
@@ -492,7 +500,6 @@ class Steps:
         if step.get("fresh"):
             # A new agent each time: nothing checks its own work.
             run.loops[f"{step['id']}#"] = attempt = run.loops.get(f"{step['id']}#", 0) + 1
-            self._guard_pane(run, run.step_pane)  # its pane is closed next
             self._let_go_of_step(run)  # the reviewer from last time
             self._pane_kept(run)
             suffix = f"-{step['id']}-{attempt}"
@@ -502,7 +509,7 @@ class Steps:
             agent = run.step_agent
         else:
             agent = run.agent
-            if self.tools.agent_status(agent) == "gone":
+            if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
             elif hidden.in_pipeline(run.pipeline):

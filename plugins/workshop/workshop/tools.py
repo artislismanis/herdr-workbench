@@ -1063,10 +1063,11 @@ class Tools:
                 return False
             raise Unanswered(f"Can't tell whether pane {pane} holds a live agent. herdr pane get failed: {(done.stderr or done.stdout).strip()[:200]}")
         try:
-            agent = json.loads(done.stdout)["result"]["pane"].get("agent")
+            pane_info = json.loads(done.stdout)["result"]["pane"]
+            status = pane_info.get("agent_status") if pane_info.get("agent") else None
         except (ValueError, KeyError, TypeError, AttributeError) as bad:
             raise Unanswered(f"Can't tell whether pane {pane} holds a live agent. herdr pane get gave an answer that can't be read: {bad}") from bad
-        return isinstance(agent, dict) and agent.get("agent_status") in ("working", "blocked")
+        return status in ("working", "blocked")
 
     def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path) -> None:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""

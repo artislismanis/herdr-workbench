@@ -453,6 +453,8 @@ class Interventions:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
                 self.tools.prompt(agent, f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step.")
                 run.started_at = self.clock()
+        except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
+            run.phase = ""
         except STOPS as stop:
             self._park(run, f"{step['id']} failed: {stop}")
         self.save(run)
