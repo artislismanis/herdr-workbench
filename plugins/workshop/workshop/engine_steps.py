@@ -694,11 +694,23 @@ class Steps:
         (folder / MERGE_HEADS).write_text(json.dumps(heads, indent=2), encoding="utf-8")
 
     def _log_spent(self, run: Run, step: dict[str, Any]) -> None:
-        spent = self.tools.spent(Path(run.worktree), run.started_at, self.clock())
+        since, until = run.started_at, self.clock()
+        spent = self.tools.spent(Path(run.worktree), since, until)
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
+        self._log_hidden_touched(run, step, since, until)
+
+    def _log_hidden_touched(self, run: Run, step: dict[str, Any], since: float, until: float) -> None:
+        """A flag for the person where this round's agent reached the hidden tests. Not for their writer, and not once proof has copied them in, as they're meant to be read there."""
+        files = self.store.files(run)
+        if step["id"] == hidden.STEP or not hidden.in_pipeline(run.pipeline) or run.hidden_laid or not (files / hidden.FOLDER / hidden.MANIFEST).exists():
+            return
+        texts = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
+        reached, refused = self.tools.hidden_touched(Path(run.worktree), since, until, files / hidden.FOLDER, hidden.public_text(*texts), run.base)
+        if reached or refused:
+            self.store.event(run, "hidden_touched", step=step["id"], reached=reached, refused=refused)
 
     def _peak_context(self, run: Run, step: dict[str, Any]) -> dict[str, int]:
         """The largest of the step's rounds since it last ended, as a `done` event's field, or nothing where no round has one."""
