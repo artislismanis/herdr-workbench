@@ -1208,7 +1208,9 @@ def _prefix(entry: dict[str, Any]) -> str:
 
 
 def bad_sources(name: str, repo: dict[str, Any]) -> str:
-    """What's wrong with a repo's list of sources, or nothing."""
+    """What's wrong with a repo's sources, or nothing."""
+    if "intents" in repo and not isinstance(repo["intents"], str):  # Path() of a list or number would crash later
+        return f"repos.{name}.intents must be a folder path"
     if "sources" not in repo:
         return ""
     if "source" in repo:
@@ -1227,6 +1229,8 @@ def bad_sources(name: str, repo: dict[str, Any]) -> str:
         if prefix in seen:
             return f"repos.{name}.sources has the prefix {prefix} twice, so give one its own prefix"
         seen.add(prefix)
+        if not isinstance(entry.get("intents", ""), str):
+            return f"repos.{name}.sources: {prefix}'s intents must be a folder path"
         if entry["provider"] == "markdown" and "intents" not in {**repo, **entry}:
             return f"repos.{name}.sources: {prefix} needs intents"
         if not isinstance(entry.get("pipeline", ""), str):
