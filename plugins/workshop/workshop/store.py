@@ -51,6 +51,7 @@ class Run:
     next_prompt: str = ""
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     loops: dict[str, int] = field(default_factory=dict)
+    last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
     landed: str = ""  # what became of the PR
@@ -243,6 +244,8 @@ class Store:
         return found[0]
 
     def event(self, run: Run, kind: str, /, **fields: Any) -> None:
+        if kind == "step" and fields.get("state") == "done" and fields.get("verdict"):
+            run.last = [fields["step"], fields["verdict"]]  # saved with the run, which every step end does next
         self.note(run.repo, run.key, kind, **fields)
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
