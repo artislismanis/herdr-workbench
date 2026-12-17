@@ -50,10 +50,11 @@ def planned(store: Store, repo: str, key: str) -> list[str] | None:
 
 
 def drop_owns(store: Store, repo: str, key: str) -> None:
-    """Forgets the files every part of a ticket's record planned, as a later talk gave it no split."""
+    """Forgets the files a later talk gave no split: every part's where the record is the ticket's own, else only the ticket's."""
     name, record = find(store, _ref(repo, key))
-    if any(t.get("owns") for t in record.get("tickets", [])):
-        _write(store, name, [(t["ticket"], t.get("after", "")) for t in record["tickets"]], {})
+    ours = name == f"{repo}--{key}"
+    if any(t.get("owns") for t in record.get("tickets", []) if ours or t.get("ticket") == _ref(repo, key)):
+        _write(store, name, [(t["ticket"], t.get("after", "")) for t in record["tickets"]], {t["ticket"]: t["owns"] for t in record["tickets"] if t.get("owns") and not ours and t["ticket"] != _ref(repo, key)})
 
 
 def append(store: Store, name: str, entries: list[dict[str, Any]]) -> int:

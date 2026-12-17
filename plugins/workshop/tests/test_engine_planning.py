@@ -1277,6 +1277,22 @@ class Prepare(unittest.TestCase):
         self.agree(self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2, restart=True)), "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
         self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [None, None])
 
+    def test_a_talk_that_asks_for_no_split_leaves_the_files_a_split_kept(self):
+        self.splitting()
+        self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
+        self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1, restart=True))  # the requirements talk
+        self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [["a.py"], ["b.py"], ["c.py"]])
+
+    def test_a_record_that_cant_be_read_does_not_stop_a_sign_off_in_one_pr(self):
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2)
+        run = self.agree(run)
+        bad = self.engine.store.root / "workstreams" / "other"
+        bad.mkdir(parents=True)
+        (bad / "record.json").write_text("{not json", encoding="utf-8")
+        run = self.agree(run, "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertNotEqual(run.status, "parked")
+        self.assertTrue([e for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files planned")])
+
     def test_a_split_resumed_part_way_still_keeps_every_parts_files(self):
         self.splitting(fail_on=2)
         run = self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))

@@ -93,6 +93,11 @@ class Opening(Case):
         self.assertEqual([workstreams.planned(self.engine.store, "repo", k) for k in ("DE-1", "DE-2")], [None, None])
         self.assertEqual(len(workstreams.find(self.engine.store, "repo/DE-2")[1]["tickets"]), 2)
 
+    def test_a_later_talk_on_a_part_drops_only_that_parts_list(self):
+        workstreams.split(self.engine.store, "repo", [("DE-1", ""), ("DE-2", "DE-1")], "design", {"DE-1": ["a.py"], "DE-2": ["b.py"]})
+        workstreams.drop_owns(self.engine.store, "repo", "DE-2")
+        self.assertEqual([workstreams.planned(self.engine.store, "repo", k) for k in ("DE-1", "DE-2")], [["a.py"], None])
+
     def test_a_log_entry_keeps_the_lists(self):
         self.plan(["a.py"])
         workstreams.append(self.engine.store, "repo--DE-1", [{"ticket": "repo/DE-1", "kind": "order", "text": "Moved."}])

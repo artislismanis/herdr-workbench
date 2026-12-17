@@ -77,8 +77,11 @@ class Planning:
             self._move(run, "designed")
         if len(parts) > 1:
             self._split(run, source, parts, owned, offered, text)
-        else:
-            workstreams.drop_owns(self.store, run.repo, run.key.removeprefix("prep-"))  # a talk that ends in one PR replaces the lists an earlier one kept
+        elif step.get("queues") and "section" in step:  # only a talk asked for `PR:` lines can replace an earlier split's lists
+            try:
+                workstreams.drop_owns(self.store, run.repo, run.key.removeprefix("prep-"))  # a talk that ends in one PR replaces the lists an earlier one kept
+            except STOPS as failed:  # only a measure, and the ticket is written
+                self.store.event(run, "check_failed", reason=f"files planned: {failed}")
 
     def _agreed_adrs(self, run: Run, report: Path) -> dict[str, Any]:
         glossary = Path(run.worktree) / adr.GLOSSARY
