@@ -221,7 +221,7 @@ class Sweeps(unittest.TestCase):
         run = self.engine.approve(run)
         self.ticket.close.assert_not_called()
         self.ticket.report.assert_not_called()
-        self.assertEqual(run.left_alone, ["Close 3: it's queued.", "Comment on 77: it's no longer open, or it's claimed."])
+        self.assertEqual(run.left_alone, ["Close 3, Queued: it's queued.", "Comment on 77: it's no longer open, or it's claimed."])
 
     def test_a_ticket_with_a_run_isnt_touched(self):
         run = self.swept([self.CLOSE])

@@ -487,6 +487,7 @@ The proof step checked the builder's acceptance criteria, and for a bug ran its 
 | `skipped` | always | 2026-12-13 | true when a bug's test didn't run, as the repo has no `test` command |
 | `base` | always | 2026-12-13 | the test's exit code over the base, or `timeout`, empty if it didn't run |
 | `head` | always | 2026-12-13 | its exit code with the change, or `timeout`, empty if it didn't run |
+| `hidden_failed` | sometimes | 2026-12-17 | how many hidden acceptance tests failed, 0 where none ran |
 
 ## `pushed`
 

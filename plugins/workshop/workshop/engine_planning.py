@@ -266,7 +266,7 @@ class Planning:
 
     def _ticket_name(self, run: Run, key: str) -> str:
         """A number alone means nothing to decide on, and the brief lists each ticket's title."""
-        found = re.search(rf"^- {re.escape(key)}: (.+)$", (self.store.files(run) / "brief.md").read_text(encoding="utf-8"), re.MULTILINE)
+        found = re.search(rf"^- {re.escape(key)}: (.+?)(?: \(queued\))?$", (self.store.files(run) / "brief.md").read_text(encoding="utf-8"), re.MULTILINE)
         return f"{key}, {found[1]}" if found else key
 
     def proposal(self, run: Run) -> str:

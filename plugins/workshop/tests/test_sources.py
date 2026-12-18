@@ -352,7 +352,7 @@ class SweepTickets(unittest.TestCase):
 
     def test_queued_tickets_are_out_of_its_reach(self):
         self.assertEqual((self.source.out_of_reach("1"), self.source.out_of_reach("2")), ("", "it's queued"))
-        self.assertNotIn("Queued", self.source.get("k").body)
+        self.assertIn("- 2: Queued (queued)", self.source.get("k").body)  # listed so it isn't proposed again, and marked
 
     def test_a_ticket_not_in_the_backlog_is_out_of_its_reach(self):
         self.assertEqual(self.source.out_of_reach("77"), "it's no longer open, or it's claimed")

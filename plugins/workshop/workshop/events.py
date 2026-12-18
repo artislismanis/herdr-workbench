@@ -181,6 +181,7 @@ EVENTS = {
             "base": Field("the test's exit code over the base, or `timeout`, empty if it didn't run", "2026-12-13"),
             "head": Field("its exit code with the change, or `timeout`, empty if it didn't run", "2026-12-13"),
         },
+        {"hidden_failed": Field("how many hidden acceptance tests failed, 0 where none ran", "2026-12-17")},
     ),
     "queued": Event("2026-11-01", "A talk about a ticket settled its place in the queue, or took it out.", {"place": Field("`out`, or the place agreed as text, counted from 1")}),
     "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
