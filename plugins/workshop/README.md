@@ -603,7 +603,7 @@ Some stops need no judgement, so a rule takes them before the run parks. Nothing
 | Rule | The stop | What happens |
 |---|---|---|
 | pane busy | herdr refuses to start an agent, as its pane isn't a free shell yet | It's tried twice more, after 5 and then 10 seconds, before the run stops with herdr's words |
-| agent gone | An agent went away mid-step, or you closed its pane | The step starts again, at once, or after the reset if it was waiting on a usage limit |
+| agent gone | herdr says it knows no such agent, mid-step, or you closed its pane. A lookup that fails some other way (a timeout, no server, an answer that can't be read) is asked again a few times, then left for the next tick with an `unanswered` event, and never counts as gone | The step starts again, at once, or after the reset if it was waiting on a usage limit |
 | time limit | A `qa` that changed no files, or a `fresh` step's agent with no report yet. Other commands aren't taken, as one stopped partway may have left work half done | The step runs again, `qa` after a minute, so the stopped one's cleanup is over |
 | Copilot | No review in time | It's asked again after 10 minutes |
 | CI pending | CI hasn't finished in time | The checks are watched for 30 more minutes. Nothing is pushed or started again |

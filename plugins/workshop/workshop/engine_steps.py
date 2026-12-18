@@ -13,7 +13,7 @@ from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROO
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
-from .shell import ToolError
+from .shell import ToolError, Unanswered
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
@@ -32,6 +32,7 @@ class Steps:
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark)
+        self._guard_pane(run, pane)
         run.launched_at = self.clock()
         waits = iter(rules.BUSY_WAITS)
         while True:
@@ -45,6 +46,11 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _guard_pane(self, run: Run, pane: str) -> None:
+        """A replacement never starts on top of an agent still at work. The run is left as it was, as that agent may yet write its report."""
+        if pane and self.tools.pane_agent_active(pane):
+            raise Unanswered(f"Pane {pane} still holds an agent at work, so none was started there.")
 
     def _mark(self, run: Run, agent: str) -> str:
         """What tells this attempt's processes from all others, as each attempt's agent has its own name."""
@@ -461,6 +467,14 @@ class Steps:
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
+        # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
+        gone = False
+        if step.get("fresh"):
+            self._guard_pane(run, run.step_pane)  # its pane is closed next
+        else:
+            gone = self.tools.agent_status(run.agent) == "gone"
+            if gone:
+                self._guard_pane(run, run.pane)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
         wanted = self._criteria(run) if step["id"] == app_evidence.STEP else []
@@ -506,7 +520,7 @@ class Steps:
             agent = run.step_agent
         else:
             agent = run.agent
-            if self.tools.agent_status(agent) == "gone":
+            if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
             elif hidden.in_pipeline(run.pipeline):

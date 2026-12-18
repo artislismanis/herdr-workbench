@@ -25,7 +25,7 @@ from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .review import decisions
-from .shell import Offline
+from .shell import Offline, Unanswered
 from .sources import Source
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
@@ -177,6 +177,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._draft_pr(run)
             except Park as stop:
                 self._stopped(run, step, str(stop))
+            except Unanswered as stop:  # herdr gave no answer, which isn't a death: the run stays as it was, and the next tick asks again
+                self.store.event(run, "unanswered", step=step["id"], reason=str(stop))
+                break
             except Offline as stop:
                 if self._repeats_nothing(run, step):
                     self.store.event(run, "offline", step=step["id"], reason=str(stop))  # the next tick tries again
