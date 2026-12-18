@@ -10,7 +10,7 @@ from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
 from .review import section
 from .shell import ToolError
-from .sources import make_source
+from .sources import make_source, wiki
 from .store import Run, now
 from .tools import UsageLimit
 
@@ -133,7 +133,7 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
     text = text.split("\n## What the tickets before it agreed\n")[0]
     if (design := record.get("design", "").strip()) and landed not in workstreams.below(record, f"{repo}/{key}"):
-        text = text.replace(design, "")
+        text = text.replace(design, "").replace(wiki(design), "")  # on Jira the description holds the design in wiki markup
     return text
 
 
@@ -315,8 +315,6 @@ def settle(engine: Engine, found: dict[str, Any]) -> None:
     write_state(engine, state | {"looked": [*state.get("looked", []), found["id"]], "after": 0})  # before anything else, so nothing below can bring the paid look back
     if entries:
         workstreams.append(engine.store, found["name"], entries)
-    if any(e.get("kind") == "interface" for e in entries):
-        rewrite_above(engine, found)
     state = read_state(engine)
     cards = state.setdefault("cards", [])
     taken, made = set(), 0
@@ -336,6 +334,8 @@ def settle(engine: Engine, found: dict[str, Any]) -> None:
         taken.add(sibling)
         made += 1
     write_state(engine, state)
+    if any(e.get("kind") == "interface" for e in entries):  # after the cards are written: a failed rewrite mustn't cost the paid look its cards
+        rewrite_above(engine, found)
     if reason:  # the kind of secret, never its text
         engine.store.note(repo, key, "check_failed", reason=reason)
     engine.store.note(repo, key, "reconciled", entries=len(entries), cards=made)
