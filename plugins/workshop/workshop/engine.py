@@ -1,6 +1,7 @@
 """Moves runs through their pipelines. It holds no state between calls: every decision
 reads the run's file and an outside fact, so any process can take over from any point."""
 
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -210,7 +211,13 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def save(self, run: Run) -> None:
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
         self.store.save(run)
-        where.write(self.store.files(run), run)
+        try:
+            where.write(self.store.files(run), run)  # a convenience copy: the state file above is the record
+        except STOPS as failed:
+            try:
+                self.store.event(run, "check_failed", reason=f"where.md: {failed}")
+            except STOPS as unlogged:  # the same fault can stop the log, and the save still finishes
+                print(f"workshop: where.md: {failed}; and the log: {unlogged}", file=sys.stderr)
         self.show(run)
 
     def show(self, run: Run) -> None:
