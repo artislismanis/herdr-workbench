@@ -35,6 +35,11 @@ def spent(day, key, step, usd, repo="alpha", hour=0, **fields):
     return ev("spent", day, hour, repo, key, **{"step": step, "turns": 2, "model": "claude-sonnet-5-5", "tokens_in": 10, "tokens_out": 1, "minutes": 1.0, "usd": usd, **fields})
 
 
+def finding(day, id_, kind, outcome, model):
+    """`kind` is the name of `ev`'s own first argument, so it goes in after."""
+    return {**ev("finding", day, step="ai-review", id=id_, outcome=outcome, round=1, model=model), "kind": kind}
+
+
 def spread(*values):
     values = sorted(values)
     return {"n": len(values), "median": median(values), "p90": values[ceil(0.9 * len(values)) - 1], "max": values[-1]}
@@ -171,6 +176,31 @@ class Aggregates(unittest.TestCase):
         self.assertEqual((found["rounds"], found["cost_usd"]), (2, spread(1.0, 3.0)))
         self.assertEqual((found["proof_hidden_test_failed"], found["proof_other"], found["proof_not_recorded"]), (1, 1, 1))
 
+    def test_first_pass_counts_the_tickets_in_the_window_by_the_rules_of_stats(self):
+        log = [spent(5, "1", "implement", 1.0), spent(5, "1", "ai-review", 1.0), ev("sent_back", 5, key="1", step="implement", by="ai-review", verdict="FAILED"), spent(5, "1", "implement", 1.0), ev("finished", 5, key="1", pr="u")]
+        self.assertEqual(self.build(log)["first_pass"], {"tickets": 1, "first_pass": 0, "first_pass_machine": 0})
+        clean = [spent(6, "2", "implement", 1.0), ev("finished", 6, key="2", pr="u")]
+        self.assertEqual(self.build(log + clean, since="2026-12-06")["first_pass"], {"tickets": 1, "first_pass": 1, "first_pass_machine": 1})
+
+    def test_findings_by_kind_and_model_with_a_name_workshop_doesnt_ship_as_other(self):
+        log = [finding(5, "F1", "blocking", "fixed", "claude-sonnet-5-5"),
+               finding(5, "F2", "zq-kind", "disputed", "zq-model"),
+               finding(5, "F3", "note", "dropped", "")]
+        found = self.build(log)["findings"]
+        self.assertEqual([(r["kind"], r["total"], r["fixed_share"]) for r in found["by_kind"]], [("blocking", 1, 1.0), ("note", 1, 0.0), ("other", 1, 0.0)])
+        self.assertEqual([(r["model"], r["noise_share"]) for r in found["by_model"]], [("claude-sonnet-5-5", 0.0), ("not recorded", 1.0), ("other", 1.0)])
+
+    def test_a_scorer_is_numbered_and_its_name_never_goes_out(self):
+        log = [spent(5, "1", "implement", 1.0), ev("finished", 5, key="1", pr="u"),
+               ev("scored", 6, key="1", scorer="secret-name", target="run", label="good", score=1.0, passed=True, step_model="claude-sonnet-5-5", week="2026-W50"),
+               ev("scored", 6, key="2", scorer="secret-name", target="run", label="poor", score=0.0, passed=False, step_model="zq-model", week="zq-week")]
+        found = self.build(log)["scores"]
+        self.assertNotIn("secret", json.dumps(found))
+        self.assertEqual([s["scorer"] for s in found], ["scorer-1"])
+        self.assertEqual(found[0]["by_repo"], [{"repo": "repo-1", "scored": 2, "passed": 1, "pass_share": 0.5, "mean_score": 0.5}])
+        self.assertEqual([r["week"] for r in found[0]["by_week"]], ["2026-W50", "other"])
+        self.assertEqual([r["model"] for r in found[0]["by_model"]], ["claude-sonnet-5-5", "other"])
+
     def test_the_dates_and_both_versions(self):
         found = self.build(workshop="a" * 40, claude="2.1.5")
         self.assertEqual((found["exported"], found["first_day"], found["last_day"], found["workshop_version"], found["claude_code_version"]), ("2026-12-20", "2026-11-30", "2026-12-08", "a" * 40, "2.1.5"))
@@ -225,6 +255,7 @@ NUMBERS = {
     "split": {"parts": ["zq-part"]},
     "files_outside_plan": {"outside": 3},
     "proof": {"hidden_failed": 1},
+    "scored": {"score": 1.0, "passed": True},
 }
 
 
@@ -335,7 +366,8 @@ class Output(unittest.TestCase):
         self.assertEqual([(r["repo"], r["tickets"]) for r in build(log, "2026-12-06", "2026-12-20", None, None)["repos"]], [("repo-1", 0), ("repo-2", 0)])
 
     def test_the_output_keys_are_the_allowlist_and_the_doc_lists_the_same(self):
-        log = [*LOG, ev("claimed", 5, key="a", override=False, restart=False), ev("shadow", 5, key="a", step="handover", verdict="passes", source="ticket", head="h"), ev("merged", 6, key="a", head="h"), ev("sized", 3, key="prep-9", size="M", by="you", suggested=""), ev("signed_off", 3, 1, key="prep-9", step="design", section="Design")]
+        log = [*LOG, ev("claimed", 5, key="a", override=False, restart=False), ev("shadow", 5, key="a", step="handover", verdict="passes", source="ticket", head="h"), ev("merged", 6, key="a", head="h"), ev("sized", 3, key="prep-9", size="M", by="you", suggested=""), ev("signed_off", 3, 1, key="prep-9", step="design", section="Design"),
+               finding(5, "F1", "note", "fixed", ""), ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50")]
         found = build(log, "", "2026-12-20", "c" * 40, "2.1.5")
         keys = set(paths(found))
         self.assertEqual(keys - FIELDS, set())
@@ -345,9 +377,9 @@ class Output(unittest.TestCase):
 
     def test_every_text_value_is_from_a_fixed_list_or_a_number_day_or_version(self):
         found = build([*every_event(), *LOG], "", "2026-12-20", "d" * 40, "2.1.5")
-        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | {"other", "you", "drafted", "talked", "not recorded", "S", "M", "L"}
+        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {"other", "you", "drafted", "talked", "not recorded", "S", "M", "L"}
         for text in texts(found):
-            self.assertTrue(text in fixed or re.fullmatch(r"repo-\d+|\d{4}-\d{2}-\d{2}|[0-9a-f]{40}|\d+\.\d+\.\d+", text), text)
+            self.assertTrue(text in fixed or re.fullmatch(r"(?:repo|scorer)-\d+|\d{4}-W\d{2}|\d{4}-\d{2}-\d{2}|[0-9a-f]{40}|\d+\.\d+\.\d+", text), text)
 
 
 if __name__ == "__main__":
