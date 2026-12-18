@@ -163,6 +163,8 @@ class WriteFails(unittest.TestCase):
         self.file = self.engine.store.files(self.run) / where.WHERE
         self.file.unlink()
         self.file.mkdir()  # a directory there makes the write raise IsADirectoryError, which holds under root too
+        self.tools.marked.clear()  # start already showed the run: only a show after the failed save should count
+        self.tools.titles.clear()
 
     def test_the_save_finishes_and_says_what_failed(self):
         self.run.reason = "saved anyway"
