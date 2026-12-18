@@ -30,7 +30,7 @@
 # One [repos.<name>] table per repo. <name> is how workshop and the board name it.
 #
 #   path      required. A git checkout. Run `cd <path> && claude` once to accept folder trust
-#   source    required, unless the repo lists sources. Where tickets come from: github (issues), jira, or markdown (intent files)
+#   source    required, unless the repo lists sources. Where tickets come from: github (issues), jira, or markdown (intent files). A command source is listed under sources
 #   label     default "ai". The label that queues a ticket for delivery. Moves show as <label>-<move> on GitHub
 #   base      default "main". The branch work starts from and PRs target. Needs origin/<base>
 #
@@ -72,13 +72,18 @@ intents = "~/intents/my-notes"   # required for markdown. *.md here are queued; 
 # path = "~/src/my-tool"
 # sweep_into = "md"           # a source's prefix. Sweeps file their proposals there; default: the first source listed. A Markdown inbox holds them in held/ until you move one up to build it
 # [[repos.my-tool.sources]]
-# provider = "github"         # required: github, jira or markdown
+# provider = "github"         # required: github, jira, markdown or command
 # [[repos.my-tool.sources]]
 # provider = "markdown"
 # intents = "~/intents/my-tool"
 # prefix = "md"               # default gh, jira or md. Lower-case letters and digits, and unique in the repo
 # pipeline = "gated"          # default: the repo's pipeline, or its profile table. This source's tickets run this one instead. "gated" stops the build after tasks
 # # label and skip_statuses can be set here too, where they differ from the repo's
+# [[repos.my-tool.sources]]
+# provider = "command"        # any script you own. Runs `<command> list`, `claim <id>` and `close <id>`; list prints a JSON array of {id, title, body, labels?}
+# command = ["~/bin/sentry-feed", "my-project"]   # a full or ~ path first, and from this file only
+# trusted = true              # its items are other people's words, so they're refused without this. A repo-level trusted doesn't count
+# prefix = "cmd"              # default cmd
 
 # ── Jira ─────────────────────────────────────────────────────────────────────────────────────────
 # Required if any repo has source = "jira". GitHub uses `gh` and needs nothing here.
