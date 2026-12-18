@@ -173,6 +173,43 @@ class Reconcile(Case):
         self.assertEqual([(e["key"], e["step"], e["usd"]) for e in spent], [("DE-1", "reconcile", 0.05)])
         self.assertEqual(lead.spent_today(self.engine), 0.0)
 
+    def test_a_merge_with_every_sibling_already_merged_makes_no_call_and_is_looked_at_once(self):
+        self.run_of("DE-2", merged_by="someone")
+        self.run_of("DE-3", merged_by="someone")
+        self.merge()
+        self.look(DEVIATION)
+        self.look(DEVIATION)
+        self.assertEqual((self.tools.asked, self.cards(), self.log(), [e for e in self.store.history() if e["type"] == "spent"]), ([], [], [], []))
+        self.assertIn("repo/DE-1", reconcile.read_state(self.engine)["looked"])
+
+    def test_the_prompt_says_which_sibling_merged_and_still_shows_the_open_one(self):
+        self.run_of("DE-2", merged_by="someone")
+        self.merge()
+        self.look({"entries": [], "proposals": []})
+        prompt = self.tools.asked[0]["prompt"]
+        self.assertIn("- repo/DE-2: merged", prompt)
+        self.assertIn("Part three builds the screen.", prompt)
+        self.assertNotIn("Part two.", prompt)
+
+    def test_a_proposal_for_a_merged_sibling_makes_no_card(self):
+        self.run_of("DE-2", merged_by="someone")
+        self.merge()
+        self.look(DEVIATION)
+        self.assertEqual(self.cards(), [])
+
+    def test_the_prompt_says_what_an_open_sibling_is_stacked_on_or_planned_after(self):
+        self.run_of("DE-2", below="DE-1")
+        self.merge()
+        self.look({"entries": [], "proposals": []})
+        prompt = self.tools.asked[0]["prompt"]
+        self.assertIn("- repo/DE-2: open, stacked on repo/DE-1", prompt)
+        self.assertIn("- repo/DE-3: not started", prompt)
+
+    def test_a_sibling_with_no_run_planned_after_another_says_so(self):
+        self.merge()
+        self.look({"entries": [], "proposals": []})
+        self.assertIn("- repo/DE-2: not started, planned after repo/DE-1", self.tools.asked[0]["prompt"])
+
     def test_a_merge_outside_a_workstream_costs_nothing(self):
         self.merge("DE-8")
         self.look(DEVIATION)
