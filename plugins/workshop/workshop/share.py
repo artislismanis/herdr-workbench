@@ -15,7 +15,7 @@ from .engine_base import AFTER_MERGE_STEP, RESTACK_STEP
 from .learn import STOPPED
 from .pipeline import RISKS, SHIPPED, SIZES, blocks
 from .shell import ToolError, run
-from .stats import _by, _count, _drafted, _senders, _stops, _ticket_of, _totals, shadow_verdicts
+from .stats import _by, _count, _drafted, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
 from .usage import spent_at
 
 SPREAD = ("n", "median", "p90", "max")  # a figure's sample size, median, nearest-rank 90th percentile and largest
@@ -153,7 +153,7 @@ def _splits(events: list[dict[str, Any]], inside: list[dict[str, Any]], by_ticke
                 if any(e["usd"] is not None for e in rows):  # a split with no priced round is left out, not costed at 0
                     spend.append(_totals(rows)["usd"])
                 wall.append((max(ended[run] for run in runs) - min(began[run] for run in runs)) / 60)
-    return {"count": len(parts), "parts": spread(parts), "spend_usd": spread(spend), "wall_minutes": spread(wall), "files_outside_plan": "not recorded"}
+    return {"count": len(parts), "parts": spread(parts), "spend_usd": spread(spend), "wall_minutes": spread(wall), "files_outside_plan": spread(outside_by_split([e for e in inside if e["type"] == "split"], events))}
 
 
 def _prepare(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:

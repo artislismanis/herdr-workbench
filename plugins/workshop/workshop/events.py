@@ -83,6 +83,7 @@ EVENTS = {
     "deployed": Event("2026-11-01", "A merged PR was first seen in an environment.", {"environment": Field("`preprod` or `prod`")}),
     "discarded": Event("2026-12-01", "A read-only step changed files that were clean before it, so workshop put them back and took its report.", {"step": STEP, "paths": Field("the files put back or removed")}),
     "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
+    "files_outside_plan": Event("2026-12-17", "A split part's PR was opened, with how many of the files its branch changes are outside the files its design talk gave it, as `OWNS:` lines.", {"outside": Field("the count, 0 where all are inside")}),
     "finding": Event(
         "2026-12-13",
         "A finding of a delivery's `ai-review` or `security` step got its outcome. Once a finding in each claim.",

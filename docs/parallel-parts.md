@@ -24,7 +24,7 @@ So parts run in parallel today only where their blockers allow it, which in prac
 
 The gaps:
 
-- Sign-off checks that parallel parts own disjoint files (`OWNS:` lines, [How parts are chosen](#how-parts-are-chosen)). Nothing yet checks after `implement` that a part kept to its files, so a stray file shows up late, as a conflict for restack or `fix-conflict`.
+- Sign-off checks that parallel parts own disjoint files (`OWNS:` lines, [How parts are chosen](#how-parts-are-chosen)). Nothing yet acts on a part leaving its files, so a stray file shows up late, as a conflict for restack or `fix-conflict`.
 - A part has at most one blocker, so dependencies can't be a general graph.
 - Nothing reviews the parts together as one change.
 - Nothing bounds a split ticket's total budget, or how many `max_active` slots its parts take. The parts are queued right behind the original, so with the default of 2, one ticket can fill both.
@@ -171,7 +171,7 @@ The build, in order. Each is one PR of at most 300 lines, and each that changes 
 1. **A part gets its own size.** `_split` labels each part with the size agreed for it. Useful with today's splits, and depends on nothing.
 2. **Ownership and overlap.** `OWNS:` lines, the talk prompts that ask for them, the overlap check at sign-off, and each part's files in its ticket body.
 
-Stop here and record at least three real splits: parts, wall time, spend, and the files each touched outside its list. Go on only if parts were disjoint often enough and the time saved is worth the spend.
+Stop here and record at least three real splits: parts, wall time, spend, and the files each touched outside its list, which `workshop stats` now counts when each part's PR is opened. Go on only if parts were disjoint often enough and the time saved is worth the spend.
 
 3. **Dependencies and failure.** `AFTER:` lines, several blockers per part, and a dropped blocker that keeps blocking.
 4. **Straying.** The check after `implement`, and `merge-after` for a parallel pair.
