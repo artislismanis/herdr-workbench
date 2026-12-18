@@ -504,7 +504,7 @@ class Steps:
             if status == "gone":
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
-            elif status == "blocked":  # a start that failed at a prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and is used as it is
+            elif status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST:  # a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
                 self._pane_kept(run)
                 old, run.pane = run.pane, self.tools.split(run.pane, work)  # the new pane first, as the last pane closing takes the workspace
                 self.tools.close_pane(old)

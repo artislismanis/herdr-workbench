@@ -1712,6 +1712,17 @@ class BlockedAtTrust(RetryRules):
         run = self.engine.retry(run)
         self.assertEqual((self.tools.closed, self.tools.started, run.pane), ([], [], "p1"))
 
+    def test_a_retry_keeps_the_pane_of_an_agent_at_a_permission_prompt(self):
+        run = self.start()
+        self.tools.statuses["ws-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
+        run = self.later(self.later(run, 0), 10 * 60 + 1)  # the first call starts the prompt timer
+        self.assertEqual(run.status, "parked")
+        self.assertTrue(run.reason.startswith("Agent ws-de-1 is waiting for an answer in its pane"))
+        self.tools.closed.clear()
+        started = len(self.tools.started)
+        run = self.engine.retry(run)
+        self.assertEqual((self.tools.closed, run.pane, len(self.tools.started), run.status), ([], "p1", started, "running"))
+
 
 class FlakyChecks(Case):
     RUN = "https://github.com/o/r/actions/runs/5/job/6"
