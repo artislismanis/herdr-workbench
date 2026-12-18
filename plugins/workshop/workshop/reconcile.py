@@ -116,22 +116,35 @@ def states(parts: list[tuple[dict[str, Any], Run | None]]) -> str:
     return "\n".join(lines)
 
 
-def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, original: bool = False) -> str:
-    """A ticket's brief where its run has one, which holds the design and what the tickets below changed, else its body on the tracker. A part's run may be keyed `prep-<key>`. The original's `prep-` run is the planning round, whose brief predates sign-off, so it reads its body."""
+def run_of(engine: Engine, repo: str, key: str) -> Run | None:
+    """The run of a part: under its bare key, else under `prep-<key>`, where it has no build run yet."""
+    name = next((n for n in (key, f"prep-{key}") if engine.store.exists(repo, n)), "")
+    return engine.store.load(repo, name) if name else None
+
+
+def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: dict[str, Any], landed: str, original: bool = False) -> str:
+    """A ticket's brief where its run has one, else its body on the tracker. A part's run may be keyed `prep-<key>`. The original's `prep-` run is the planning round, whose brief predates sign-off, so it reads its body. What the tickets before it agreed is cut, and so is the design unless the ticket builds on the part that landed: the same design sentence would otherwise pass the quote guard for every sibling."""
+    text = ""
     for name in (key,) if original else (key, f"prep-{key}"):
         if engine.store.exists(repo, name) and (brief := engine.store.files(engine.store.load(repo, name)) / "brief.md").is_file():
-            return brief.read_text(encoding="utf-8")
-    return make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
+            text = brief.read_text(encoding="utf-8")
+            break
+    else:
+        text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
+    text = text.split("\n## What the tickets before it agreed\n")[0]
+    if (design := record.get("design", "").strip()) and landed not in workstreams.below(record, f"{repo}/{key}"):
+        text = text.replace(design, "")
+    return text
 
 
-def siblings(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], parts: list[tuple[dict[str, Any], Run | None]]) -> dict[str, str]:
+def siblings(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], landed: str, parts: list[tuple[dict[str, Any], Run | None]]) -> dict[str, str]:
     """The text of each open part, as its brief holds it, else as its tracker holds it now. A merged part's text is never read."""
     found = {}
     first = record["tickets"][0]["ticket"]
     for ticket, run in parts:
         repo, _, key = ticket["ticket"].partition("/")
         if is_open(run):
-            found[ticket["ticket"]] = text_of(engine, cfg, repo, key, original=ticket["ticket"] == first)[:PART]
+            found[ticket["ticket"]] = text_of(engine, cfg, repo, key, record, landed, original=ticket["ticket"] == first)[:PART]
     return found
 
 
@@ -150,7 +163,7 @@ def ask(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], how: str, n
     run = engine.store.load(*ref.split("/", 1))
     try:
         parts = others(engine, cfg, record, ref)
-        shown = siblings(engine, cfg, record, parts)
+        shown = siblings(engine, cfg, record, ref, parts)
     except STOPS as unread:  # nothing was spent, so it isn't looked at yet
         return {"id": id, "landed": ref, "unread": f"reconcile: {unread}"}
     reply, failed = {"result": ""}, ""
@@ -256,6 +269,23 @@ def dropped(engine: Engine, state: dict[str, Any], found: dict[str, Any]) -> Non
         workstreams.append(engine.store, found["name"], [{"ticket": found["landed"], "pr": found["pr"], "kind": "scope", "text": text, "at": now()}])
 
 
+def rewrite_above(engine: Engine, found: dict[str, Any]) -> None:
+    """A logged `interface` entry reaches the brief of each open ticket that builds on the landed one, so its next prompt says it changed. The merge's restack may have written that brief before the entry existed."""
+    record = engine.store.read(f"{workstreams.FOLDER}/{found['name']}/record.json")
+    for ticket in record.get("tickets", []):
+        if found["landed"] not in workstreams.below(record, ticket["ticket"]):
+            continue
+        repo, _, key = ticket["ticket"].partition("/")
+        if (run := run_of(engine, repo, key)) and not run.landed:
+            try:
+                engine._write_brief(run)
+            except STOPS as failed:  # the look stands, and the other briefs are still written
+                engine.store.note(run.repo, run.key, "check_failed", reason=f"reconcile: the brief after an interface change: {failed}")
+                continue
+            run.brief_changed = True
+            engine.save(run)
+
+
 def settle(engine: Engine, found: dict[str, Any]) -> None:
     """Keeps what the model said that holds up: an entry of a known kind with no secret, and a proposal that quotes the sibling's own text and names one of those entries."""
     state = read_state(engine)
@@ -285,6 +315,8 @@ def settle(engine: Engine, found: dict[str, Any]) -> None:
     write_state(engine, state | {"looked": [*state.get("looked", []), found["id"]], "after": 0})  # before anything else, so nothing below can bring the paid look back
     if entries:
         workstreams.append(engine.store, found["name"], entries)
+    if any(e.get("kind") == "interface" for e in entries):
+        rewrite_above(engine, found)
     state = read_state(engine)
     cards = state.setdefault("cards", [])
     taken, made = set(), 0
@@ -346,8 +378,8 @@ def decide(engine: Engine, cfg: dict[str, Any], word: str, number: str) -> str:
             raise ToolError(f"{repo}'s tickets can't take a note, so add it by hand, or skip.")
         note(key, card["landed"] if happened(card) == "merged" else f"{card['landed']}, card {card['id']}", text)  # a note replaces one from the same origin, so a card of a layer that changed again has its own
         said = f"Added the note to {card['sibling']}."
-        name = next((n for n in (key, f"prep-{key}") if engine.store.exists(repo, n)), key)  # a part with no build run yet is judged by its `prep-` run's brief
-        if engine.store.exists(repo, name) and not (run := engine.store.load(repo, name)).landed:
+        run = run_of(engine, repo, key)  # a part with no build run yet is judged by its `prep-` run's brief
+        if run and not run.landed:
             engine._write_brief(run)  # a running step carries on as it was, and only its next prompt says it changed
             run.brief_changed = True
             engine.save(run)

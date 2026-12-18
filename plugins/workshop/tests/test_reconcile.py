@@ -16,7 +16,7 @@ from workshop import lead, reconcile, workstreams  # noqa: E402
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import noted  # noqa: E402
+from workshop.sources import Ticket, noted  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from workshop.tick import consult_lead  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
@@ -51,6 +51,9 @@ class Reconcile(Case):
         patch = mock.patch.object(reconcile, "make_source", self.tracker)
         patch.start()
         self.addCleanup(patch.stop)
+        same = mock.patch.object(self.source, "get", lambda key: Ticket(key, "Title", self.tracker.bodies.get(key.removeprefix("prep-"), "Body")))  # a brief the engine writes holds the body the tracker holds
+        same.start()
+        self.addCleanup(same.stop)
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1"), ("DE-3", "")], "The design.")
         reconcile.write_state(self.engine, {"since": "2000-01-01T00:00:00Z"})
 

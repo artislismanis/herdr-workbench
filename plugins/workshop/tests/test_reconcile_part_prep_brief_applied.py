@@ -29,7 +29,7 @@ class PartPrepBriefApplied(Reconcile):
         self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
         reconcile.decide(self.engine, CFG, "apply", "1")
         self.assertIn("Call `Table.read`.", self.tracker.bodies["DE-2"])
-        self.assertIn("Call `Table.read`.", reconcile.text_of(self.engine, CFG, "repo", "DE-2"))
+        self.assertIn("Call `Table.read`.", reconcile.text_of(self.engine, CFG, "repo", "DE-2", self.store.read("workstreams/repo--DE-1/record.json"), "repo/DE-1"))
 
 
 def load_tests(loader, tests, pattern):  # only the new test, not every test of the class it reuses
