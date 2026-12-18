@@ -182,6 +182,7 @@ class FakeTools:
         self.edited_checks, self.test_diffs = {}, {}  # by the commit compared against
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.blocked_start = ""  # the error herdr gives for an agent blocked as it starts
         self.busy = 0  # how many starts herdr refuses because the pane isn't a free shell yet
         self.reruns = []
         self.efforts, self.ttls, self.kept, self.launches = {}, {}, [], {}
@@ -560,6 +561,9 @@ class FakeTools:
             raise ToolError('herdr agent failed: {"error":{"code":"agent_pane_busy","message":"agent target pane p1 is not an available shell"},"id":"cli:agent:start"}')
         if self.start_fails:
             raise ToolError("herdr agent failed: agent_pane_not_found")
+        if self.blocked_start:  # herdr keeps the agent, blocked, under its name
+            self.statuses[name] = "blocked"
+            raise ToolError(self.blocked_start)
         self.started.append(name)
         self.files = files
         self.models[name] = model

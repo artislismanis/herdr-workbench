@@ -27,7 +27,7 @@ from .profiles import table
 from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
 from .quarantine import label_for, standing
 from .scoring import scorers
-from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, run, unresolved
+from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, on_screen, run, unresolved
 from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env
@@ -106,14 +106,6 @@ def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
             subprocess.run(["git", "worktree", "remove", "--force", str(path)], cwd=repo, capture_output=True)
         subprocess.run(["git", "branch", "-D", branch], cwd=repo, capture_output=True)
         shutil.rmtree(settings, ignore_errors=True)
-
-
-def on_screen(text: str) -> str:
-    """What kind of prompt a screen shows, by its wording."""
-    lowered = text.lower()
-    if "trust" in lowered:
-        return "a folder-trust prompt"
-    return "plan mode" if "plan mode" in lowered else "a prompt"
 
 
 def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> Result:
@@ -564,6 +556,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
     if not results[0].ok:
         return results
+    results.append(repo_trusted(name, path))
     results.append(Result(f"{name} git identity", Tools().identity_ok(path), "set user.name and user.email"))
     base = repo.get("base", "main")
     found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"origin/{base}"], cwd=path, capture_output=True)
@@ -649,15 +642,25 @@ def temp_space(folder: Path, statvfs: Callable[[Path], os.statvfs_result] = os.s
     return Result(name, True, note=f"warning: {folder} is over {FULL:.0%} full: {figures}. A run's agents' scratchpads go when it ends, but those of earlier runs stay until you remove them.{fix}")
 
 
-def run_folder(runs: Path) -> Result:
-    """Each run's agent gets a folder under runs with --add-dir. An untrusted one stops it at Claude Code's trust question."""
+def trusted(path: Path) -> bool:
+    """Whether Claude Code trusts the folder, or one above it. Only reads its config."""
     found = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home())) / ".claude.json"
     try:
         projects = json.loads(found.read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError):
         projects = {}
-    trusted = any(projects.get(str(folder), {}).get("hasTrustDialogAccepted") for folder in (runs, *runs.parents))
-    return Result("run folder trusted", trusted, f"Claude Code will ask before each run's agent may use {runs}, which stops the run. Run the install again, or cd {runs} && claude, accept, then /exit")
+    # Claude Code records the real path, and the install records the run folder as written.
+    return any(projects.get(str(folder), {}).get("hasTrustDialogAccepted") for each in (path, Path(os.path.realpath(path))) for folder in (each, *each.parents))
+
+
+def repo_trusted(name: str, path: Path) -> Result:
+    """An untrusted checkout stops a run's first agent at Claude Code's trust question."""
+    return Result(f"{name} checkout trusted", trusted(path), f"Claude Code will ask before an agent may use {path}, which stops the run. cd {path} && claude, accept, then /exit")
+
+
+def run_folder(runs: Path) -> Result:
+    """Each run's agent gets a folder under runs with --add-dir. An untrusted one stops it at Claude Code's trust question."""
+    return Result("run folder trusted", trusted(runs), f"Claude Code will ask before each run's agent may use {runs}, which stops the run. Run the install again, or cd {runs} && claude, accept, then /exit")
 
 
 def pending_writes(runs: Path) -> Result:

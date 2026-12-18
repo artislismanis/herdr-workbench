@@ -1374,6 +1374,15 @@ class Review(Case):
         self.assertEqual(run.status, "done")
         self.assertIn("review_failed", [e["type"] for e in self.engine.store.events(run)])
 
+    def test_an_agent_that_cant_start_at_the_handover_leaves_the_run_delivered(self):
+        def blocked(run):
+            raise Park("tasks is blocked at Claude Code's trust prompt")
+
+        self.engine._brief_lead = blocked
+        run = self.finished()
+        self.assertEqual(run.status, "done")
+        self.assertIn("review_failed", [e["type"] for e in self.engine.store.events(run)])
+
     def test_an_open_review_keeps_what_was_added_since(self):
         run = self.finished()
         self.tools.review_notes = "kept"

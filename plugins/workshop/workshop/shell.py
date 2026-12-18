@@ -24,6 +24,17 @@ class ToolError(RuntimeError):
     pass
 
 
+TRUST = "a folder-trust prompt"
+
+
+def on_screen(text: str) -> str:
+    """What kind of prompt a screen shows, by its wording."""
+    lowered = text.lower()
+    if "trust" in lowered:
+        return TRUST
+    return "plan mode" if "plan mode" in lowered else "a prompt"
+
+
 class Unanswered(ToolError):
     """A lookup that got no answer, which is not the same as the answer no. The run is left as it was, to ask again next tick."""
 

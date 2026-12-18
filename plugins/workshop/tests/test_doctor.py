@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import cost  # noqa: E402
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
@@ -472,6 +472,53 @@ class RunFolder(unittest.TestCase):
 
     def test_an_untrusted_run_folder_fails(self):
         self.assertFalse(self.check({"/s/workshop/runs/x": {"hasTrustDialogAccepted": True}, "/s/workshop": {}}))
+
+    def test_a_run_folder_that_links_to_itself_fails_the_check_and_does_not_crash(self):
+        loop = Path(tempfile.mkdtemp()) / "runs"
+        loop.symlink_to(loop)
+        config = Path(tempfile.mkdtemp())
+        (config / ".claude.json").write_text("{}")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.assertFalse(run_folder(loop).ok)
+
+
+class RepoTrusted(unittest.TestCase):
+    def check(self, projects):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".claude.json").write_text(json.dumps({"projects": projects}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(tmp)}):
+            return repo_trusted("app", Path("/src/app"))
+
+    def test_an_untrusted_checkout_fails_naming_the_fix(self):
+        found = self.check({"/src/app/sub": {"hasTrustDialogAccepted": True}})
+        self.assertFalse(found.ok)
+        self.assertIn("cd /src/app && claude, accept, then /exit", found.detail)
+
+    def test_a_trusted_checkout_passes(self):
+        self.assertTrue(self.check({"/src/app": {"hasTrustDialogAccepted": True}}).ok)
+
+    def test_trust_on_a_folder_above_covers_it(self):
+        self.assertTrue(self.check({"/src": {"hasTrustDialogAccepted": True}}).ok)
+
+    def test_a_path_through_a_symlink_is_trusted_by_its_real_path(self):
+        real = Path(tempfile.mkdtemp()).resolve()
+        (real / "app").mkdir()
+        link = Path(tempfile.mkdtemp()) / "link"
+        link.symlink_to(real / "app")
+        config = Path(tempfile.mkdtemp())
+        (config / ".claude.json").write_text(json.dumps({"projects": {str(real): {"hasTrustDialogAccepted": True}}}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.assertTrue(repo_trusted("app", link).ok)
+
+    def test_the_repo_checks_fail_an_untrusted_checkout_without_launching(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        home = Path(tempfile.mkdtemp())
+        (home / ".claude.json").write_text("{}")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
+            found = {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, False, [])}
+        self.assertFalse(found["r checkout trusted"].ok)
+        self.assertIn(f"cd {tmp} && claude, accept, then /exit", found["r checkout trusted"].detail)
 
 
 class Prompts(unittest.TestCase):
