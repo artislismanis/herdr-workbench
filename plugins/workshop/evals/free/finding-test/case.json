@@ -1,0 +1,87 @@
+{
+  "about": "A review's blocking finding with a test: red at the code it read, green once the rework lands it, then re-reviewed and the draft PR opened.",
+  "actions": [
+    {
+      "start": "DE-1",
+      "commands": {
+        "test": "pytest"
+      },
+      "exits": [
+        1,
+        0
+      ],
+      "agent": {
+        "tasks": [
+          {
+            "tasks.md": "Add the widget list.\n\nVERDICT: READY\n"
+          }
+        ],
+        "implement": [
+          {
+            "implement.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n"
+          },
+          {
+            "implement.md": "Adds the widget list.\n\n## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n",
+            "checkout/tests/test_empty.py": "def test_empty_list():\n    assert widgets([]) == []\n"
+          }
+        ],
+        "ai-review": [
+          {
+            "ai-review.md": "## Findings\n\n### F1 blocking: An empty list crashes\n\nIn widgets.py:3.\n\nTest: tests/test_empty.py::test_empty_list\nFiles: tests/test_empty.py\n\nVERDICT: CHANGES_NEEDED\n",
+            "finding-tests/F1/tests/test_empty.py": "def test_empty_list():\n    assert widgets([]) == []\n"
+          },
+          {
+            "ai-review.md": "## Findings\n\n## Addressed\n\n- F1 fixed: widgets.py\n\nVERDICT: PASS\n"
+          }
+        ],
+        "pr-text": [
+          {
+            "pr.md": "DE-1: Add the widget list\n\nAdds the widget list.\n\n## Testing\n\n| Criterion | Status | Evidence |\n|---|---|---|\n| The list shows widgets | pass | `tests/test_widgets.py` |\n\n## How to revert\n\nRevert the squash commit.\n",
+            "pr-text.md": "Written.\n\nVERDICT: READY\n"
+          }
+        ]
+      }
+    },
+    {
+      "expect": {
+        "runs": {
+          "DE-1": {
+            "status": "done",
+            "steps": [
+              "tasks READY",
+              "implement",
+              "qa SKIPPED",
+              "proof PASS",
+              "ai-review CHANGES_NEEDED",
+              "implement",
+              "qa PASS",
+              "proof PASS",
+              "ai-review PASS",
+              "pr-text READY",
+              "open-pr",
+              "ci PASS",
+              "copilot PASS"
+            ],
+            "prompted": [
+              "finding-tests/<id>/<path>",
+              "make `TEST=tests/test_empty.py::test_empty_list` pass"
+            ],
+            "files": {
+              "finding-tests.json": null,
+              "finding-tests.md": "exit code 1"
+            },
+            "checkout": {
+              "tests/test_empty.py": "def test_empty_list"
+            }
+          }
+        },
+        "gh": [
+          {
+            "call": "pr create",
+            "times": 1
+          }
+        ]
+      }
+    }
+  ]
+}

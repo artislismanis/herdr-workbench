@@ -248,7 +248,7 @@ class Board:
         now, files = time.time(), self.store.files(run)
         try:
             if step["kind"] in ("command", "proof"):
-                report = hidden.command_file(files, run.phase, "log") if step["kind"] == "proof" else files / files_name(step)
+                report = hidden.command_file(files, run.phase, "log") if run.phase.startswith("proof-") else files / files_name(step)
                 lines = [line for line in report.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
                 return pulse("command", now, report.stat().st_mtime, tuple(clean(line) for line in lines[-3:]), width=width - 8)
             if step["kind"] == "ci":

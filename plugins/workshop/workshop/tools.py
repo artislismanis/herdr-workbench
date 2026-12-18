@@ -1191,6 +1191,18 @@ class Tools:
                     run("git", "update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip(), missing
 
+    def with_files(self, work: Path, tree: str, files: dict[str, str]) -> str:
+        """The tree with these files written into it, by path and content."""
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", tree, cwd=work, env=index)
+            for path, content in files.items():
+                copy = Path(folder) / "copy"
+                copy.write_text(content, encoding="utf-8")
+                blob = run("git", "hash-object", "-w", "--no-filters", str(copy), cwd=work).strip()
+                run("git", "update-index", "--add", "--replace", "--cacheinfo", f"100644,{blob},{path}", cwd=work, env=index)
+            return run("git", "write-tree", cwd=work, env=index).strip()
+
     def in_the_way(self, work: Path, head: str, base: str) -> list[str]:
         """The files on disk that laying base over head would overwrite or delete, and head doesn't hold as they are, so nothing could put them back."""
         held = set(_names(work, "ls-tree", "-r", "--name-only", head))
