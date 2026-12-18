@@ -2,9 +2,22 @@
 
 import atexit
 import os
+from pathlib import Path
 import shutil
 import tempfile
+import time
 
+DAY = 24 * 60 * 60
+
+
+def sweep(folder, now=None):
+    """Removes the roots a killed run left, as atexit never runs on SIGKILL. A day old or more: a fresher one may be another worktree's run in progress."""
+    now = time.time() if now is None else now
+    for old in [p for p in Path(folder).glob("workshop-tests-*") if p.is_dir() and not p.is_symlink() and now - p.stat().st_mtime >= DAY]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+sweep(tempfile.gettempdir())
 # Every temp folder a test makes lands under one root, which goes when the run ends, so tests leave nothing in /tmp.
 ROOT = tempfile.mkdtemp(prefix="workshop-tests-")
 os.environ["TMPDIR"] = tempfile.tempdir = ROOT
