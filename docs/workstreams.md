@@ -1,6 +1,6 @@
 # Design: keeping a split design or stack aligned as its pieces land
 
-Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the steward in the first build. Layers 1 and 2 are built: the record, and reconcile on merge. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Ticket 365.
+Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the steward in the first build. Layers 1 to 3 are built: the record, reconcile on merge, and reconcile on restack, conflict and a closed layer, with the new brief for the layer above. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Ticket 365.
 
 A workstream is one design and the PR-sized tickets or stack layers that build it. Today each build makes its own choices and nothing carries them to the others. #278's later parts (#302, #303) had to rediscover what part 1 decided, and their briefs were fixed by hand. In the Sales Tracker build (13 tickets, two repos, three stacks, known here only from the ticket's account), `DE-1988` changed matching rules, the two tickets above it weren't updated, and four runs deployed over one dev schema.
 
