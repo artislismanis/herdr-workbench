@@ -54,7 +54,7 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
 
 
@@ -301,6 +301,78 @@ class PrepareBySize(unittest.TestCase):
 
     def test_a_log_with_no_preparing_says_nothing(self):
         self.assertNotIn("by size", stats([spent("1", "build")]))
+
+
+def rated(key, risk, by="you"):
+    return {"type": "rated", "repo": "a", "key": f"prep-{key}", "risk": risk, "by": by, "suggested": "high"}
+
+
+def reviewed(key, risk):
+    return {**shadow(key), "reviewer": risk and {"risk": risk, "safe": [], "confidence": 9}}
+
+
+class RatedRisk(unittest.TestCase):
+    LOG = [
+        spent("1", "build"),
+        rated("1", "medium"), reviewed("1", "medium"),
+        rated("2", "low", "label"), reviewed("2", "high"),
+        rated("3", "high"), reviewed("3", "low"),
+    ]
+
+    def block(self, events):
+        lines = stats(events).splitlines()
+        start = lines.index("Rated risk against what review found:") + 1
+        return lines[start : next((n for n, line in enumerate(lines) if n >= start and not line.startswith("  ")), len(lines))]
+
+    def test_each_rated_risk_says_whether_review_agreed(self):
+        self.assertEqual(self.block(self.LOG), [
+            "  low: 1 compared, 0 matched, 1 rated too low, 0 rated too high",
+            "  medium: 1 compared, 1 matched, 0 rated too low, 0 rated too high",
+            "  high: 1 compared, 0 matched, 0 rated too low, 1 rated too high",
+        ])
+
+    def test_the_data_has_the_same_figures(self):
+        self.assertEqual(stats_data(self.LOG)["risk_review"], {
+            "rated": {
+                "low": {"compared": 1, "matched": 0, "too_low": 1, "too_high": 0},
+                "medium": {"compared": 1, "matched": 1, "too_low": 0, "too_high": 0},
+                "high": {"compared": 1, "matched": 0, "too_low": 0, "too_high": 1},
+            },
+            "by_default": {},
+            "not_reviewed": 0,
+        })
+
+    def test_a_log_with_no_rating_shows_nothing(self):
+        for events in ([], [spent("1", "build"), reviewed("1", "low")]):
+            self.assertEqual(stats_data(events)["risk_review"], {"rated": {}, "by_default": {}, "not_reviewed": 0})
+        self.assertNotIn("Rated risk", stats([spent("1", "build"), reviewed("1", "low")]))
+
+    def test_a_ticket_is_compared_once_by_its_last_rating_and_review(self):
+        events = [
+            spent("1", "build"), rated("1", "high"), rated("1", "medium"),
+            then("claimed", "1"), reviewed("1", "low"), then("rework", "1"), reviewed("1", "high"),
+            then("claimed", "1"), reviewed("1", "medium"), reviewed("1", None),
+        ]
+        self.assertEqual(self.block(events), ["  medium: 1 compared, 1 matched, 0 rated too low, 0 rated too high"])
+
+    def test_a_rated_ticket_review_never_rated_is_counted_apart(self):
+        events = [
+            spent("1", "build"),
+            rated("1", "low"), reviewed("1", None),
+            rated("2", "low"), shadow("2"),  # from before the event had a reviewer
+            rated("3", "high"),
+            reviewed("4", "high"),  # never rated
+        ]
+        self.assertEqual(self.block(events), ["  Rated, not yet reviewed: 3"])
+        self.assertEqual(stats_data(events)["risk_review"], {"rated": {}, "by_default": {}, "not_reviewed": 3})
+
+    def test_a_default_rating_is_shown_apart(self):
+        events = [spent("1", "build"), rated("1", "low"), reviewed("1", "low"), rated("2", "low", "default"), reviewed("2", "medium")]
+        self.assertEqual(self.block(events), [
+            "  low: 1 compared, 1 matched, 0 rated too low, 0 rated too high",
+            "  low, by default: 1 compared, 0 matched, 1 rated too low, 0 rated too high",
+        ])
+        self.assertEqual(stats_data(events)["risk_review"]["by_default"], {"low": {"compared": 1, "matched": 0, "too_low": 1, "too_high": 0}})
 
 
 def on(kind, key, month, day, hour, minute=0, repo="a", **fields):
