@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
@@ -497,6 +498,24 @@ def _herdr_code(done: subprocess.CompletedProcess[str]) -> str:
         return json.loads(done.stderr or done.stdout)["error"]["code"]
     except (ValueError, KeyError, TypeError):
         return ""
+
+
+SCRATCHPAD = re.compile(r"claude-(\d+)/s/[^/]+")
+
+
+def temp_roots() -> set[Path]:
+    """Where Claude Code puts its temp folders: its own setting, then the process's, then /tmp."""
+    named = [temp_folder(), os.environ.get("CLAUDE_CODE_TMPDIR", ""), tempfile.gettempdir(), "/tmp"]
+    return {Path(name).resolve() for name in named if name}
+
+
+def scratchpad_under(where: str) -> Path:
+    """The path with symlinks resolved, if it is a claude-<uid>/s/<id> folder, or inside one, under a temp root and yours. Anything else raises: a transcript names it, and so an agent could."""
+    path = Path(where).resolve()
+    for root in temp_roots():
+        if path.is_relative_to(root) and (found := SCRATCHPAD.fullmatch("/".join(path.relative_to(root).parts[:3]))) and int(found[1]) == os.getuid():
+            return path
+    raise ToolError(f"{where} isn't a scratchpad under the temp folder, so it stays")
 
 
 class Tools:
@@ -1145,6 +1164,19 @@ class Tools:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
         return cost.unread(cost.transcripts(work), since)
 
+    def scratchpads(self, work: Path, files: Path) -> list[str]:
+        """The scratchpads of the sessions in this checkout that were given the run's folder."""
+        return cost.scratchpads(cost.transcripts(work), files)
+
+    def remove_scratchpad(self, where: str) -> subprocess.Popen[bytes] | None:
+        """Moves a scratchpad aside, so it's gone at once, and deletes it in the background: one can hold 300,000 files, and a tick holds the lock."""
+        path = scratchpad_under(where)
+        if not path.is_dir():
+            return None  # an earlier sweep took it
+        aside = path.with_name(f"{path.name}.removing-{uuid.uuid4().hex[:8]}")
+        path.rename(aside)
+        return subprocess.Popen(["rm", "-rf", "--", str(aside)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
     def talk(self, pane: str, files: Path, text: str) -> None:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
@@ -1198,6 +1230,18 @@ class Tools:
                     mode, _, blob = facts.split()
                     run("git", "update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip(), missing
+
+    def with_files(self, work: Path, tree: str, files: dict[str, str]) -> str:
+        """The tree with these files written into it, by path and content."""
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", tree, cwd=work, env=index)
+            for path, content in files.items():
+                copy = Path(folder) / "copy"
+                copy.write_text(content, encoding="utf-8")
+                blob = run("git", "hash-object", "-w", "--no-filters", str(copy), cwd=work).strip()
+                run("git", "update-index", "--add", "--replace", "--cacheinfo", f"100644,{blob},{path}", cwd=work, env=index)
+            return run("git", "write-tree", cwd=work, env=index).strip()
 
     def in_the_way(self, work: Path, head: str, base: str) -> list[str]:
         """The files on disk that laying base over head would overwrite or delete, and head doesn't hold as they are, so nothing could put them back."""

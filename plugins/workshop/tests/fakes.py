@@ -18,7 +18,7 @@ from workshop.shell import ToolError  # noqa: E402
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
 from workshop.sources import MARKER, Ticket  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import Conflict  # noqa: E402
+from workshop.tools import Conflict, Tools  # noqa: E402
 
 
 class FakeSource:
@@ -290,6 +290,14 @@ class FakeTools:
     def back_to_board(self, pane):
         self.boards.append(pane)
 
+    def scratchpads(self, work, files):
+        return Tools().scratchpads(work, files)  # real, over transcripts a test writes
+
+    def remove_scratchpad(self, where):
+        process = Tools().remove_scratchpad(where)
+        process and process.wait()
+        return process
+
     def rerequest(self, repo, number, also=()):
         self.rerequested.append(f"{repo}#{number}")
         self.also = list(also)
@@ -322,6 +330,9 @@ class FakeTools:
 
     def base_tree(self, work, base, head, files):
         return "base-tree", list(self.missing)
+
+    def with_files(self, work, tree, files):
+        return f"{tree}+{','.join(files)}"
 
     def in_the_way(self, work, head, base):
         return list(self.blocked)

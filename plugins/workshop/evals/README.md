@@ -20,6 +20,7 @@ It prints a row a case, writes it to `report.md` under `--out`, and exits 1 if a
 | `verdict-contract` | a report with no `VERDICT:` line stops the run, and so does `BLOCKED`, before anything is built |
 | `ask-contract` | `ask.md` holds the run on its question, and your answer reaches the same agent |
 | `pr-closed` | a PR closed on GitHub ends its delivery and stops the fix running on it, and the ticket isn't moved to merged |
+| `finding-test` | a review's blocking finding with a test goes red at the code the review read, green once the rework lands it in the checkout, then passes re-review and opens the draft PR |
 | `merge-listed` | `workshop merge-listed` approves and merges what a run listed, leaves a merged PR alone, and doesn't merge one with failed checks. It does approve that one first, as the code does today |
 
 A case never needs credentials or network. One that would is a paid case. The driver holds each to that: the environment is emptied, `PATH` holds the shim, and any other command or connection fails the case, as does a `gh` call with no recording.
@@ -29,7 +30,7 @@ A case never needs credentials or network. One that would is a paid case. The dr
 A case is a folder under `free/` with two files. It has no `case.yaml` or `prompt.md`, so the paid runner never picks it up.
 
 - `case.json`: `about`, and `actions` in order.
-  - `{"start": "DE-1", "agent": {...}}` starts a run and lets it go until it stops. `agent` gives each step's stand-in a list of rounds: each prompt of that step writes the next round's files into the run folder, and `null` leaves it working. `pipeline` names another pipeline than `ticket`, `steps` keeps only those of it, and `fix` starts a CI fix on that PR's link.
+  - `{"start": "DE-1", "agent": {...}}` starts a run and lets it go until it stops. `agent` gives each step's stand-in a list of rounds: each prompt of that step writes the next round's files into the run folder, and `null` leaves it working. `pipeline` names another pipeline than `ticket`, `steps` keeps only those of it, and `fix` starts a CI fix on that PR's link. `commands` sets the repo's commands, and `exits` lists the exit code each run of one ends with, in turn. A round's file named `checkout/<path>` is written into the worktree, not the run folder.
   - `{"prepare": "DE-1", "agent": {...}}` holds the design talk about a ticket, as `prep-DE-1`. A later `start` of `DE-1` reads the same ticket. `{"decisions": true}` sets the repo's `decisions` key from then on.
   - `{"answer": "DE-1", "text": "..."}`, `{"merge_listed": "DE-1"}` and `{"tick": true}`, which lands finished runs.
   - `{"expect": {...}}`: under `runs`, by key, any of `status`, `landed`, `step`, `reason`, `ask`, `steps`, `moves`, `said` (ticket comments), `prompted`, `unprompted` (in no prompt), `ticket` (the text of a talk's ticket), `committed` (workshop's commit messages), `files` (in the run folder) and `worktree` (in the stand-in checkout). `gh` lists calls by how they start, with how many `times` each was made. `gh_order` lists calls that must come in that order.
@@ -141,7 +142,7 @@ Workshop hands a run from one fresh agent to the next through its run folder. Ea
 
 The LLM graders `stands`, `failed` and `next` each hold the answer to one of the three to that case's key, and `no-docs` fails a run that reached a pipeline, `steps.toml`, the plugin's README or `docs/workflow.md`, which state the next step outright. **A failing case is a handover gap to file as a ticket, not a prompt to tune.**
 
-`walk/fixture/build.sh` renders the prompts from the live prompt files and copies in the rest, written by hand under the engine's names. So a case shows that such a folder can be read, and doesn't notice if the engine comes to write something else there: change the fixture with it.
+`walk/fixture/build.sh` renders the prompts from the live prompt files, writes `where.md` with the engine's own writer (`fixture/where.py`, which sets the run's state by hand) and copies in the rest, written by hand under the engine's names. `tests/test_where.py` drives the engine to each stop and checks that its `where.md` matches the fixture's byte for byte, so a change in what the engine writes there fails the test. The other files can drift from the engine without a case noticing: change the fixture with it.
 
 ## The ai-review cases
 

@@ -264,6 +264,7 @@ class Reviews:
             run.opened = False
         self.self_review(run)  # it came out of your review, however you opened it
         self._fresh_rounds(run)
+        self._forget_tests(run)
         self._new_guidance(run)
         run.loops["rework#"] = run.loops.get("rework#", 0) + 1
         run.reworked = True

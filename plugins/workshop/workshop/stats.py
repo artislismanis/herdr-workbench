@@ -11,7 +11,7 @@ from .boardview import WORK, Work, working
 from .findings import OUTCOMES
 from .learn import ASKED, BUDGET, _kind, ledger
 from .outcomes import Merged, merged_prs
-from .pipeline import SIZES
+from .pipeline import RISKS, SIZES
 from .shadow import claims
 from .usage import spent_at
 
@@ -243,6 +243,33 @@ def _shadow(events: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _risk_figures(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each ticket's rated risk against the one its last passing review gave. Ratings nobody made, which fell back to the default, are counted apart."""
+    rated: dict[tuple[str, str], tuple[str, bool]] = {}
+    reviewed: dict[tuple[str, str], str] = {}
+    for e in events:
+        ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        if e["type"] == "rated":
+            rated[ticket] = (e["risk"], e["by"] == "default")  # the last one, as `Store.rated` reads it
+        elif e["type"] == "shadow" and e["step"] == "handover" and (reviewer := e.get("reviewer")):
+            reviewed[ticket] = reviewer["risk"]
+    compared: dict[tuple[bool, str], Counter[str]] = defaultdict(Counter)
+    for ticket, (risk, default) in rated.items():
+        if ticket in reviewed:
+            gap = RISKS.index(reviewed[ticket]) - RISKS.index(risk)
+            compared[default, risk].update(["compared", "too_low" if gap > 0 else "too_high" if gap < 0 else "matched"])
+    tables = {name: {risk: {k: n[k] for k in ("compared", "matched", "too_low", "too_high")} for risk in RISKS if (n := compared.get((default, risk)))} for name, default in (("rated", False), ("by_default", True))}
+    return {**tables, "not_reviewed": len(rated.keys() - reviewed.keys())}
+
+
+def _risk(events: list[dict[str, Any]]) -> list[str]:
+    found = _risk_figures(events)
+    lines = [f"  {risk}{apart}: {n['compared']} compared, {n['matched']} matched, {n['too_low']} rated too low, {n['too_high']} rated too high" for name, apart in (("rated", ""), ("by_default", ", by default")) for risk, n in found[name].items()]
+    if found["not_reviewed"]:
+        lines.append(f"  Rated, not yet reviewed: {found['not_reviewed']}")
+    return ["Rated risk against what review found:", *lines] if lines else []
+
+
 def _finding_figures(events: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
     """What became of the review's findings: by kind, by the model that raised them and by the month they were settled. The share fixed is the precision signal, and the share disputed or dropped is the noise."""
     found = [e for e in events if e["type"] == "finding"]
@@ -460,7 +487,7 @@ def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any]:
-    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, peak context, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, and the scorers' grades come with both."""
+    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, peak context, cost split, prepare cost by size) stay text only. The findings' outcomes, which later changes to review are judged on, the scorers' grades, and the rated risk against review's come with both."""
     spent = [e for e in events if e["type"] == "spent"]
     head, _, _ = _headline(events, spent)
     interventions, _ = _intervention_figures(events, work)
@@ -481,6 +508,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "findings": _finding_figures(events),
         "corrections": _corrections(events),
         "scores": _score_figures(events),
+        "risk_review": _risk_figures(events),
     }
 
 
@@ -501,7 +529,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if senders := _senders(events):
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
-    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _outcomes(events)
+    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]

@@ -42,7 +42,7 @@ Workshop checks each new `blocking` finding against the code before it sends wor
   - `Confidence:` in that rating, a whole number from 1 to 10.
 - A last line that is exactly `VERDICT: NEEDS_YOU` where any finding is `needs you`, else `VERDICT: CHANGES_NEEDED` where any is `blocking`, else `VERDICT: PASS`.
 
-On `NEEDS_YOU`, put the `## Decision` brief first in the report, with your recommendation, and put the question under `## Needs you` too.
+On `NEEDS_YOU`, put the `## Decision` brief first in the report, with your recommendation, and put the question under `## Needs you` too.{tests}
 
 Also write `{run}/notes.json`, for the person who reviews this after you: a JSON array of `{"file": "path", "line": 12, "note": "text"}`, using line numbers in the new version of a changed file. Include each `note` finding, anything else they should look at closely, and any open `blocking` or `needs you` finding, and any `pre-existing` one, its text starting with its kind, as in `blocking: text` or `pre-existing: text`, in case a person passes the step as it is. Write `[]` if there's nothing.
 
