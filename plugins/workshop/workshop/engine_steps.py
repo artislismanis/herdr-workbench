@@ -539,8 +539,10 @@ class Steps:
         text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             text += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
-        if run.brief_changed:
-            text, run.brief_changed = text + workstreams.BRIEF_CHANGED, False
+        if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
+            own = [s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")]
+            text = text + workstreams.BRIEF_CHANGED
+            run.brief_changed = bool(step.get("fresh") and len(own) > 1)  # where the run's own agent has more steps to take, such as fixes sent back to it, a fresh reviewer doesn't use the line up
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         text = text.replace("{tests}", self._asked_tests(run) if "{tests}" in text else "")  # before the fills, as it has marks of its own
         if run.sent_back and not step.get("read_only") and _sorts_findings(sender):

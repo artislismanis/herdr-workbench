@@ -9,7 +9,7 @@ FOLDER = "workstreams"
 KINDS = ("interface", "order", "scope")  # what a log entry can say changed
 # Added to a build's prompt only when its ticket is in a record, so no other run's prompt changes.
 OTHERS_RELY = "\n\nThis ticket is one part of a workstream. In `{run}/implement.md`, add a `## Others rely on` section: the names, shapes and behaviours of what you built that a sibling ticket could rely on, or that differ from the design. Write `None` where there are none."
-BRIEF_CHANGED = "\n\nThe brief in `{run}/brief.md` changed since you last read it, as another part of this workstream merged. Read it again before you carry on."
+BRIEF_CHANGED = "\n\nThe brief in `{run}/brief.md` changed since you last read it, as another part of this workstream changed. Read it again before you carry on."
 
 
 def _ref(repo: str, key: str) -> str:

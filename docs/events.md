@@ -123,6 +123,10 @@ Moving a stacked branch hit a conflict, so an agent step was added to resolve it
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `onto` | always |  | the branch it moved onto, or tried to |
+| `below` | always | 2026-12-17 | the key of the layer it sat on |
+| `was` | always | 2026-12-17 | the commit of that layer it sat on |
+| `now` | always | 2026-12-17 | the commit it moved, or tried to move, onto |
+| `merged` | always | 2026-12-17 | whether that layer had merged |
 
 ## `correction`
 
@@ -620,6 +624,11 @@ A stacked branch was moved to follow the one below it. Since 2026-11-23.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `onto` | always |  | the branch it moved onto, or tried to |
+| `below` | always | 2026-12-17 | the key of the layer it sat on |
+| `was` | always | 2026-12-17 | the commit of that layer it sat on |
+| `now` | always | 2026-12-17 | the commit it moved, or tried to move, onto |
+| `merged` | always | 2026-12-17 | whether that layer had merged |
+| `head` | always | 2026-12-17 | the branch's own head after the move |
 
 ## `resumed`
 

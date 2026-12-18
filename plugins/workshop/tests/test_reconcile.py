@@ -16,6 +16,7 @@ from workshop import lead, reconcile, workstreams  # noqa: E402
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.sources import noted  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from workshop.tick import consult_lead  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
@@ -220,6 +221,17 @@ class Reconcile(Case):
         self.assertEqual(self.cards()[0]["state"], "applied")
         self.assertEqual(len(self.log()), 1)  # the entry itself is not edited
 
+    def test_apply_refreshes_the_brief_of_a_layer_in_review_and_work_sent_back_starts_from_it(self):
+        self.merge()
+        self.look(DEVIATION)
+        run = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)
+        run.status = "done"
+        self.engine.save(run)
+        self.assertIn("brief is written again", reconcile.decide(self.engine, CFG, "apply", "1"))
+        self.assertTrue(self.store.load("repo", "DE-2").brief_changed)
+        again = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source, restart=True)
+        self.assertIn("brief.md` changed", (self.store.files(again) / "prompt-tasks-2.md").read_text(encoding="utf-8"))  # the first prompt the sent-back work gets
+
     def test_skip_marks_the_card_and_writes_nothing_else(self):
         self.merge()
         self.look(DEVIATION)
@@ -239,6 +251,191 @@ class Reconcile(Case):
         self.look({"entries": [{"kind": "scope", "text": "Moved."}], "proposals": []})
         self.assertEqual(self.log()[:1], first)
         self.assertEqual(len(self.log()), 2)
+
+
+class Restack(Reconcile):
+    """The layer below changed, and the layers above moved onto it."""
+
+    def setUp(self):
+        super().setUp()
+        self.lower = self.run_of("DE-1", status="done")
+        (self.store.files(self.lower) / "implement.md").write_text("## Others rely on\n\n`Table.read` reads it.\n", encoding="utf-8")
+
+    def move(self, key="DE-2", below="DE-1", was="a1", now="a2", kind="restacked", merged=False, head="b2"):
+        run = self.store.load("repo", key) if self.store.exists("repo", key) else self.run_of(key, below=below)
+        fields = {"head": head} if kind == "restacked" else {}
+        self.store.event(run, kind, onto=f"workshop/{below.lower()}", below=below, was=was, now=now, merged=merged, **fields)
+
+    def moved_log(self):
+        return [(e["ticket"], e["kind"]) for e in self.log()]
+
+    def test_a_restack_is_one_call_and_only_the_layer_that_quotes_something_wrong_gets_a_card(self):
+        self.move()
+        self.look(DEVIATION)
+        self.assertEqual((len(self.tools.asked), self.moved_log(), [c["sibling"] for c in self.cards()]), (1, [("repo/DE-1", "interface")], ["repo/DE-2"]))
+        self.assertEqual(self.cards()[0]["how"], "moved")
+
+    def test_a_conflict_is_looked_at_at_once_and_the_restack_after_it_makes_no_second_call(self):
+        self.move(kind="conflict")
+        self.look(DEVIATION)
+        self.move()
+        self.look(DEVIATION)
+        self.assertEqual((len(self.tools.asked), len(self.log())), (1, 1))
+
+    def test_the_call_gets_the_lower_layers_report_and_the_diff_since_the_commit_the_layer_above_sat_on(self):
+        self.move()
+        self.look({"entries": [], "proposals": []})
+        prompt = self.tools.asked[0]["prompt"]
+        for part in ("`Table.read` reads it.", "diff a1 a2", "since the commit they were last built on", "None."):
+            self.assertIn(part, prompt)
+
+    def test_a_stack_with_no_design_is_looked_at_too(self):
+        self.tracker.bodies["DE-7"] = "Part seven."
+        workstreams.split(self.store, "repo", [("DE-6", ""), ("DE-7", "DE-6")], "")
+        self.run_of("DE-6", status="done")
+        self.move("DE-7", "DE-6")
+        self.look({"entries": [], "proposals": []})
+        self.assertEqual(len(self.tools.asked), 1)
+        self.assertIn("<design>\nNone.\n</design>", self.tools.asked[0]["prompt"])
+
+    def test_one_push_costs_one_call_however_many_layers_sit_above_it(self):
+        self.tracker.bodies.update({"DE-1": "Part one.", "DE-4": "Part four."})
+        self.tools.own_changes = {"b1": "same", "b2": "same"}  # DE-2 only moved
+        self.move("DE-2", "DE-1", "a1", "a2", head="b2")
+        self.move("DE-3", "DE-1", "a1", "a2", head="c2")  # two layers on the same one
+        self.run_of("DE-4", below="DE-2")
+        self.move("DE-4", "DE-2", "b1", "b2", head="d2")  # and one above the layer that moved
+        self.look(DEVIATION)
+        self.assertEqual(len(self.tools.asked), 1)
+        self.assertEqual([e for e in self.store.history() if e["type"] == "check_failed"], [])  # no look ended as unread
+        self.assertIn("repo/DE-2@b2", reconcile.read_state(self.engine)["looked"])  # skipped as the same work
+
+    def test_a_layer_moved_and_reworked_and_the_layer_above_it_moving_onto_its_new_head_are_two_calls(self):
+        self.tracker.bodies["DE-1"] = "Part one."
+        self.move("DE-2", "DE-1", "a1", "a2", head="b2")
+        self.move("DE-3", "DE-2", "b1", "b2", head="c2")
+        self.look(DEVIATION, {"entries": [], "proposals": []})
+        self.assertEqual(len(self.tools.asked), 2)
+
+    def test_a_move_that_only_took_in_the_layers_base_costs_no_call(self):
+        self.tools.own_changes = {"a1": "same", "a2": "same"}
+        self.move()
+        self.look(DEVIATION)
+        self.look(DEVIATION)
+        self.assertEqual((self.tools.asked, self.log()), ([], []))
+
+    def test_a_restack_onto_the_layers_new_head_is_still_a_call_when_its_own_work_changed(self):
+        self.move("DE-2", "DE-1", "a1", "a2", head="a2")  # the layer was moved and also reworked
+        self.look(DEVIATION)
+        self.assertEqual(len(self.tools.asked), 1)
+
+    def test_a_restack_the_layer_below_caused_by_merging_makes_no_call_and_its_merge_is_still_looked_at(self):
+        self.move(merged=True)
+        self.look(DEVIATION)
+        self.assertEqual(self.tools.asked, [])
+        self.move("DE-2", "DE-1", "a1", "a2")
+        self.look(DEVIATION)
+        self.assertEqual(len(self.tools.asked), 1)
+        self.merge()
+        self.look(DEVIATION)
+        self.assertEqual(len(self.tools.asked), 2)  # a layer looked at for a restack is looked at when it merges
+
+    def test_a_layer_in_no_workstream_costs_nothing(self):
+        self.run_of("DE-8")
+        self.move("DE-9", "DE-8")
+        self.look(DEVIATION)
+        self.assertEqual(self.tools.asked, [])
+
+    def test_a_move_from_before_the_pass_began_counts_for_nothing(self):
+        self.move()
+        reconcile.write_state(self.engine, {"since": "2999-01-01T00:00:00Z"})
+        self.look(DEVIATION)
+        self.assertEqual(self.tools.asked, [])
+
+    def test_a_later_look_is_shown_the_log_and_neither_repeats_an_entry_nor_proposes_a_skipped_card_again(self):
+        self.move()
+        self.look(DEVIATION)
+        reconcile.decide(self.engine, CFG, "skip", "1")
+        self.move(was="a2", now="a3")
+        self.look(DEVIATION)
+        self.assertIn("interface: `Table.load` is now `Table.read`.", self.tools.asked[1]["prompt"].partition("<logged")[2].partition("</logged>")[0])
+        self.assertEqual((len(self.log()), len(self.cards())), (1, 1))
+        self.move(was="a3", now="a4")
+        self.look(DEVIATION | {"entries": [{"kind": "interface", "text": "Another."}], "proposals": [DEVIATION["proposals"][0] | {"entry": 1, "change": "Call `Table.fetch`."}]})
+        self.assertEqual((len(self.log()), [c["change"] for c in self.cards()]), (2, ["Call `Table.read`.", "Call `Table.fetch`."]))
+
+    def test_a_card_from_a_move_says_the_layer_changed_not_that_it_merged(self):
+        self.move()
+        self.look(DEVIATION)
+        self.assertIn("after repo/DE-1 changed", reconcile.cards(self.engine))
+        self.assertEqual(self.tools.notes[0], "Workshop: a change below changed what siblings rely on")
+        reconcile.decide(self.engine, CFG, "apply", "1")
+        self.assertIn("which changed after the design", self.tracker.notes[0][2])
+
+    def test_a_second_card_from_the_same_layer_keeps_the_note_applied_before(self):
+        self.tracker.bodies["DE-2"] = "Part two. Call `Table.load` to read it. Call `Table.save` to write."
+        self.move()
+        self.look(DEVIATION)
+        self.move(was="a2", now="a3")
+        self.look({"entries": [{"kind": "interface", "text": "`Table.save` is now `Table.write`."}], "proposals": [{"sibling": "repo/DE-2", "quote": "Call `Table.save` to write.", "change": "Call `Table.write`.", "entry": 1}]})
+        self.assertEqual([c["id"] for c in self.cards()], [1, 2])
+        body = "Part two."
+        for number in ("1", "2"):
+            reconcile.decide(self.engine, CFG, "apply", number)
+        self.assertEqual(len({origin for _, origin, _ in self.tracker.notes}), 2)
+        for _, origin, text in self.tracker.notes:
+            body = noted(body, origin, text)
+        self.assertIn("Table.read", body)
+        self.assertIn("Table.write", body)
+
+    def test_two_cards_for_one_sibling_from_one_log_entry_keep_both_notes(self):
+        self.tracker.bodies["DE-2"] = "Part two. Call `Table.load` to read it. Call `Table.save` to write."
+        self.move()
+        self.look(DEVIATION)
+        self.move(was="a2", now="a3")
+        self.look(DEVIATION | {"proposals": [DEVIATION["proposals"][0] | {"quote": "Call `Table.save` to write.", "change": "Call `Table.write`."}]})  # the entry is the one the log holds
+        self.assertEqual(([c["id"] for c in self.cards()], len(self.log())), ([1, 2], 1))
+        body = "Part two."
+        for number in ("1", "2"):
+            reconcile.decide(self.engine, CFG, "apply", number)
+        for _, origin, text in self.tracker.notes:
+            body = noted(body, origin, text)
+        self.assertIn("Call `Table.read`.", body)
+        self.assertIn("Call `Table.write`.", body)
+
+    def test_a_held_or_refused_look_is_handled_as_a_merges_is(self):
+        self.move()
+        self.throttle.held = "5h limit"
+        self.look(DEVIATION)
+        self.assertEqual(self.tools.asked, [])
+        self.throttle.held = ""
+        self.tools.replies.append(UsageLimit("limit", 5000.0))
+        done = consult_lead(self.engine, CFG)
+        reconcile.settle(self.engine, done[-1][3])
+        self.assertEqual(self.look(), [])
+        self.now = 5000.0 + RETRY_AFTER + 1
+        self.look(DEVIATION)
+        self.assertEqual(len(self.cards()), 1)
+
+    def test_its_spend_is_logged_on_the_lower_layers_run_and_a_secret_is_neither_logged_nor_proposed(self):
+        self.move()
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"
+        self.look({"entries": [{"kind": "interface", "text": f"The key is {key}."}], "proposals": [DEVIATION["proposals"][0] | {"change": f"Use {key}."}]})
+        self.assertEqual([(e["key"], e["step"]) for e in self.store.history() if e["type"] == "spent"], [("DE-1", "reconcile")])
+        self.assertEqual((self.log(), self.cards()), ([], []))
+        self.assertFalse(any(key in str(e) for e in self.store.history()))
+
+    def test_a_layer_closed_or_dropped_is_one_scope_entry_and_no_call(self):
+        self.run_of("DE-2", below="DE-1")
+        for landed in ("closed", "dropped"):
+            lower = self.store.load("repo", "DE-1")
+            lower.landed = landed
+            self.store.save(lower)
+            self.look(DEVIATION)
+            self.look(DEVIATION)
+            self.assertEqual(self.log()[-1]["kind"], "scope")
+            self.assertIn(f"was {landed}", self.log()[-1]["text"])
+        self.assertEqual((self.tools.asked, len(self.log())), ([], 2))
 
 
 class Ask(Case):
