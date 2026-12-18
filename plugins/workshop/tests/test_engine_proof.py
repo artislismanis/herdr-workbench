@@ -317,6 +317,23 @@ class Bugs(Proving):
         run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.current["id"], self.tools.prompts[-1][0]), ("implement", "ws-de-1"))
 
+    def test_a_solo_run_tells_the_builder_the_brief_changed_when_work_is_sent_back_after_the_reviewer_saw_the_line(self):
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")}):
+            pipeline = load("ticket-solo")
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands=self.commands)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "Bug: yes\n\nVERDICT: READY\n")
+        run.brief_changed = True  # set while it builds, as apply does
+        self.engine.save(run)
+        run = self.finish_agent(run, "ws-de-1", "implement", built(regression=TEST))
+        run = self.ran(self.ran(run, "base", 1), "head", 0)
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertIn("brief.md` changed", (self.kept() / "prompt-ai-review-1.md").read_text(encoding="utf-8"))
+        self.assertTrue(self.engine.store.load("repo", "DE-1").brief_changed)  # the agent that read the old brief hasn't been told
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual(run.current["id"], "implement")
+        self.assertIn("brief.md` changed", (self.kept() / "prompt-implement-2.md").read_text(encoding="utf-8"))
+        self.assertFalse(self.engine.store.load("repo", "DE-1").brief_changed)
+
     def test_a_tasks_step_passed_by_hand_still_says_its_a_bug(self):
         run = self.start()
         (self.kept() / "tasks.md").write_text("Bug: yes\n", encoding="utf-8")
