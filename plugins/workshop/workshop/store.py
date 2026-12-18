@@ -90,6 +90,7 @@ class Run:
     base_tip: str = ""  # the base's commit when that fix started, which has to be merged in before anything is pushed
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
     below_head: str = ""  # the commit of that PR this branch last moved onto
+    counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it
     pushed: str = ""  # the head workshop last pushed, so it only ever replaces its own push
     self_reviewed: bool = False  # your look at this handover is counted
     reworked: bool = False  # a rework round is building, and the self-review agent hasn't heard how it ended

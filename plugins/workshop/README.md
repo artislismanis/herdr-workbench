@@ -800,6 +800,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
 | Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
 | Prepare cost by size | For each size, drafted tickets apart from talked ones, how many tickets, what preparing one cost on average, the size and risk reads included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |
+| Files outside a split's plan | Per split whose parts all have a count: the files its parts' PRs changed outside their `OWNS:` lines, added up, as the PRs were opened. The line gives the median and max over those splits, and is left out with none |
 | Cost split by step | Rounds per ticket × tokens per round (in and out) × price per million tokens, so a change in spend shows as more rework, more context or a dearer price. The price also moves with how much is read from the cache |
 | Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
 | Setup tokens by step | The first turn's input of a new agent, before it has done anything, as an average before and after the trimmed launch, such as `12,310 after (4)` |

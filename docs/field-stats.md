@@ -16,7 +16,7 @@ Read the file before you share it. A group with one ticket in it shows that tick
 - A **cell** is the size and risk cell from the run's `profiled` event, such as `M-low`. A ticket with none is in the `none` row, and one whose cell isn't one of workshop's is in `other`.
 - **Repo numbers** follow each repo's first appearance in the whole log, not the window, so `repo-1` is the same repo in later exports from that machine for as long as the log is kept.
 - **Workshop's version** is the commit of the checkout it runs from, as the plugin's own version has stayed at `0.1.0`. Both versions are as of the export, as the log doesn't hold them for each run. One that can't be read is null.
-- **Splits.** `splits.parts` is the PRs a split made, the original included. Spend and wall time cover the original ticket and its parts, from the first event of any of them to the last one finishing, and only for splits whose parts have all finished. `splits.files_outside_plan` is `not recorded`: nothing yet checks which files a part changed outside its `OWNS:` lines, and #634 tracks recording it for real splits (`docs/parallel-parts.md`).
+- **Splits.** `splits.parts` is the PRs a split made, the original included. Spend and wall time cover the original ticket and its parts, from the first event of any of them to the last one finishing, and only for splits whose parts have all finished. `splits.files_outside_plan` is a spread over the splits in the window whose parts all have a count: for each split, the files its parts' PRs changed outside their `OWNS:` lines, added up, counted when each PR is opened and not again after rework. A part with no `OWNS:` line has no count, so its split drops out, and `n` beside `splits.count` shows the gap. Files workshop itself commits, such as glossary entries and ADRs, count unless the talk listed them (`docs/parallel-parts.md`).
 - **Shadow.** What an automatic approval would have decided, against what you did. `matched` is where they agreed, `false_approvals` where it would have passed and you changed it, `missed_savings` where it asked and you changed nothing. A verdict a restack moved the head under counts as `restacked`, and not as judged. `agreement` is `matched` over `judged`.
 - **Prepare.** For each size, tickets prepared by `prepare-draft` apart from talked ones. Cost is what preparing spent. Minutes run from the first `sized` event to the last `signed_off`. Only tickets that were signed off are in it.
 - **Acceptance tests.** The step's rounds and what each cost, and the sends back by `proof`, by whether a hidden acceptance test failed. A `proof` event from before the count was recorded is `proof_not_recorded`.
@@ -66,7 +66,7 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `splits.parts` | a spread, over the splits |
 | `splits.spend_usd` | a spread, over the finished splits |
 | `splits.wall_minutes` | a spread, over the finished splits |
-| `splits.files_outside_plan` | `not recorded` |
+| `splits.files_outside_plan` | a spread, over the splits whose parts all have a count |
 | `shadow[].source` | `ticket`, or a sweep workshop ships, or `other` |
 | `shadow[].judged` | verdicts you acted on |
 | `shadow[].matched` | where the verdict and your choice agreed |

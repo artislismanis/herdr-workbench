@@ -62,6 +62,19 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
     return ["Prepare cost by size:", *lines] if lines else []
 
 
+def outside_by_split(splits: list[dict[str, Any]], events: list[dict[str, Any]]) -> list[int]:
+    """For each split whose parts all have a count, the files outside the plan added up over its parts. The latest count of a ticket stands."""
+    counted = {(e["repo"], e["key"]): e["outside"] for e in events if e["type"] == "files_outside_plan"}
+    runs = ([(e["repo"], key) for key in [e["key"].removeprefix("prep-"), *e["parts"]]] for e in splits if isinstance(e["parts"], list))
+    return [sum(counted[run] for run in group) for group in runs if all(run in counted for run in group)]
+
+
+def _outside_plan(events: list[dict[str, Any]]) -> list[str]:
+    if not (found := outside_by_split([e for e in events if e["type"] == "split"], events)):
+        return []
+    return [f"Files outside a split's plan: median {median(found):g}, max {max(found)} ({len(found)} splits)"]
+
+
 def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
     """Each step's cost as three factors, so a change in spend says whether it's more rework, more context or a dearer price."""
     by_step = defaultdict(list)
@@ -536,6 +549,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if watched := _watch_calls(events):
         lines += ["PR watch, GitHub calls per tick:", *(f"  {repo}: {n['ticks']} ticks, {n['per_tick']:.1f} calls per tick, {n['fell_back']} fell back to single reads" for repo, n in watched.items())]
     lines += _by_size(events)
+    lines += _outside_plan(events)
     if done:
         lines += _split(ticket_rounds, done)
     lines += _cache_writes(spent) + _setup(spent) + _peak_context(events) + _corrected(events)
