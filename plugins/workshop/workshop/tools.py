@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
@@ -25,7 +26,7 @@ from urllib.parse import quote
 
 from . import cost, hidden, leaks, prs, system, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
-from .shell import ToolError, run, run_json, unresolved, write_private
+from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 
 BOARD = "workshop"  # the board's workspace
@@ -487,6 +488,36 @@ def temp_folder() -> str:
     return env.get("TMPDIR") or env.get("CLAUDE_CODE_TMPDIR") or ""
 
 
+LOOKUP_TRIES = 3  # a lookup that fails is asked again after 1 and then 2 seconds, within one tick
+LOOKUP_TIMEOUT = 10  # seconds for one lookup, as a hung herdr must not hold a tick
+
+
+def _herdr_code(done: subprocess.CompletedProcess[str]) -> str:
+    """The code in herdr's error answer, which it writes to stderr. The exit status is 1 for a missing agent and for no server alike."""
+    try:
+        return json.loads(done.stderr or done.stdout)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
+SCRATCHPAD = re.compile(r"claude-(\d+)/s/[^/]+")
+
+
+def temp_roots() -> set[Path]:
+    """Where Claude Code puts its temp folders: its own setting, then the process's, then /tmp."""
+    named = [temp_folder(), os.environ.get("CLAUDE_CODE_TMPDIR", ""), tempfile.gettempdir(), "/tmp"]
+    return {Path(name).resolve() for name in named if name}
+
+
+def scratchpad_under(where: str) -> Path:
+    """The path with symlinks resolved, if it is a claude-<uid>/s/<id> folder, or inside one, under a temp root and yours. Anything else raises: a transcript names it, and so an agent could."""
+    path = Path(where).resolve()
+    for root in temp_roots():
+        if path.is_relative_to(root) and (found := SCRATCHPAD.fullmatch("/".join(path.relative_to(root).parts[:3]))) and int(found[1]) == os.getuid():
+            return path
+    raise ToolError(f"{where} isn't a scratchpad under the temp folder, so it stays")
+
+
 class Tools:
     agent_token = ""  # what agents get in place of your gh login. Workshop's own calls never use it
 
@@ -674,7 +705,7 @@ class Tools:
 
     def _to_top(self, workspace: str) -> None:
         # Only the socket API can reorder workspaces. The board works anywhere, so failing here doesn't matter.
-        path = os.environ.get("HERDR_SOCKET_PATH", str(Path.home() / ".config/herdr/herdr.sock"))
+        path = herdr_socket()  # never the caller's own, which can be another server's
         request = {"id": "workshop", "method": "workspace.move", "params": {"workspace_id": workspace, "insert_index": 0}}
         try:
             with socket.socket(socket.AF_UNIX) as server:
@@ -931,10 +962,10 @@ class Tools:
                 raise
 
     def pane_alive(self, pane: str) -> bool:
-        return subprocess.run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
+        return herdr_run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
 
     def close_pane(self, pane: str) -> None:
-        subprocess.run(["herdr", "pane", "close", pane], capture_output=True)
+        herdr_run(["herdr", "pane", "close", pane], capture_output=True)
 
     def open_review(self, pane: str, work: Path, against: str, reload: bool = False) -> list[dict[str, Any]]:
         """Opens hunk beside the agent, or reuses a review already open, and returns its files."""
@@ -966,10 +997,10 @@ class Tools:
     def mark(self, pane: str, label: str) -> None:
         """The run's state beside its workspace in herdr's sidebar, as the $workshop token. Best effort: a closed workspace is fine."""
         token = ["--token", f"workshop={label}"] if label else ["--clear-token", "workshop"]
-        subprocess.run(["herdr", "workspace", "report-metadata", pane.split(":")[0], "--source", "workshop", *token], capture_output=True)
+        herdr_run(["herdr", "workspace", "report-metadata", pane.split(":")[0], "--source", "workshop", *token], capture_output=True)
 
     def title(self, pane: str, label: str) -> None:
-        subprocess.run(["herdr", "pane", "rename", pane, *([label] if label else ["--clear"])], capture_output=True)
+        herdr_run(["herdr", "pane", "rename", pane, *([label] if label else ["--clear"])], capture_output=True)
 
     def point_review(self, work: Path, pane: str) -> None:
         """Sets the pane hunk sends review comments to. hunkdiff keeps the last agent it saw in a worktree, which can be a pane workshop has closed."""
@@ -997,20 +1028,20 @@ class Tools:
     def notify(self, title: str, body: str) -> None:
         # Best effort: a notification must never stop a run.
         # A click on a notification sent this way does nothing in herdr, so it says how to reach the board.
-        subprocess.run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
+        herdr_run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
 
     def screen(self, pane: str) -> str:
         """What a pane is showing, on one line: usually the prompt that stopped its agent."""
         if not pane:
             return ""
-        done = subprocess.run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
+        done = herdr_run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
         return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())[-300:]
 
     def pane_text(self, pane: str) -> str:
         """All a pane shows, to tell a frozen agent from a moving one: a working Claude's spinner counts the seconds. Empty when it can't be read."""
         if not pane:
             return ""
-        return subprocess.run(["herdr", "pane", "read", pane, "--source", "visible"], capture_output=True, text=True).stdout
+        return herdr_run(["herdr", "pane", "read", pane, "--source", "visible"], capture_output=True, text=True).stdout
 
     def nudge(self, name: str, pane: str, text: str) -> None:
         """Escape first, as a frozen turn takes no prompt, and herdr would see it working already."""
@@ -1022,12 +1053,40 @@ class Tools:
         return system.marked(mark)
 
     def agent_status(self, name: str) -> str:
-        """The agent's status, or "gone" if herdr no longer knows it."""
-        done = subprocess.run(["herdr", "agent", "get", name], capture_output=True, text=True)
+        """The agent's status, or "gone" when herdr says it knows no such agent. Any other failure raises Unanswered, as a run must not end on a lookup that failed."""
+        failure = ""
+        for tried in range(LOOKUP_TRIES):
+            if tried:
+                time.sleep(tried)
+            try:
+                done = herdr_run(["herdr", "agent", "get", name], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                failure = f"herdr agent get ran past {LOOKUP_TIMEOUT} seconds"
+                continue
+            if done.returncode == 0:
+                try:
+                    return json.loads(done.stdout)["result"]["agent"]["agent_status"]
+                except (ValueError, KeyError, TypeError):
+                    failure = f"herdr agent get gave an answer that can't be read: {done.stdout.strip()[:200]}"
+                    continue
+            if _herdr_code(done) == "agent_not_found":
+                return "gone"
+            failure = f"herdr agent get failed: {(done.stderr or done.stdout).strip()[:200]}"
+        raise Unanswered(f"Can't tell whether agent {name} is alive. {failure}")
+
+    def pane_agent_active(self, pane: str) -> bool:
+        """Whether a pane holds an agent that is working or waiting on a person. A finished one is let go of as usual."""
+        done = herdr_run(["herdr", "pane", "get", pane], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
         if done.returncode != 0:
-            return "gone"
-        return json.loads(done.stdout)["result"]["agent"]["agent_status"]
-        return json.loads(done.stdout)["result"]["agent"]["agent_status"]
+            if _herdr_code(done) == "pane_not_found":
+                return False
+            raise Unanswered(f"Can't tell whether pane {pane} holds a live agent. herdr pane get failed: {(done.stderr or done.stdout).strip()[:200]}")
+        try:
+            pane_info = json.loads(done.stdout)["result"]["pane"]
+            status = pane_info.get("agent_status") if pane_info.get("agent") else None
+        except (ValueError, KeyError, TypeError, AttributeError) as bad:
+            raise Unanswered(f"Can't tell whether pane {pane} holds a live agent. herdr pane get gave an answer that can't be read: {bad}") from bad
+        return status in ("working", "blocked")
 
     def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path) -> None:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
@@ -1105,6 +1164,19 @@ class Tools:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
         return cost.unread(cost.transcripts(work), since)
 
+    def scratchpads(self, work: Path, files: Path) -> list[str]:
+        """The scratchpads of the sessions in this checkout that were given the run's folder."""
+        return cost.scratchpads(cost.transcripts(work), files)
+
+    def remove_scratchpad(self, where: str) -> subprocess.Popen[bytes] | None:
+        """Moves a scratchpad aside, so it's gone at once, and deletes it in the background: one can hold 300,000 files, and a tick holds the lock."""
+        path = scratchpad_under(where)
+        if not path.is_dir():
+            return None  # an earlier sweep took it
+        aside = path.with_name(f"{path.name}.removing-{uuid.uuid4().hex[:8]}")
+        path.rename(aside)
+        return subprocess.Popen(["rm", "-rf", "--", str(aside)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
     def talk(self, pane: str, files: Path, text: str) -> None:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
@@ -1158,6 +1230,18 @@ class Tools:
                     mode, _, blob = facts.split()
                     run("git", "update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip(), missing
+
+    def with_files(self, work: Path, tree: str, files: dict[str, str]) -> str:
+        """The tree with these files written into it, by path and content."""
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", tree, cwd=work, env=index)
+            for path, content in files.items():
+                copy = Path(folder) / "copy"
+                copy.write_text(content, encoding="utf-8")
+                blob = run("git", "hash-object", "-w", "--no-filters", str(copy), cwd=work).strip()
+                run("git", "update-index", "--add", "--replace", "--cacheinfo", f"100644,{blob},{path}", cwd=work, env=index)
+            return run("git", "write-tree", cwd=work, env=index).strip()
 
     def in_the_way(self, work: Path, head: str, base: str) -> list[str]:
         """The files on disk that laying base over head would overwrite or delete, and head doesn't hold as they are, so nothing could put them back."""
@@ -1465,6 +1549,18 @@ class Tools:
     def tip(self, work: Path, branch: str) -> str:
         run("git", "fetch", "origin", branch, cwd=work)
         return run("git", "rev-parse", f"origin/{branch}", cwd=work).strip()
+
+    def same_work(self, work: Path, was: str, now: str, base: str, sat: tuple[str, ...] = ()) -> bool:
+        """Whether a branch at `now` is what `was` becomes once it sits on what `now` sits on: its old work replayed there gives the files of `now`. A move, or taking in what it sat on, passes; more work, an edit put elsewhere, or a conflict doesn't. What a commit sat on is the nearest of the merge base with the base and the `sat` commits that are its ancestors. The base is fetched first, as a look may run before anything else has. Needs git 2.40 for `--merge-base`."""
+        run("git", "fetch", "origin", base, cwd=work)
+
+        def under(commit: str) -> str:
+            found = [run("git", "merge-base", f"origin/{base}", commit, cwd=work).strip()]
+            found += [c for c in sat if c and c != commit and subprocess.run(["git", "merge-base", "--is-ancestor", c, commit], cwd=work, capture_output=True).returncode == 0]
+            return min(found, key=lambda c: int(run("git", "rev-list", "--count", f"{c}..{commit}", cwd=work)))
+
+        replayed = subprocess.run(["git", "merge-tree", "--write-tree", f"--merge-base={under(was)}", under(now), was], cwd=work, capture_output=True, text=True)
+        return replayed.returncode == 0 and replayed.stdout.split()[0] == run("git", "rev-parse", f"{now}^{{tree}}", cwd=work).strip()
 
     def move_onto(self, work: Path, base: str, old: str) -> None:
         """The commits after old, replayed onto the base. A conflict leaves the branch as it was."""

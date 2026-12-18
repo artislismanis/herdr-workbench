@@ -6,10 +6,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import workstreams
+from . import where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, pr_text, template_headings
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, outside_plan, pr_text, template_headings
+from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
 from .engine_landing import Landing
@@ -24,7 +25,7 @@ from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .review import decisions
-from .shell import Offline
+from .shell import Offline, Unanswered
 from .sources import Source
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
@@ -32,7 +33,7 @@ from .tools import CommitRefused, Tools, slug
 
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
-class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof):
+class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
     def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
         self.keeps_adrs = keeps_adrs  # the repo's `decisions` key: a glossary and ADRs, not workflow.md's standing decisions
@@ -73,6 +74,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if old:
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
+            run.brief_changed = old.brief_changed  # work sent back reads the brief again
             run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
@@ -97,6 +99,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             workstreams.stacked(self.store, run)  # before its first brief
         self._close_findings(run, "the run was restarted")
         self._keep_earlier(self.store.files(run) / FINDINGS)  # a new claim settles nothing from the last
+        self._keep_earlier(self.store.files(run) / FINDING_TESTS)  # nor holds it to the last one's tests
+        self._keep_earlier(self.store.files(run) / FINDING_TESTS_REPORT)
+        self._forget_copies(run)
         if old and below and below != old.below and run.worktree:
             self._write_brief(run)  # its branch starts from somewhere new
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
@@ -115,7 +120,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 break
             run.wake_at = 0.0
             # A proof that stopped partway may have left the base's files, so they go back before anything reads them.
-            if run.proof_laid and run.phase != "proof-base" and run.worktree and Path(run.worktree).is_dir():
+            if run.proof_laid and not run.phase.startswith("proof-") and run.worktree and Path(run.worktree).is_dir():
                 try:
                     self._restore_proof(run)
                 except STOPS as stop:
@@ -172,6 +177,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._draft_pr(run)
             except Park as stop:
                 self._stopped(run, step, str(stop))
+            except Unanswered as stop:  # herdr gave no answer, which isn't a death: the run stays as it was, and the next tick asks again
+                self.store.event(run, "unanswered", step=step["id"], reason=str(stop))
+                break
             except Offline as stop:
                 if self._repeats_nothing(run, step):
                     self.store.event(run, "offline", step=step["id"], reason=str(stop))  # the next tick tries again
@@ -202,6 +210,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def save(self, run: Run) -> None:
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
         self.store.save(run)
+        where.write(self.store.files(run), run)
         self.show(run)
 
     def show(self, run: Run) -> None:
@@ -289,6 +298,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         back = target < run.index_of(step["id"])
         if back:
             self.store.event(run, "sent_back", step=rule["goto"], by=step["id"], verdict=verdict)
+            run.reworking = [step["id"], rule["goto"], str(run.loops.get(step["id"], 0))]
         # Sent back, the step is told who sent it and where its findings are, unless the rule names its own prompt.
         run.next_prompt, run.sent_back = rule.get("prompt") or ("fix.md" if back else ""), step["id"] if back else ""
 
@@ -331,8 +341,22 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             reports = [self._report(run, s) for s in run.pipeline["steps"] if s.get("publish") == "pr"]
             body = body or (reports[0].read_text(encoding="utf-8") if reports and reports[0].exists() else f"Delivers {ticket.key}.")
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, body)
+        if run.pr != run.counted_pr:  # a round of rework keeps its PR, a closed one is replaced by a new one
+            self._count_outside_plan(run, work)
+            run.counted_pr = run.pr
         self.store.event(run, "step", step=run.current["id"], state="done", pr=run.pr)
         run.step, run.phase = run.step + 1, ""
+
+    def _count_outside_plan(self, run: Run, work: Path) -> None:
+        """For a split's part, how many files its PR changes beyond the ones its design talk gave it. Only a measure, so a failure never stops the PR."""
+        try:
+            if (owned := workstreams.planned(self.store, run.repo, run.key)) is None:
+                return
+            outside = outside_plan([path for path, _, _ in self.tools.changed_lines(work, run.base)], owned)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"files outside the plan: {failed}")
+            return
+        self.store.event(run, "files_outside_plan", outside=outside)
 
     def _push(self, run: Run, work: Path) -> None:
         """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""

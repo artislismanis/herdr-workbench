@@ -13,6 +13,7 @@ on:
       - "plugins/workshop/workshop/prompts/contract.md"
       - "plugins/workshop/workshop/prompts/asking.md"
       - "plugins/workshop/workshop/prompts/decision.md"
+      - "plugins/workshop/workshop/where.py"
       - "plugins/workshop/standards.md"
       - "plugins/workshop/evals/walk/**"
       - "plugins/workshop/evals/implement/fixture/**"

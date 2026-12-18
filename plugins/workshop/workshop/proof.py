@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
-from .review import section
+from .review import finding_blocks, findings, section
 from .shadow import is_test
 
 STATUSES = ("pass", "fail", "unverified")
@@ -54,8 +54,23 @@ def criteria(text: str) -> list[dict[str, str]] | None:
 
 def regression(text: str) -> tuple[str, list[str]] | None:
     """The test and the files to lay over the base, from `## Regression test`. None unless both are there."""
+    return _named_test(section(text, "regression test"))
+
+
+def finding_tests(text: str) -> dict[str, tuple[str, list[str]]]:
+    """The test each blocking finding names, by id, in the same two lines. Other kinds hand none on."""
+    blocks_of = finding_blocks(text)
+    return {finding["id"]: found for finding in findings(text) or [] if finding["kind"] == "blocking" and (found := _named_test(blocks_of[finding["id"]].splitlines()))}
+
+
+def disputed(text: str) -> set[str]:
+    """The ids of the findings listed under `## Disputed`."""
+    return {match[1].upper() for line in section(text, "disputed") if (match := re.match(r"^[-*\s]*(F\d+)\b", line, re.IGNORECASE))}
+
+
+def _named_test(lines: list[str]) -> tuple[str, list[str]] | None:
     said = {}
-    for line in section(text, "regression test"):
+    for line in lines:
         if match := re.match(r"^[-*\s]*\**(Test|Files)\**\s*:\**\s*(.+?)\s*$", line):
             said[match[1]] = match[2]
     test = said.get("Test", "").strip("`")

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.proof import bug_flag, criteria, regression, table_problems, weakenings  # noqa: E402
+from workshop.proof import bug_flag, criteria, finding_tests, regression, table_problems, weakenings  # noqa: E402
 
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
 
@@ -16,6 +16,13 @@ SKIP, XIT = "it.skip", "xit"
 
 def report(rows):
     return f"Changed it.\n\n## Acceptance criteria\n\n{HEAD}{rows}\n\n## How to revert\n\nRevert the squash commit.\n"
+
+
+class FindingTests(unittest.TestCase):
+    def test_reads_each_blocking_findings_test_and_no_other_kinds(self):
+        named = "Test: tests/test_a.py::test_x\nFiles: `./tests/test_a.py`\n\n"
+        text = f"## Findings\n\n### F1 blocking: Lost\n\nIn a.py:1.\n\n{named}### F2 note: Name\n\n{named}VERDICT: CHANGES_NEEDED\n"
+        self.assertEqual(finding_tests(text), {"F1": ("tests/test_a.py::test_x", ["tests/test_a.py"])})
 
 
 class Criteria(unittest.TestCase):

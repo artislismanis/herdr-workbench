@@ -36,7 +36,7 @@ REPO, SLUG = "widgets", "acme/widgets"
 HEAD = "1" * 40  # what the stand-in checkout is at, so a cassette's headRefOid can match it
 SETTLE_TRIES = 30
 # The GitHub-facing methods are the real ones, so the engine's own gh calls reach the shim. herdr, wt, git and the agents stay FakeTools'.
-REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks")
+REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks", "read_file")
 
 
 class ReplayTools(FakeTools):
@@ -48,6 +48,7 @@ class ReplayTools(FakeTools):
         self.scripts: dict[str, dict[str, list[Any]]] = {}  # by ticket key, then step
         self.doing: dict[str, tuple[Path, str]] = {}  # by agent: the run folder and step of its last step prompt
         self.said: dict[str, list[str]] = {}  # by ticket key
+        self.exits: list[int] = []  # what each of the repo's commands ends with, in turn
 
     def prompt(self, name: str, text: str) -> None:
         super().prompt(name, text)
@@ -61,8 +62,16 @@ class ReplayTools(FakeTools):
         if files is None:  # still working
             return
         for file, content in files.items():
-            (folder / file).write_text(content, encoding="utf-8")
+            path = self.work / file.removeprefix("checkout/") if file.startswith("checkout/") else folder / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
         self.statuses[name] = "idle"
+
+    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, *rest: Any, **how: Any) -> int:
+        pid = super().start_command(command, work, output, finished, *rest, **how)
+        output.write_text(f"ran {command}\n", encoding="utf-8")
+        finished.write_text(f"{self.exits.pop(0)}\n", encoding="utf-8")  # a command the case didn't script breaks it
+        return pid
 
 
     # The stand-in checkout is also what its base has, so what one run commits is there for the next, as after a merge.
@@ -174,24 +183,30 @@ class Case:
         key, url = action["start"], action.get("fix", "")
         self.sources[key] = self.tickets.get(key) or FakeSource()
         self.tools.scripts[key] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
+        self.tools.exits = list(action.get("exits", []))
         pipeline = load("fix-ci" if url else action.get("pipeline", "ticket"))
         if only := action.get("steps"):
             pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] in only]}
-        self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url)))
+        self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url), commands=action.get("commands")))
 
     def seed(self, seed: dict[str, Any]) -> None:
-        """A workstream whose first part has merged, as the engine would have left it: the record, a run for each ticket and the merged event. The pass has been running since long ago."""
+        """A workstream whose first part has merged, or whose lower layer has new work, as the engine would have left it: the record, a run for each ticket and the merged or restacked event. The pass has been running since long ago."""
         self.board, self.record = Board(seed["bodies"]), f"{REPO}--{seed['tickets'][0][0]}"
         workstreams.split(self.engine.store, REPO, [(key, after) for key, after in seed["tickets"]], seed["design"])
         reconcile.write_state(self.engine, {"since": "2000-01-01T00:00:00Z"})
+        moved = seed.get("moved")  # the PR of a layer got new work, and the layer above moved onto it
+        landed = seed.get("merged") or moved["layer"]
         for key, _ in seed["tickets"]:
             self.sources[key] = self.board
-            run = Run(repo=REPO, key=key, repo_path=str(self.root / "checkout"), base="main", pipeline=load("ticket"), pr="https://github.com/acme/widgets/pull/1" if key == seed["merged"] else "")
-            if key == seed["merged"]:
-                run.merged_by = "someone"
+            run = Run(repo=REPO, key=key, repo_path=str(self.root / "checkout"), base="main", pipeline=load("ticket"), pr="https://github.com/acme/widgets/pull/1" if key == landed else "", below=moved["layer"] if moved and key == moved["above"] else "")
+            if key == landed:
+                run.merged_by = "someone" if "merged" in seed else ""
                 for name, text in seed["reports"].items():
                     (self.engine.store.files(run) / name).write_text(text, encoding="utf-8")
-                self.engine.store.event(run, "merged", by="someone", approved=True)
+                if "merged" in seed:
+                    self.engine.store.event(run, "merged", by="someone", approved=True)
+            if moved and key == moved["above"]:
+                self.engine.store.event(run, "restacked", onto=f"workshop/{moved['layer'].lower()}", below=moved["layer"], was="a1", now="a2", merged=False, head="b2")
             self.engine.save(run)
 
     def reconcile(self, action: dict[str, Any]) -> None:
@@ -271,6 +286,13 @@ class Case:
                         found = path.read_text(encoding="utf-8") if path.exists() else None
                         if (found is not None) if holds is None else (found is None or holds not in found):
                             wrong.append(f"{key} {name}: wanted {'no file' if holds is None else repr(holds)}, got {found!r}")
+                    continue
+                if what == "checkout":  # what workshop would commit
+                    for name, holds in want.items():
+                        path = self.tools.work / name
+                        found = path.read_text(encoding="utf-8") if path.is_file() else None
+                        if found is None or holds not in found:
+                            wrong.append(f"{key} checkout {name}: wanted {holds!r}, got {found!r}")
                     continue
                 if what == "worktree":  # what the stand-in checkout holds
                     for name, holds in want.items():

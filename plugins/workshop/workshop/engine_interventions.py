@@ -10,6 +10,7 @@ from .engine_base import MOVED, OTHERS, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FIL
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
+from .shell import Unanswered
 from .store import Run, run_fields
 
 
@@ -32,7 +33,12 @@ class Interventions:
     def answered_prompt(self, run: Run) -> Run:
         """A permission prompt parks the run, and is then answered or blocked in the pane. Once the agent has finished its step, the run goes on by itself."""
         agent = run.step_agent or run.agent
-        if run.status != "parked" or run.phase != "prompted" or not run.reason.startswith(f"Agent {agent} {WAITING}") or self.tools.agent_status(agent) in ("working", "blocked", "gone"):
+        if run.status != "parked" or run.phase != "prompted" or not run.reason.startswith(f"Agent {agent} {WAITING}"):
+            return run
+        try:
+            if self.tools.agent_status(agent) in ("working", "blocked", "gone"):
+                return run
+        except Unanswered:  # no answer isn't a finished agent, so it waits for the next tick
             return run
         self.store.event(run, "unparked", step=run.current["id"] if run.current else "", reason=run.reason)
         return self.resume(run)
@@ -194,9 +200,11 @@ class Interventions:
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         self._post(run, f"Passed {step['id']} by hand. {note}".strip())
         self.store.event(run, "passed", step=step["id"], note=note)
+        run.ended(step["id"], "passed by hand")
         if _sorts_findings(step):
             try:
                 self._record_findings(run, step, "waved", note or "passed by hand")
+                self._forget_tests(run)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         self._keep_guidance(run, note)
@@ -272,6 +280,7 @@ class Interventions:
         run.status, run.landed, run.reason, run.blocked_at, run.your_turn = "done", "dropped", reason, 0.0, False
         self._move(run, "dropped")
         self.save(run)
+        self._sweep_scratchpads(run)  # the worktree stays, but its agents' work is over
         if run.preparing or run.sweeping:
             self._tidy(run)  # it never holds work
         return run
@@ -283,7 +292,10 @@ class Interventions:
         if person:
             self._intervened(run, "resume")
         # A live agent may already have finished its step, so check it before prompting again.
-        alive = run.phase == "prompted" and self.tools.agent_status(run.step_agent or run.agent) != "gone"
+        try:
+            alive = run.phase == "prompted" and self.tools.agent_status(run.step_agent or run.agent) != "gone"
+        except Unanswered:  # no answer isn't a death: the step goes on from where it was, and advance asks again
+            alive = True
         blocked = bool(run.blocked_at)
         run.status, run.reason, run.phase, run.blocked_at = "running", "", run.phase if alive or run.phase == "finished" else "", 0.0
         run.cut_step = ""  # you stepped in, so a later cut-off gets its wait again
@@ -340,6 +352,7 @@ class Interventions:
         self._post(run, f"Rejected. {note}")
         self._note(run, "feedback.md", note)
         self.store.event(run, "rejected", note=note)
+        run.ended(step["id"], "REJECTED")
         self._fresh_rounds(run)  # limits stop agents going round in circles, not a person giving feedback
         self._new_guidance(run)
         run.status, run.reason = "running", ""
@@ -444,6 +457,8 @@ class Interventions:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
                 self.tools.prompt(agent, f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step.")
                 run.started_at = self.clock()
+        except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
+            run.phase = ""
         except STOPS as stop:
             self._park(run, f"{step['id']} failed: {stop}")
         self.save(run)

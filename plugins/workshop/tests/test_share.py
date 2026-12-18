@@ -131,7 +131,10 @@ class Aggregates(unittest.TestCase):
         ]
         found = self.build(log)["splits"]
         self.assertEqual((found["count"], found["parts"], found["spend_usd"], found["wall_minutes"]), (2, spread(2, 3), spread(6.0), spread(180.0)))
-        self.assertEqual(found["files_outside_plan"], "not recorded")
+        self.assertEqual(found["files_outside_plan"], {"n": 0, "median": None, "p90": None, "max": None})  # no part has a count
+        log += [ev("files_outside_plan", 4, 1, key="5", outside=1), ev("files_outside_plan", 4, 1, key="6", outside=2), ev("files_outside_plan", 5, key="7", outside=9)]
+        self.assertEqual(self.build(log)["splits"]["files_outside_plan"], spread(3))  # PR 8 has none, so its split is left out
+        self.assertEqual(self.build(log, since="2026-12-05")["splits"]["files_outside_plan"], {"n": 0, "median": None, "p90": None, "max": None})
 
     def test_shadow_verdicts_against_what_you_did(self):
         def run(key, verdict, *then, source="ticket"):
@@ -220,6 +223,7 @@ NUMBERS = {
     "spent": {"turns": 2, "tokens_in": 10, "tokens_out": 1, "minutes": 1.0, "usd": 1.0},
     "step": {"peak_context": 5},
     "split": {"parts": ["zq-part"]},
+    "files_outside_plan": {"outside": 3},
     "proof": {"hidden_failed": 1},
 }
 

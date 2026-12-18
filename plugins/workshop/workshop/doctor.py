@@ -11,7 +11,7 @@ import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,7 +30,7 @@ from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, on_screen, run, unresolved
 from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, token_env
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
@@ -612,6 +612,36 @@ def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing:
         return Result(title, False, str(stop))
 
 
+FULL = 0.8  # of the inodes or of the space
+
+
+def _tmpfs(folder: Path) -> bool:
+    """Whether the folder sits on a filesystem held in memory, from the mount table. False where it can't be read."""
+    try:
+        mounts = [line.split()[1:3] for line in Path("/proc/self/mounts").read_text(encoding="utf-8").splitlines() if len(line.split()) > 2]
+    except OSError:
+        return False
+    here = str(folder.resolve())
+    held = [(where, kind) for where, kind in mounts if here == where or here.startswith(where.rstrip("/") + "/")]
+    return max(held, default=("", ""), key=lambda found: len(found[0]))[1] == "tmpfs"
+
+
+def temp_space(folder: Path, statvfs: Callable[[Path], os.statvfs_result] = os.statvfs) -> Result:
+    """Warns before temp files fill their filesystem, as they did on 2026-12-17, when /tmp ran out of inodes at 2% of its space and a run's qa failed with 'No space left on device'. A filesystem with no inode count, as some have, is judged by space alone."""
+    name = f"{folder} space"
+    try:
+        found = statvfs(folder)
+    except OSError as unread:
+        return Result(name, True, note=f"skipped: {unread}", skipped=True)
+    inodes = (found.f_files - found.f_ffree) / found.f_files if found.f_files else None
+    space = (found.f_blocks - found.f_bfree) / found.f_blocks if found.f_blocks else None
+    if not any(used is not None and used > FULL for used in (inodes, space)):
+        return Result(name, True)
+    figures = " and ".join(f"{label} {used:.0%} used" for label, used in (("inodes", inodes), ("space", space)) if used is not None)
+    fix = " It is held in memory: set CLAUDE_CODE_TMPDIR in the env of ~/.claude/settings.json to a folder on disk." if _tmpfs(folder) else ""
+    return Result(name, True, note=f"warning: {folder} is over {FULL:.0%} full: {figures}. A run's agents' scratchpads go when it ends, but those of earlier runs stay until you remove them.{fix}")
+
+
 def trusted(path: Path) -> bool:
     """Whether Claude Code trusts the folder, or one above it. Only reads its config."""
     found = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home())) / ".claude.json"
@@ -679,6 +709,7 @@ def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str) -> Re
 
 def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False) -> list[Result]:
     results = [*_tools(), settings_check("your Claude settings", claude_settings())]
+    results += [temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder]
     if token:
         results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))
     if runs:

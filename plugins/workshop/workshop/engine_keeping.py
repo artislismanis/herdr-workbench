@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from . import workstreams
 from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
 from .review import section
 from .rules import FLAKY
@@ -31,20 +32,22 @@ class Keeping:
         merged = bool(below.merged_by)
         onto = below.base if merged else below.branch
         work = Path(run.worktree)
+        layer, was = run.below, run.below_head  # kept for the reconcile look, as a merge replaces `below`
         try:
             tip = self.tools.tip(work, onto)
             if (tip == run.below_head and not merged) or self.tools.tracked_changes(work):
                 return run
             if not self.tools.contains(work, tip):  # a conflict's agent may have moved it already
                 self.tools.move_onto(work, onto, run.below_head)
+            head = self.tools.head(work)
             if run.pr:
                 self._hold_approvals(run.repo, run.key, run.pr)
                 self.tools.force_push(work, run.branch)
-                run.pushed = self.tools.head(work)
+                run.pushed = head
                 if merged:
                     self.tools.retarget(work, run.pr, onto)  # GitHub does it when the branch below is deleted, but not every repo deletes it
         except Conflict:
-            self._resolve(run, onto)
+            self._resolve(run, onto, (layer, was, tip, merged))
             return run
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=str(failed))
@@ -52,9 +55,21 @@ class Keeping:
         if merged:
             run.base, run.below = below.base, below.below
         run.below_head = tip if run.below else ""
-        self.store.event(run, "restacked", onto=onto)
+        self.store.event(run, "restacked", onto=onto, below=layer, was=was, now=tip, merged=merged, head=head)
         self.save(run)
+        if merged and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
+            self._new_start(run)
         return run
+
+    def _new_start(self, run: Run) -> None:
+        """The brief said the branch starts from the one below, which has merged. Only where it starts changes, so it needs no apply."""
+        try:
+            self._write_brief(run)
+        except STOPS as failed:  # the move stands
+            self.store.event(run, "check_failed", reason=f"the brief after the move: {failed}")
+            return
+        run.brief_changed = True
+        self.save(run)
 
     def other_run(self, run: Run) -> bool:
         """Whether another live run is on this one's PR, perhaps in the same checkout."""
@@ -78,7 +93,7 @@ class Keeping:
             if had:
                 self.store.write(APPROVALS, self.store.read(APPROVALS) | {url: entry | {"had": had, "at": self.clock()}})
 
-    def _resolve(self, run: Run, onto: str) -> None:
+    def _resolve(self, run: Run, onto: str, moved: tuple[str, str, str, bool]) -> None:
         """A fresh agent resolves the conflict, as a step slotted in before whatever's next."""
         if sum(s["id"] == "restack" for s in run.pipeline["steps"]) >= RESTACKS:
             self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto origin/{onto} {run.below_head} in {run.worktree}.")
@@ -87,7 +102,7 @@ class Keeping:
         (self.store.files(run) / "onto.md").write_text(f"git fetch origin {onto} && git rebase --onto origin/{onto} {run.below_head}\n", encoding="utf-8")
         run.pipeline["steps"].insert(run.step, dict(RESTACK_STEP))
         run.status, run.phase = "running", ""
-        self.store.event(run, "conflict", onto=onto)
+        self.store.event(run, "conflict", onto=onto, below=moved[0], was=moved[1], now=moved[2], merged=moved[3])
         self.save(run)
 
     def _reach(self, run: Run, place: str) -> None:

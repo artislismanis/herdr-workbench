@@ -21,6 +21,7 @@ from .lead import left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .engine_base import MERGES, MERGING, listed_prs, merge_heads
 from .pipeline import RISKS
+from .where import WHERE
 from .prs import FAILING
 from .review import decisions
 from .shell import ToolError
@@ -190,7 +191,7 @@ class Board:
         return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
     def reports(self, run: Run) -> tuple[str, ...]:
-        found = [p for p in self.store.files(run).iterdir() if p.suffix in (".md", ".json") and not p.name.startswith("prompt-")]
+        found = [p for p in self.store.files(run).iterdir() if p.suffix in (".md", ".json") and not p.name.startswith("prompt-") and p.name != WHERE]
         return tuple(str(p) for p in sorted(found, key=lambda p: p.stat().st_mtime, reverse=True))
 
     def panelled(self, width: int) -> bool:
@@ -247,7 +248,7 @@ class Board:
         now, files = time.time(), self.store.files(run)
         try:
             if step["kind"] in ("command", "proof"):
-                report = hidden.command_file(files, run.phase, "log") if step["kind"] == "proof" else files / files_name(step)
+                report = hidden.command_file(files, run.phase, "log") if run.phase.startswith("proof-") else files / files_name(step)
                 lines = [line for line in report.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
                 return pulse("command", now, report.stat().st_mtime, tuple(clean(line) for line in lines[-3:]), width=width - 8)
             if step["kind"] == "ci":

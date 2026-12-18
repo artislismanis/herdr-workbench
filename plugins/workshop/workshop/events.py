@@ -33,6 +33,7 @@ REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
 STEP = Field("the step's id")
 TICKET = Field("the ticket's key")
+MOVE = {name: Field(meaning, "2026-12-17") for name, meaning in {"below": "the key of the layer it sat on", "was": "the commit of that layer it sat on", "now": "the commit it moved, or tried to move, onto", "merged": "whether that layer had merged"}.items()}
 ONTO = Field("the branch it moved onto, or tried to")
 PROPOSAL = Field("the proposal's number in its run, from 1")
 
@@ -70,7 +71,7 @@ EVENTS = {
     ),
     "claimed_review": Event("2026-11-01", "You showed a review as yours on its PR."),
     "committed": Event("2026-11-29", "Workshop looked at what the branch's commits hold, as it committed or after an agent did.", {"rules": Field("files the branch changes that set rules"), "held": Field("files left uncommitted because they look like secrets: by name, or, from 2026-12-15, by an added line, as `path:line`"), "secrets": Field("files in the branch's commits that look like secrets by name, and, from 2026-12-15, added lines that do, as `path:line`")}, {"checks": Field("files the branch changes that set tests, linting, type checks, coverage or CI", "2026-12-13")}),
-    "conflict": Event("2026-11-23", "Moving a stacked branch hit a conflict, so an agent step was added to resolve it.", {"onto": ONTO}),
+    "conflict": Event("2026-11-23", "Moving a stacked branch hit a conflict, so an agent step was added to resolve it.", {"onto": ONTO, **MOVE}),
     "correction": Event(
         "2026-12-13",
         "A learn sweep's proposal to guard against a recurring mistake was put to you, or you answered it.",
@@ -82,6 +83,7 @@ EVENTS = {
     "deployed": Event("2026-11-01", "A merged PR was first seen in an environment.", {"environment": Field("`preprod` or `prod`")}),
     "discarded": Event("2026-12-01", "A read-only step changed files that were clean before it, so workshop put them back and took its report.", {"step": STEP, "paths": Field("the files put back or removed")}),
     "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
+    "files_outside_plan": Event("2026-12-17", "A split part's PR was opened, with how many of the files its branch changes are outside the files its design talk gave it, as `OWNS:` lines.", {"outside": Field("the count, 0 where all are inside")}),
     "finding": Event(
         "2026-12-13",
         "A finding of a delivery's `ai-review` or `security` step got its outcome. Once a finding in each claim.",
@@ -140,6 +142,7 @@ EVENTS = {
     "hidden_touched": Event("2026-12-17", "An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded.", {"step": Field("the step whose agent did"), "reached": Field("the first line of each call that got through, with its tool"), "refused": Field("the same for each call the settings refused")}),
     "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
     "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
+    "unanswered": Event("2026-12-17", "herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13")}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR."),
@@ -198,7 +201,7 @@ EVENTS = {
         "A new ticket was given a risk as its preparing began.",
         {"risk": Field("`low`, `medium` or `high`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither"), "suggested": Field("the risk suggested to you, empty if none")},
     ),
-    "restacked": Event("2026-11-23", "A stacked branch was moved to follow the one below it.", {"onto": ONTO}),
+    "restacked": Event("2026-11-23", "A stacked branch was moved to follow the one below it.", {"onto": ONTO, **MOVE, "head": Field("the branch's own head after the move", "2026-12-17")}),
     "resumed": Event("2026-10-31", "A parked run was set going again."),
     "retried": Event("2026-10-31", "A stopped step was set to run again.", {"note": NOTE}),
     "review": Event("2026-10-31", "A run's review was loaded into hunk.", {"notes": Field("notes placed on the diff"), "outside": Field("notes that fit no line of it")}),

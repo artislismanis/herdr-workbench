@@ -123,6 +123,10 @@ Moving a stacked branch hit a conflict, so an agent step was added to resolve it
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `onto` | always |  | the branch it moved onto, or tried to |
+| `below` | always | 2026-12-17 | the key of the layer it sat on |
+| `was` | always | 2026-12-17 | the commit of that layer it sat on |
+| `now` | always | 2026-12-17 | the commit it moved, or tried to move, onto |
+| `merged` | always | 2026-12-17 | whether that layer had merged |
 
 ## `correction`
 
@@ -172,6 +176,14 @@ A stopped run was ended without finishing. Since 2026-10-31.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | why, as text |
+
+## `files_outside_plan`
+
+A split part's PR was opened, with how many of the files its branch changes are outside the files its design talk gave it, as `OWNS:` lines. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `outside` | always |  | the count, 0 where all are inside |
 
 ## `finding`
 
@@ -612,6 +624,11 @@ A stacked branch was moved to follow the one below it. Since 2026-11-23.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `onto` | always |  | the branch it moved onto, or tried to |
+| `below` | always | 2026-12-17 | the key of the layer it sat on |
+| `was` | always | 2026-12-17 | the commit of that layer it sat on |
+| `now` | always | 2026-12-17 | the commit it moved, or tried to move, onto |
+| `merged` | always | 2026-12-17 | whether that layer had merged |
+| `head` | always | 2026-12-17 | the branch's own head after the move |
 
 ## `resumed`
 
@@ -815,6 +832,15 @@ The watch stopped answering one thread on a PR. Since 2026-12-04.
 ## `tidied`
 
 A finished run's worktree and workspace were removed. Since 2026-11-01.
+
+## `unanswered`
+
+herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `reason` | always |  | why, as text |
 
 ## `unparked`
 

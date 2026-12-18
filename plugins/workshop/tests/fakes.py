@@ -12,10 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop import shell  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+
+Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
 from workshop.sources import MARKER, Ticket  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import Conflict  # noqa: E402
+from workshop.tools import Conflict, Tools  # noqa: E402
 
 
 class FakeSource:
@@ -171,6 +174,7 @@ class FakeTools:
         self.marked = {}
         self.talks, self.focused = [], ""
         self.behind, self.ci_started = 0, []
+        self.unanswered, self.at_work = set(), set()  # agents whose lookup fails, and panes holding an agent at work
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
         self.copilot_on = True
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
@@ -198,6 +202,11 @@ class FakeTools:
 
     def patch(self, work, before, after):
         return f"diff {before} {after}"
+
+    own_changes = {}  # a commit's own change, by commit: a commit with none listed is its own
+
+    def same_work(self, work, was, now, base, sat=()):
+        return self.own_changes.get(was, was) == self.own_changes.get(now, now)
 
     def refused(self, work, since):
         return list(self.denied)
@@ -287,6 +296,14 @@ class FakeTools:
     def back_to_board(self, pane):
         self.boards.append(pane)
 
+    def scratchpads(self, work, files):
+        return Tools().scratchpads(work, files)  # real, over transcripts a test writes
+
+    def remove_scratchpad(self, where):
+        process = Tools().remove_scratchpad(where)
+        process and process.wait()
+        return process
+
     def rerequest(self, repo, number, also=()):
         self.rerequested.append(f"{repo}#{number}")
         self.also = list(also)
@@ -319,6 +336,9 @@ class FakeTools:
 
     def base_tree(self, work, base, head, files):
         return "base-tree", list(self.missing)
+
+    def with_files(self, work, tree, files):
+        return f"{tree}+{','.join(files)}"
 
     def in_the_way(self, work, head, base):
         return list(self.blocked)
@@ -499,7 +519,12 @@ class FakeTools:
         return list(self.left.get(mark, []))
 
     def agent_status(self, name):
+        if name in self.unanswered:
+            raise Unanswered(f"Can't tell whether agent {name} is alive. herdr agent get failed")
         return self.statuses.get(name, "gone")
+
+    def pane_agent_active(self, pane):
+        return pane in self.at_work
 
     def screen(self, pane):
         return self.screens.get(pane, "")

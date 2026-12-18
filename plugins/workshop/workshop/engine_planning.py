@@ -77,6 +77,11 @@ class Planning:
             self._move(run, "designed")
         if len(parts) > 1:
             self._split(run, source, parts, owned, offered, text)
+        elif step.get("queues") and "section" in step:  # only a talk asked for `PR:` lines can replace an earlier split's lists
+            try:
+                workstreams.drop_owns(self.store, run.repo, run.key.removeprefix("prep-"))  # a talk that ends in one PR replaces the lists an earlier one kept
+            except STOPS as failed:  # only a measure, and the ticket is written
+                self.store.event(run, "check_failed", reason=f"files planned: {failed}")
 
     def _agreed_adrs(self, run: Run, report: Path) -> dict[str, Any]:
         glossary = Path(run.worktree) / adr.GLOSSARY
@@ -177,7 +182,7 @@ class Planning:
             noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
             self._size_part(source, n, key, size, offered)
         blockers = [keys[before - 1] if (before := blocked_by(parts, n)) else "" for n in range(1, len(parts) + 1)]
-        if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design):
+        if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design, {key: owned[n] for n, key in enumerate(keys, 1) if n in owned}):
             self.store.event(run, "check_failed", reason=f"workstream record: the design holds what looks like {kind}, so the record leaves it out")
         getattr(source, "retitle", lambda key, title: None)(run.key, parts[0][0])  # the ticket now builds PR 1 alone, so it takes that name
         rest = ", ".join(f"PR {n} is {key}" for n, key in enumerate(keys[1:], 2))
@@ -356,6 +361,8 @@ class Planning:
             files = self.store.files(run)
             shutil.copyfile(files / "proposals.json", files / "proposals-answered.json")  # what the rework is compared with
             run.revised = True
+            run.ended(step["id"], "guided")
+            run.reworking = [step["id"], step["report"], ""]
             run.step, run.phase = run.index_of(step["report"]), ""
             return
         for number, found in enumerate(proposals, 1):
@@ -363,6 +370,7 @@ class Planning:
                 self._do(run, found)
                 run.applied.append(number)  # so a retry after a failure doesn't repeat it
                 self.save(run)
+        run.ended(step["id"], "settled")
         run.step, run.phase = run.step + 1, ""
 
     def _propose(self, run: Run, proposals: list[dict[str, Any]]) -> None:

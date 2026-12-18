@@ -16,8 +16,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import cost  # noqa: E402
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
@@ -991,6 +992,69 @@ class Quarantined(unittest.TestCase):
         cfg = {"repos": {"md": {"path": "/r", "source": "markdown", "intents": "/r/intents"}}}
         Store(self.runs.parent).note("md", "idea", "quarantined", runs=3, reasons=["a"])
         self.assertEqual(quarantined(cfg, self.runs).note, "md/idea after 3 failed runs: a")
+
+
+class TempSpace(unittest.TestCase):
+    def test_a_transcript_without_the_scratchpad_field_is_a_gap(self):
+        folder = Path(tempfile.mkdtemp())
+        reply = {"type": "assistant", "message": {"id": "m", "model": "x", "usage": {}}}
+        (folder / "s.jsonl").write_text(json.dumps(reply) + "\n", encoding="utf-8")
+        missing, _ = cost.unread(folder, 0)
+        self.assertIn("attachment.snapshot.scratchpadDirectory", missing)
+        note = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"scratchpadDirectory": "/t/claude-1/s/a/scratchpad"}}}
+        (folder / "s.jsonl").write_text("\n".join(json.dumps(e) for e in (reply, note)) + "\n", encoding="utf-8")
+        self.assertNotIn("attachment.snapshot.scratchpadDirectory", cost.unread(folder, 0)[0])
+
+    def space(self, files, ffree, blocks=1000, bfree=900):
+        return temp_space(Path("/tmp"), lambda folder: mock.Mock(f_files=files, f_ffree=ffree, f_blocks=blocks, f_bfree=bfree))
+
+    def test_over_on_inodes_warns_with_both_figures(self):
+        found = self.space(1_000_000, 50_000)
+        self.assertEqual(found.ok, True)
+        self.assertTrue(found.note.startswith("warning:"))
+        self.assertIn("inodes 95% used and space 10% used", found.note)
+
+    def test_over_on_space_warns(self):
+        found = self.space(1_000_000, 900_000, bfree=100)
+        self.assertTrue(found.note.startswith("warning:"))
+        self.assertIn("inodes 10% used and space 90% used", found.note)
+
+    def test_under_both_says_nothing(self):
+        self.assertEqual(self.space(1_000_000, 900_000).note, "")
+
+    def test_a_filesystem_with_no_inode_count_gives_no_warning_and_no_error(self):
+        found = self.space(0, 0)
+        self.assertEqual((found.ok, found.note), (True, ""))
+        self.assertIn("space 90% used", self.space(0, 0, bfree=100).note)
+
+    def test_a_folder_that_cannot_be_read_is_skipped(self):
+        def refuse(folder):
+            raise OSError("no such folder")
+        self.assertTrue(temp_space(Path("/nope"), refuse).skipped)
+
+    def test_a_filesystem_held_in_memory_adds_the_hint_and_one_on_disk_does_not(self):
+        for held, hint in ((True, True), (False, False)):
+            with mock.patch("workshop.doctor._tmpfs", return_value=held):
+                note = self.space(1_000_000, 50_000).note
+            self.assertEqual("CLAUDE_CODE_TMPDIR" in note, hint)
+
+    def test_tmpfs_is_read_from_the_mount_table_by_the_longest_mount_holding_the_folder(self):
+        table = "/dev/sda1 / ext4 rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sdb1 /tmp/disk ext4 rw 0 0\n"
+        with mock.patch.object(Path, "read_text", return_value=table):
+            self.assertTrue(_tmpfs(Path("/tmp")))
+            self.assertTrue(_tmpfs(Path("/tmp/x")))
+            self.assertFalse(_tmpfs(Path("/tmp/disk/x")))
+            self.assertFalse(_tmpfs(Path("/home")))
+        with mock.patch.object(Path, "read_text", side_effect=OSError("none")):
+            self.assertFalse(_tmpfs(Path("/tmp")))
+
+    def test_doctor_checks_the_temp_folders_and_shows_the_warning(self):
+        warned = Result("/tmp space", True, note="warning: /tmp is over 80% full")
+        with mock.patch("workshop.doctor.temp_space", return_value=warned) as checked, mock.patch("workshop.doctor.temp_folder", return_value="/claude-temp"), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._try", side_effect=lambda name, *a: Result(name, True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]):
+            found = doctor({"repos": {"a": {"path": "/a"}}}, launch=False)
+        self.assertIn(warned, found)
+        self.assertIn(Path("/tmp"), [call.args[0] for call in checked.call_args_list])
+        self.assertIn(Path("/claude-temp"), [call.args[0] for call in checked.call_args_list])
 
 
 if __name__ == "__main__":

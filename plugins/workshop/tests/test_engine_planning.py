@@ -171,6 +171,18 @@ class Sweeps(unittest.TestCase):
         self.assertNotIn("five at most", self.tools.prompts[-1][1])
         self.ticket.close.assert_not_called()
 
+    def test_guidance_is_recorded_as_the_decide_gate_ending_and_sending_it_back_to_the_agent(self):
+        run = self.guided()
+        self.assertEqual(run.last, ["decide", "guided"])
+        self.assertIn("decide", run.ran)
+        self.assertEqual(run.reworking, ["decide", "sweep", ""])
+
+    def test_a_settled_decision_is_recorded_as_the_decide_gate_ending(self):
+        run = self.engine.approve(self.swept([self.CLOSE]))
+        self.assertEqual(run.last, ["decide", "settled"])
+        self.assertIn("decide", run.ran)
+        self.assertEqual(run.reworking, [])
+
     def test_what_the_agent_does_with_guidance_goes_ahead_without_asking_again(self):
         run = self.agent_rewrites(self.guided(), [{"action": "comment", "key": "1", "text": "Duplicate of 2", "why": "Asked"}, self.COMMENT])
         self.assertEqual((run.status, run.landed), ("done", "swept"))
@@ -1264,6 +1276,43 @@ class Prepare(unittest.TestCase):
         self.assertEqual(record["design"], "### How\n\nIn three PRs.")
         self.assertEqual(record["tickets"], [{"ticket": "r/7", "after": ""}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": ""}])
         self.assertEqual(record["log"], [])
+
+    def test_a_split_keeps_each_parts_files_and_a_part_with_none_gets_no_key(self):
+        self.splitting()
+        self.design(self.owning(["One", "Two", "Three"], "1 a.py b/", "3 c.py"))
+        self.assertEqual(self.record()["tickets"], [{"ticket": "r/7", "after": "", "owns": ["a.py", "b/"]}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": "r/8", "owns": ["c.py"]}])
+
+    def test_a_later_talk_that_ends_in_one_pr_drops_the_files_the_split_kept(self):
+        self.splitting()
+        self.design(self.owning(["One", "Two"], "1 a.py", "2 b.py"))
+        self.assertEqual(len([t for t in self.record()["tickets"] if t.get("owns")]), 2)
+        self.agree(self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2, restart=True)), "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [None, None])
+
+    def test_a_talk_that_asks_for_no_split_leaves_the_files_a_split_kept(self):
+        self.splitting()
+        self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
+        self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1, restart=True))  # the requirements talk
+        self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [["a.py"], ["b.py"], ["c.py"]])
+
+    def test_a_record_that_cant_be_read_does_not_stop_a_sign_off_in_one_pr(self):
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2)
+        run = self.agree(run)
+        bad = self.engine.store.root / "workstreams" / "other"
+        bad.mkdir(parents=True)
+        (bad / "record.json").write_text("{not json", encoding="utf-8")
+        run = self.agree(run, "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertNotEqual(run.status, "parked")
+        self.assertTrue([e for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files planned")])
+
+    def test_a_split_resumed_part_way_still_keeps_every_parts_files(self):
+        self.splitting(fail_on=2)
+        run = self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
+        self.assertEqual(run.status, "parked")
+        self.assertEqual(self.record().get("tickets"), None)
+        self.ticket.add_part = lambda original, blocker, title, body: "9"
+        self.engine.resume(run)
+        self.assertEqual([t["owns"] for t in self.record()["tickets"]], [["a.py"], ["b.py"], ["c.py"]])
 
     def test_a_resumed_split_lists_each_ticket_once_and_keeps_the_log(self):
         self.splitting()
