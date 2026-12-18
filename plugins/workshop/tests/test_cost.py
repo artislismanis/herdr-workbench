@@ -446,7 +446,8 @@ class Unread(unittest.TestCase):
         return [turn, ran, {"type": "queue-operation", "operation": "enqueue", "content": notice("b1")}]
 
     def unread(self, lines, since=0):
-        (self.folder / "s.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+        env = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"scratchpadDirectory": "/tmp/claude-1/s/a/scratchpad"}}}  # the note cleanup reads, which every launch writes
+        (self.folder / "s.jsonl").write_text("\n".join(map(json.dumps, [env, *lines])), encoding="utf-8")
         return cost.unread(self.folder, since)
 
     def renamed(self, old, new):

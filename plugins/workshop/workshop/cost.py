@@ -35,6 +35,22 @@ def transcripts(work: Path) -> Path:
     return config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(work))
 
 
+def snapshots(path: Path) -> list[dict[str, Any]]:
+    """The environment notes in a transcript: where the session ran, the folders it was given with --add-dir, and its scratchpad. Claude Code's own fields, so doctor checks they're still there."""
+    found = (fields(entry.get("attachment")) for entry in entries(path))
+    return [fields(note.get("snapshot")) for note in found if note.get("type") == "environment"]
+
+
+def scratchpads(folder: Path, files: Path) -> list[str]:
+    """Each scratchpad named by a session in these transcripts that was given this run's folder. Any snapshot counts, as a resume drops --add-dir, so a later one may lack the folder while the session is still the run's. Untrusted: a transcript is written while an agent can run Bash."""
+    found: list[str] = []
+    for path in sorted(folder.glob("*.jsonl")):
+        notes = snapshots(path)
+        if any(str(files) in (given if isinstance(given := note.get("additionalWorkingDirectories"), list) else []) for note in notes):
+            found += [where for note in notes if isinstance(where := note.get("scratchpadDirectory"), str) and where and where not in found]
+    return found
+
+
 TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
 
 
@@ -279,6 +295,8 @@ def unread(folder: Path, since: float) -> tuple[list[str], list[str]]:
     gone += [NOTICE_LIMIT] if refused and not told else []
     untried = [] if refused else [*LIMIT, NOTICE_LIMIT]
     missing = [name for name in TURN if not any(holds(entry, name) for entry in replies)]
+    if not any("scratchpadDirectory" in note for path in paths for note in snapshots(path)):  # cleanup finds a run's scratchpads by it
+        missing.append("attachment.snapshot.scratchpadDirectory")
     if not any(True for path in paths for _ in turns(path)):
         missing.insert(0, "timestamp")
     blocks = [(entry, block) for entry in lines for content in [fields(entry.get("message")).get("content")] if isinstance(content, list) for block in map(fields, content)]
