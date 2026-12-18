@@ -194,6 +194,7 @@ class Interventions:
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         self._post(run, f"Passed {step['id']} by hand. {note}".strip())
         self.store.event(run, "passed", step=step["id"], note=note)
+        run.ended(step["id"], "passed by hand")
         if _sorts_findings(step):
             try:
                 self._record_findings(run, step, "waved", note or "passed by hand")
@@ -341,6 +342,7 @@ class Interventions:
         self._post(run, f"Rejected. {note}")
         self._note(run, "feedback.md", note)
         self.store.event(run, "rejected", note=note)
+        run.ended(step["id"], "REJECTED")
         self._fresh_rounds(run)  # limits stop agents going round in circles, not a person giving feedback
         self._new_guidance(run)
         run.status, run.reason = "running", ""

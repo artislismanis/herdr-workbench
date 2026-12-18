@@ -356,6 +356,8 @@ class Planning:
             files = self.store.files(run)
             shutil.copyfile(files / "proposals.json", files / "proposals-answered.json")  # what the rework is compared with
             run.revised = True
+            run.ended(step["id"], "guided")
+            run.reworking = [step["id"], step["report"], ""]
             run.step, run.phase = run.index_of(step["report"]), ""
             return
         for number, found in enumerate(proposals, 1):
@@ -363,6 +365,7 @@ class Planning:
                 self._do(run, found)
                 run.applied.append(number)  # so a retry after a failure doesn't repeat it
                 self.save(run)
+        run.ended(step["id"], "settled")
         run.step, run.phase = run.step + 1, ""
 
     def _propose(self, run: Run, proposals: list[dict[str, Any]]) -> None:
