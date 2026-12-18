@@ -8,9 +8,10 @@ from typing import Any
 from . import lead, leaks, workstreams
 from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
+from .pipeline import SECTIONS
 from .review import section
 from .shell import ToolError
-from .sources import make_source, summary_of, wiki
+from .sources import HEADING, ORIGINAL, make_source, summary_of, wiki
 from .store import Run, now
 from .tools import UsageLimit
 
@@ -122,7 +123,7 @@ def run_of(engine: Engine, repo: str, key: str) -> Run | None:
     return engine.store.load(repo, name) if name else None
 
 
-DESIGN_SECTION = re.compile(r"^(?:## |h2\. )Design[ \t]*$.*?(?=^(?:#{1,2} |h[12]\. )|\Z)", re.MULTILINE | re.DOTALL)  # the heading to the next one of its level or higher, in Markdown or Jira's wiki markup
+DESIGN_SECTION = re.compile(rf"^{HEADING}Design[ \t]*$.*?(?=^{HEADING}(?:{'|'.join(s for s in SECTIONS if s != 'Design')}|{ORIGINAL})[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)  # the heading to the next one sign-off writes, as a numbered list or a code comment holds lines that look like headings
 
 
 def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: dict[str, Any], landed: str, original: bool = False) -> str:
