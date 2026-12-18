@@ -334,10 +334,17 @@ class Steps:
         report = self._report(run, step)
         finished, checked = report.with_suffix(".exit"), report.with_suffix(".preflight")
         qa = step["id"] == "qa"
+        if run.phase.startswith("proof-"):
+            self._finding_tests(run, step)
+            return
         if run.phase == "":
             if qa and run.on_a_pr and not run.reviewing and self._block_weakened(run, step):
                 return
             if not run.commands.get(step["id"]):
+                if qa and self._tests_due(run):
+                    self.store.event(run, "step", step=step["id"], state="running")
+                    self._finding_tests(run, step)
+                    return
                 self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
                 run.step += 1
                 return
@@ -376,6 +383,10 @@ class Steps:
         where = f"See {report}."
         if self._changed_by_qa(run, step, report):
             verdict, where = "FAILED", f"It {CHANGED}. {where}"
+        if qa and verdict == "PASS" and self._tests_due(run):  # the step's verdict is theirs
+            run.qa_failed_tree = ""
+            self._finding_tests(run, step)
+            return
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         run.qa_failed_tree = run.qa_tree if verdict == "FAILED" else ""
         if verdict == "PASS":
@@ -533,6 +544,9 @@ class Steps:
             text = text + workstreams.BRIEF_CHANGED
             run.brief_changed = bool(step.get("fresh") and len(own) > 1)  # where the run's own agent has more steps to take, such as fixes sent back to it, a fresh reviewer doesn't use the line up
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
+        text = text.replace("{tests}", self._asked_tests(run) if "{tests}" in text else "")  # before the fills, as it has marks of its own
+        if run.sent_back and not step.get("read_only") and _sorts_findings(sender):
+            text += self._told_tests(run)
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
@@ -734,6 +748,7 @@ class Steps:
             self._enqueue(run, report.read_text(encoding="utf-8"))
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
+            self._hand_on_tests(run, step, verdict)
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again

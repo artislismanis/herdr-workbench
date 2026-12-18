@@ -198,6 +198,7 @@ class Interventions:
         if _sorts_findings(step):
             try:
                 self._record_findings(run, step, "waved", note or "passed by hand")
+                self._forget_tests(run)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         self._keep_guidance(run, note)
@@ -273,6 +274,7 @@ class Interventions:
         run.status, run.landed, run.reason, run.blocked_at, run.your_turn = "done", "dropped", reason, 0.0, False
         self._move(run, "dropped")
         self.save(run)
+        self._sweep_scratchpads(run)  # the worktree stays, but its agents' work is over
         if run.preparing or run.sweeping:
             self._tidy(run)  # it never holds work
         return run

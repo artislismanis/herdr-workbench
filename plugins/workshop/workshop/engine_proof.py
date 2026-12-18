@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter, deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -39,11 +40,12 @@ class Proof:
     """
 
     def _proof(self, run: Run, step: dict[str, Any]) -> None:
+        self._guarded(run, lambda: self._proof_ran(run, step) if run.phase else self._start_proof(run, step))
+
+    def _guarded(self, run: Run, act: Callable[[], None]) -> None:
+        """Runs a step that lays files and runs tests, putting the change's files back before any stop."""
         try:
-            if run.phase:
-                self._proof_ran(run, step)
-            else:
-                self._start_proof(run, step)
+            act()
         except (Park, Offline, *STOPS) as stop:
             # Back to the change's files before anyone is asked, as a pass or a drop would leave them as they are.
             try:
@@ -205,7 +207,8 @@ class Proof:
         """In seconds, for each run."""
         return (step.get("minutes") or self.qa_minutes_for(run) or STEP_TIMEOUT / 60) * 60
 
-    def _proof_ran(self, run: Run, step: dict[str, Any]) -> None:
+    def _test_ended(self, run: Run, step: dict[str, Any]) -> str:
+        """The exit code, or `timeout`, of the test now running, with the change's files back and unchanged. Empty while it runs."""
         files, side = self.store.files(run), run.phase.removeprefix("proof-")
         finished = hidden.command_file(files, run.phase, "exit")
         work = Path(run.worktree)
@@ -214,7 +217,7 @@ class Proof:
         result = _exit_result(finished)
         if not result and alive:
             if self.clock() - run.started_at <= self._proof_limit(run, step):
-                return
+                return ""
             ended = finished.exists()  # looked at before the stop, which can leave a code of its own
             self.tools.stop_command(run.command_pid)
             if not ended:
@@ -222,7 +225,7 @@ class Proof:
                 result = "timeout"
         run.command_pid, run.phase = 0, ""
         # Looked for before the restore writes over them. The raise below restores, as every stop here does.
-        edited = self.tools.kept_edits(work, run.proof_base, run.proof_tree) if side == "base" and run.proof_laid else []
+        edited = self.tools.kept_edits(work, run.proof_base, run.proof_tree) if run.proof_laid else []
         lost = ""
         if edited:
             named = ", ".join(f"{path} (blob {blob})" if blob else f"{path} (gone)" for path, blob in edited)
@@ -230,7 +233,7 @@ class Proof:
         if not result:
             raise Park(f"The proof's {side} run ended without a readable exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.{lost}")
         if edited:
-            raise Park(f"The proof's base run can't be trusted, as the files under it changed. Retry to run it again.{lost}")
+            raise Park(f"The proof's {side} run can't be trusted, as the files under it changed. Retry to run it again.{lost}")
         self._restore_proof(run)
         now = self.tools.proof_snapshot(work)
         if now != run.proof_tree:
@@ -239,6 +242,12 @@ class Proof:
                 f"The proof's {side} run {CHANGED}: {touched}. The files before it are tree {run.proof_tree}, and now {now}. "
                 f"`git diff {run.proof_tree} {now}` shows the changes, `git show {run.proof_tree}:<path> > <path>` restores a file, and delete one that's new."
             )
+        return result
+
+    def _proof_ran(self, run: Run, step: dict[str, Any]) -> None:
+        files, side = self.store.files(run), run.phase.removeprefix("proof-")
+        if not self._test_ended(run, step):
+            return
         if side == "base":
             self._run_test(run, step, "head", run.proof_test)
             return
@@ -278,14 +287,14 @@ class Proof:
         failed = self._hidden_failures(run)
         self._proof_done(run, step, [*problems, *failed], f"{red}, green with the change.", runs=runs, results=results, hidden_failed=len(failed))
 
-    def _run_report(self, run: Run, side: str, result: str) -> str:
+    def _run_report(self, run: Run, side: str, result: str, title: str = "") -> str:
         log = self.store.files(run) / f"proof-{side}.log"
         tail = ""
         if log.exists():
             with log.open(encoding="utf-8", errors="replace") as lines:
                 tail = "".join(deque(lines, TAIL)).rstrip()
         ended = "stopped at its time limit" if result == "timeout" else f"exit code {result}"
-        title = "Base: the change's test files over the base" if side == "base" else "Head: the change"
+        title = title or ("Base: the change's test files over the base" if side == "base" else "Head: the change")
         return f"## {title}\n\n`{run.commands['test']}` with `TEST={run.proof_test}`: {ended}. The full output is in `{log}`.\n\n~~~~\n{tail}\n~~~~"
 
     def _keep_disputed(self, run: Run, step: dict[str, Any]) -> None:
