@@ -10,7 +10,7 @@ from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
 from .review import section
 from .shell import ToolError
-from .sources import make_source, wiki
+from .sources import make_source, summary_of, wiki
 from .store import Run, now
 from .tools import UsageLimit
 
@@ -134,6 +134,8 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
     text = text.split("\n## What the tickets before it agreed\n")[0]
     if (design := record.get("design", "").strip()) and landed not in workstreams.below(record, f"{repo}/{key}"):
         text = text.replace(design, "").replace(wiki(design), "")  # on Jira the description holds the design in wiki markup
+        if summary := summary_of(design):  # sign-off puts the design's summary on the ticket, after the full design is cut, as it is a part of it
+            text = text.replace(summary, "").replace(wiki(summary), "")
     return text
 
 
