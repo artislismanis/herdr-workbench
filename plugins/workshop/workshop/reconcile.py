@@ -122,6 +122,9 @@ def run_of(engine: Engine, repo: str, key: str) -> Run | None:
     return engine.store.load(repo, name) if name else None
 
 
+DESIGN_SECTION = re.compile(r"^(?:## |h2\. )Design[ \t]*$.*?(?=^(?:#{1,2} |h[12]\. )|\Z)", re.MULTILINE | re.DOTALL)  # the heading to the next one of its level or higher, in Markdown or Jira's wiki markup
+
+
 def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: dict[str, Any], landed: str, original: bool = False) -> str:
     """A ticket's brief where its run has one, else its body on the tracker. A part's run may be keyed `prep-<key>`. The original's `prep-` run is the planning round, whose brief predates sign-off, so it reads its body. What the tickets before it agreed is cut, and so is the design unless the ticket builds on the part that landed: the same design sentence would otherwise pass the quote guard for every sibling."""
     text = ""
@@ -131,8 +134,9 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
             break
     else:
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
-    text = text.split("\n## What the tickets before it agreed\n")[0]
+    text = text.replace("\r\n", "\n").split("\n## What the tickets before it agreed\n")[0]  # a web edit on GitHub hands the body back with CRLF
     if (design := record.get("design", "").strip()) and landed not in workstreams.below(record, f"{repo}/{key}"):
+        text = DESIGN_SECTION.sub("", text)  # sign-off writes the design under its own heading, which publish may have cut short
         text = text.replace(design, "").replace(wiki(design), "")  # on Jira the description holds the design in wiki markup
         if summary := summary_of(design):  # sign-off puts the design's summary on the ticket, after the full design is cut, as it is a part of it
             text = text.replace(summary, "").replace(wiki(summary), "")

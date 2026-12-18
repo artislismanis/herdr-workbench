@@ -71,6 +71,7 @@ class Shown(Reconcile):
     def test_the_original_is_matched_by_its_ticket_not_by_its_place_in_the_parts(self):
         # DE-1 has landed, so DE-2 is the first of the parts. Its `prep-` brief must still be read, as it isn't the original.
         self.write("prep-DE-2", brief())
+        self.tracker.bodies["DE-2"] = "See the design."  # so a card can only come from its `prep-` brief, which an index match would skip
         self.merge()
         self.look(self.quoting("repo/DE-2"))
         self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
@@ -92,11 +93,15 @@ class Rewritten(Reconcile):
         self.assertTrue(self.store.load("repo", "DE-2").brief_changed)
 
     def test_an_order_or_scope_entry_rewrites_nothing(self):
-        self.run_of("DE-2")
-        self.interface(ORDER)
-        self.look(NO_ENTRY)
-        self.assertFalse((self.store.files(self.store.load("repo", "DE-2")) / "brief.md").exists())
-        self.assertFalse(self.store.load("repo", "DE-2").brief_changed)
+        for entries in (ORDER, NO_ENTRY):
+            with self.subTest(kind=entries["entries"][0]["kind"]):
+                self.setUp()  # a fresh merge each, as a merge is looked at once
+                self.run_of("DE-2")
+                asked = len(self.tools.asked)
+                self.interface(entries)
+                self.assertEqual(len(self.tools.asked), asked + 1)  # the look ran
+                self.assertFalse((self.store.files(self.store.load("repo", "DE-2")) / "brief.md").exists())
+                self.assertFalse(self.store.load("repo", "DE-2").brief_changed)
 
     def test_a_ticket_not_above_the_landed_one_and_a_landed_ticket_are_left_alone(self):
         self.run_of("DE-3")
