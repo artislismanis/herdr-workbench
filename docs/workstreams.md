@@ -1,6 +1,6 @@
 # Design: keeping a split design or stack aligned as its pieces land
 
-Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the steward in the first build. Layers 1 to 3 are built: the record, reconcile on merge, and reconcile on restack, conflict and a closed layer, with the new brief for the layer above. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Ticket 365.
+Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the workstream lead in the first build. Layers 1 to 3 are built: the record, reconcile on merge, and reconcile on restack, conflict and a closed layer, with the new brief for the layer above. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Ticket 365.
 
 A workstream is one design and the PR-sized tickets or stack layers that build it. Today each build makes its own choices and nothing carries them to the others. #278's later parts (#302, #303) had to rediscover what part 1 decided, and their briefs were fixed by hand. In the Sales Tracker build (13 tickets, two repos, three stacks, known here only from the ticket's account), `DE-1988` changed matching rules, the two tickets above it weren't updated, and four runs deployed over one dev schema.
 
@@ -8,7 +8,7 @@ A workstream is one design and the PR-sized tickets or stack layers that build i
 
 - Keep one record per workstream: the design, the tickets in order and a deviation log.
 - When a part merges or a lower layer moves, one cheap model call reads what changed and proposes notes for the siblings it affects. Nothing reaches a ticket without your go.
-- The workstream steward is layer 4 of the build. The shared notes channel and the resource lock come later.
+- The workstream lead is layer 4 of the build. The shared notes channel and the resource lock come later.
 - **Nothing has exercised this path.** `events.jsonl` holds 0 `split` and 0 `restacked` events, so no merge of a split child or stack layer that workshop filed has been recorded. #278 was split at planning and logged no `split` event. The design rests on code that only unit tests and the free lane have run.
 
 ## What workshop does today
@@ -91,22 +91,22 @@ The numbers 2 and 3 are starting guesses: one wrong sibling is a normal edit, an
 
 The ask appears under Needs you on the board, naming the parent ticket and quoting the entries. **Until you answer, parts not yet started stay unclaimed**, so they don't drift further. Running parts carry on. Your answers are to reopen the design (a design talk on the parent ticket, whose sign-off replaces the record's copy and resets the count) or to keep going, which also resets it.
 
-## The workstream steward
+## The workstream lead
 
-It is called the steward, as "lead" is taken twice. The lead agent (`lead.py`) is automatic, looks once at each stop or question, and spends at most $5 a day by default. The Lead tab is one chat beside the board about every run. The steward is a session you open for one workstream, briefed from the record: it answers questions about the whole design, drafts realignments and proposes sibling edits, all on your go.
+It is called the workstream lead, and it is neither of the two other leads. The lead agent (`lead.py`) is automatic, looks once at each stop or question, and spends at most $5 a day by default. The Lead tab is one chat beside the board about every run. The workstream lead is a session you open for one workstream, briefed from the record: it answers questions about the whole design, drafts realignments and proposes sibling edits, all on your go.
 
 It is in the first build, as layer 4, off by default and turned on per workstream.
 
 - **Briefed from** the design, "Now", the ticket list and the log, read on each start.
-- **Cost.** It is not a run, so neither `max_usd` nor `hold_new` sees it by itself. Its spend is logged as `spent` on the parent ticket under `steward`, and the record carries its own `max_usd`, summed with the same `total` as a run's. It doesn't start while `hold_new` or `hold_steps` holds.
+- **Cost.** It is not a run, so neither `max_usd` nor `hold_new` sees it by itself. Its spend is logged as `spent` on the parent ticket under `workstream-lead`, and the record carries its own `max_usd`, summed with the same `total` as a run's. It doesn't start while `hold_new` or `hold_steps` holds.
 
 | SpaceTerran's idea | When | Why |
 |---|---|---|
 | No state of its own | Now | The record is the state, so it costs nothing extra |
-| Hand over at about 150k tokens, between steps | Later, with the steward | Nothing long-lived exists to hand over yet |
-| One at a time, through a claim | Later, as a plain claim | Two stewards could propose clashing edits |
-| Heartbeat and a watchdog that starts a new one | Never | No merge or check depends on a steward being alive |
-| A short prompt | Later, with the steward | It is read on every start |
+| Hand over at about 150k tokens, between steps | Later, with the workstream lead | Nothing long-lived exists to hand over yet |
+| One at a time, through a claim | Later, as a plain claim | Two workstream leads could propose clashing edits |
+| Heartbeat and a watchdog that starts a new one | Never | No merge or check depends on a workstream lead being alive |
+| A short prompt | Later, with the workstream lead | It is read on every start |
 
 ## Notes channel and the shared lock
 
@@ -138,7 +138,7 @@ The build, as a stack of four, each at most 300 lines. PRs 2 and 3 change what a
 1. **The record.** The `workstreams/` folder, its deny rule and secret check, written by `_split` and by a stacked start, and read by `_write_brief`. Briefs change on both trackers.
 2. **Reconcile on merge.** The `## Others rely on` prompt, the tick pass, the cards with apply or skip, the note on GitHub and Jira, the escalation and the hold on unstarted parts. This is the biggest, and if it passes 300 lines, escalation moves to the next layer.
 3. **Reconcile on restack.** The `restacked`, `conflict` and closed-below cases, and the new brief for the layer above.
-4. **The steward.** As [above](#the-workstream-steward).
+4. **The workstream lead.** As [above](#the-workstream-lead).
 
 Then run one real split or stack through it, as the ticket asks, and record what the log caught and what it wrongly proposed. None has been recorded yet. The notes channel and the lock are later tickets, filed only if that run shows the need.
 
