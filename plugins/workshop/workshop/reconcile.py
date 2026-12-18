@@ -116,21 +116,22 @@ def states(parts: list[tuple[dict[str, Any], Run | None]]) -> str:
     return "\n".join(lines)
 
 
-def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str) -> str:
-    """A ticket's brief where its run has one, which holds the design and what the tickets below changed, else its body on the tracker. A part's run may be keyed `prep-<key>`."""
-    for name in (key, f"prep-{key}"):
+def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, original: bool = False) -> str:
+    """A ticket's brief where its run has one, which holds the design and what the tickets below changed, else its body on the tracker. A part's run may be keyed `prep-<key>`. The original's `prep-` run is the planning round, whose brief predates sign-off, so it reads its body."""
+    for name in (key,) if original else (key, f"prep-{key}"):
         if engine.store.exists(repo, name) and (brief := engine.store.files(engine.store.load(repo, name)) / "brief.md").is_file():
             return brief.read_text(encoding="utf-8")
     return make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
 
 
-def siblings(engine: Engine, cfg: dict[str, Any], parts: list[tuple[dict[str, Any], Run | None]]) -> dict[str, str]:
+def siblings(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], parts: list[tuple[dict[str, Any], Run | None]]) -> dict[str, str]:
     """The text of each open part, as its brief holds it, else as its tracker holds it now. A merged part's text is never read."""
     found = {}
+    first = record["tickets"][0]["ticket"]
     for ticket, run in parts:
         repo, _, key = ticket["ticket"].partition("/")
         if is_open(run):
-            found[ticket["ticket"]] = text_of(engine, cfg, repo, key)[:PART]
+            found[ticket["ticket"]] = text_of(engine, cfg, repo, key, original=ticket["ticket"] == first)[:PART]
     return found
 
 
@@ -149,7 +150,7 @@ def ask(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], how: str, n
     run = engine.store.load(*ref.split("/", 1))
     try:
         parts = others(engine, cfg, record, ref)
-        shown = siblings(engine, cfg, parts)
+        shown = siblings(engine, cfg, record, parts)
     except STOPS as unread:  # nothing was spent, so it isn't looked at yet
         return {"id": id, "landed": ref, "unread": f"reconcile: {unread}"}
     reply, failed = {"result": ""}, ""
