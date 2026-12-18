@@ -76,7 +76,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             return PrepareSource(make_source(run.repo, repo, cfg.get("jira", {})), cfg.get("backlog", {}))
         if run.sweeping:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
-            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined)
+            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""))
         if run.replying:
             return ReplySource(path, repo.get("bots", []))
         if run.fixing:
@@ -179,10 +179,15 @@ def bad_commands(cfg: dict[str, Any]) -> str:
                 return f"repos.{name}.commands.{step} must be a command" + ("" if single else " or a list of commands") + ", none of them empty"
     return ""
 
+def adrs_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("decisions", False) is True
+
 def bad_watch(cfg: dict[str, Any]) -> str:
     for name, repo in cfg.get("repos", {}).items():
         if not isinstance(repo.get("watch", False), bool):
             return f"repos.{name}.watch must be true or false"
+        if not isinstance(repo.get("decisions", False), bool):
+            return f"repos.{name}.decisions must be true or false"
         days = repo.get("watch_days", WATCH_DAYS)
         if isinstance(days, bool) or not isinstance(days, int) or days < 1:
             return f"repos.{name}.watch_days must be a whole number, 1 or more"
@@ -432,7 +437,7 @@ def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> R
         raise Park(f"The {sweep} sweep on {name} is still going, as {going.key}.")
     seen = engine.store.read(SWEEPS)
     entry = seen.setdefault(f"{name}/{sweep}", {})
-    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [])
+    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [], repo.get("sweep_into", ""))
     entry["last"] = engine.clock()  # before it starts, so one that can't doesn't try again every tick
     engine.store.write(SWEEPS, seen)
     key = f"sweep-{sweep}-{time.strftime('%Y%m%d', time.gmtime(engine.clock()))}"

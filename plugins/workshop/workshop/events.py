@@ -37,6 +37,7 @@ ONTO = Field("the branch it moved onto, or tried to")
 PROPOSAL = Field("the proposal's number in its run, from 1")
 
 EVENTS = {
+    "adrs_written": Event("2026-12-16", "Workshop committed the glossary entries and ADRs a ticket's design talk agreed, before its builder started.", {"paths": Field("the files written")}),
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
@@ -136,6 +137,7 @@ EVENTS = {
     ),
     "move_failed": Event("2026-10-31", "The ticket couldn't be moved to match its run.", {"move": Field("where it was to go"), "reason": REASON}, retired={"stage": Field("where it was to go, before `move`")}),
     "not_asked": Event("2026-12-01", "A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved that your guidance had the agent change stops the run instead, and one it added is skipped and listed as left alone.", {"what": Field("what it would have done"), "why": Field("its reason")}, {"decided": Field("your answer, `do` or `guide`, where you had given one", "2026-12-13")}),
+    "hidden_touched": Event("2026-12-17", "An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded.", {"step": Field("the step whose agent did"), "reached": Field("the first line of each call that got through, with its tool"), "refused": Field("the same for each call the settings refused")}),
     "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
     "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13")}),
@@ -178,6 +180,7 @@ EVENTS = {
             "base": Field("the test's exit code over the base, or `timeout`, empty if it didn't run", "2026-12-13"),
             "head": Field("its exit code with the change, or `timeout`, empty if it didn't run", "2026-12-13"),
         },
+        {"hidden_failed": Field("how many hidden acceptance tests failed, 0 where none ran", "2026-12-17")},
     ),
     "queued": Event("2026-11-01", "A talk about a ticket settled its place in the queue, or took it out.", {"place": Field("`out`, or the place agreed as text, counted from 1")}),
     "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
@@ -187,6 +190,8 @@ EVENTS = {
     "report_failed": Event("2026-10-31", "A comment couldn't be posted on the ticket or PR.", {"reason": REASON}),
     "rerequest_failed": Event("2026-11-01", "Asking for another review after your replies failed.", {"reason": REASON}),
     "rerequested": Event("2026-11-01", "Those who asked for changes were asked to review again, after your replies, or on your go along with those a push cost an approval."),
+    "reconciled": Event("2026-12-17", "A part of a workstream merged, and one look at what it changed for the others was settled.", {"entries": Field("the entries it added to the record's log"), "cards": Field("the cards it made for siblings")}),
+    "reconcile_answered": Event("2026-12-17", "You applied or skipped a card that proposes a note for a sibling's ticket. It is logged on the sibling.", {"card": Field("the card's number"), "state": Field("`applied` or `skipped`")}),
     "reopened": Event("2026-12-01", "A merged PR's ticket was seen open again within 14 days, after being seen closed.", {"pr": Field("the PR's URL")}),
     "rated": Event(
         "2026-12-15",
@@ -200,7 +205,7 @@ EVENTS = {
     "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL"), "commit": Field("the first commit that reverts it")}),
     "refused": Event("2026-12-03", "An agent asked a question after the settings refused it a command.", {"step": Field("the step that asked"), "commands": Field("the first line of each refused command")}),
-    "rework": Event("2026-11-22", "Changes agreed in your self-review sent the run back to build."),
+    "rework": Event("2026-11-22", "Your self-review sent the run back: changes you agreed there to build, or `reject --to` to a step you chose."),
     "review_skipped": Event(
         "2026-12-06",
         "A read-only step was skipped, as nothing had changed since it last passed.",
@@ -212,7 +217,7 @@ EVENTS = {
         {"step": STEP, "rule": Field("the rule's name"), "reason": Field("the stop's words, or the names of the flaky checks")},
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check")},
     ),
-    "sent_back": Event("2026-11-08", "A step's verdict sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it"), "verdict": Field("what that step said")}),
+    "sent_back": Event("2026-11-08", "A step's verdict, or your `reject --to`, sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it, the gate you rejected at, or `self-review`"), "verdict": Field("what that step said, `REJECTED` for your no")}),
     "scored": Event(
         "2026-12-14",
         "A scorer graded a sampled delivery. Nothing acts on it.",
@@ -252,7 +257,7 @@ EVENTS = {
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(
         "2026-10-31",
-        "What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
+        "What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
         {
             "step": Field("the step's id, `lead`, `score`, or a chat call's name"),
             "turns": Field("the agent's turns"),

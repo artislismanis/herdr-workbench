@@ -199,7 +199,6 @@ ENVIRONMENTS = {"main": "prod", "master": "prod", "dev": "preprod", "preprod": "
 NO_STEPS = {"none", "n/a", "nothing", "no"}
 CI_SETTLE = 90  # seconds after a push or rerun before the checks count, so ones that haven't registered yet don't read as passed or failed
 READY_POLL = 10  # seconds between looks for a check that marking a draft ready starts, for up to CI_SETTLE
-CI_RERUN_WINDOW = 5 * 60  # seconds after a branch is updated in which each check the approved commit had is waited for. Some only run when a PR is marked ready or labelled, so never rerun
 PROD_CHECK = 30 * 60  # seconds between looks for a preprod merge in prod, as each look fetches and diffs
 CI_MINUTES = 60
 COPILOT_MINUTES = 20
@@ -207,6 +206,8 @@ CI_NONE = 600  # seconds with no checks at all before a delivery counts the repo
 FAILED_CHECKS = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
 PASSED_CHECKS = ("SUCCESS", "NEUTRAL", "SKIPPED")
 CI_LIVE = "ci-live.json"  # the checks as last seen, each with when it got to its state, for the board
+SIDE_FILES = {"proof": ("evidence.md",), "pr-text": (PR_TEXT,), "ci": ("ci.md", CI_LIVE), "copilot": ("copilot-replies-posted.json",)}  # written by or for that step, beside its report
+SELF_REVIEW_FILES = ("rework.md", "rework-plan.md", "pr-context.md")  # your review after the last step writes these
 
 
 def part(line: str) -> tuple[str, str, bool]:
@@ -289,6 +290,17 @@ class Park(Exception):
 
 
 REFUSED = "The settings refused the agent"
+
+
+def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
+    """A sentence for each step whose agent reached the hidden acceptance tests, or was refused them, from the events alone. Never a line of a test."""
+    reached: dict[str, int] = {}
+    refused: dict[str, int] = {}
+    for e in events:
+        if e["type"] == "hidden_touched":
+            reached[e["step"]] = reached.get(e["step"], 0) + len(e["reached"])
+            refused[e["step"]] = refused.get(e["step"], 0) + len(e["refused"])
+    return [f"{step} reached the hidden acceptance tests in {reached[step]} {'call' if reached[step] == 1 else 'calls'}." for step in reached if reached[step]] + [f"{step} tried to reach the hidden acceptance tests, and the settings refused {refused[step]} {'call' if refused[step] == 1 else 'calls'}." for step in refused if refused[step]]
 
 
 def refused_note(denied: list[str], worktree: str) -> str:

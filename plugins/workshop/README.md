@@ -35,7 +35,9 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
+| `workshop reject <key> <note> --to <step>` | [Sends the work back](#sending-work-back) to a step you choose, at a gate or in your self-review |
 | `workshop answers` | Every answer you've given a run, newest first: see [The lead agent](#the-lead-agent) |
+| `workshop reconcile [apply\|skip <number>]` | The notes proposed for the open parts of a workstream when another part merged. `apply` adds the note to the ticket, `skip` leaves it: see [Reconcile on merge](#reconcile-on-merge) |
 | `workshop decisions [go\|no <number>]` | The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](#the-lead-agent) |
 | `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that |
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
@@ -46,7 +48,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop fix-conflict <url>` | Merges the base into your conflicting PR: see Keeping a PR green |
 | `workshop list [--json]` | Ready tickets |
 | `workshop schedule [<every>\|off]` | Shows, sets or stops the tick timer |
-| `workshop stats [--json]` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
+| `workshop stats [--json \| --share [--since <date>]]` | Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost |
 | `workshop reset-auto <repo> <source>` | Starts a source's [auto-approve record](#auto-approve-eligibility) again, such as after a revert. Yours alone: every agent is denied it |
 | `workshop refresh` | Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new |
 | `workshop board` | The board. `prefix+shift+b` in herdr opens it in its own workspace |
@@ -76,7 +78,7 @@ A `decide` run stopped as planned, at a gate, with a question or over its budget
 
 ## Safety
 
-- A ticket runs only if you were the last person to change it, because ticket text steers the agent. Use `--override`, or add the `<label>-override` label yourself, to run one anyway.
+- A ticket runs only if you were the last person to change it, because ticket text steers the agent. Use `--override`, or add the `<label>-override` label yourself, to run one anyway. A `command` source's items always count as someone else's until its entry sets `trusted = true`.
 - A ticket waits while a ticket blocking it is still open: GitHub's "blocked by" or Jira's "is blocked by". On Jira a blocker counts as finished when it's Done, or in a status listed in `[jira] unblocked`.
 - In a repo whose table sets `stack = true`, a ticket with one blocker starts once the PR for that blocker is open. It starts on top of the branch of that PR, and its own PR targets that branch, so its diff holds only its own change. `workshop start` stacks it the same way. With `--restart`, it moves the branch of the run onto that PR, but refuses where the branch holds commits of its own. Each tick moves it onto new commits below, and onto the base once the PR below merges, though not while another run, such as a CI fix, is working or stopped on its PR. A conflict goes to a fresh agent, and waits on you after three. `M` refuses a PR until the one below it has merged. A stack stops at five layers: the sixth ticket waits for the bottom one to merge.
 - Gates are answered only from this command line, so nothing in a ticket can approve one.
@@ -163,6 +165,14 @@ Turning `watch` off ends the watches already going, at the next tick. Turned on 
 - `block_failing_ci = true` under `[review]` takes approving away while CI fails. Unresolved Copilot comments only warn.
 - `copilot = true` under `[review]` adds the `copilot` step to a delivery. It asks Copilot to review the draft and waits up to 20 minutes. Copilot's open threads go back to `implement` once, with `fix-copilot.md`. After the push, workshop replies to each thread with what changed or why not, marked with your `comment_prefix`, and resolves it. A thread with no reply stops the run.
 
+## Sending work back
+
+A rejection goes where the gate's own rule points, which at `approve` is `tasks`. When the plan itself is wrong, or you want another step run again, name it: `workshop reject <key> <note> --to tasks`. It works at a gate, for any step before it, and in self-review on a delivered run, for any step of its pipeline. A gate is no target, and a proposal's no takes no `--to`. On the board, a change you type at a gate asks which step, with the gate's own first, where there's another to choose. The board has no control for it in self-review.
+
+Workshop runs on from that step. Your note goes to `feedback.md`, and the prompts point at it until a step passes. What the later steps wrote, earlier rounds included, is renamed `stale-<n>.<name>` in the run folder, `n` counting your send-backs, so no later step reads it: reports, line notes, PR text and the findings record. A reviewer you send it back to starts over, so its own are renamed too. The next review is a first one. The branch's commits stay. From self-review it counts as a rework: the PR goes back to draft if you'd opened it.
+
+Only `--to` renames anything. The loops that send work to `implement` by themselves, and a plan you agree in self-review, read the round before on purpose.
+
 ## Pipelines
 
 A pipeline is a list of steps, and `steps.toml` says what each step does. Set one per repo with `pipeline = "<name>"`. The shipped ones are in `pipelines/`:
@@ -204,7 +214,7 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
-**Evidence from the running app (off by default).** The `evidence` step goes after `proof`, so no browser is run on a build that `proof` would send back. No shipped pipeline or profile cell has it: list it in a pipeline of your own, or add it to a cell with `insert = { evidence = "proof" }`. A fresh read-only agent starts the app as the repo's README, `CLAUDE.md` and skills say, drives it with Playwright through the bullets or table rows under the plan's `## Done…` heading (or, with none, the rows of the builder's acceptance-criteria table), and saves captures in `captures/` in the run's folder, emptied each round. Its report, `app-evidence.md`, has a row for each criterion that can be seen in the app, and lists the rest as not visible. Workshop reads the rows, not the verdict line: all `shown` goes on; any `not shown` goes back to the builder, counted like other send-backs; any `couldn't run` stops for you, even beside a `not shown`. A criterion left out, or a `shown` row whose capture is missing, is told to the agent once and then stops the run, as does a run with nothing to check. The handover names the captures folder, how many files it holds and each criterion not visible in the app. Nothing is uploaded or posted to GitHub. Playwright and its browser are fetched as needed, and a machine that can't get them stops the run.
+**Evidence from the running app (off by default).** The `evidence` step goes after `proof`, so no browser is run on a build that `proof` would send back. No shipped pipeline or profile cell has it: list it in a pipeline of your own, or add it to a cell with `insert = { evidence = "proof" }`. A fresh read-only agent starts the app as the repo's README, `CLAUDE.md` and skills say, drives it with Playwright through the bullets or table rows under the plan's `## Done…` heading (or, with none, the rows of the builder's acceptance-criteria table), and saves captures in `captures/` in the run's folder, emptied each round. Its report, `app-evidence.md`, has a row for each criterion that can be seen in the app, and lists the rest as not visible. Workshop reads the rows, not the verdict line: all `shown` goes on; any `not shown` goes back to the builder, counted like other send-backs; any `couldn't run` stops for you, even beside a `not shown`. A criterion left out, or a `shown` row whose capture is missing, is told to the agent once and then stops the run, as does a run with nothing to check. A report with every criterion listed as not visible stops the run at once and names them, unless the task list says `Visible in the app: no`, a line the planner is asked for only in a pipeline with this step, and read as the planning step ends. The handover names the captures folder, how many files it holds and each criterion not visible in the app. After the step, workshop stops the run where it changed or created a lockfile git can see (put back in a worktree the run owns), or where a process it started is still running: the stop names each by pid and command, and workshop stops none of them. Processes are found by a variable in the environment of the commands the agent runs, which `nohup`, `setsid` and a double fork keep. Not seen: what a daemon starts for the agent, such as a Docker container or a `tmux` window; a program that moves or clears its environment, as Chromium does (Playwright's browser ends with the script that drives it, which is seen, but one started by itself isn't); and an agent herdr brings back with a bare `claude --resume`. The step needs `fresh = true` and `read_only = true`. Nothing is uploaded or posted to GitHub. Playwright and its browser are fetched as needed, and a machine that can't get them stops the run.
 
 #### A floor for one ticket
 
@@ -417,6 +427,41 @@ The copies stay in the PR as ordinary tests, apart from any at a path git ignore
 
 **The high-risk rubric.** In the high cells, `ai-review` and `security` are also held to a stricter bar. It's the `## High risk` section of the repo's `REVIEW.md`, or where there's none, of workshop's [`rubric-high.md`](rubric-high.md). Like the standards, it's copied into the run's folder, as `rubric.md`, and read from `origin/<base>`, so a change can't relax the rubric it's judged by. Keep the section to what should block a risky change: reviewers in every cell read `REVIEW.md`, high risk or not.
 
+## Glossary and ADRs
+
+A repo can keep what its design talks settle in two reviewed files: `docs/GLOSSARY.md` for terms, and short architecture decision records (ADRs) in `docs/adr/`. It's off by default:
+
+```toml
+[repos.my-repo]
+decisions = true
+```
+
+These are not the standing decisions of `workflow.md`, which `workshop keep`, `workshop decisions` and the lead agent use. The `decisions` key changes none of those.
+
+- **Proposed.** The design talk, the M talk and its [draft](#a-draft-instead-of-the-talk) read what's there, and propose new or changed terms and one ADR for each decision that will outlive the ticket. Your yes to the playback, or your go on the draft, covers them. The requirements talk doesn't, and an S ticket has no talk.
+- **On the ticket.** The agreed text is part of the Design section, under `Glossary and ADRs`. Workshop also keeps its own copy, in `adrs.json` in its state folder, and that copy is what the PR gets, so editing the ticket afterwards changes nothing in the PR. A later design talk on the ticket replaces it. A delivery that finds them in the ticket's Design section but has no copy, such as one on another machine, stops before the builder starts. Copy the entry from that machine's `adrs.json` and retry, or check the text on the ticket and retry, and the builder writes the files from it.
+- **Committed.** Before the builder starts, workshop writes the files and commits them in the delivery's checkout, so they're reviewed with the code. It writes only `docs/GLOSSARY.md` and new files directly under `docs/adr/`, and never through a link. An ADR whose name is already there is left as it is, as is a glossary entry that changed on the base since the talk, and the builder is told to reconcile it. Where a design is split, they go in the first PR, the ticket that had the talk.
+- **Read.** `tasks` gets the glossary and a list of the ADRs with their paths, and reads those that touch what it plans to change. `ai-review` gets the glossary and the ADRs whose paths overlap the change's files, and a change that contradicts one is a blocking finding. Both read them at the base branch, so a change can't rewrite what it's judged by. On a stack that's the base at the bottom, so an ADR not yet merged there isn't listed.
+
+The glossary has one line for each term:
+
+```markdown
+- **Term**: what it means, in a sentence or two
+```
+
+An ADR is `docs/adr/NNNN-short-name.md`, numbered by workshop, in about 20 lines:
+
+```markdown
+# What was decided, as a title
+Paths: the files, folders ending in `/`, or globs it applies to, separated by commas
+Context: why it came up
+Decision: what was chosen
+Alternatives: what was dropped, and why
+Consequences: what follows from it
+```
+
+A proposal out of shape, such as one with no `Paths:` line, one over 25 lines or one with a second heading, stops your yes before anything is written. The reason names it: fix it in the report, then retry. Two deliveries in flight can each take the same next number. Their names differ, so git merges both without a conflict: renumber one when you see it.
+
 ## What an agent is kept from
 
 **What an agent can't do.** Every agent starts with a deny list for what git history can't undo, and what speaks for you:
@@ -436,7 +481,7 @@ The git rules hold after `git -C` and `git -c` too, behind a full path such as `
 
 These rules match a command's text, so they stop mistakes and ordinary injected instructions, not a determined agent. These get past them, among other wordings: `-n` further along a commit, such as `git commit -a -n` or `-an`, `-uf`, `git push origin +branch`, `feature:main`, a bare `git push` while on the base, another shell or option order such as `bash -e -c`, `env git`, a relative path such as `./git`, a script, and a hook an agent writes into its settings, which Claude reloads while it runs. Inside a shell's `-c`, a base push with more of the command after the branch gets past too. `workshop doctor` checks the list on a real launched agent. It also has that agent run a short background command, and fails if its transcript lacks a field that `workshop/cost.py` reads for cost or for work still running, naming it. If the agent runs no background command, doctor says what went unchecked. The fields of Claude Code's usage-limit refusal and of its own "Usage limit reached" notice are only checked on a launch that meets the limit. Stopping a task, background agents and a notice taken up mid-turn are never checked.
 
-In a run with the `acceptance-tests` step, every other step's agent is also refused the `Read` and `Edit` of `hidden-tests/` in the run's folder, and any Bash command that names `hidden-tests`, at launch and on a resume. That covers `cat`, `head`, `grep`, `cp` and an interpreter given the path, however the path is spelled. It also refuses a command that only mentions the name, such as a `grep` of the code for `hidden-tests` or a commit message holding it. A command that reaches the tests without naming the folder still gets past: a glob such as `hidden-*`, `grep -r` or `find` over the run folder, a variable, or a script. A talk beside a stopped run and the Lead tab aren't refused them at all. Only Claude Code's sandbox would close these, and workshop's agents run without it. To check the refusal on a real agent, run `workshop doctor --probe`.
+In a run with the `acceptance-tests` step, every other step's agent is also refused the `Read` and `Edit` of `hidden-tests/` in the run's folder, and any Bash command that names `hidden-tests`, at launch and on a resume. That covers `cat`, `head`, `grep`, `cp` and an interpreter given the path, however the path is spelled. It also refuses a command that only mentions the name, such as a `grep` of the code for `hidden-tests` or a commit message holding it. A command that reaches the tests without naming the folder still gets past: a glob such as `hidden-*`, `grep -r` or `find` over the run folder, a variable, or a script. Workshop doesn't block those, but flags them: after each round of a step, from the tests' being written until proof copies them in, it reads that round's transcripts, and logs a `hidden_touched` event when a call names the folder (in full, with `~` or with `$HOME`) or an output holds a line of a test that isn't in the plan, the brief or the code at the base. The run's card shows it as `Hidden tests:` and so does the handover, saying where a call was refused. It reads no more than that: a call that names the folder some other way is caught only when its output quotes a test, and once proof has copied the tests in, nothing is read, in a rework or a restart too. A talk beside a stopped run and the Lead tab aren't refused them at all. Only Claude Code's sandbox would close these, and workshop's agents run without it. To check the refusal on a real agent, run `workshop doctor --probe`.
 
 ### A token that can't act as you
 
@@ -509,9 +554,13 @@ When a run stops on a question or a problem, the ticket moves to `blocked`. Comm
 
 ### Several sources
 
-A repo takes one `source`, or lists several as `[[repos.<name>.sources]]` tables, never both. Each names its `provider` (`github`, `jira` or `markdown`), and takes what that kind takes on its own, such as `intents`, `label` and `skip_statuses`, falling back to the repo's. A ticket's key is then `<prefix>:<the source's own key>`, such as `gh:301` or `md:dark-mode`, and its branch `workshop/gh-301`. The prefix is `gh`, `jira` or `md` unless the entry sets `prefix`, which two Markdown folders need. Type the whole key to `start` or `prepare` it. An intent file's bare name still finds it, and a bare number or Jira key is refused, as it doesn't say which source. A source's `pipeline` replaces the repo's `pipeline` and profile table for its tickets.
+A repo takes one `source`, or lists several as `[[repos.<name>.sources]]` tables, never both. Each names its `provider` (`github`, `jira`, `markdown` or `command`), and takes what that kind takes on its own, such as `intents`, `label` and `skip_statuses`, falling back to the repo's. A ticket's key is then `<prefix>:<the source's own key>`, such as `gh:301` or `md:dark-mode`, and its branch `workshop/gh-301`. The prefix is `gh`, `jira`, `md` or `cmd` unless the entry sets `prefix`, which two Markdown folders need. Type the whole key to `start` or `prepare` it. An intent file's bare name still finds it, and a bare number or Jira key is refused, as it doesn't say which source. A source's `pipeline` replaces the repo's `pipeline` and profile table for its tickets.
 
-A source that can't be read doesn't stop the others starting work or showing on the board: `status`, the board and `list --json` say why, and `doctor` checks each on its own line. A sweep and `prepare <idea>` file into the first source listed. A sweep stops while any source can't be read, as it might propose a ticket you already have, and so does a talk's queueing, which would otherwise lose that source's places. A bare key is a different ticket from a prefixed one, so finish or drop a repo's runs before you switch it between `source` and `sources`.
+A `command` source turns any script you own into a source, such as a Sentry or Slack export, with `command = ["/full/path/script", "extra", "args"]`. The first part must be a full path or one from `~`, and it's read from your `config.toml` only, so a repo's checkout can't supply one. Workshop runs it without a shell as `<command> list`, `claim <id>` and `close <id>`, each limited to 60 seconds. `list` prints one JSON array of `{"id", "title", "body", "labels"}` objects, where `labels` is optional and any other field is ignored. An `id` is 1 to 64 lower-case letters and digits joined by single hyphens, so map your own ids into that, such as `1712345678.123456` to `1712345678-123456`. Output that isn't that, a repeated id, a non-zero exit or a hang stops that source alone, with an error naming the repo and prefix, and your stderr in it. Every listed item is queued. Workshop saves each item when it claims it, so the script should stop listing it once claimed. `claim` and `close` must be harmless to repeat: `close` runs when the run's PR merges, and a failed one is retried on later ticks. A dropped run leaves the item open. Items can't be prepared, and a sweep can't file into a command source. `doctor` runs `list`, so it runs code from your config.
+
+A command item is other people's words, so it's refused until its own entry sets `trusted = true`, and a `trusted` on the repo doesn't count. Once it's on, an item's text steers the agent as a ticket's does, so only trust a script whose items you'd write yourself. `workshop start <repo> cmd:<id> --override` runs one item anyway.
+
+A source that can't be read doesn't stop the others starting work or showing on the board: `status`, the board and `list --json` say why, and `doctor` checks each on its own line. `prepare <idea>` files into the first source listed, and so does a sweep, unless the repo sets `sweep_into` to a source's prefix, such as `sweep_into = "md"`, to file its proposals there. `doctor` refuses a prefix no source has, and `sweep_into` on a repo with one `source`. A sweep's list of open tickets covers every source, so it doesn't propose what either already has. Every `*.md` at the top of an intent folder is ready to build, but a sweep's proposal is filed in the folder's `held/` subfolder, so a tick leaves it alone until you triage it: move it up into the intent folder to have it built, or move it to `closed/` to decline it. Starting or queueing one by its key (`workshop start`, `p prepare`) moves it up for you. A sweep still lists held proposals, so it doesn't propose them again, and leaves them alone, with no comment on them. A title that gives the name of an intent already there gets a number after it, so nothing is overwritten. A sweep stops while any source can't be read, as it might propose a ticket you already have, and so does a talk's queueing, which would otherwise lose that source's places. A bare key is a different ticket from a prefixed one, so finish or drop a repo's runs before you switch it between `source` and `sources`.
 
 ## Board
 
@@ -578,6 +627,19 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
 
+### Reconcile on merge
+
+A build whose ticket is in a workstream (a split design, or a stack) is asked to add `## Others rely on` to `implement.md`: the names, shapes and behaviours a sibling could rely on. When such a part first merges, the next `tick` makes one model call about it, outside the lock. It reads the design, what the build wrote (`## Decisions I made`, `## Departures`, `## Others rely on`), the PR's changed files and, where there's no `## Others rely on`, its diff cut to a cap, and the text of each open sibling on its tracker.
+
+- It adds log entries to the workstream's record where the build differs from the design: `interface`, `order` or `scope`. The log only grows.
+- It proposes a note for a sibling only where it quotes a sentence of that sibling's ticket that an entry makes wrong. A proposal whose quote isn't in the text it was shown, or that names no entry, is dropped, and so is anything that looks like a secret.
+- You're notified, and `workshop status` counts the cards. `workshop reconcile` shows each with the quote, the change and the log entry. `apply <number>` adds a "Since the design: ..." note under its own heading at the end of the sibling's ticket on GitHub or Jira, naming the merged ticket and PR, and a second apply for the same merge replaces it. The design in the ticket is never rewritten. A sibling with a run that hasn't landed gets its brief written again, and its next prompt says so. A step that's working isn't interrupted. `skip <number>` writes nothing outside workshop's state folder.
+- Only a merge after the pass first ran counts, and each merge is looked at once. A look the usage limit refuses waits for the reset. It waits while `hold_steps` holds. A merge of a ticket in no workstream costs nothing.
+- Cards are in `workstreams/reconcile.json`, which agents can't write. Its spend is logged as `reconcile` on the merged run.
+- `[reconcile]` in `config.toml`: `enabled = false` turns it off, `model` (default `claude-sonnet-5-5`) and `daily_usd` (default 5, as `[lead]`'s) cap it.
+
+Escalation, which asks you to reopen the design after enough deviations, is a later layer.
+
 ### Talk to the lead
 
 `L` on the board opens a Lead tab beside the board, with a Claude session to talk to. Ask it what is going on, what to do next or to fix a stuck run. It reads the state and runs `workshop` commands for you, and asks before it merges, posts or touches preprod or prod. `workshop lead` and the herdr action do the same. A second press goes back to the tab. Closing it loses nothing: the next one picks up the last talk. The first time, Claude asks you to trust the folder.
@@ -620,7 +682,7 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 
 - **Your go carries over** to that update without asking again, only where its parents are exactly the commit that was updated and the base commit merged in. It adds nothing but what has already landed on the base. Any other commit is someone's push, and refuses the merge.
 - **A conflict** is never merged. Run `workshop fix-conflict <url>`, then `M` again at the new head. Where `watch` is on, the next tick starts the fix itself.
-- **It merges** once none of the update's checks is running or failed. Those that start on the update count, and so do the ones the base's rulesets or branch protection require, started or not. Each check the approved commit had is waited for over the first 5 minutes. After that, one that hasn't started and isn't required, such as one that only runs when a PR is marked ready or labelled, doesn't hold the merge. Where the approved commit had checks, it keeps waiting until at least one of them is on the update, however many others are. Where workshop can't read what's required, it waits for every earlier check. The wait is given up after 60 minutes, and you're told. All the other rules of `M` are checked again when it merges.
+- **It merges** once none of the update's checks is running or failed. Those that start on the update count, and so do the ones the base's rulesets or branch protection require, started or not. Once 90 seconds have passed since the update, an earlier check that hasn't started and isn't required, such as one that only runs when a PR is marked ready or labelled, doesn't hold the merge. Where the approved commit had checks, it keeps waiting until at least one of them is on the update, however many others are. Where workshop can't read what's required, it waits for every earlier check. The wait is given up after 60 minutes, and you're told. All the other rules of `M` are checked again when it merges.
 - **It's given up, and you're told,** where a check fails, the checks take over an hour, GitHub doesn't update the branch, someone pushes, or the base has moved again after three updates. A failing PR keeps its red checks for `fix-ci` or the watch.
 - **Where the repo dismisses approvals on a push,** the update costs the PR its approval, so approve it again on GitHub, then `M`. `merge-listed` approves it again itself. A repo with `merge = "admin"` isn't affected.
 - **The checkout of the run** doesn't have GitHub's update until you pull there.
@@ -646,7 +708,7 @@ The `learn` sweep turns what recurs into checks. Workshop, not the agent, works 
 
 Any `sweep-<name>` pipeline works, so a repo can add its own. `learns = true` on its proposing step gathers the rounds and checks what's cited, as for `learn`. What a sweep reaches is set by the repo's table: see [the workflow](../../docs/workflow.md).
 
-A sweep is a run in its own read-only checkout. It proposes tickets to create, close or comment on, then asks about them one at a time, unless there's nothing to say. Nothing changes until you've answered them all. Each one offers do it or skip it, or your own words as guidance. Then a fresh agent acts on your guidance and it all goes ahead, with no second ask unless the agent has a real question. What it writes from your guidance isn't shown to you first. Skipped ones are remembered, so the next sweep won't ask again. Sweeps never add the delivery label, and can't touch a queued ticket or one with a run that's still going. Nor can they touch one that's closed or claimed. The board says what a sweep left alone, and why. On Jira, `[jira]` needs `project` to create and `moves.dropped` to close.
+A sweep is a run in its own read-only checkout. It proposes tickets to create, close or comment on, then asks about them one at a time, unless there's nothing to say. Nothing changes until you've answered them all. Each one offers do it or skip it, or your own words as guidance. Then a fresh agent acts on your guidance and it all goes ahead, with no second ask unless the agent has a real question. What it writes from your guidance isn't shown to you first. Skipped ones are remembered, so the next sweep won't ask again. Sweeps never add the delivery label, and can't touch a queued ticket or one with a run that's still going. Nor can they touch one that's closed or claimed. Queued tickets show in a sweep's list of open tickets, marked as queued, so it doesn't propose them again. The board says what a sweep left alone, and why. On Jira, `[jira]` needs `project` to create and `moves.dropped` to close.
 
 ## Backlog
 
@@ -715,13 +777,15 @@ All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a
 
 The run's detail on the board shows its spend against the budget, and the sidebar shows the spend.
 
+`workshop stats --share [--since <date>]` writes one JSON file of counts, rates, medians and money, to carry from one machine to another, such as from a work instance to the repo where trials are written up. `stats --json` can't be shared, as it names repos and tickets. The file holds no repo names, ticket keys, titles, branches, paths, URLs, people or free text: repos are `repo-1`, `repo-2` and so on, in the order they first appear in the log, and a step, model, sweep or scorer that workshop doesn't ship reads as `other`. It goes in `shares/` under the state folder, named by the day, and its path is printed. A second export on the same day replaces it. `--since` takes a day such as `2026-12-01`, in UTC, and counts that day: a ticket counts when it finished from then on, with all its spend, and stops, send-backs and the like by their own day. A `--since` that isn't a day, or comes without `--share`, is refused. **Read the file through before you share it**: a group with one ticket in it shows that ticket's cost. [docs/field-stats.md](../../docs/field-stats.md) explains each field and lists the exports that write-ups cite. Nothing is sent anywhere.
+
 `workshop stats` also shows:
 
 | Line | What it counts |
 |---|---|
 | First pass | Finished tickets where no step ran twice. A round that stopped to ask you something doesn't count |
 | First pass by the machine | Finished tickets no step sent back on its own verdict, such as `ai-review`, `qa`, `ci` or `copilot`. Your feedback doesn't count against it |
-| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
+| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews, `--to` included. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
 | Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
 | Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
 | Prepare cost by size | For each size, drafted tickets apart from talked ones, how many tickets, what preparing one cost on average, the size and risk reads included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |

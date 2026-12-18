@@ -61,6 +61,13 @@ class Several(unittest.TestCase):
         self.assertTrue((self.intents / "done" / "dark-mode.md").exists())
         self.github["move"].assert_called_with("7", "merged")
 
+    def test_a_note_goes_to_the_source_the_key_names(self):
+        with mock.patch.object(GitHubSource, "note", create=True) as note:
+            make_source("r", self.repo, {}).note("gh:7", "r/DE-1", "Text.")
+        note.assert_called_once_with("7", "r/DE-1", "Text.")
+        with self.assertRaises(ToolError):
+            make_source("r", self.repo, {}).note("md:dark-mode", "r/DE-1", "Text.")
+
     def test_a_single_source_keeps_its_bare_keys(self):
         self.cfg["repos"]["r"] = self.repo = {"path": str(self.root), "source": "github"}
         runs, _ = self.start_ready()
@@ -113,6 +120,16 @@ class Several(unittest.TestCase):
                 self.assertIn(why, bad_sources("r", repo))
                 self.assertIn(why, source_checks("r", repo, {})[0].detail)
         self.assertEqual(bad_sources("r", self.repo), "")
+
+    def test_an_intents_that_is_not_a_string_is_refused_naming_it(self):
+        for bad in (["a"], 5, {"a": "b"}, True):
+            single = {"source": "markdown", "intents": bad}
+            repo_wide = {"intents": bad, "sources": [{"provider": "markdown"}]}
+            entry = {"sources": [{"provider": "github"}, {"provider": "markdown", "intents": bad}]}
+            for repo, where in ((single, "repos.r.intents"), (repo_wide, "repos.r.intents"), (entry, "md's intents")):
+                with self.subTest(repr(bad), where=where):
+                    self.assertIn(where, bad_sources("r", repo))
+        self.assertEqual(bad_sources("r", {"source": "markdown", "intents": "/x"}), "")
 
     def test_a_typed_key_is_found_in_its_source_and_words_go_to_the_first(self):
         with mock.patch.object(GitHubSource, "create", return_value="8") as create:
@@ -239,6 +256,132 @@ class Several(unittest.TestCase):
         sweep = SweepSource(make_source("r", self.repo, {}), "docs", [])
         sweep.close_ticket("md:dark-mode", "Done already.")
         self.assertTrue(sweep.filed_closed("md:dark-mode"))
+
+    def test_a_sweep_files_into_the_source_the_repo_names_and_not_the_first(self):
+        self.github["create"] = mock.patch.object(GitHubSource, "create", return_value="9", create=True).start()
+        into = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
+        self.assertEqual(into.create("Add search", "Why."), "md:add-search")
+        self.assertIn("Proposed by workshop's docs sweep.", (self.intents / "held" / "add-search.md").read_text())
+        self.github["create"].assert_not_called()
+        self.assertEqual(SweepSource(make_source("r", self.repo, {}), "docs", []).create("Other", "Why."), "gh:9")
+
+    def test_the_repos_sweep_into_setting_decides_where_a_sweep_files(self):
+        from workshop.launch import source_for
+        self.github["create"] = mock.patch.object(GitHubSource, "create", return_value="9", create=True).start()
+        run = mock.Mock(repo="r", sweeping="docs", preparing=False)
+        into = source_for({"repos": {"r": self.repo | {"sweep_into": "md"}}})(run)
+        self.assertEqual(into.create("Add search", "Why."), "md:add-search")
+        self.github["create"].assert_not_called()
+        self.assertEqual(source_for(self.cfg)(run).create("Other", "Why."), "gh:9")
+
+    def test_a_sweep_proposal_in_the_inbox_waits_until_moved(self):
+        sweep = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
+        self.assertEqual(sweep.create("Add search", "Why."), "md:add-search")
+        self.assertTrue((self.intents / "held" / "add-search.md").exists())
+        self.assertFalse((self.intents / "add-search.md").exists())
+        runs, _ = self.start_ready()
+        self.assertEqual(sorted(runs), ["gh:7", "md:dark-mode"])  # a tick leaves it alone
+        self.assertIn("- md:add-search: Add search\n", sweep.get("sweep-docs-1").body)  # and it isn't proposed again
+        sweep.create("Add search", "Again.")
+        self.assertTrue((self.intents / "held" / "add-search-2.md").exists())  # nor overwritten
+        (self.intents / "held" / "add-search.md").rename(self.intents / "add-search.md")
+        runs, _ = self.start_ready()
+        self.assertIn("md:add-search", runs)
+
+    def test_a_held_proposal_moved_to_closed_reads_as_closed(self):
+        sweep = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
+        key = sweep.create("Add search", "Why.")
+        sweep.close_ticket(key, "No.")
+        self.assertTrue(sweep.filed_closed(key))
+
+    def test_a_sweep_in_a_repo_with_one_markdown_source_holds_its_proposal(self):
+        single = {"path": str(self.root), "source": "markdown", "intents": str(self.intents)}
+        sweep = SweepSource(make_source("r", single, {}), "docs", [])
+        key = sweep.create("Add search", "Why.")
+        self.assertEqual(key, "add-search")
+        self.assertTrue((self.intents / "held" / "add-search.md").exists())
+        self.assertEqual(make_source("r", single, {}).ready(), ["dark-mode"])
+        (self.intents / "held" / "add-search.md").rename(self.intents / "add-search.md")
+        self.assertEqual(make_source("r", single, {}).ready(), ["add-search", "dark-mode"])
+
+    def test_a_comment_on_a_held_proposal_is_left_alone_and_doesnt_stop_the_sweep(self):
+        sweep = SweepSource(make_source("r", self.repo, {}), "docs", [], "md")
+        key = sweep.create("Add search", "Why.")
+        self.assertFalse((self.intents / "claimed").exists())
+        self.assertEqual(sweep.out_of_reach(key), "it's held for you to triage")
+
+    def test_queueing_a_held_proposal_by_its_key_releases_it_to_be_built(self):
+        from workshop.sources import PrepareSource
+        source = make_source("r", self.repo, {})
+        key = SweepSource(source, "docs", [], "md").create("Add search", "Why.")
+        PrepareSource(source, {}).enqueue(key)
+        self.assertTrue((self.intents / "add-search.md").exists())
+        self.assertIn("md:add-search", source.ready())
+
+    def test_starting_a_held_proposal_by_its_key_builds_it(self):
+        source = make_source("r", self.repo, {})
+        key = SweepSource(source, "docs", [], "md").create("Add search", "Why.")
+        source.claim(key)
+        self.assertTrue((self.intents / "claimed" / "add-search.md").exists())
+        self.assertFalse((self.intents / "held" / "add-search.md").exists())
+
+    def test_a_tick_claims_your_intent_and_keeps_a_held_proposal_of_the_same_name(self):
+        (self.intents / "held").mkdir()
+        (self.intents / "held" / "add-search.md").write_text("SWEEP text.")
+        (self.intents / "add-search.md").write_text("MINE, edited.")
+        self.start_ready()
+        self.assertEqual((self.intents / "claimed" / "add-search.md").read_text(), "MINE, edited.")
+        self.assertEqual((self.intents / "held" / "add-search.md").read_text(), "SWEEP text.")
+
+    def test_restarting_a_claimed_intent_keeps_it_and_a_held_proposal_of_the_same_name(self):
+        (self.intents / "held").mkdir()
+        (self.intents / "held" / "add-search.md").write_text("SWEEP text.")
+        (self.intents / "add-search.md").write_text("MINE, edited.")
+        self.start_ready()
+        make_source("r", self.repo, {}).claim("md:add-search")  # what start --restart does
+        self.assertEqual((self.intents / "claimed" / "add-search.md").read_text(), "MINE, edited.")
+        self.assertEqual((self.intents / "held" / "add-search.md").read_text(), "SWEEP text.")
+        self.assertFalse((self.intents / "add-search.md").exists())
+
+    def test_queueing_a_key_with_a_held_proposal_beside_your_intent_refuses_and_changes_nothing(self):
+        from workshop.sources import PrepareSource
+        (self.intents / "held").mkdir()
+        (self.intents / "held" / "add-search.md").write_text("SWEEP text.")
+        (self.intents / "add-search.md").write_text("MINE, edited.")
+        with self.assertRaises(ToolError) as caught:
+            PrepareSource(make_source("r", self.repo, {}), {}).enqueue("md:add-search")
+        self.assertIn(str(self.intents / "held" / "add-search.md"), str(caught.exception))
+        self.assertIn(str(self.intents / "add-search.md"), str(caught.exception))
+        self.assertEqual((self.intents / "held" / "add-search.md").read_text(), "SWEEP text.")
+        self.assertEqual((self.intents / "add-search.md").read_text(), "MINE, edited.")
+
+    def test_prepare_still_files_ready_work_into_the_inbox(self):
+        make_source("r", self.repo, {}).create("Add search", "Why.", into="md")
+        self.assertTrue((self.intents / "add-search.md").exists())
+
+    def test_a_sweeps_brief_lists_both_sources_with_queued_items_marked(self):
+        self.github["backlog"].return_value = [Item("7", "Seven", ["ai"], True), Item("8", "Eight", [], False)]
+        brief = SweepSource(make_source("r", self.repo, {}), "docs", [], "md").get("sweep-docs-1").body
+        self.assertIn("- gh:7: Seven (queued)\n- gh:8: Eight\n- md:dark-mode: Dark mode (queued)", brief)
+
+    def test_a_queued_item_in_the_brief_is_still_out_of_reach(self):
+        self.assertEqual(SweepSource(make_source("r", self.repo, {}), "docs", []).out_of_reach("md:dark-mode"), "it's queued")
+
+    def test_a_title_that_matches_an_intent_doesnt_overwrite_it(self):
+        source = make_source("r", self.repo, {})
+        source.create = lambda title, body, create=source.create: create(title, body, into="md")
+        (self.intents / "claimed").mkdir()
+        (self.intents / "claimed" / "old.md").write_text("# Old\n")
+        made = [source.create("Dark mode", "New."), source.create("Dark mode", "Again."), source.create("Old", "x")]
+        self.assertEqual(made, ["md:dark-mode-2", "md:dark-mode-3", "md:old-2"])
+        self.assertEqual((self.intents / "dark-mode.md").read_text(), "# Dark mode\n\nAdd it.\n")
+
+    def test_sweep_into_must_name_a_source_of_a_repo_with_several(self):
+        for repo, why in ((self.repo | {"sweep_into": "nope"}, "sweep_into must be one of"), ({"path": "/x", "source": "github", "sweep_into": "gh"}, "sweep_into needs sources")):
+            with self.subTest(why):
+                self.assertIn(why, bad_sources("r", repo))
+                self.assertIn(why, source_checks("r", repo, {})[0].detail)
+        self.assertEqual(bad_sources("r", self.repo | {"sweep_into": "md"}), "")
 
 
 if __name__ == "__main__":

@@ -264,7 +264,8 @@ class Proof:
     def _finish_proof(self, run: Run, step: dict[str, Any]) -> None:
         files = self.store.files(run)
         if not run.bug:
-            self._proof_done(run, step, self._hidden_failures(run))
+            failed = self._hidden_failures(run)
+            self._proof_done(run, step, failed, hidden_failed=len(failed))
             return
         results = {name: _exit_result(files / f"proof-{name}.exit") for name in ("base", "head")}
         if not results["base"]:  # read again, as a crash since can have emptied it
@@ -274,7 +275,8 @@ class Proof:
             problems.append("With the change the test " + ("ran past its time limit." if results["head"] == "timeout" else f"fails, with exit code {results['head']}."))
         red = "ran past its time limit at the base" if results["base"] == "timeout" else "red at the base"
         runs = [self._run_report(run, name, results[name]) for name in ("base", "head")]
-        self._proof_done(run, step, [*problems, *self._hidden_failures(run)], f"{red}, green with the change.", runs=runs, results=results)
+        failed = self._hidden_failures(run)
+        self._proof_done(run, step, [*problems, *failed], f"{red}, green with the change.", runs=runs, results=results, hidden_failed=len(failed))
 
     def _run_report(self, run: Run, side: str, result: str) -> str:
         log = self.store.files(run) / f"proof-{side}.log"
@@ -327,7 +329,7 @@ class Proof:
         report = self._report(run, step)
         return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
 
-    def _proof_done(self, run: Run, step: dict[str, Any], problems: list[str], passed: str = "the acceptance criteria table stands.", *, skipped: bool = False, runs: list[str] | None = None, results: dict[str, str] | None = None) -> None:
+    def _proof_done(self, run: Run, step: dict[str, Any], problems: list[str], passed: str = "the acceptance criteria table stands.", *, skipped: bool = False, runs: list[str] | None = None, results: dict[str, str] | None = None, hidden_failed: int = 0) -> None:
         report = self._report(run, step)
         verdict = "FAILED" if problems else "PASS"
         result = f"Result: {'the proof did not stand.' if problems else passed}"
@@ -341,7 +343,7 @@ class Proof:
             evidence = ["# Evidence", "The builder's acceptance criteria and the evidence it gave for each. Judge each one yourself.", f"| Criterion | Evidence |\n|---|---|\n{table}", *([result, *(runs or [])] if run.bug else []), *uncovered]
             (self.store.files(run) / EVIDENCE).write_text("\n\n".join(evidence) + "\n", encoding="utf-8")
         ran = results or {}
-        self.store.event(run, "proof", bug=run.bug, unverified=sum(row["status"] == "unverified" for row in rows), skipped=skipped, base=ran.get("base", ""), head=ran.get("head", ""))
+        self.store.event(run, "proof", bug=run.bug, unverified=sum(row["status"] == "unverified" for row in rows), skipped=skipped, base=ran.get("base", ""), head=ran.get("head", ""), hidden_failed=hidden_failed)
         self.store.event(run, "step", step=step["id"], state="done", verdict="UNVERIFIED" if skipped and not problems else verdict)
         if not problems:
             run.step += 1

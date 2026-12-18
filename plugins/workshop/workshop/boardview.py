@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 
 from .backlog import COLUMNS
 from .engine import FAILED_CHECKS
+from .engine_base import SELF_REVIEW_FILES, hidden_notes
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
@@ -773,12 +774,21 @@ def files_of(step: dict[str, Any], reports: tuple[str, ...]) -> tuple[str, list[
     return versions(files_name(step), reports)
 
 
+def latest_name(name: str) -> str:
+    """The name a file had while it was current: an earlier round's `-<n>`, and a send-back's `stale-<n>.`, taken off."""
+    return re.sub(r"^stale-\d+\.|-\d+(?=\.\w+$)", "", name)
+
+
 def versions(name: str, reports: tuple[str, ...]) -> tuple[str, list[tuple[int, str]]]:
-    """A file's latest version, and earlier rounds newest first. The engine renames each one as the next round starts: name-1.md is the first."""
+    """A file's latest version, and earlier rounds newest first. The engine renames each one as the next round starts: name-1.md is the first. A send-back renames them all `stale-<n>.`, which are older still."""
     stem, _, suffix = name.rpartition(".")
-    rounds = [(int(found[1]), path) for path in reports if (found := re.fullmatch(rf"{re.escape(stem)}-(\d+)\.{re.escape(suffix)}", path.rsplit("/", 1)[-1]))]
+    shape = rf"(?:stale-(\d+)\.)?{re.escape(stem)}(?:-(\d+))?\.{re.escape(suffix)}"
+    found = [(match, path) for path in reports if (match := re.fullmatch(shape, path.rsplit("/", 1)[-1])) and (match[1] or match[2])]
+    aged = sorted((float(match[1] or "inf"), float(match[2] or "inf"), path) for match, path in found)
+    stale = any(match[1] for match, _ in found)
+    rounds = [(at if stale else int(number), path) for at, (_, number, path) in enumerate(aged, 1)]
     latest = next((path for path in reports if path.rsplit("/", 1)[-1] == name), "")
-    return latest, sorted(rounds, reverse=True)
+    return latest, rounds[::-1]
 
 
 def findings(report: str, name: str, width: int, lead: str = "") -> list[Line]:
@@ -832,7 +842,7 @@ def sent_back(seen: list[dict[str, Any]]) -> list[tuple[int, str]]:
 
 def file_row(lead: list[Span], path: str, room: int, label: str = "") -> Line:
     name = path.rsplit("/", 1)[-1]
-    note = FILE_NOTES.get(re.sub(r"-\d+(\.\w+)$", r"\1", name), "")
+    note = FILE_NOTES.get(latest_name(name), "")
     if label == note:
         note = ""
     return Line([*lead, Span(cell(label, 27)), Span(cell(note, room), "dim"), Span("  "), Span(name, "mine")], path=path)
@@ -846,14 +856,13 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
 
 
 STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security"}  # written by or for that step, beside its report
-SELF_REVIEW_FILES = ("rework-plan.md", "pr-context.md")  # your review after the last step writes these
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
 
 
 def home_step(path: str, run: Run, events: list[dict[str, Any]]) -> int | None:
     """The step that wrote a file with no step of its own, or None for the ticket: the brief and what people added."""
     steps = run.pipeline["steps"]
-    name = re.sub(r"-\d+(?=\.\w+$)", "", path.rsplit("/", 1)[-1])  # an earlier round sits with the latest
+    name = latest_name(path.rsplit("/", 1)[-1])  # an earlier round sits with the latest
     if (wanted := STEP_FILES.get(name)) and (found := [i for i, step in enumerate(steps) if step["id"] == wanted]):
         return found[-1]
     if name in SELF_REVIEW_FILES and steps:
@@ -923,7 +932,7 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
         lines.append(Line(row, path=latest))
         lines += [Line([Span(under, "dim"), Span(cell(f"round {number}", 10)), Span(f"← {why}", "dim")]) for number, why in sent_back(seen)]
         lines += [file_row([Span(under, "dim")], path, room) for path, _ in beside if path]
-        lines += [file_row([Span(under, "dim")], path, room, FILE_NOTES.get(path.rsplit("/", 1)[-1], "")) for path in placed.get(index, []) if earlier or not re.search(r"-\d+\.\w+$", path)]
+        lines += [file_row([Span(under, "dim")], path, room, FILE_NOTES.get(path.rsplit("/", 1)[-1], "")) for path in placed.get(index, []) if earlier or latest_name(path.rsplit("/", 1)[-1]) == path.rsplit("/", 1)[-1]]
         if earlier:
             lines += [file_row([Span(under, "dim")], path, room, f"round {number}") for number, path in past]
         if current and alive:
@@ -989,6 +998,7 @@ def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, 
     elif run.reason:
         lines += wrapped(run.reason, width, "dim")
     lines += wrapped(f"Held: {run.held}" if run.held else "", width, "yellow")
+    lines += [line for note in hidden_notes(events) for line in wrapped(f"Hidden tests: {note}", width, "yellow")]
     lines += wrapped(f"Merge only after: {run.merge_after}" if run.merge_after else "", width, "yellow")
     lines += merging_line(merging, width)
     lines += [line for seen in run.noticed for line in wrapped(f"Since you started: {seen}", width, "yellow")]

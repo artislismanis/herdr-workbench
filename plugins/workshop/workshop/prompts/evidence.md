@@ -3,8 +3,8 @@ Show that each criterion below works in the running app, as a person would see i
 - Find out how to start the app from the repo's own guidance: its README, `CLAUDE.md` and skills.
 - Drive it with Playwright through each criterion, and save a screenshot or video of what shows it. Fetch Playwright and its browser with `npx` or `uvx` where they're missing, without adding them to the repo.
 - Where a criterion changes something visible that was there before the change, also capture it before, from a throwaway checkout of where the branch forked from `{base}`, outside this worktree. Remove that checkout afterwards. Never move this worktree's HEAD. A new feature has no before.
-- Don't write anything into this worktree: build output, `test-results/` and lockfiles count. Install from the lockfile only, such as with `npm ci`, and send other output elsewhere.
-- Stop every process you started, such as dev servers and browsers, before you write your report.
+- Don't write anything into this worktree: build output, `test-results/` and lockfiles count. Install from the lockfile only, such as with `npm ci`, and send other output elsewhere. Workshop stops the run if a lockfile changed.
+- Stop every process you started, such as dev servers and browsers, before you write your report. Workshop stops the run if one is still running.
 
 <!-- workshop -->
 
