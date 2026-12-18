@@ -80,6 +80,29 @@ class Reconcile(Case):
     def cards(self):
         return reconcile.read_state(self.engine).get("cards", [])
 
+    def test_a_sibling_is_judged_by_its_brief_where_its_run_has_one(self):
+        self.tracker.bodies["DE-2"] = "See the design."  # what a split's pointer says
+        run = self.run_of("DE-2")
+        (self.store.files(run) / "brief.md").write_text(f"# DE-2\n\nSee the design.\n\n{OLD}\n", encoding="utf-8")
+        self.merge()
+        self.look(DEVIATION)
+        self.assertIn(OLD, self.tools.asked[0]["prompt"])
+        self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
+
+    def test_a_part_whose_run_is_keyed_prep_is_judged_by_that_brief(self):
+        self.tracker.bodies["DE-2"] = "See the design."
+        run = self.run_of("prep-DE-2")
+        (self.store.files(run) / "brief.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
+        self.merge()
+        self.look(DEVIATION)
+        self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
+
+    def test_a_sibling_with_a_run_but_no_brief_is_judged_by_its_tracker_body(self):
+        self.run_of("DE-2")
+        self.merge()
+        self.look(DEVIATION)
+        self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
+
     def test_a_deviation_is_logged_and_only_the_sibling_that_quotes_it_gets_a_card(self):
         self.merge()
         self.look(DEVIATION)
@@ -311,6 +334,13 @@ class Restack(Reconcile):
         self.look(DEVIATION)
         self.assertEqual((len(self.tools.asked), self.moved_log(), [c["sibling"] for c in self.cards()]), (1, [("repo/DE-1", "interface")], ["repo/DE-2"]))
         self.assertEqual(self.cards()[0]["how"], "moved")
+
+    def test_a_restack_look_judges_a_layer_above_by_its_brief_too(self):
+        self.tracker.bodies["DE-2"] = "See the design."
+        self.move()
+        (self.store.files(self.store.load("repo", "DE-2")) / "brief.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
+        self.look(DEVIATION)
+        self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
 
     def test_a_conflict_is_looked_at_at_once_and_the_restack_after_it_makes_no_second_call(self):
         self.move(kind="conflict")
