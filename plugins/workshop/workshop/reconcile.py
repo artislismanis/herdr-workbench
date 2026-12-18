@@ -159,12 +159,15 @@ def ask(engine: Engine, cfg: dict[str, Any], record: dict[str, Any], how: str, n
     return {"id": id, "landed": ref, "name": name, "pr": run.pr, "shown": shown, "reply": reply["result"], "failed": failed, "how": how}
 
 
-def closed(engine: Engine, looked: list[str]) -> list[dict[str, Any]]:
-    """Each layer of a workstream whose PR was closed or dropped while another sat on it, once. No call: that the part was dropped is a fact."""
-    found = []
+def closed(engine: Engine, looked: list[str], history: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
+    """Each layer of a workstream whose PR was closed or dropped after the pass began, while another sat on it, once. No call: that the part was dropped is a fact. The run file has no time for it, so the newest such event says when; a layer with none after `since` was closed before."""
+    found, at = [], {}
+    for e in history:  # oldest first, so the newest close of a layer is the one kept
+        if e["type"] == "dropped" or (e["type"] == "landed" and e.get("state") == "closed"):
+            at[(e["repo"], e["key"], "dropped" if e["type"] == "dropped" else "closed")] = e["at"]
     for run in engine.store.all():
         lower = engine.store.load(run.repo, run.below) if run.below and engine.store.exists(run.repo, run.below) else None
-        if lower and lower.landed in ("closed", "dropped") and (ref := f"{lower.repo}/{lower.key}") and f"{ref}:{lower.landed}" not in looked and (name := workstreams.find(engine.store, ref)[0]):
+        if lower and lower.landed in ("closed", "dropped") and (ref := f"{lower.repo}/{lower.key}") and f"{ref}:{lower.landed}" not in looked and at.get((lower.repo, lower.key, lower.landed), "") > since and (name := workstreams.find(engine.store, ref)[0]):
             found.append({"id": f"{ref}:{lower.landed}", "landed": ref, "name": name, "pr": lower.pr, "closed": lower.landed})
     return found
 
@@ -178,7 +181,7 @@ def consult(engine: Engine, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     if "since" not in state:
         return [{"since": now()}]  # only what happens after this counts
     looked, history = state.get("looked", []), engine.store.history()
-    found = closed(engine, looked)
+    found = closed(engine, looked, history, state["since"])
     if state.get("after", 0) > engine.clock() or engine.throttle.hold_steps() or lead.spent_today(engine, "reconcile") >= settings.get("daily_usd", DAILY_USD):
         return found
     seen = set()
