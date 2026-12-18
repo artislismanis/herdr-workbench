@@ -151,6 +151,46 @@ class Written(unittest.TestCase):
         self.assertNotIn(where.WHERE, found)
 
 
+class WriteFails(unittest.TestCase):
+    """where.md is a copy for a fresh agent: the state file is the record, so a failed write is logged and the save finishes."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+        self.run = self.engine.start("r", "7", self.root, "main", load("ticket"), self.source)
+        self.run.pane = "p1"
+        self.file = self.engine.store.files(self.run) / where.WHERE
+        self.file.unlink()
+        self.file.mkdir()  # a directory there makes the write raise IsADirectoryError, which holds under root too
+        self.tools.marked.clear()  # start already showed the run: only a show after the failed save should count
+        self.tools.titles.clear()
+
+    def test_the_save_finishes_and_says_what_failed(self):
+        self.run.reason = "saved anyway"
+        self.engine.save(self.run)
+        self.assertEqual(self.engine.store.load("r", "7").reason, "saved anyway")
+        self.assertIn("p1", self.tools.marked)
+        self.assertIn("p1", self.tools.titles)
+        failed = [e for e in self.engine.store.events(self.run) if e["type"] == "check_failed"]
+        self.assertEqual(len(failed), 1)
+        self.assertIn("where.md", failed[0]["reason"])
+
+    def test_the_next_save_writes_it_once_the_cause_is_gone(self):
+        self.engine.save(self.run)
+        self.file.rmdir()
+        self.engine.save(self.run)
+        self.assertEqual(self.file.read_text(encoding="utf-8"), where.text(self.run, self.engine.store.files(self.run)))
+
+    def test_a_log_that_cant_be_written_doesnt_stop_it_either(self):
+        def refused(*args, **fields):
+            raise OSError("no space left on device")
+
+        self.engine.store.event = refused
+        self.engine.save(self.run)
+        self.assertIn("p1", self.tools.marked)
+
+
 class Routes(unittest.TestCase):
     """What it says each result does is what the engine does."""
 
