@@ -346,7 +346,8 @@ def decide(engine: Engine, cfg: dict[str, Any], word: str, number: str) -> str:
             raise ToolError(f"{repo}'s tickets can't take a note, so add it by hand, or skip.")
         note(key, card["landed"] if happened(card) == "merged" else f"{card['landed']}, card {card['id']}", text)  # a note replaces one from the same origin, so a card of a layer that changed again has its own
         said = f"Added the note to {card['sibling']}."
-        if engine.store.exists(repo, key) and not (run := engine.store.load(repo, key)).landed:
+        name = next((n for n in (key, f"prep-{key}") if engine.store.exists(repo, n)), key)  # a part with no build run yet is judged by its `prep-` run's brief
+        if engine.store.exists(repo, name) and not (run := engine.store.load(repo, name)).landed:
             engine._write_brief(run)  # a running step carries on as it was, and only its next prompt says it changed
             run.brief_changed = True
             engine.save(run)
