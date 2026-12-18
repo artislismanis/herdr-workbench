@@ -22,6 +22,7 @@ STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "f
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
+FAILS = {"gate": ["REJECTED"], "ci": ["FAILED"], "proof": ["FAILED"], "copilot": ["COMMENTS"]}  # the one verdict a step of that kind can route, as it has no verdict list
 CI_KEYS = {"id", "stage", "kind", "minutes", "then"}  # a proof step takes the same
 RULE_KEYS = {"goto", "max", "prompt", "park", "last"}
 SHIPPED = Path(__file__).resolve().parent.parent / "pipelines"
@@ -247,7 +248,7 @@ def validate(raw: Any) -> dict[str, Any]:
         elif set(step) - {"id", "stage", "kind"}:
             raise PipelineError(f"{where}: {step['kind']} takes no options")
         for verdict, rule in step.get("then", {}).items():
-            if verdict not in {"gate": ["REJECTED"], "ci": ["FAILED"], "proof": ["FAILED"], "copilot": ["COMMENTS"]}.get(step["kind"], step.get("verdict", [])):
+            if verdict not in FAILS.get(step["kind"], step.get("verdict", [])):
                 raise PipelineError(f"{where}: then names {verdict}, which isn't in verdict")
             _check_rule(f"{where}.then.{verdict}", rule, set(ids))
         if step["id"] == "evidence" and not (step.get("fresh") and step.get("read_only")):
