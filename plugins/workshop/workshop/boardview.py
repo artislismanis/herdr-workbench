@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 
 from .backlog import COLUMNS
 from .engine import FAILED_CHECKS
-from .engine_base import SELF_REVIEW_FILES
+from .engine_base import SELF_REVIEW_FILES, hidden_notes
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
@@ -998,6 +998,7 @@ def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, 
     elif run.reason:
         lines += wrapped(run.reason, width, "dim")
     lines += wrapped(f"Held: {run.held}" if run.held else "", width, "yellow")
+    lines += [line for note in hidden_notes(events) for line in wrapped(f"Hidden tests: {note}", width, "yellow")]
     lines += wrapped(f"Merge only after: {run.merge_after}" if run.merge_after else "", width, "yellow")
     lines += merging_line(merging, width)
     lines += [line for seen in run.noticed for line in wrapped(f"Since you started: {seen}", width, "yellow")]

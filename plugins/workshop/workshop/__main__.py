@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, lead, outcomes, risk, sizing, tools
+from . import answers, autoapprove, lead, outcomes, reconcile, risk, sizing, tools
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import Work, full_pile, heading, waiting
@@ -29,6 +29,7 @@ from .pipeline import RISKS, PipelineError, load
 from .remind import remind
 from .review import needs_you
 from .schedule import schedule
+from .share import parse as parse_share, write as write_share
 from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, failures, make_source, together
 from .stats import stats, stats_data
@@ -45,7 +46,7 @@ JSON_COMMANDS = {"status", "needs-you", "explain", "list", "stats"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0}
 
 
 def merge_after(engine: Engine, run: Run, order: str) -> str:
@@ -125,6 +126,8 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         print(f"held     new tickets: {held}")
     if proposed := lead.pending(engine):
         print(f"proposed standing decisions: {len(proposed)}, see workshop decisions")
+    if proposed := reconcile.pending(engine):
+        print(f"proposed notes for siblings: {len(proposed)}, see workshop reconcile")
     for ticket, reason in skipped.items():
         print(f"skipped  {ticket} {reason}")
 
@@ -192,6 +195,12 @@ def main(argv: list[str]) -> int:
     if command not in COMMANDS or len(argv) <= COMMANDS[command] or command == "reject" and "--to" in argv:
         print(__doc__, file=sys.stderr)
         return 2
+    sharing, since = False, ""
+    if command == "stats" and any(word == "--share" or word.startswith("--since") for word in argv[1:]):
+        sharing, since, bad = parse_share(argv[1:], as_json)
+        if bad:
+            print(f"workshop: {bad}", file=sys.stderr)
+            return 2
     if command in ("advance", "sample") and not config_path().exists():
         return 0  # herdr fires this for everyone who has the plugin, configured or not
     if "TMPDIR" not in os.environ and (folder := temp_folder()):
@@ -321,6 +330,11 @@ def main(argv: list[str]) -> int:
                     print(lead.cards(engine))
                 else:
                     waited(root, lambda: print(lead.decide(engine, argv[1], argv[2] if len(argv) > 2 else "")))
+            case "reconcile":
+                if len(argv) == 1:
+                    print(reconcile.cards(engine))
+                else:
+                    waited(root, lambda: print(reconcile.decide(engine, cfg, argv[1], argv[2] if len(argv) > 2 else "")))
             case "retry":
                 waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True, where="on the board" if via == "board" else "by retry"))))
             case "pass":
@@ -337,7 +351,9 @@ def main(argv: list[str]) -> int:
                 print(schedule(argv[1:]))
             case "stats":
                 history = engine.store.history()
-                if as_json:
+                if sharing:
+                    print(write_share(root, history, since))
+                elif as_json:
                     print(json.dumps(stats_data(history, work_of(cfg)), indent=2))
                 else:
                     print("\n".join([stats(history, work_of(cfg)), *autoapprove.lines(history, cfg, time.time())]))

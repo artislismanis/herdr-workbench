@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
@@ -485,6 +486,24 @@ def temp_folder() -> str:
     """Where your Claude settings keep temp files, so the checks workshop runs keep theirs there too and off a /tmp held in memory."""
     env = claude_settings().get("env", {})
     return env.get("TMPDIR") or env.get("CLAUDE_CODE_TMPDIR") or ""
+
+
+SCRATCHPAD = re.compile(r"claude-(\d+)/s/[^/]+")
+
+
+def temp_roots() -> set[Path]:
+    """Where Claude Code puts its temp folders: its own setting, then the process's, then /tmp."""
+    named = [temp_folder(), os.environ.get("CLAUDE_CODE_TMPDIR", ""), tempfile.gettempdir(), "/tmp"]
+    return {Path(name).resolve() for name in named if name}
+
+
+def scratchpad_under(where: str) -> Path:
+    """The path with symlinks resolved, if it is a claude-<uid>/s/<id> folder, or inside one, under a temp root and yours. Anything else raises: a transcript names it, and so an agent could."""
+    path = Path(where).resolve()
+    for root in temp_roots():
+        if path.is_relative_to(root) and (found := SCRATCHPAD.fullmatch("/".join(path.relative_to(root).parts[:3]))) and int(found[1]) == os.getuid():
+            return path
+    raise ToolError(f"{where} isn't a scratchpad under the temp folder, so it stays")
 
 
 class Tools:
@@ -1083,6 +1102,20 @@ class Tools:
     def refused(self, work: Path, since: float) -> list[str]:
         return cost.refused(cost.transcripts(work), since)
 
+    def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
+        """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
+        home = str(Path.home())
+        spots = [str(folder), *(str(folder).replace(home, mark, 1) for mark in ("~", "$HOME", "${HOME}") if str(folder).startswith(home))]
+        codes = {code for path in (folder / hidden.TREE).rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
+        return cost.touched(cost.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
+
+    def _at_base(self, work: Path, base: str, lines: set[str]) -> set[str]:
+        """The lines, of these, that a file at the run's fork point holds."""
+        found = subprocess.run(["git", "grep", "-h", "-F", "-f", "-", self.fork_point(work, base), "--"], cwd=work, input="\n".join(lines), capture_output=True, text=True)
+        if found.returncode > 1:
+            raise ToolError(f"git grep failed: {found.stderr.strip()}")
+        return {line for line in lines if line in found.stdout}
+
     def saw(self, work: Path, since: float, text: str) -> bool:
         """Whether this text is anywhere in what an agent's sessions in this checkout hold since then."""
         return any(text in path.read_text(encoding="utf-8", errors="replace") for path in cost.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)
@@ -1090,6 +1123,19 @@ class Tools:
     def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
         return cost.unread(cost.transcripts(work), since)
+
+    def scratchpads(self, work: Path, files: Path) -> list[str]:
+        """The scratchpads of the sessions in this checkout that were given the run's folder."""
+        return cost.scratchpads(cost.transcripts(work), files)
+
+    def remove_scratchpad(self, where: str) -> subprocess.Popen[bytes] | None:
+        """Moves a scratchpad aside, so it's gone at once, and deletes it in the background: one can hold 300,000 files, and a tick holds the lock."""
+        path = scratchpad_under(where)
+        if not path.is_dir():
+            return None  # an earlier sweep took it
+        aside = path.with_name(f"{path.name}.removing-{uuid.uuid4().hex[:8]}")
+        path.rename(aside)
+        return subprocess.Popen(["rm", "-rf", "--", str(aside)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def talk(self, pane: str, files: Path, text: str) -> None:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""

@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,22 @@ SYNTHETIC = "<synthetic>"  # the model on a message Claude Code writes itself, s
 def transcripts(work: Path) -> Path:
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
     return config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(work))
+
+
+def snapshots(path: Path) -> list[dict[str, Any]]:
+    """The environment notes in a transcript: where the session ran, the folders it was given with --add-dir, and its scratchpad. Claude Code's own fields, so doctor checks they're still there."""
+    found = (fields(entry.get("attachment")) for entry in entries(path))
+    return [fields(note.get("snapshot")) for note in found if note.get("type") == "environment"]
+
+
+def scratchpads(folder: Path, files: Path) -> list[str]:
+    """Each scratchpad named by a session in these transcripts that was given this run's folder. Any snapshot counts, as a resume drops --add-dir, so a later one may lack the folder while the session is still the run's. Untrusted: a transcript is written while an agent can run Bash."""
+    found: list[str] = []
+    for path in sorted(folder.glob("*.jsonl")):
+        notes = snapshots(path)
+        if any(str(files) in (given if isinstance(given := note.get("additionalWorkingDirectories"), list) else []) for note in notes):
+            found += [where for note in notes if isinstance(where := note.get("scratchpadDirectory"), str) and where and where not in found]
+    return found
 
 
 TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
@@ -66,6 +82,57 @@ def refused(folder: Path, since: float) -> list[str]:
                     if isinstance(said, str) and DENIED.match(said) and at >= since:
                         found.append(commands[block["tool_use_id"]].splitlines()[0][:120])
     return list(dict.fromkeys(found))
+
+
+# The wordings of a refusal: a Bash deny rule, a file tool's deny rule, and a Bash path check, which names the path in full.
+REFUSALS = re.compile(r"^Permission to use |File is in a directory that is denied by your permission settings| was blocked by a deny rule")
+
+
+def _result_text(content: object) -> str:
+    return content if isinstance(content, str) else plain(content)
+
+
+def touched(folder: Path, since: float, until: float, spots: list[str], codes: set[str], known: Callable[[set[str]], set[str]]) -> tuple[list[str], list[str]]:
+    """The calls in this window, in the session's transcripts and its subagents', that reached the hidden tests, each as its tool and the first line of its input: those that got through, then those the settings refused. A call counts when its input names the folder in any of its `spots`, or its output holds the folder's full path or a line from `codes`, unless `known` says that line is already at the base. Only calls and their outputs are read: Claude Code copies the deny rules, which name the folder, into every transcript.  No output goes in the result, as the builder reads what's recorded."""
+    reached: dict[str, str] = {}
+    refused: dict[str, str] = {}
+    pending: list[tuple[str, str, set[str]]] = []
+    calls: dict[str, tuple[str, bool]] = {}  # by transcript and id: its label, and whether its input names the folder
+    for path in folder.glob("**/*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        for entry in entries(path):
+            try:
+                at = datetime.fromisoformat(str(entry.get("timestamp", "")).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            content = fields(entry.get("message")).get("content")
+            for block in map(fields, content) if isinstance(content, list) else ():
+                key = f"{path}:{block.get('tool_use_id') or block.get('id')}"
+                if block.get("type") == "tool_use":
+                    given = fields(block.get("input"))
+                    first = str(given.get("command") or given.get("file_path") or given.get("pattern") or "").strip().splitlines()[:1]
+                    shown = "" if not first or any(code in first[0] for code in codes) else f": {first[0][:120]}"  # a line of a test never goes in the log
+                    calls[key] = (f"{block.get('name', 'tool')}{shown}", since <= at <= until and any(spot in json.dumps(given, ensure_ascii=False) for spot in spots))
+                elif block.get("type") == "tool_result":
+                    said = _result_text(block.get("content"))
+                    label, named = calls.get(key, ("output", False))
+                    denied = bool(block.get("is_error")) and REFUSALS.search(said) is not None
+                    if named:
+                        (refused if denied else reached)[key] = label
+                    elif since <= at <= until and denied:
+                        if spots[0] in said:  # a call that didn't name the folder, refused by a check that did
+                            refused[key] = label
+                    elif since <= at <= until:
+                        if spots[0] in said:
+                            reached[key] = label
+                        elif found := {code for code in codes if code in said}:
+                            pending.append((key, label, found))
+    old = known({code for _, _, found in pending for code in found}) if pending else set()
+    for key, label, found in pending:
+        if found - old:
+            reached[key] = label
+    return list(dict.fromkeys(reached.values())), list(dict.fromkeys(refused.values()))
 
 
 def entries(path: Path) -> Iterator[dict[str, Any]]:
@@ -228,6 +295,8 @@ def unread(folder: Path, since: float) -> tuple[list[str], list[str]]:
     gone += [NOTICE_LIMIT] if refused and not told else []
     untried = [] if refused else [*LIMIT, NOTICE_LIMIT]
     missing = [name for name in TURN if not any(holds(entry, name) for entry in replies)]
+    if not any("scratchpadDirectory" in note for path in paths for note in snapshots(path)):  # cleanup finds a run's scratchpads by it
+        missing.append("attachment.snapshot.scratchpadDirectory")
     if not any(True for path in paths for _ in turns(path)):
         missing.insert(0, "timestamp")
     blocks = [(entry, block) for entry in lines for content in [fields(entry.get("message")).get("content")] if isinstance(content, list) for block in map(fields, content)]

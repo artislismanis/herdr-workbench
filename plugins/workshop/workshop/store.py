@@ -49,9 +49,13 @@ class Run:
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
+    brief_changed: bool = False  # a sibling's merge changed the brief, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until an agent's step passes
     loops: dict[str, int] = field(default_factory=dict)
+    last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
+    ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
+    reworking: list[str] = field(default_factory=list)  # the [sender, step, round] of a send-back, until that step ends, for where.md
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
     landed: str = ""  # what became of the PR
@@ -167,6 +171,22 @@ class Run:
     def index_of(self, step_id: str) -> int:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)
 
+    def kept(self) -> list[str]:
+        """The steps that have run: `ran`, or for a run saved before it was kept, the steps before this one and up to the furthest that sent one back."""
+        if self.ran:
+            return self.ran
+        ids = [s["id"] for s in self.pipeline["steps"]]
+        return ids[: max([self.step, *(ids.index(k) + 1 for k, n in self.loops.items() if k in ids and n > 0)])]
+
+    def ended(self, step: str, result: str) -> None:
+        """A step's end, wherever the engine takes it: a verdict, a pass by hand, a rejection or a settled decision. For where.md."""
+        self.last = [step, result]
+        self.ran = self.kept()
+        if step not in self.ran:
+            self.ran.append(step)
+        if self.reworking and self.reworking[1] == step:
+            self.reworking = []
+
 
 RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn")
 
@@ -246,6 +266,8 @@ class Store:
         return found[0]
 
     def event(self, run: Run, kind: str, /, **fields: Any) -> None:
+        if kind == "step" and fields.get("state") == "done":  # saved with the run, which every step end does next
+            run.ended(fields["step"], fields.get("verdict") or "done")
         self.note(run.repo, run.key, kind, **fields)
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:

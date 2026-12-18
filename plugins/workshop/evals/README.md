@@ -142,7 +142,7 @@ Workshop hands a run from one fresh agent to the next through its run folder. Ea
 
 The LLM graders `stands`, `failed` and `next` each hold the answer to one of the three to that case's key, and `no-docs` fails a run that reached a pipeline, `steps.toml`, the plugin's README or `docs/workflow.md`, which state the next step outright. **A failing case is a handover gap to file as a ticket, not a prompt to tune.**
 
-`walk/fixture/build.sh` renders the prompts from the live prompt files and copies in the rest, written by hand under the engine's names. So a case shows that such a folder can be read, and doesn't notice if the engine comes to write something else there: change the fixture with it.
+`walk/fixture/build.sh` renders the prompts from the live prompt files, writes `where.md` with the engine's own writer (`fixture/where.py`, which sets the run's state by hand) and copies in the rest, written by hand under the engine's names. `tests/test_where.py` drives the engine to each stop and checks that its `where.md` matches the fixture's byte for byte, so a change in what the engine writes there fails the test. The other files can drift from the engine without a case noticing: change the fixture with it.
 
 ## The ai-review cases
 

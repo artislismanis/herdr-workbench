@@ -15,7 +15,7 @@ from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MARKER, Ticket  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import Conflict  # noqa: E402
+from workshop.tools import Conflict, Tools  # noqa: E402
 
 
 class FakeSource:
@@ -164,6 +164,7 @@ class FakeTools:
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denied = []
+        self.hidden_calls, self.hidden_refused = [], []
         self.heads, self.ancestor = ["one", "two"], True
         self.behind_pr = False
         self.ci, self.ci_head = [], ""
@@ -284,6 +285,14 @@ class FakeTools:
 
     def back_to_board(self, pane):
         self.boards.append(pane)
+
+    def scratchpads(self, work, files):
+        return Tools().scratchpads(work, files)  # real, over transcripts a test writes
+
+    def remove_scratchpad(self, where):
+        process = Tools().remove_scratchpad(where)
+        process and process.wait()
+        return process
 
     def rerequest(self, repo, number, also=()):
         self.rerequested.append(f"{repo}#{number}")
@@ -478,6 +487,10 @@ class FakeTools:
 
     def api_error(self, work, since):
         return self.api_failed
+
+    def hidden_touched(self, work, since, until, folder, public, base):
+        self.hidden_public = public
+        return list(self.hidden_calls), list(self.hidden_refused)
 
     def spent(self, work, since, until):
         return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25, "peak_context": 600}

@@ -171,6 +171,18 @@ class Sweeps(unittest.TestCase):
         self.assertNotIn("five at most", self.tools.prompts[-1][1])
         self.ticket.close.assert_not_called()
 
+    def test_guidance_is_recorded_as_the_decide_gate_ending_and_sending_it_back_to_the_agent(self):
+        run = self.guided()
+        self.assertEqual(run.last, ["decide", "guided"])
+        self.assertIn("decide", run.ran)
+        self.assertEqual(run.reworking, ["decide", "sweep", ""])
+
+    def test_a_settled_decision_is_recorded_as_the_decide_gate_ending(self):
+        run = self.engine.approve(self.swept([self.CLOSE]))
+        self.assertEqual(run.last, ["decide", "settled"])
+        self.assertIn("decide", run.ran)
+        self.assertEqual(run.reworking, [])
+
     def test_what_the_agent_does_with_guidance_goes_ahead_without_asking_again(self):
         run = self.agent_rewrites(self.guided(), [{"action": "comment", "key": "1", "text": "Duplicate of 2", "why": "Asked"}, self.COMMENT])
         self.assertEqual((run.status, run.landed), ("done", "swept"))
@@ -221,7 +233,7 @@ class Sweeps(unittest.TestCase):
         run = self.engine.approve(run)
         self.ticket.close.assert_not_called()
         self.ticket.report.assert_not_called()
-        self.assertEqual(run.left_alone, ["Close 3: it's queued.", "Comment on 77: it's no longer open, or it's claimed."])
+        self.assertEqual(run.left_alone, ["Close 3, Queued: it's queued.", "Comment on 77: it's no longer open, or it's claimed."])
 
     def test_a_ticket_with_a_run_isnt_touched(self):
         run = self.swept([self.CLOSE])
