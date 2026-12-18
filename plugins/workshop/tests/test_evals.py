@@ -672,13 +672,13 @@ class Solo(unittest.TestCase):
 
 
 class Walk(unittest.TestCase):
-    TASKS = ["brief.md", "prompt-tasks-1.md", "tasks.md"]
+    TASKS = ["brief.md", "prompt-tasks-1.md", "tasks.md", "where.md"]
     BUILT = sorted([*TASKS, "implement.md", "prompt-implement-1.md", "qa.exit", "qa.md", "standards.md"])
     FOLDERS = {  # what the engine has written when each stop's step ends
         "after-tasks": TASKS,
         "failed-qa": BUILT,
         "changes-needed": sorted([*BUILT, "ai-review.md", "evidence.md", "findings.json", "notes.json", "prompt-ai-review-1.md", "proof.md"]),
-        "parked-fix": ["brief.md", "ci.md", "fix-ci.md", "premise-fix-ci-1.md", "prompt-fix-ci-1.md"],
+        "parked-fix": ["brief.md", "ci.md", "fix-ci.md", "premise-fix-ci-1.md", "prompt-fix-ci-1.md", "where.md"],
     }
 
     @staticmethod
