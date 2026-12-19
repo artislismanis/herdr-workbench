@@ -40,7 +40,7 @@ def _write(store: Store, name: str, tickets: list[tuple[str, str]], owns: dict[s
 def split(store: Store, repo: str, tickets: list[tuple[str, str]], design: str, owns: dict[str, list[str]] | None = None) -> str:
     """Records a split, from each part's key and the key it's blocked by, the original ticket first, and the files each key plans to change. A design that looks to hold a secret is left out, and the kind of secret returned."""
     kind = next((found for line in design.splitlines() if (found := leaks.kind_of(line))), "")
-    _write(store, f"{repo}--{tickets[0][0]}", [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip())
+    _write(store, f"{repo}--{tickets[0][0]}", [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip(), withheld=bool(kind))
     return kind
 
 
@@ -76,6 +76,15 @@ def stacked(store: Store, run: Run) -> None:
     _write(store, name, [(ref, chain[n - 1] if n else "") for n, ref in enumerate(chain) if ref not in listed])
 
 
+def below(record: dict[str, Any], ref: str) -> list[str]:
+    """The tickets a ticket comes after in its record, the nearest first, to the end of the `after` chain. The record keeps them where `run.below` has moved on, as a merge moves it."""
+    after = {t.get("ticket"): t.get("after", "") for t in record.get("tickets", [])}
+    found: list[str] = []
+    while (ref := after.get(ref, "")) and ref not in found:
+        found.append(ref)
+    return found
+
+
 def for_brief(store: Store, repo: str, key: str, body: str, upstream: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
     """What a ticket's workstream adds to its brief, and what the tickets before it agreed less what that already says. Neither changes outside a workstream."""
     name, record = find(store, _ref(repo, key))
@@ -92,4 +101,7 @@ def for_brief(store: Store, repo: str, key: str, body: str, upstream: list[tuple
             added = f"\n## The design this ticket comes from\n\nThis ticket builds one part of the design of {original}, as signed off.\n\n{design}\n"
     if entries := [e for e in record.get("log", []) if e.get("ticket") == _ref(repo, key)]:
         added += "\n## Changes since the design\n\n" + "".join(f"- {e.get('kind', '')}: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
+    lower = below(record, _ref(repo, key))
+    if entries := [e for e in record.get("log", []) if e.get("ticket") in lower and e.get("kind") == "interface"]:  # an order or a scope entry of a layer below isn't this ticket's to act on
+        added += "\n## Changes below it\n\nA part this ticket builds on changed what this ticket may rely on.\n\n" + "".join(f"- {e['ticket']}, interface: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
     return added, upstream
