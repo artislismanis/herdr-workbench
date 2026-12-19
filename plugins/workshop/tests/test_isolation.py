@@ -1,5 +1,8 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +50,72 @@ class Isolation(unittest.TestCase):
         os.utime(other, (time.time() - DAY - 60,) * 2)
         sweep(folder)
         self.assertEqual((old.exists(), fresh.exists(), other.exists()), (False, True, True))
+
+    def old_root(self, folder, name="workshop-tests-old"):
+        """An old root with a file in a nested folder."""
+        root = Path(folder) / name
+        (root / "a" / "b").mkdir(parents=True)
+        (root / "a" / "b" / "file").write_text("x")
+        os.utime(root, (time.time() - DAY - 60,) * 2)
+        return root
+
+    def seal(self, path, mode):
+        """Sets a mode, and puts it back in a cleanup so a failed test leaves no root for the next sweep to hit."""
+        os.chmod(path, mode)
+        self.addCleanup(lambda: os.path.lexists(path) and os.chmod(path, 0o700))
+
+    @unittest.skipIf(os.getuid() == 0, "modes don't bind root")
+    def test_the_sweep_removes_a_root_holding_a_sealed_folder(self):
+        for mode in (0o000, 0o300, 0o400, 0o500, 0o600):
+            with self.subTest(mode=oct(mode)):
+                folder = Path(tempfile.mkdtemp())
+                root = self.old_root(folder)
+                self.seal(root / "a", mode)
+                sweep(folder)
+                self.assertFalse(root.exists())
+
+    @unittest.skipIf(os.getuid() == 0, "modes don't bind root")
+    def test_the_sweep_removes_a_sealed_root(self):
+        folder = Path(tempfile.mkdtemp())
+        root = self.old_root(folder)
+        self.seal(root, 0o000)
+        sweep(folder)
+        self.assertFalse(root.exists())
+
+    @unittest.skipIf(os.getuid() == 0, "modes don't bind root")
+    def test_the_sweep_unlinks_a_link_without_following_it(self):
+        folder = Path(tempfile.mkdtemp())
+        outside = Path(tempfile.mkdtemp()) / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("x")
+        self.seal(outside, 0o500)
+        root = self.old_root(folder)
+        (root / "a" / "link").symlink_to(outside)
+        self.seal(root / "a", 0o500)
+        sweep(folder)
+        self.assertFalse(root.exists())
+        self.assertEqual((oct(outside.stat().st_mode & 0o777), (outside / "keep").exists()), ("0o500", True))
+
+    @unittest.skipIf(os.getuid() == 0, "modes don't bind root")
+    def test_a_root_that_cannot_be_removed_is_named_and_the_others_still_go(self):
+        folder = Path(tempfile.mkdtemp())
+        stuck, other = self.old_root(folder, "workshop-tests-a"), self.old_root(folder, "workshop-tests-b")
+        self.seal(folder, 0o500)  # Its children can't be removed, though the sweep may still open them.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            sweep(folder)
+        self.assertIn(str(stuck), err.getvalue())
+        self.assertIn(str(other), err.getvalue())
+        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o500)
+
+    def test_a_root_that_is_already_gone_is_not_reported(self):
+        folder = Path(tempfile.mkdtemp())
+        root = self.old_root(folder)
+        err = io.StringIO()
+        with mock.patch.object(Path, "glob", return_value=[root]), contextlib.redirect_stderr(err):
+            shutil.rmtree(root)
+            sweep(folder)
+        self.assertEqual(err.getvalue(), "")
 
     def test_importing_isolation_sweeps_the_old_roots_in_the_temp_folder(self):
         folder = Path(tempfile.mkdtemp())
