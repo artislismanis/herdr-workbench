@@ -1,0 +1,94 @@
+---
+type: How-to
+title: "Change a pipeline"
+description: "Add your own pipelines and step files, change a pipeline, and change how a step works."
+tags: ["pipelines", "steps", "config"]
+status: draft
+---
+## Your own pipelines and step files
+
+Workshop looks for a pipeline in `pipelines/` and a step's prompt in `prompts/`, under each of these folders in turn, and the first with the file wins:
+
+1. `~/.config/workshop/repos/<repo>/`: yours, for one repo, named as in `[repos.<repo>]`. Nothing goes in the repo, so you can work your own way on a team's repo.
+2. `<repo>/.workshop/`: versioned with the repo, for everyone who runs it. It's read from the repo's checkout, never a run's branch, so a PR under review can't change its reviewer.
+3. `~/.config/workshop/`: yours, for every repo.
+4. Workshop's own.
+
+A team takes up your way of working by moving your files from the first folder to the second. `workshop doctor` lists the files in use and where each came from.
+
+A pipeline of yours replaces the shipped one of the same name whole, so a step workshop later adds to its own doesn't reach yours. `workshop doctor` warns of each shipped step yours doesn't list. Name a step in `skips`, such as `skips = ["proof"]` at the top of the file, to leave it out on purpose and silence the warning.
+
+## Changing a pipeline
+
+Write a pipeline with the shipped one's name, in one of the folders above. List the steps in the order you want, put your own steps among them, and change a setting of workshop's step with a `[step.<name>]` table. The rest of the step stays workshop's, so improvements to it still reach you, though steps workshop adds later don't:
+
+```toml
+ticket_stage = "Plan and Design"
+steps = ["tasks", "implement", "qa", "proof", "ai-review", "licences", "open-pr", "ci"]
+
+[step.ai-review]
+effort = "xhigh"
+
+[step.licences]
+stage = "Test"
+prompt = "licences.md"   # e.g. "Check the licence of each new dependency", or /our-licence-scan
+fresh = true
+read_only = true
+verdict = ["PASS", "CHANGES_NEEDED"]
+then.CHANGES_NEEDED = { goto = "implement", max = 2 }
+```
+
+A rule under `then` replaces workshop's for that verdict, and a step given new verdicts drops workshop's rules. A rule with `last` ends its route on that step, and the steps after it don't run: `{ goto = "qa", max = 1, last = "qa" }` jumps to `qa` and stops after it, and `{ last = "reply" }` alone ends the run there. A pipeline of another name is a new one, such as `steps = ["implement", "qa", "open-pr"]` for small fixes.
+
+A step that isn't one of workshop's is an agent step whose prompt only says what to do, in a `prompts/` folder above. Workshop adds the rest from the step's settings: where the brief and earlier steps' reports are, its report file (`licences.md`, or `output`), the verdict line, that a read-only step edits nothing, what it may commit and push, and that it posts nothing. A `goto` back to an earlier step tells it which step sent the work back and where its report is, unless the rule names its own `prompt`. On the board the step sits under its `stage`, with its report and earlier rounds. A prompt that's in none of the folders stops the run before it starts, and `workshop doctor` names it.
+
+A `[step.<name>]` table under one of workshop's names changes workshop's step, except a `security` table that sets `prompt`: that one is your own step. What you set wins in every cell, workshop's cells included. In the cells that add `security`, workshop fills what you left unset, such as `model`, `effort` and `tools`, from its own step. Elsewhere your step runs as you wrote it. It gets the rules built from its own settings, not workshop's, and its findings aren't routed to hunk or the handover. A table that makes it another `kind`, such as a `command`, is yours alone.
+
+## Changing how a step works
+
+Every agent runs in the repo, so it sees the repo's `CLAUDE.md`, skills and agents, and your own under `~/.claude`. It starts in your permission mode, `permissions.defaultMode` in `~/.claude/settings.json`, or Claude Code's default without one, even where the repo sets its own, such as plan. The checks workshop runs keep their temp files in `TMPDIR`, or `CLAUDE_CODE_TMPDIR`, from the `env` in that file, as Claude's own do. That keeps them off a `/tmp` held in memory. They split like this:
+
+- **The repo's conventions apply:** code style and structure, tests, its own commands, domain rules.
+- **How the work moves is workshop's:** the steps, branches, stacks, reviews, PRs, anything posted, replies to threads and ticket moves. A repo skill, plugin or hook that offers its own flow for these, such as a ticket-to-PR plugin, is declined.
+- **Where workshop says nothing,** such as prose style or commit messages, the repo's guidance applies.
+
+**Your workflow choices** change any of that, in one `workflow.md` beside the `prompts/` folders above: `~/.config/workshop/repos/<repo>/workflow.md`, `<repo>/.workshop/workflow.md` or `~/.config/workshop/workflow.md`. The first found applies, never a merge, so a repo's whole rule set reads in one file. Plain lines, one per area:
+
+```markdown
+- Stacks: use git-spice, as CLAUDE.md says.
+- Reviews: analyse with /my-pr-review. Findings still go to hunk.
+- Prose: prose-style is my user-level version, which replaces the repo's.
+- Copilot threads on my own PRs: reply and resolve, as CLAUDE.md says.
+```
+
+Workshop adds the file to every step, under its contract and above the step's own rules, so a choice can't change where the agent writes, the verdict, what it may commit and push, or that it doesn't post. Herdr-workbench's agent rules point your own sessions at the same file, so a choice is made once for both. `workshop doctor` names the file each repo uses.
+
+**Your own skills.** Give them their own names and choose them in `workflow.md`. A user-level skill with the same name as a repo's replaces it in every repo ([Claude Code: skills that share a name](https://code.claude.com/docs/en/skills.md)). Use that only when a repo hook insists on a skill by name, and say so in `workflow.md`, since nothing else shows which one ran. Plugin skills are namespaced and can't be replaced this way. A hook can't be switched off on its own: a repo's hooks go with its `.claude/settings.json`, a plugin's with the plugin, which you can turn off for yourself in the repo's `.claude/settings.local.json`.
+
+**Standards.** `implement` builds to a short list of rules, and `ai-review` judges the change against them and the ticket, not against the code around it: style is matched to the surroundings, design flaws aren't. The first of these applies, never a merge:
+
+1. `~/.config/workshop/repos/<repo>/standards.md`, yours for this repo.
+2. `.workshop/standards.md` in the repo, read from the base branch.
+3. Workshop's default, [`standards.md`](../../plugins/workshop/standards.md): changed behaviour has a test, errors are handled or raised and never swallowed, and no new copy of an existing helper.
+
+A file of your own replaces the default, so copy over the rules you want to keep. Write one line a rule, about 15 at most, each with an ID, when it applies, why, and a check a reviewer can apply to a diff. It can name a pattern not to copy:
+
+```markdown
+- `S4` No catch-all `except` in new code, though `legacy/` has them. When: the change handles an error. Why: they hide faults. Check: each new `except` names what it catches.
+```
+
+Workshop copies the file into the run's folder as `standards.md`, headed by where it came from, each time it prompts an agent that reads it. The repo's is read from `origin/<base>`, never from the worktree or a PR's branch, so a change can't relax the rules it's judged by. In a stack, that's the base the bottom PR sits on. A PR that edits `.workshop/standards.md` is judged by the old copy, and the review's Needs you says to check the edit.
+
+The plan from `tasks` gives the goal and why, the constraints, what done looks like with its tests, and the risks, with steps only where order matters. Constraints are labelled `**Non-goal:**`, `**Invariant:**` or `**Limit:**`, and what was inferred is marked `(high confidence)`, `(medium confidence)` or `(needs review)`, as is the ticket text the `prepare` talks write. Unmarked means a person said it. The builder chooses the approach, and the reviewer judges the change against what done looks like, not against the plan's steps. A change that alters an `**Invariant:**`, or the scope, needs you.
+
+A builder may depart from the surrounding code, a standard or the plan, and lists each departure with its reason under `## Departures` in its report. For the plan, that's what it said, what was done instead and why. A departure that changes the scope or what done looks like isn't built: the builder asks first. The reviewer gets that section, and the PR text carries it. A reason can soften a code-quality finding, such as naming, structure or duplication, never a correctness, security, edge-case or test one. `workshop doctor` names the file each repo uses.
+
+**Hidden acceptance tests.** The `acceptance-tests` step goes after `tasks`, or after `approve` in a pipeline with a gate, so a rejected plan is revised before its tests are written. A fresh agent writes tests from the bullets or table rows under the plan's `## Done…` or `## What done…` heading before anything is built. They're kept in `hidden-tests/` in the run's folder, never in the worktree or git: `manifest.json` gives each done line, by number, its test files and the id for `$TEST`, or the reason it has none, and `tree/` holds the files at their paths in the repo. Where a done line has neither, or the step's report holds test code, the agent is told once and then the run stops. The M-medium, M-high, L-medium and L-high [profile cells](../reference/pipelines.md#pipelines) have the step, and no shipped pipeline file does. A repo that sets `pipeline` gets it only by listing it there, with `proof`, and a cell you replace has it only where you add it. A pipeline with the step but no `proof` writes tests that nothing runs.
+
+In such a run `proof` copies the tests from the run's folder into the worktree, over any edit to an earlier copy, and runs each through `test`, after a bug's two runs. Any non-zero exit or timeout sends the work back to `implement`, naming the done line but holding no test code or output. Each run has the same limit as a bug's, so in the worst case `proof` takes that limit times the number of done lines with tests. The logs are in `hidden-tests/runs/` in the run's folder. It never writes over a file it didn't copy: where one is in the way, such as one the builder added at that path, the run stops, and you move it and retry, or `workshop pass`, which runs no hidden test. A pass after a failing test leaves its copy in the worktree, so a wrong test fails `qa` or CI later unless you take it out. Done lines with a reason are listed in `proof.md` and `evidence.md`. Without a `test` command or a usable manifest the tests are `unverified` under Needs you, and fail nothing.
+
+The copies stay in the PR as ordinary tests, apart from any at a path git ignores, which you're told of. To drop them, delete them on the draft or ask for that at self-review. A later round of `proof`, such as after a CI fix or a rework, copies them again, so delete them after the last one.
+
+**Replacing a step's whole method.** Put a file with its prompt's name, such as `ai-review.md`, in a `prompts/` folder above. It replaces workshop's method for that step, so it can be just `/our-review`, and the skill does the rest. A first line that's a skill command is typed as one, so the skill runs. A skill can hand work to a subagent. Workshop always adds its part underneath: where the agent reads and writes, the verdict, how to ask you, what it may commit and push, and that it doesn't post. Your file can't change those. To start from workshop's own, copy it from `workshop/prompts/`: only the part above `<!-- workshop -->` counts. Skill choices that aren't a whole method belong in `workflow.md`.
+
+**The high-risk rubric.** In the high cells, `ai-review` and `security` are also held to a stricter bar. It's the `## High risk` section of the repo's `REVIEW.md`, or where there's none, of workshop's [`rubric-high.md`](../../plugins/workshop/rubric-high.md). Like the standards, it's copied into the run's folder, as `rubric.md`, and read from `origin/<base>`, so a change can't relax the rubric it's judged by. Keep the section to what should block a risky change: reviewers in every cell read `REVIEW.md`, high risk or not.

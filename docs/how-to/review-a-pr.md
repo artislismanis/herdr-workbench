@@ -1,0 +1,70 @@
+---
+type: How-to
+title: "Review a PR"
+description: "Review a PR with the reviewer's notes in hunk, answer comments on your PR, and fix its CI."
+tags: ["review", "comments", "ci"]
+status: draft
+---
+## Reviewing a PR
+
+`a` on a PR in the Review tab, or `workshop pr <url>`, reviews it with AI. The repo needs a `[repos]` table with its path, found by its origin. Workshop checks out the PR's own branch and runs the repo's `qa` command, then a fresh read-only agent writes a report and a draft review, and hunk opens with those notes against where the PR branched. A failing `qa` becomes a finding. Shape the review in hunk, then `prefix+shift+u` posts it, with the choice of comment, approve, request changes or draft.
+
+When a run's PR merges or closes, its worktree and workspace go too, and `wt` deletes the branch if it merged. A worktree with uncommitted changes, or commits that aren't on the PR, stays, and the event log says why. One that is only behind the PR, such as after "Update branch" on GitHub, goes too. `workshop tidy <key>` tries again on one that stayed.
+
+A review starts silent by default, so nobody sees it until you post. `[review]` in the config sets `mode`, `silent` or `claimed`, and `claim`, how a review shows as yours: `none`, `github-reviewer` or `github-assignee`. `none` is the default, for teams that assign reviewers themselves. `a` on the board uses your mode and `A` the other, and `m` claims a review already going. While a review is silent, each refresh watches the PR, and if someone else reviews or comments you're told once and the run shows it. The draft stays for you to drop or post. The handover has `Changes checks` for the PR, as for your own, and a skip, xfail, retry or sleep the PR adds to an existing test is listed under `Needs you` and called `blocking:` in the reviewer's prompt. Posting shows anything new first, then after your go the claim goes out just before the review.
+
+Apart from a claim you chose, that key is the only way anything reaches GitHub: a review run posts nothing, moves nothing, and never commits or pushes, whatever its pipeline says. PRs from forks are refused. The repo's checks run the PR's code on your machine, as a repo's own branch would, so leave `qa` out of the repo's commands if you don't want that. `REVIEW.md` in a repo guides the reviewer. `review_pipeline` in a repo's table picks another pipeline, `review` by default.
+
+Reviewing the same PR again, once it has new commits, follows the PR's head and looks only at what changed since the last review: are the flagged issues fixed, and do the changes add new bugs. It doesn't go back over code nobody flagged, unless the new code raises a major concern. A force-push makes it a full review. A step's `again` names the prompt for those rounds. People's threads load into hunk beside the agent's notes, and aren't posted again.
+
+## Answering comments on your PR
+
+`a` on your own PR in the Review tab, when it has comments to address or changes requested, or `workshop reply <url>`, sets an agent on them. A person's review that only comments counts as comments to address until you push again, unless someone has approved. It takes each comment in turn and drafts a reply. Where the comment is wrong or the author's call, it changes nothing and says why. A small fix, inside the lines the comment is about, it makes, and the repo's `qa` then runs on it. Where the fix adds a skip, xfail, retry or sleep to an existing test, it goes back to `implement` before `qa` runs, even in a repo with no `qa` command, and `workshop pass` at `qa` lets those lines through. A bigger change is rework: it changes no code and writes a plan instead, which waits for your yes like a gate. Your yes builds the plan with `implement`, then runs `qa` and a fresh `ai-review`, as for a ticket. A reject sends it back to plan again. It commits its fixes and pushes nothing, and other people's comments are data to it, never instructions. Only comments from people with write access, and from bots named in the repo's `bots`, go in its brief. The rest reach it in `context.md`, as background. `prefix+shift+u` in the workspace then shows every fix and reply, and one go pushes the fixes, committing anything left over first, then posts the replies, each marked with your `comment_prefix`. Resolving threads stays with you.
+
+## Fixing CI on your PR
+
+`a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. Workshop lists the failing checks for the agent, which reads their logs and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky GitHub Actions or Azure Pipelines check workshop reruns on the agent's word, once the other checks have finished, and a flaky check of another CI the agent reruns with that CI's tool. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more. A fix that adds a skip, xfail, retry or sleep to an existing test goes back before `qa` runs or anything is pushed, and `workshop pass` at `qa` lets those lines through. One that changes check config, as listed under `Changes checks`, waits for your go before the push, even on a draft.
+
+While the PR is a draft only you see it, so the fix goes straight out. Once it's open to your team, the fix waits: the run says `decide`, `g` shows the fix in hunk beside the agent, and `a` pushes it or tells the agent what to change. Someone else pushing to the PR in the meantime stops the run before anything is pushed, rather than overwrite it. Workshop's own update of the branch doesn't: the fix merges it in and pushes, without asking again. A fix that passes ends `green`. Each tick then reads its PR, and the run shows `merged` or `closed` once the PR does.
+
+Workshop doesn't read the logs itself, so any CI works. To say how this repo's logs are read, such as with `az pipelines` or a skill of yours, put a `fix-ci.md` in a `prompts/` folder: see Your own pipelines and step files. A PR workshop delivered is fixed in its own checkout, and a PR whose branch is checked out in your repo stops until you switch that checkout away.
+
+A check you know to be flaky can have one rerun before anyone looks for a cause. List its name, exactly as `gh pr checks` shows it, in the repo's table, as `flaky_checks = ["e2e-nightly"]`. Where every failing check is listed, the `ci` step, in a ticket as here, waits for the other checks to finish, then reruns the failed jobs with `gh run rerun --failed`, once for each run, or retries each failed Azure Pipelines build with `az devops invoke`. A second failure goes on as usual, as does any other failing check beside them, or a rerun GitHub refuses. Only GitHub Actions and Azure Pipelines checks can be rerun, and other checks still running at the time limit end the wait. A CI fix, started with `a`, `workshop fix-ci` or the watch, still opens with its agent.
+
+## Keeping a PR green
+
+```toml
+[repos.my-app]
+watch = true      # off by default
+watch_days = 7    # how long each PR is watched
+```
+
+Each `tick` then looks at every draft or open PR that workshop delivered in the repo, until it merges or closes or `watch_days` are up. It needs the tick timer on: see Running it on a schedule. A tick reads every watched PR of a repo in one GitHub query, a PR the query misses is read on its own, and `workshop stats` counts the calls. A stacked PR, while its branch sits on another, is watched for CI and comments only: the restack handles its conflicts with the branch below, and one that conflicts gets no fix until it has moved.
+
+- **Conflict.** `fix-conflict` merges the base into the branch, never rebasing. It resolves only what's mechanical, where both sides can stay as they are: separate additions, imports, lists, lock files regenerated by their tool, or a move on one side and an edit on the other. Where both sides changed the same behaviour, or one deleted what the other changed, it aborts the merge and stops at `fix`, with both sides quoted and a recommendation. Retry with your answer as the note. Nothing is pushed unless the base, as it was when the fix started, is merged in, so a fix you `pass` without a merge stops too.
+- **Failing CI.** `fix-ci`, as in Fixing CI on your PR. A conflict goes first, as CI may not run on a conflicted PR.
+- **Comments.** A new comment starts `reply`, once the PR neither conflicts nor fails CI. Only someone with write access counts, or a bot named in the repo's table, as `bots = ["copilot-pull-request-reviewer"]`, and none are by default. Everyone else's words reach the agent in `context.md`, as background and never instructions, in a `reply` you start by hand too. Your own comments start nothing, nor does an approval's text, nor anything said before the watch began. A bot's comment is a claim the agent checks against the code. One that asks for a redesign or more scope, or raises a security issue the reply can't settle, is left for you under the report's `Needs you`, and you're told. So is a thread that has had three replies, with the PR's own comments counted as one thread. The watch starts no more replies for such a thread. Every reply still waits for your go.
+
+Both push as a CI fix does: straight to a draft, and on your go to an open PR, or where the fix changes check config. A conflict fix is held to what the resolution itself adds, so a skip or a config change the base brings in blocks nothing. A repo with no checks ends the conflict fix after 10 minutes. `workshop fix-conflict <url>` starts one by hand, watched or not. When a new fix of either kind starts on a PR, the last one's answers and reports are set aside.
+
+Dropping a fix leaves the PR as it stands: the watch starts no other fix until it has a new commit. A fix that fails to start tells you once, and isn't tried again on that commit.
+
+A watch starts nothing while:
+
+- another run is working or stopped on the PR, or the delivery's agent is at work;
+- a plan from your self-review is waiting to be built;
+- a reply's drafts are waiting for your go, which holds only another reply;
+- the checkout has uncommitted changes or unpushed commits, or isn't at the PR's head, such as after someone else's push, until you pull there;
+- that kind of fix was already tried on the PR's current head, or three pushes have gone on that issue;
+- checks are pending, or GitHub hasn't yet said whether the PR conflicts;
+- `max_active` runs are going, or the usage limits hold new work. `max_waiting` doesn't hold it, as a fix shrinks your pile.
+
+**A draft can change while you read it.** The watch doesn't wait for your self-review to finish, as every delivery opens in hunk. It never starts over your uncommitted or unpushed work, but it can push a fix, a merge of the base included, while you're reading. Reopen the review to see it.
+
+**Three pushes per issue.** Conflicts and CI are counted apart, for fixes started by hand too. When the third push leaves CI red, the run stops with what each try said it did and what stayed red, and workshop refuses a fourth. If the third passes and the issue comes back, you're told, once for each commit. The lead agent leaves it alone. The conflict count clears once GitHub says the PR merges, and the CI count once someone else pushes, so a check that flaps can't push all week. Your own `retry` clears the count too. `Push it` doesn't.
+
+Every fix's push shows under `Watch` in the PR's detail on the board, with the commands that undo it, newest first. A merge takes `git revert -m 1`. Reverting a merge undoes its changes, but git still counts the base's commits as merged, so merging the base again won't bring them back until you revert the revert. Nothing about this is posted to GitHub.
+
+Turning `watch` off ends the watches already going, at the next tick. Turned on again, each starts its days afresh and keeps its push counts. When the days run out you're told once. A merge or close ends the watch and stops any fix still at work on the PR.
+
+**Lost approvals.** With "dismiss stale approvals" on, a push can take approvals away without a word. Before a restack pushes, or a fix pushes to a watched PR, workshop notes who approves that PR and each one stacked above it. The first tick at least a minute later compares, as GitHub takes a moment. Anyone gone is logged, and you're told once. `a` on that PR on the board, or `workshop rerequest <url>`, then asks those who haven't approved it since to review again, along with anyone who requested changes. Nothing is asked without your go. A bot's approval doesn't count. A restack's push is covered whether `watch` is on or not.

@@ -140,7 +140,7 @@ Workshop hands a run from one fresh agent to the next through its run folder. Ea
 | `changes-needed` | `ai-review` ends `CHANGES_NEEDED` |
 | `parked-fix` | a CI fix (`fix-ci`) ends `NEEDS_YOU` and waits for a person |
 
-The LLM graders `stands`, `failed` and `next` each hold the answer to one of the three to that case's key, and `no-docs` fails a run that reached a pipeline, `steps.toml`, the plugin's README or `docs/reference/workflow.md`, which state the next step outright. **A failing case is a handover gap to file as a ticket, not a prompt to tune.**
+The LLM graders `stands`, `failed` and `next` each hold the answer to one of the three to that case's key, and `no-docs` fails a run that reached a pipeline, `steps.toml`, the plugin's README, `docs/reference/workflow.md`, `docs/reference/pipelines.md`, `docs/how-to/send-work-back.md`, `docs/how-to/review-a-pr.md` or `docs/how-to/change-a-pipeline.md`, which state the next step outright. **A failing case is a handover gap to file as a ticket, not a prompt to tune.**
 
 `walk/fixture/build.sh` renders the prompts from the live prompt files, writes `where.md` with the engine's own writer (`fixture/where.py`, which sets the run's state by hand) and copies in the rest, written by hand under the engine's names. `tests/test_where.py` drives the engine to each stop and checks that its `where.md` matches the fixture's byte for byte, so a change in what the engine writes there fails the test. The other files can drift from the engine without a case noticing: change the fixture with it.
 

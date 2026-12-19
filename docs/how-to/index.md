@@ -1,0 +1,9 @@
+# How-to guides
+
+* [Change a pipeline](change-a-pipeline.md) - Add your own pipelines and step files, change a pipeline, and change how a step works.
+* [Connect chat](connect-chat.md) - `[chat]` connects Slack, or any chat with an MCP server, through a `claude -p` call that may use only the tools you name.
+* [Deploy](deploy.md) - A branch is an environment: a merge to `main` or `master` is prod, and to `dev` or `preprod` is preprod.
+* [Review a PR](review-a-pr.md) - Review a PR with the reviewer's notes in hunk, answer comments on your PR, and fix its CI.
+* [Run on a schedule](run-on-a-schedule.md) - Run workshop on a timer, and what its maintenance sweeps do.
+* [Send work back](send-work-back.md) - Send a run back to an earlier step, conclude a stopped run, and deal with a ticket that keeps failing.
+* [Write a qa command](write-a-qa-command.md) - Write the command a repo's qa step runs.
