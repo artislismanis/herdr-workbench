@@ -58,3 +58,13 @@ setup() {
   run "$BIN/notify-send" "Only a title"
   [ "$status" -eq 0 ]
 }
+
+@test "notify-send ends when an option that takes a value comes last" {
+  BIN="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$BIN"
+  cp "$REPO_ROOT/bin/notify-send" "$BIN/"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$BIN/win-bridge"
+  chmod +x "$BIN/win-bridge"
+  run timeout 5 "$BIN/notify-send" "A title" -u
+  [ "$status" -eq 0 ]
+}
