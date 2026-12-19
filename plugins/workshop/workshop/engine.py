@@ -473,7 +473,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         report = self.store.files(run) / "report.md"
         if not report.exists():
             raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.")
-        text = report.read_text(encoding="utf-8")
+        text = re.sub(r"^VERDICT: \w+\s*$", "", report.read_text(encoding="utf-8"), flags=re.MULTILINE).strip() + "\n"  # for workshop, not the reader
         summary = re.split(r"^#{1,6} ", summary_of(text), flags=re.MULTILINE)[0].strip() or "The report has no summary."  # up to the next heading of any level
         source, ticket = owner(self.source_for(run), run.key)
         if attach := getattr(source, "attach", None):  # Jira's, as a comment there can't fold text away

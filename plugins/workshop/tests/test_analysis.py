@@ -97,6 +97,7 @@ class Run(Case):
         self.assertEqual((run.status, run.landed, run.pr, self.tools.created), ("done", "done", "", 0))
         self.assertIn("The cache is never read.", self.source.reports[-1])
         self.assertIn("<details>", self.source.reports[-1])
+        self.assertNotIn("VERDICT", self.source.reports[-1])
         self.assertEqual(self.source.moves[-1], "done")
         self.assertEqual(self.source.finished, ["DE-1"])
         finished = [e for e in self.engine.store.events(run) if e["type"] == "finished"]
@@ -106,7 +107,7 @@ class Run(Case):
     def test_jira_gets_the_summary_as_a_comment_and_the_report_attached(self):
         self.source = FakeJira()
         run = self.through(self.start())
-        self.assertEqual(self.source.attached, [("DE-1", "report.md", REPORT)])
+        self.assertEqual(self.source.attached, [("DE-1", "report.md", REPORT.replace("\n\nVERDICT: READY", ""))])
         self.assertIn("The cache is never read.", self.source.reports[-1])
         self.assertIn("attachment report.md", self.source.reports[-1])
         self.assertNotIn("## Findings", self.source.reports[-1])
