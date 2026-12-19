@@ -766,6 +766,19 @@ class Markdown(unittest.TestCase):
         self.assertTrue((self.folder / "done" / "add-json.md").exists())
         self.assertIn("Draft PR", (self.folder / "claimed" / "add-json.log.md").read_text(encoding="utf-8"))
 
+    def test_a_finished_intent_stays_readable(self):
+        # landing reads the ticket again after the merge, once finish has moved it to done/
+        self.source.claim("add-json")
+        self.source.finish("add-json")
+        self.assertEqual(self.source.get("add-json").title, "Add JSON")
+
+
+class GitHubReady(unittest.TestCase):
+    def test_ready_asks_past_ghs_default_of_30(self):
+        with mock.patch("workshop.sources.run_json", return_value=[{"number": 2}, {"number": 10}]) as listed:
+            self.assertEqual(GitHubSource(Path("/repo"), "ai").ready(), ["2", "10"])
+        self.assertIn("--limit", listed.call_args.args)
+
 
 class Jira(unittest.TestCase):
     def source(self, skip):
@@ -777,6 +790,12 @@ class Jira(unittest.TestCase):
             self.assertIn(part, jql)
         self.assertNotIn("status not in", jql)
 
+    def test_ready_asks_for_more_than_the_default_page(self):
+        source = self.source([])
+        with mock.patch.object(source, "_call", return_value={"issues": []}) as call:
+            source.ready()
+        self.assertIn("maxResults=100", call.call_args.args[1])
+
     def test_login_needs_a_token(self):
         source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": ""})
         with mock.patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "no Jira token"):
@@ -785,7 +804,7 @@ class Jira(unittest.TestCase):
     def test_login_says_when_jira_refuses_the_token(self):
         source = self.source([])
         refused = urllib.error.HTTPError("https://x.test/rest/api/2/myself", 401, "Unauthorized", {}, None)  # type: ignore[arg-type]
-        with mock.patch.object(source, "_call", side_effect=refused), self.assertRaisesRegex(ValueError, "refused the token for a@b"):
+        with mock.patch("workshop.sources.urllib.request.urlopen", side_effect=refused), self.assertRaisesRegex(ValueError, "refused the token for a@b"):
             source.login()
 
     def test_login_says_who_the_token_is(self):

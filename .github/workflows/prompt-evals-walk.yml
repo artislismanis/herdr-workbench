@@ -25,6 +25,10 @@ on:
       - "plugins/workshop/evals/check.py"
       - "plugins/workshop/evals/render.py"
       - "plugins/workshop/evals/severity.md"
+      - "plugins/workshop/steps.toml"
+      - "plugins/workshop/pipelines/**"
+      - "plugins/workshop/workshop/pipeline.py"
+      - "plugins/workshop/workshop/engine_base.py"
       - ".github/workflows/prompt-evals.yml"
       - ".github/workflows/prompt-evals-walk.yml"
   workflow_dispatch:

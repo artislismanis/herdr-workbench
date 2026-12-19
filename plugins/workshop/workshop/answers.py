@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from .store import Run, Store, now
+from .store import Run, Store, now, read_jsonl
 
 LOG = "answers.jsonl"
 
@@ -16,14 +16,7 @@ def record(store: Store, run: Run, act: str, answer: str) -> None:
 
 
 def entries(store: Store) -> list[dict[str, Any]]:
-    path = store.root / LOG
-    found = []
-    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
-        try:
-            found.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue  # a reader can catch a line still being written
-    return found
+    return read_jsonl(store.root / LOG)
 
 
 def listing(store: Store) -> str:

@@ -5,7 +5,7 @@ description: "A workstream is one design and the PR-sized tickets or stack layer
 tags: ["workstreams", "stacks", "design"]
 status: draft
 ---
-Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the workstream lead in the first build. Layers 1 to 3 are built: the record, reconcile on merge, and reconcile on restack, conflict and a closed layer, with the new brief for the layer above. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Ticket 365.
+Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the workstream lead in the first build. Layers 1 to 4 are built: the record, reconcile on merge, and reconcile on restack, conflict and a closed layer, with the new brief for the layer above, and the workstream lead. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Ticket 365.
 
 A workstream is one design and the PR-sized tickets or stack layers that build it. Today each build makes its own choices and nothing carries them to the others. #278's later parts (#302, #303) had to rediscover what part 1 decided, and their briefs were fixed by hand. In the Sales Tracker build (13 tickets, two repos, three stacks, known here only from the ticket's account), `DE-1988` changed matching rules, the two tickets above it weren't updated, and four runs deployed over one dev schema.
 
@@ -100,7 +100,7 @@ The ask appears under Needs you on the board, naming the parent ticket and quoti
 
 It is called the workstream lead, and it is neither of the two other leads. The lead agent (`lead.py`) is automatic, looks once at each stop or question, and spends at most $5 a day by default. The Lead tab is one chat beside the board about every run. The workstream lead is a session you open for one workstream, briefed from the record: it answers questions about the whole design, drafts realignments and proposes sibling edits, all on your go.
 
-It is in the first build, as layer 4, off by default and turned on per workstream.
+It is built, as layer 4, by the person's choice to put it in the first build. It is off by default and turned on per workstream with `workshop workstream on`.
 
 - **Briefed from** the design, "Now", the ticket list and the log, read on each start.
 - **Cost.** It is not a run, so neither `max_usd` nor `hold_new` sees it by itself. Its spend is logged as `spent` on the parent ticket under `workstream-lead`, and the record carries its own `max_usd`, summed with the same `total` as a run's. It doesn't start while `hold_new` or `hold_steps` holds.
@@ -109,9 +109,9 @@ It is in the first build, as layer 4, off by default and turned on per workstrea
 |---|---|---|
 | No state of its own | Now | The record is the state, so it costs nothing extra |
 | Hand over at about 150k tokens, between steps | Later, with the workstream lead | Nothing long-lived exists to hand over yet |
-| One at a time, through a claim | Later, as a plain claim | Two workstream leads could propose clashing edits |
+| One at a time, through a claim | Now, as a plain claim in the record | Two workstream leads could propose clashing edits |
 | Heartbeat and a watchdog that starts a new one | Never | No merge or check depends on a workstream lead being alive |
-| A short prompt | Later, with the workstream lead | It is read on every start |
+| A short prompt | Now | It is read on every start |
 
 ## Notes channel and the shared lock
 
@@ -143,7 +143,7 @@ The build, as a stack of four, each at most 300 lines. PRs 2 and 3 change what a
 1. **The record.** The `workstreams/` folder, its deny rule and secret check, written by `_split` and by a stacked start, and read by `_write_brief`. Briefs change on both trackers.
 2. **Reconcile on merge.** The `## Others rely on` prompt, the tick pass, the cards with apply or skip, the note on GitHub and Jira, the escalation and the hold on unstarted parts. This is the biggest, and if it passes 300 lines, escalation moves to the next layer.
 3. **Reconcile on restack.** The `restacked`, `conflict` and closed-below cases, and the new brief for the layer above.
-4. **The workstream lead.** As [above](#the-workstream-lead).
+4. **The workstream lead.** As [above](#the-workstream-lead). Built.
 
 Then run one real split or stack through it, as the ticket asks, and record what the log caught and what it wrongly proposed. None has been recorded yet. The notes channel and the lock are later tickets, filed only if that run shows the need.
 

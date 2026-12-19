@@ -1,6 +1,5 @@
 """The outside world: wt, herdr, git and gh. Tests swap this class for a fake."""
 
-import calendar
 import configparser
 import contextlib
 import fnmatch
@@ -28,6 +27,7 @@ from . import cost, hidden, leaks, prs, system, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
+from .store import stamp
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -662,6 +662,10 @@ class Tools:
     def focus(self, pane: str) -> None:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 
+    def focus_tab(self, pane: str) -> None:
+        """The tab that holds the pane, for a session that is a tab among the board's, where its workspace alone would show whichever tab was last in front."""
+        run("herdr", "tab", "focus", run_json("herdr", "pane", "get", pane)["result"]["pane"]["tab_id"])
+
     def open_board(self) -> None:
         """A second press goes back to the same board, and starts it again where a herdr restart left a bare shell."""
         for space in run_json("herdr", "workspace", "list")["result"]["workspaces"]:
@@ -695,21 +699,34 @@ class Tools:
             if tab["label"] == LEAD_TAB:
                 run("herdr", "tab", "focus", tab["tab_id"])
                 return
+        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, resume=True)
+
+    def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
+        """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start."""
+        self.open_board()
+        space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
+        return self._lead_tab(space, home, brief, servers, allow, label, resume=False)
+
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, resume: bool) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
-        (home / "CLAUDE.md").write_text(LEAD_BRIEF.read_text(encoding="utf-8"), encoding="utf-8")
+        (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
         settings = agent_settings(home, servers)
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
+        if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
+            local["claudeMdExcludes"] = [str(home.parent / name) for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")]
         (home / LOCAL_SETTINGS).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
         flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
-        made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", LEAD_TAB, "--focus")
-        talked = any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
+        made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
+        talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
-        run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"claude --settings {flag}" + (" --continue" if talked else ""))
+        pane = made["result"]["root_pane"]["pane_id"]
+        run("herdr", "pane", "run", pane, f"claude --settings {flag}" + (" --continue" if talked else ""))
+        return pane
 
     def _to_top(self, workspace: str) -> None:
         # Only the socket API can reorder workspaces. The board works anywhere, so failing here doesn't matter.
@@ -971,6 +988,18 @@ class Tools:
 
     def pane_alive(self, pane: str) -> bool:
         return herdr_run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
+
+    def pane_exists(self, pane: str) -> bool:
+        """Whether herdr has the pane. Any other failure raises, as not being able to tell isn't a gone pane."""
+        try:
+            done = herdr_run(["herdr", "pane", "get", pane], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
+        except subprocess.TimeoutExpired as hung:
+            raise Unanswered(f"Can't tell whether pane {pane} is there. herdr pane get ran past {LOOKUP_TIMEOUT} seconds.") from hung
+        if done.returncode == 0:
+            return True
+        if _herdr_code(done) == "pane_not_found":
+            return False
+        raise Unanswered(f"Can't tell whether pane {pane} is there. herdr pane get failed: {(done.stderr or done.stdout).strip()[:200]}")
 
     def close_pane(self, pane: str) -> None:
         herdr_run(["herdr", "pane", "close", pane], capture_output=True)
@@ -1628,8 +1657,8 @@ class Tools:
         found = run_json("gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", f"number={pr.rstrip('/').rsplit('/', 1)[-1]}", "-f", f"query={COPILOT}", cwd=work)
         pull = found["data"]["repository"]["pullRequest"]
         bot = lambda node: (node.get("author") or {}).get("login", "").startswith("copilot")  # noqa: E731
-        reviewed = any(bot(r) and r["submittedAt"] and calendar.timegm(time.strptime(r["submittedAt"], "%Y-%m-%dT%H:%M:%SZ")) >= since for r in pull["reviews"]["nodes"])
-        threads = [{"id": t["id"], "comment": first["databaseId"], "path": t["path"], "line": t["line"], "body": first["body"]} for t in pull["reviewThreads"]["nodes"] if not t["isResolved"] and (first := t["comments"]["nodes"][0]) and bot(first)]
+        reviewed = any(bot(r) and r["submittedAt"] and stamp(r["submittedAt"]) >= since for r in pull["reviews"]["nodes"])
+        threads = [{"id": t["id"], "comment": first["databaseId"], "path": t["path"], "line": t["line"], "body": first["body"]} for t in pull["reviewThreads"]["nodes"] if not t["isResolved"] and t["comments"]["nodes"] and bot(first := t["comments"]["nodes"][0])]
         return reviewed, threads
 
     def answer_thread(self, work: Path, pr: str, comment: int, thread: str, body: str) -> None:

@@ -70,6 +70,14 @@ A build whose ticket is in a workstream (a split design, or a stack) is asked to
 
 Escalation, which asks you to reopen the design after enough deviations, is a later layer.
 
+### The workstream lead
+
+A Claude session for one workstream, briefed from its record on each start: the design, where each part stands, the tickets in order and the log. It answers questions about the whole design and drafts realignments and sibling edits as text for you to paste. It changes nothing without your go, and writes to no ticket. It is off for every workstream until `workshop workstream on <[repo/]key>` turns it on for that one. `workshop workstream open <[repo/]key>` opens it in a tab of its own, with a fresh session each time, so it never carries an old briefing. The ticket can be any in the workstream.
+
+- It runs on Opus with the Lead tab's deny list, connectors and `[lead] allow`. It can't edit the record, its briefing or its settings, which sit in `lead/` in workshop's state folder.
+- Its spend is logged as `spent` on the workstream's first ticket, under `workstream-lead`. The cap, `on ... <usd>` (a number over 0, default 5), counts only that spend, and a new claim of the ticket doesn't reset it. A refused start says what was spent and the cap, and raising the cap lets it start. The cap blocks starts only: an open session can pass it. Its spend is shown with the ticket's but isn't in the run's `max_usd`, and it isn't in the lead agent's or reconcile's `daily_usd`.
+- It doesn't start while the throttle holds new tickets or steps, and gives the throttle's reason. Opening it again goes to the session that's open, whatever the hold or the cap. A session is found through its pane: one gone lets a new start, and one herdr can't answer for blocks it.
+
 ### Talk to the lead
 
 `L` on the board opens a Lead tab beside the board, with a Claude session to talk to. Ask it what is going on, what to do next or to fix a stuck run. It reads the state and runs `workshop` commands for you, and asks before it merges, posts or touches preprod or prod. `workshop lead` and the herdr action do the same. A second press goes back to the tab. Closing it loses nothing: the next one picks up the last talk. The first time, Claude asks you to trust the folder.

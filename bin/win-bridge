@@ -49,6 +49,7 @@ iwr -UseBasicParsing http://127.0.0.1:@PORT@/listener.ps1 -Headers @{'X-Token'='
 $run = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$d\\listener.ps1`""
 $keep = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName win-bridge-@NAME@ -Action $run -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME) -Settings $keep -Force > $null
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | ? CommandLine -like "*win-bridge\\@NAME@\\listener.ps1*" | % { Stop-Process -Id $_.ProcessId -Force }
 Start-ScheduledTask -TaskName win-bridge-@NAME@
 
 To remove it: Unregister-ScheduledTask win-bridge-@NAME@ -Confirm:$false; Remove-Item -Recurse "$env:LOCALAPPDATA\\win-bridge\\@NAME@"; Remove-Item -Recurse HKCU:\\Software\\Classes\\win-bridge-@PORT@

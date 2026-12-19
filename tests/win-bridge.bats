@@ -210,6 +210,17 @@ focus_after() {
   grep -qx "Environment=WIN_BRIDGE_PORT=$WIN_BRIDGE_PORT" "$HOME/.config/systemd/user/win-bridge.service"
 }
 
+@test "setup stops a listener already running for this distro before it starts the new one" {
+  stub_systemctl
+  run env WSL_DISTRO_NAME=TestEnv "$REPO_ROOT/bin/win-bridge" setup github.com
+  [ "$status" -eq 0 ]
+  stop=$(grep -n 'Stop-Process' <<<"$output" | cut -d: -f1)
+  start=$(grep -n 'Start-ScheduledTask -TaskName win-bridge' <<<"$output" | cut -d: -f1)
+  [ -n "$stop" ]
+  [ "$stop" -lt "$start" ]
+  grep 'Stop-Process' <<<"$output" | grep -qF 'win-bridge\TestEnv\listener.ps1'
+}
+
 @test "setup's steps are numbered, and say which run in PowerShell and which in WSL" {
   stub_systemctl
   run env WSL_DISTRO_NAME=TestEnv "$REPO_ROOT/bin/win-bridge" setup github.com

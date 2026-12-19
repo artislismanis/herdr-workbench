@@ -82,6 +82,30 @@ toml() {
   [ "$(grep -c '^# >>> herdr-workbench:worktrunk >>>$' "$CONFIG")" -eq 1 ]
 }
 
+@test "a config with our begin marker but no end is left alone" {
+  mkdir -p "$(dirname "$CONFIG")"
+  printf '# >>> herdr-workbench:worktrunk >>>\nold = 1\n[merge]\nsquash = false\n' >"$CONFIG"
+  before="$(cat "$CONFIG")"
+  install
+  [ "$status" -ne 0 ]
+  echo "$stderr" | grep -q "end marker"
+  [ "$(cat "$CONFIG")" = "$before" ]
+}
+
+@test "a symlinked config is written through the link and keeps its mode" {
+  mkdir -p "$(dirname "$CONFIG")" "$HOME/dotfiles"
+  printf '[merge]\nsquash = false\n' >"$HOME/dotfiles/worktrunk.toml"
+  chmod 640 "$HOME/dotfiles/worktrunk.toml"
+  ln -s "$HOME/dotfiles/worktrunk.toml" "$CONFIG"
+  install
+  [ "$status" -eq 0 ]
+  [ -L "$CONFIG" ]
+  [ "$(head -1 "$HOME/dotfiles/worktrunk.toml")" = "# >>> herdr-workbench:worktrunk >>>" ]
+  [ "$(stat -c %a "$HOME/dotfiles/worktrunk.toml")" = 640 ]
+  install --check
+  [ "$status" -eq 0 ]
+}
+
 @test "an existing config without the block gets it on top" {
   mkdir -p "$(dirname "$CONFIG")"
   printf '[merge]\nsquash = false\n' >"$CONFIG"

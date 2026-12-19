@@ -17,6 +17,13 @@ on:
       - "plugins/workshop/evals/check.py"
       - "plugins/workshop/evals/render.py"
       - "plugins/workshop/evals/severity.md"
+      - "plugins/workshop/workshop/prompts/contract.md"
+      - "plugins/workshop/workshop/prompts/asking.md"
+      - "plugins/workshop/workshop/prompts/decision.md"
+      - "plugins/workshop/steps.toml"
+      - "plugins/workshop/pipelines/**"
+      - "plugins/workshop/workshop/pipeline.py"
+      - "plugins/workshop/workshop/engine_base.py"
       - ".github/workflows/prompt-evals.yml"
       - ".github/workflows/prompt-evals-ai-review.yml"
   workflow_dispatch:

@@ -49,9 +49,9 @@ rollback() {
 rm -f$(printf ' "%s"' "${WT_HOOKS[@]/#/$WT_DIR/hooks/}")
 rmdir --ignore-fail-on-non-empty "$WT_DIR/hooks" 2>/dev/null || true
 # Strips only our block; your own worktrunk settings below it stay.
-sed -i '/^# >>> herdr-workbench:worktrunk >>>$/,/^# <<< herdr-workbench:worktrunk <<<$/d' "$WT_DIR/config.toml"
+sed -i --follow-symlinks '/^# >>> herdr-workbench:worktrunk >>>$/,/^# <<< herdr-workbench:worktrunk <<<$/d' "$WT_DIR/config.toml"
 rm -rf "$RULES_DIR" "$(dirname "$HERDR_SKILL")" "$(dirname "$WORKSHOP_SKILL")" "$(dirname "$OPERATE_SKILL")"
-sed -i '/^# >>> herdr-workbench:herdr >>>$/,/^# <<< herdr-workbench:herdr <<<$/d' "$HERDR_CONFIG"
+sed -i --follow-symlinks '/^# >>> herdr-workbench:herdr >>>$/,/^# <<< herdr-workbench:herdr <<<$/d' "$HERDR_CONFIG"
 herdr integration uninstall claude 2>/dev/null || true
 rm -f$(printf ' "%s"' "${HERDR_SCRIPTS[@]/#/$HERDR_BIN/}")
 rmdir --ignore-fail-on-non-empty "$HERDR_BIN" 2>/dev/null || true
@@ -72,8 +72,8 @@ rm -rf "$SYSTEMD_USER/workshop-tick.timer.d"
 rm -f "$HUNKDIFF_CONFIG"
 rm -rf "$(dirname "$HUNK_SKILL")"
 # Strips only our block; your own hunk settings below it stay.
-sed -i '/^# >>> herdr-workbench:hunk >>>$/,/^# <<< herdr-workbench:hunk <<<$/d' "$HUNK_CONFIG"
-sed -i '/^# >>> herdr-workbench:plannotator >>>$/,/^# <<< herdr-workbench:plannotator <<<$/d' "$PLANNOTATOR_CONFIG"
+sed -i --follow-symlinks '/^# >>> herdr-workbench:hunk >>>$/,/^# <<< herdr-workbench:hunk <<<$/d' "$HUNK_CONFIG"
+sed -i --follow-symlinks '/^# >>> herdr-workbench:plannotator >>>$/,/^# <<< herdr-workbench:plannotator <<<$/d' "$PLANNOTATOR_CONFIG"
 RECIPE
 }
 
@@ -98,7 +98,8 @@ install_file "$REPO_ROOT/claude/skills/operate-workshop/SKILL.md" "$OPERATE_SKIL
 
 # Review happens in hunk, so Claude Code's own diff panel only opens over the agent. Yours if you've set it.
 _diff_panel_off() {
-  local dst="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" tmp
+  local dst tmp
+  dst="$(through_link "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json")"
   if grep -qs '"diffSidebarOpen"' "$dst"; then
     skip "$dst up to date"
     return 0
@@ -109,7 +110,7 @@ _diff_panel_off() {
     install)
       tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
       python3 -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); print(json.dumps({**(json.loads(p.read_text()) if p.exists() else {}), "diffSidebarOpen": False}, indent=2))' "$dst" >"$tmp"
-      _apply "$tmp" "$dst" "$(stat -c %a "$dst" 2>/dev/null || echo 600)"
+      _apply "$tmp" "$dst" "$(stat -L -c %a "$dst" 2>/dev/null || echo 600)"
       ;;
   esac
 }
@@ -118,7 +119,8 @@ _diff_panel_off
 # Each workshop run gives its agent a folder of its own here, with --add-dir. Claude Code asks
 # before it trusts an added folder, which stops an unattended run, so the parent is trusted once.
 _trust_run_folder() {
-  local dst="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" runs="${XDG_STATE_HOME:-$HOME/.local/state}/workshop/runs" tmp
+  local dst runs="${XDG_STATE_HOME:-$HOME/.local/state}/workshop/runs" tmp
+  dst="$(through_link "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json")"
   if python3 -c 'import json, sys; sys.exit(not json.load(open(sys.argv[1])).get("projects", {}).get(sys.argv[2], {}).get("hasTrustDialogAccepted"))' "$dst" "$runs" 2>/dev/null; then
     skip "$runs trusted"
     return 0
@@ -130,7 +132,7 @@ _trust_run_folder() {
       mkdir -p "$runs"
       tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
       python3 -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text()) if p.exists() else {}; d.setdefault("projects", {}).setdefault(sys.argv[2], {})["hasTrustDialogAccepted"] = True; print(json.dumps(d, indent=2))' "$dst" "$runs" >"$tmp"
-      _apply "$tmp" "$dst" "$(stat -c %a "$dst" 2>/dev/null || echo 600)"
+      _apply "$tmp" "$dst" "$(stat -L -c %a "$dst" 2>/dev/null || echo 600)"
       ;;
   esac
 }
@@ -193,8 +195,10 @@ _ensure_workshop() {
     install_file "$dir/systemd/$unit" "$SYSTEMD_USER/$unit" 644
   done
   # Sampling only reads, so it can run from the start, and history begins before you need it.
-  systemctl --user daemon-reload 2>/dev/null || true
-  systemctl --user enable --now workshop-sample.timer 2>/dev/null || true
+  if [ "$MODE" = install ]; then
+    systemctl --user daemon-reload 2>/dev/null || true
+    systemctl --user enable --now workshop-sample.timer 2>/dev/null || true
+  fi
 }
 
 if ! command -v herdr >/dev/null 2>&1; then

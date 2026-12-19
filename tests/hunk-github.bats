@@ -21,7 +21,11 @@ case "$*" in
     [ -f "$STUB/gh-down" ] && { echo "error connecting to api.github.com" >&2; exit 1; }
     [ -f "$STUB/no-pr" ] && { echo 'no pull requests found for branch "x"' >&2; exit 1; }
     echo 7 ;;
-  "pr view --json"*) [ -f "$STUB/no-pr" ] && exit 1; cat "$STUB/pr.json" ;;
+  "pr view --json"*)
+    [ -f "$STUB/gh-down" ] && { echo "error connecting to api.github.com" >&2; exit 1; }
+    [ -f "$STUB/no-pr" ] && { echo 'no pull requests found for branch "x"' >&2; exit 1; }
+    [ -f "$STUB/gh-warns" ] && echo "A new release of gh is available" >&2
+    cat "$STUB/pr.json" ;;
   "api user --jq .login") echo me ;;
   *pulls/7/reviews\ --input*) cat >"$STUB/posted.json"; echo https://example.test/review ;;
   *pulls/7/reviews) cat "$STUB/reviews.json" ;;
@@ -246,6 +250,38 @@ AGENT_NOTE='{"source": "agent", "author": "claude", "filePath": "f.txt", "newRan
   push --as comment
   [ "$status" -ne 0 ]
   echo "$stderr" | grep -q "nothing to post"
+}
+
+@test "push: a warning from gh stays out of the PR's JSON" {
+  touch "$STUB/gh-warns"
+  notes "{\"comments\": [$AGENT_NOTE]}"
+  push --as comment
+  [ "$status" -eq 0 ]
+  [ "$(posted .event)" = COMMENT ]
+}
+
+@test "push: a GitHub failure isn't mistaken for no PR" {
+  touch "$STUB/gh-down"
+  push --as comment
+  [ "$status" -ne 0 ]
+  echo "$stderr" | grep -q "error connecting"
+  ! echo "$stderr" | grep -q "no PR has branch"
+}
+
+@test "notes: threads past the size of one argument still load" {
+  jq -n '[[range(1; 400) | {id: ., in_reply_to_id: null, path: "f.txt", line: 2, side: "RIGHT", user: {login: "ann"}, body: ("x" * 500), html_url: "u"}]]' >"$STUB/comments.json"
+  notes '{"comments": [{"noteId": "gh1", "author": "github:ann"}]}'
+  run "$REPO_ROOT/bin/hunk-pr-notes" "$REPO"
+  [ "$status" -eq 0 ]
+  [ "$(jq '.comments | length' "$STUB/applied.json")" = 399 ]
+}
+
+@test "notes: earlier notes stay when the new ones can't be worked out" {
+  echo 'not json' >"$STUB/comments.json"
+  notes '{"comments": [{"noteId": "gh1", "author": "github:ann"}]}'
+  run "$REPO_ROOT/bin/hunk-pr-notes" "$REPO"
+  [ "$status" -ne 0 ]
+  [ ! -e "$STUB/removed" ]
 }
 
 @test "notes: a thread lands as one note, replies included" {

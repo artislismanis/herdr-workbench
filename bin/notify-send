@@ -9,7 +9,7 @@ args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --) shift; args+=("$@"); break ;;
-    -u|-t|-a|-i|-c|-h|-r|-A|--urgency|--expire-time|--app-name|--icon|--category|--hint|--replace-id|--action) shift 2 ;;
+    -u|-t|-a|-i|-c|-h|-r|-A|--urgency|--expire-time|--app-name|--icon|--category|--hint|--replace-id|--action) shift; [ "$#" -gt 0 ] && shift ;;
     -*) shift ;;
     *) args+=("$1"); shift ;;
   esac

@@ -217,6 +217,17 @@ STUB
   [ ! -e "$HOME/.config/systemd/user/workshop-tick.timer.d" ]
 }
 
+@test "--check and --dry-run leave the sampling timer alone" {
+  cat >"$BATS_TEST_TMPDIR/bin/systemctl" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$HOME/.systemctl-calls"
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
+  install --check
+  install --dry-run
+  [ ! -e "$HOME/.systemctl-calls" ]
+}
+
 @test "a changed win-bridge restarts its running server, and an unchanged one doesn't" {
   cat >"$BATS_TEST_TMPDIR/bin/systemctl" <<'STUB'
 #!/bin/sh

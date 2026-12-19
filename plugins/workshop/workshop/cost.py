@@ -5,7 +5,7 @@ import json
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -378,12 +378,12 @@ def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:
             continue
 
 
-def messages(folder: Path, since: float, until: float, pattern: str = "**/*.jsonl") -> dict[str, dict[str, Any]]:
-    """Each message sent in this window, by id. The default pattern takes in subagents' transcripts, which `*.jsonl` leaves out."""
+def messages(folder: Path, since: float, until: float, pattern: str = "**/*.jsonl", skip: Collection[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Each message sent in this window, by id. The default pattern takes in subagents' transcripts, which `*.jsonl` leaves out. With `skip`, every message not in it counts whatever its time, as a line is written some seconds after the time it carries and a window can't tell which are in yet."""
     found: dict[str, dict[str, Any]] = {}
     for path in folder.glob(pattern):
         for at, message in turns(path):
-            if since <= at <= until and "id" in message:
+            if "id" in message and (skip is None and since <= at <= until or skip is not None and message["id"] not in skip):
                 found[message["id"]] = message  # One message spans several lines; the last holds its final count.
     return found
 
@@ -404,14 +404,16 @@ def peak(folder: Path, since: float, until: float) -> int:
     return max((input_tokens(m) for m in messages(folder, since, until, "*.jsonl").values() if m.get("model") != SYNTHETIC), default=0)
 
 
-def spent(work: Path, since: float, until: float) -> dict[str, Any]:
+def spent(work: Path, since: float, until: float, skip: Collection[str] | None = None) -> dict[str, Any]:
     folder = transcripts(work)
-    sent = [m for m in messages(folder, since, until).values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
+    every = messages(folder, since, until, skip=skip)
+    sent = [m for m in every.values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
     written = [writes(m.get("usage", {})) for m in sent]
     first = setup(folder, since, until)
     most_held = peak(folder, since, until)
     return {
+        **({} if skip is None else {"ids": sorted(every)}),  # what this pass read, so the caller marks exactly those
         "turns": len(sent),
         "model": most[0][0] if (most := Counter(m.get("model", "") for m in sent).most_common(1)) else "",
         "tokens_in": sum(map(input_tokens, sent)),
@@ -449,9 +451,12 @@ def by_step(events: Iterable[dict[str, Any]]) -> dict[str, float]:
     return dict(found.most_common())
 
 
+WORKSTREAM_LEAD = "workstream-lead"  # a session of the person's about the whole workstream: it has a cap of its own, so it isn't the run's budget
+
+
 def total(events: Iterable[dict[str, Any]]) -> float:
-    """What this run has spent, to the 4 places a round is logged to, so a sum that shows as the budget counts as it."""
-    return round(sum(by_step(events).values()), 4)
+    """What this run has spent against its budget, to the 4 places a round is logged to, so a sum that shows as the budget counts as it. The workstream lead's rounds are shown beside it but not counted."""
+    return round(sum(usd for step, usd in by_step(events).items() if step != WORKSTREAM_LEAD), 4)
 
 
 def breakdown(events: list[dict[str, Any]]) -> str:
@@ -472,9 +477,14 @@ def figures(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
 
 
 def summary(events: Iterable[dict[str, Any]]) -> str:
+    """Every round of every attempt. After a restart, the attempt the budget measures is shown too, so the total doesn't read as an overrun."""
+    events = list(events)
     if not (found := figures(events))["rounds"]:
         return ""
-    return "\n".join(["Cost (API-equivalent USD):", *(line(e["step"], e) for e in found["rounds"]), line("Total", found["total"])])
+    lines = ["Cost (API-equivalent USD):", *(line(e["step"], e) for e in found["rounds"]), line("Total", found["total"])]
+    if len((attempt := figures(_since_claim(events)))["rounds"]) < len(found["rounds"]):
+        lines.append(line("This attempt (what the budget counts)", attempt["total"]))
+    return "\n".join(lines)
 
 
 def unread_sessions(work: Path, since: float) -> list[str]:

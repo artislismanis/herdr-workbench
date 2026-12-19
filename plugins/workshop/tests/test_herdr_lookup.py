@@ -137,6 +137,13 @@ class Notice(unittest.TestCase):
         self.assertEqual(engine.store.read(HERDR), {"reason": ""})
 
 
+class Copilot(unittest.TestCase):
+    def test_a_thread_with_no_comments_left_is_passed_over(self):
+        pull = {"reviews": {"nodes": []}, "reviewThreads": {"nodes": [{"id": "T1", "isResolved": False, "path": "a.py", "line": 1, "comments": {"nodes": []}}]}}
+        with mock.patch.object(tools, "run_json", return_value={"data": {"repository": {"pullRequest": pull}}}):
+            self.assertEqual(Tools().copilot(Path("/w"), "https://github.com/o/r/pull/1", 0), (False, []))
+
+
 class Pinned(unittest.TestCase):
     """Whatever the caller's environment says, herdr is asked on the server the runs live on."""
 
