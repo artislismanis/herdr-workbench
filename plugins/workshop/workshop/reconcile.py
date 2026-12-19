@@ -136,6 +136,8 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
     text = text.replace("\r\n", "\n")  # a web edit on GitHub hands the body back with CRLF
     design = record.get("design", "").strip()
+    if record.get("withheld") and "\n## Design in full, from design.md\n" in text:  # Jira attached it to each part, so the brief has it though the record doesn't
+        design = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).get(key).design_file.replace("\r\n", "\n").strip()
     ends = max((text.find(form) + len(form) for form in (design, wiki(design)) if form and form in text), default=0)  # a design may show the blockers' heading itself
     text = text[:ends] + text[ends:].split("\n## What the tickets before it agreed\n")[0]
     if (design or record.get("withheld")) and landed not in workstreams.below(record, f"{repo}/{key}"):
