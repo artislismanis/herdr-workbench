@@ -1,5 +1,10 @@
-# Field stats
-
+---
+type: Reference
+title: "Field stats"
+description: "`workshop stats --share` writes the file this page explains, so numbers from a work instance can come here, where the trials cite them."
+tags: ["stats", "share", "fields"]
+status: draft
+---
 `workshop stats --share` writes the file this page explains, so numbers from a work instance can come here, where the trials (#266, #277, #567, #574 and #586) cite them. See the README of the workshop plugin for how to run it. The file is built up from the allowlist in `plugins/workshop/workshop/share.py`, and a test holds that list and the table below to each other.
 
 ## What never gets out
@@ -16,7 +21,7 @@ Read the file before you share it. A group with one ticket in it shows that tick
 - A **cell** is the size and risk cell from the run's `profiled` event, such as `M-low`. A ticket with none is in the `none` row, and one whose cell isn't one of workshop's is in `other`.
 - **Repo numbers** follow each repo's first appearance in the whole log, not the window, so `repo-1` is the same repo in later exports from that machine for as long as the log is kept.
 - **Workshop's version** is the commit of the checkout it runs from, as the plugin's own version has stayed at `0.1.0`. Both versions are as of the export, as the log doesn't hold them for each run. One that can't be read is null.
-- **Splits.** `splits.parts` is the PRs a split made, the original included. Spend and wall time cover the original ticket and its parts, from the first event of any of them to the last one finishing, and only for splits whose parts have all finished. `splits.files_outside_plan` is a spread over the splits in the window whose parts all have a count: for each split, the files its parts' PRs changed outside their `OWNS:` lines, added up, counted when each PR is opened and not again after rework. A part with no `OWNS:` line has no count, so its split drops out, and `n` beside `splits.count` shows the gap. Files workshop itself commits, such as glossary entries and ADRs, count unless the talk listed them (`docs/parallel-parts.md`).
+- **Splits.** `splits.parts` is the PRs a split made, the original included. Spend and wall time cover the original ticket and its parts, from the first event of any of them to the last one finishing, and only for splits whose parts have all finished. `splits.files_outside_plan` is a spread over the splits in the window whose parts all have a count: for each split, the files its parts' PRs changed outside their `OWNS:` lines, added up, counted when each PR is opened and not again after rework. A part with no `OWNS:` line has no count, so its split drops out, and `n` beside `splits.count` shows the gap. Files workshop itself commits, such as glossary entries and ADRs, count unless the talk listed them (`docs/explanation/parallel-parts.md`).
 - **Shadow.** What an automatic approval would have decided, against what you did. `matched` is where they agreed, `false_approvals` where it would have passed and you changed it, `missed_savings` where it asked and you changed nothing. A verdict a restack moved the head under counts as `restacked`, and not as judged. `agreement` is `matched` over `judged`.
 - **Prepare.** For each size, tickets prepared by `prepare-draft` apart from talked ones. Cost is what preparing spent. Minutes run from the first `sized` event to the last `signed_off`. Only tickets that were signed off are in it.
 - **First pass** follows the first two lines of `stats`, over the tickets in the window. `first_pass` is a ticket where no step ran twice. `first_pass_machine` is a ticket that no step sent back, so a send-back by you doesn't count against it.
