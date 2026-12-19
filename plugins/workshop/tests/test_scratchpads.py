@@ -151,7 +151,7 @@ class Scratchpads(unittest.TestCase):
         pid = os.getpid() if pid is None else pid
         folder = self.root / "claude-config" / "sessions"
         folder.mkdir(parents=True, exist_ok=True)
-        found = {"pid": pid, "procStart": cost.started(pid) if began is None else began, "sessionId": session, "cwd": str(work or self.tools.work)}
+        found = {"pid": pid, "procStart": Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19] if began is None else began, "sessionId": session, "cwd": str(work or self.tools.work)}
         (folder / f"{name}.json").write_text(json.dumps({k: v for k, v in found.items() if k not in gone}), encoding="utf-8")
 
     def setUp_config(self):
