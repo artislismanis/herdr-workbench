@@ -272,7 +272,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # watch_days = 7              # how long each PR is watched
 # bots = ["copilot-pull-request-reviewer"]
 #                             # default: none. Bots whose PR comments count for a reply, as those of people with write access do
-# analysis_mcp = ["https://api.slite.com/mcp"]   # default: none. Connectors the investigate step of an analysis ticket gets. Only ones whose tools read
+# analysis_mcp = ["https://api.slite.com/mcp"]   # default: none. Connectors the investigate step of an analysis ticket gets
+# analysis_deny = { "https://api.slite.com/mcp" = ["mcp__slite__create-note"] }   # each connector's write tools, by full name, which investigate never gets
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
 #                             # on top of the blocker's open PR, up to five layers deep
 # auto_approve = ["ticket"]   # default: none. Sources whose automatic-approval eligibility `workshop stats` shows:

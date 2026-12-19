@@ -14,6 +14,7 @@ from workshop.boardview import doing  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.profiles import analysis  # noqa: E402
 from workshop.publishers import publishers, warnings  # noqa: E402
+from workshop.tools import agent_settings, launch_profile, with_launch  # noqa: E402
 from workshop.sources import CommandSource, GitHubSource, PrepareSource  # noqa: E402
 
 REPORT = "### Summary\n\nThe cache is never read.\n\n## Findings\n\nAll of it.\n\n## Where this goes\n\nOne place is enough.\n\n- slite: Data/Caching, for the team\n\nVERDICT: READY\n"
@@ -46,11 +47,14 @@ class Label(unittest.TestCase):
         with cli_patch("make_source") as tickets, cli_patch("prepare_source") as prepared:
             tickets.return_value.guard.return_value = ""
             prepared.return_value.analysis.return_value = True
-            cli.begin(engine, {"repos": {"r": {"path": "/x", "pipeline": "ticket", "stack": True, "analysis_mcp": ["https://api.slite.com/mcp"]}}, "review": {"copilot": True}}, "r", "7")
+            cli.begin(engine, {"repos": {"r": {"path": "/x", "pipeline": "ticket", "stack": True, "analysis_mcp": ["https://api.slite.com/mcp"], "analysis_deny": {"https://api.slite.com/mcp": ["mcp__slite__create-note"], "other": ["mcp__other__x"]}}}, "review": {"copilot": True}}, "r", "7")
         steps = {s["id"]: s for s in engine.start.call_args.args[4]["steps"]}
         self.assertEqual(list(steps)[:3], ["tasks", "investigate", "write-up"])
         self.assertEqual(steps["investigate"]["mcp"], ["https://api.slite.com/mcp"])
         self.assertNotIn("mcp", steps["tasks"])
+        self.assertEqual(steps["investigate"]["deny"], ["mcp__slite__create-note"])
+        launched = launch_profile(steps["investigate"], Path("/x"), skills=False)
+        self.assertIn("mcp__slite__create-note", with_launch(agent_settings(Path("/x"), steps["investigate"]["mcp"]), launched)["permissions"]["deny"])
         self.assertEqual(engine.store.event.call_args.kwargs["cell"], "analysis-S")
         tickets.return_value.guard.assert_not_called()  # never stacked on a blocker's PR
 
@@ -219,6 +223,11 @@ class Config(unittest.TestCase):
         ]})
         self.assertEqual(list(found), ["wiki", "slite"])
         self.assertEqual(set(bad), {"both", "bare", "near", "wiki"})
+
+    def test_doctor_warns_of_an_analysis_connector_with_no_writes_blocked(self):
+        from workshop.doctor import analysis_connectors
+        found = analysis_connectors("r", {"analysis_mcp": ["slite", "jira"], "analysis_deny": {"slite": ["mcp__slite__create-note"]}})
+        self.assertEqual([(r.ok, r.note.startswith("warning:")) for r in found], [(True, False), (True, True)])
 
     def test_doctor_warns_of_tools_that_can_delete_and_a_command_that_isnt_there(self):
         self.assertIn("can delete: mcp__slite__delete-note", warnings({"name": "s", "agent": "x", "tools": ["mcp__slite__create-note", "mcp__slite__delete-note"]}))
