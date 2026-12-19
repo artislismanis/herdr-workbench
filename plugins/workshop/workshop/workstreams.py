@@ -105,3 +105,10 @@ def for_brief(store: Store, repo: str, key: str, body: str, upstream: list[tuple
     if entries := [e for e in record.get("log", []) if e.get("ticket") in lower and e.get("kind") == "interface"]:  # an order or a scope entry of a layer below isn't this ticket's to act on
         added += "\n## Changes below it\n\nA part this ticket builds on changed what this ticket may rely on.\n\n" + "".join(f"- {e['ticket']}, interface: {e.get('text', '')}" + (f" ({e['pr']})" if e.get("pr") else "") + "\n" for e in entries)
     return added, upstream
+
+
+def set_lead(store: Store, name: str, **fields: Any) -> dict[str, Any]:
+    """Changes what a record holds for its workstream lead: whether it's on, its cap, its pane and when its spend was last logged. The rest of the record stays."""
+    lead = {**store.read(f"{FOLDER}/{name}/record.json").get("lead", {}), **fields}
+    _write(store, name, [], lead=lead)
+    return lead

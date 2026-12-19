@@ -804,7 +804,7 @@ What a round of an agent step, a lead agent's or a reconcile look, a chat call, 
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `step` | always |  | the step's id, `lead`, `score`, `publish` for an agent publisher, or a chat call's name |
+| `step` | always |  | the step's id, `lead`, `workstream-lead`, `score`, `publish` for an agent publisher, or a chat call's name |
 | `turns` | always |  | the agent's turns |
 | `model` | always | 2026-11-01 | the model most turns used, empty if there were none |
 | `tokens_in` | always |  | input tokens, cache writes and reads included |

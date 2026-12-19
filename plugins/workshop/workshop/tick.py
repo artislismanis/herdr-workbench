@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import lead, outcomes, reconcile
+from . import lead, outcomes, reconcile, workstream_lead
 from .backlog import SNAPSHOT, poll
 from .boardview import waiting as runs_waiting
 from .chat import CHAT
@@ -494,7 +494,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     consulted = consult_lead(engine, cfg)
     check_chat(engine, cfg, root)
     started = time.monotonic()
-    if locked(root, lambda: tick(engine, cfg, consulted, looked, batch)):
+    if locked(root, lambda: (tick(engine, cfg, consulted, looked, batch), workstream_lead.collect(engine))):
         print(f"Held the lock for {time.monotonic() - started:.1f}s")
     else:
         look_again(engine, looked_before, looked)
