@@ -99,9 +99,9 @@ EVENTS = {
     ),
     "finished": Event(
         "2026-10-31",
-        "A run delivered its PR.",
-        {"pr": Field("the PR's URL")},
-        {"head": Field("the commit handed over, empty on a run on a PR", "2026-12-01"), "fork": Field("the commit it branched from, empty on a run on a PR", "2026-12-01")},
+        "A run delivered its PR, or an analysis run posted its report.",
+        {"pr": Field("the PR's URL, empty for an analysis run")},
+        {"head": Field("the commit handed over, empty on a run on a PR", "2026-12-01"), "fork": Field("the commit it branched from, empty on a run on a PR", "2026-12-01"), "pipeline": Field("the pipeline's name, such as `ticket` or `analysis`", "2026-12-19")},
     ),
     "follow_up_filed": Event("2026-12-02", "A follow-up ticket was filed in Jira for work the person left out of the run.", {"ticket": Field("the key of the new ticket")}),
     "followed_up": Event("2026-12-01", "A fix was merged within 14 days of a PR it mentions, or whose GitHub ticket it mentions.", {"pr": Field("the PR followed"), "fix": Field("the fixing PR's URL")}),

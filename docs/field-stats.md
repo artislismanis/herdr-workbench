@@ -10,7 +10,7 @@ Read the file before you share it. A group with one ticket in it shows that tick
 
 ## How the figures are worked out
 
-- A **ticket** is a finished ticket delivery. Runs on a PR (CI, conflict and reply fixes), reviews and sweeps also finish, and are counted apart as `tickets.other_runs_finished`. A ticket counts when it finished on or after `--since`, with all its spend, whenever it was spent. Stops, send-backs, interventions, per-step rounds and the shadow verdicts count by their own day. Days are UTC days, and the file holds no times.
+- A **ticket** is a finished ticket delivery. Runs on a PR (CI, conflict and reply fixes), reviews and sweeps also finish, and are counted apart as `tickets.other_runs_finished`. So are analysis runs, which end in a report and no PR, under `analysis`. A ticket counts when it finished on or after `--since`, with all its spend, whenever it was spent. Stops, send-backs, interventions, per-step rounds and the shadow verdicts count by their own day. Days are UTC days, and the file holds no times.
 - **Cost** is API-equivalent dollars, preparing included, as `stats` counts it. A round with no price is left out of a figure, as `stats` prints "plus unpriced" for it. A ticket, split or preparation with no priced round at all is left out of its spread, so `n` shows the gap, and `tickets.unpriced` counts the tickets that are partly or wholly unpriced. **Rounds** are delivery rounds only. **Minutes** are agent minutes, preparing included, not wall time.
 - A **spread** is `{n, median, p90, max}`. `n` is how many values it rests on. The p90 is the nearest-rank 90th percentile: sort the `n` values and take the one at place `ceil(0.9 * n)`. With no values, every figure but `n` is null, never 0.
 - A **cell** is the size and risk cell from the run's `profiled` event, such as `M-low`. A ticket with none is in the `none` row, and one whose cell isn't one of workshop's is in `other`.
@@ -41,6 +41,8 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `models[].rounds` | the rounds it ran, as `stats` counts them: no checks of a review's findings or scorer grades, and no chat. A model used only for checks is listed with 0 |
 | `tickets.finished` | ticket deliveries that finished in the window |
 | `tickets.other_runs_finished` | runs on a PR, reviews and sweeps that finished in the window |
+| `analysis.finished` | analysis runs that finished in the window, which no `tickets` figure includes |
+| `analysis.cost_usd` | a spread, over each analysis run's cost, preparing included |
 | `tickets.unpriced` | tickets with a round that has no price, so their cost reads too low or is left out |
 | `tickets.cost_usd` | a spread, over each ticket's cost, with no ticket that has no priced round |
 | `tickets.rounds` | a spread, over each ticket's delivery rounds |

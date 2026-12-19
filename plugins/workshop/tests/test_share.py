@@ -345,6 +345,12 @@ class Output(unittest.TestCase):
         found = build(log, "", "2026-12-20", None, None)
         self.assertEqual((found["tickets"]["finished"], found["tickets"]["other_runs_finished"]), (6, 5))
 
+    def test_an_analysis_run_is_counted_apart_from_the_tickets(self):
+        log = [spent(5, "1", "implement", 2.0), ev("finished", 5, key="1", pr="u", pipeline="ticket"), spent(5, "2", "write-up", 1.0), spent(4, "prep-2", "grill-plan", 0.5), ev("finished", 5, key="2", pr="", pipeline="analysis")]
+        found = build(log, "", "2026-12-20", None, None)
+        self.assertEqual((found["tickets"]["finished"], found["tickets"]["other_runs_finished"], found["tickets"]["cost_usd"]), (1, 0, spread(2.0)))
+        self.assertEqual(found["analysis"], {"finished": 1, "cost_usd": spread(1.5)})
+
     def test_a_ticket_with_no_priced_round_is_left_out_of_the_spread_and_counted_as_unpriced(self):
         log = [spent(5, "1", "implement", 2.0), ev("finished", 5, key="1", pr="u"), spent(5, "2", "implement", None), ev("finished", 5, key="2", pr="u"), spent(5, "3", "implement", 1.0), spent(5, "3", "tasks", None), ev("finished", 5, key="3", pr="u")]
         found = build(log, "", "2026-12-20", None, None)

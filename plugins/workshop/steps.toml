@@ -206,6 +206,31 @@ effort = "medium"
 verdict = ["READY"]
 queues = true
 
+# The analysis pipeline's own steps. A ticket labelled analysis ends in a report in the run's folder, posted to the
+# ticket, with no PR. Its tasks step plans the questions with analysis-tasks.md, and the same agent writes the report.
+# investigate has a fresh agent, so a repo's analysis_mcp connectors reach it alone.
+[step.investigate]
+stage = "Analyse"
+kind = "agent"
+prompt = "investigate.md"
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "sonnet"
+effort = "medium"
+verdict = ["DONE"]
+
+[step.write-up]
+stage = "Analyse"
+kind = "agent"
+prompt = "write-up.md"
+output = "report.md"
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "opus"
+effort = "high"
+verdict = ["READY"]
+
 # A scheduled look at a repo, which needs a prompt saying what to look at. Nothing changes until your go on what it proposes.
 [step.sweep]
 stage = "Maintain"

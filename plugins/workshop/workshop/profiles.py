@@ -9,6 +9,7 @@ from .pipeline import RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, raw,
 
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
+ANALYSIS = SHIPPED.parent / "profiles-analysis.toml"  # by size alone, as a report changes no code
 CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # a ticket never rated
@@ -150,6 +151,13 @@ def choose(repo: dict[str, Any], size: str, risk: str = RISK, path: Path | None 
             raise
         raise PipelineError(f"{where_of(name)}: {bad}") from bad  # a step's settings are named by their pipeline alone
     return name, cell, built, replaced
+
+
+def analysis(size: str, path: Path | None = None, repo_name: str = "") -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """An analysis ticket's cell, settings and pipeline. A ticket with no size gets M's."""
+    size = size if size in SIZES else UNSIZED
+    cell = tomllib.loads(ANALYSIS.read_text(encoding="utf-8"))[size]
+    return f"analysis-{size}", cell, build(f"analysis-{size}", cell | {"pipeline": "analysis"}, path, repo_name)
 
 
 def preparing(repo: dict[str, Any], size: str, risk: str) -> str:

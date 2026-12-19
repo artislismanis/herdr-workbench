@@ -161,6 +161,11 @@ class Run:
         return bool(self.pr) and not self.opened and not self.deployed
 
     @property
+    def analysing(self) -> bool:
+        """A ticket labelled analysis, which ends in a report on the ticket, not a PR."""
+        return self.pipeline.get("name") == "analysis"
+
+    @property
     def solo(self) -> bool:
         """Only its step agents do anything here, so one of them has the workspace to itself."""
         return self.reviewing or self.preparing or bool(self.sweeping)

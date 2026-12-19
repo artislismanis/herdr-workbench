@@ -407,13 +407,25 @@ def _outcomes(events: list[dict[str, Any]]) -> list[str]:
     return ["Outcomes by month merged:", *lines] if lines else []
 
 
+def analysed(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The runs that ended in a report, not a PR, which are counted apart so they don't skew the figures for PRs."""
+    return {(e["repo"], e["key"]) for e in events if e["type"] == "finished" and e.get("pipeline") == "analysis"}
+
+
+def _analysis(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many analysis runs finished, and what each cost with its preparing."""
+    runs = analysed(events)
+    rows = [e for e in spent if (e["repo"], e["key"].removeprefix("prep-")) in runs]
+    return {"finished": len(runs), "cost_per_run": sum(e["usd"] or 0 for e in rows) / len(runs) if runs else None}
+
+
 def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     """The figures over finished tickets, the rounds those tickets spent, and how many finished."""
     by_run, by_ticket = defaultdict(list), defaultdict(list)
     for e in spent:
         by_run[(e["repo"], e["key"])].append(e)
         by_ticket[f"{e['repo']}/{e['key'].removeprefix('prep-')}"].append(e)  # preparing a ticket is part of what it cost
-    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")}  # a grade alone makes no ticket one to measure
+    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")} - analysed(events)  # a grade alone makes no ticket one to measure
     found: dict[str, Any] = {"finished": len(done), "first_pass": 0, "first_pass_machine": 0, "cost_per_ticket": None, "rounds_per_ticket": None}
     ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
     if done:
@@ -516,6 +528,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "first_pass_machine": head["first_pass_machine"],
         "cost_per_ticket": head["cost_per_ticket"],
         "rounds_per_ticket": head["rounds_per_ticket"],
+        "analysis": _analysis(events, spent),
         "sent_back": _senders(events),
         "interventions": interventions,
         "retried_by_rule": _rules(events),
@@ -544,6 +557,8 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
             f"Average cost per ticket (API-equivalent USD): ${cost['total']:.2f} (delivery ${cost['delivery']:.2f}, prepare ${cost['prepare']:.2f})",
             f"Rounds per ticket: {head['rounds_per_ticket']:.2f}",
         ]
+    if (found := _analysis(events, spent))["finished"]:
+        lines.append(f"Analysis runs finished: {found['finished']}, ${found['cost_per_run']:.2f} each")
     if senders := _senders(events):
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
