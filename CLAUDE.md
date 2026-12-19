@@ -30,8 +30,8 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 
 - `run.sh` also takes `--model`, `--effort`, `--out`, `--max-cost-usd` (8 by default), `--keep-temp` and `--fresh`. Exit 3 means a run hit an API error, so nothing graded it.
 - `--cache` reuses passing results while a case's inputs don't change, and the folder must be named `workshop-eval-cache`.
-- In CI, `prompt-evals-ai-review`, `prompt-evals-security`, `prompt-evals-tasks`, `prompt-evals-implement` and `prompt-evals-walk` run when a PR is marked ready for review or labeled `evals`, not on each push, and only when it touches the workflow's `paths:`.
-- Dispatch those five by name, with inputs `model`, `effort`, `runs` and `fresh`; `prompt-evals.yml` is only called by them.
+- In CI, `prompt-evals-ai-review`, `prompt-evals-security`, `prompt-evals-tasks`, `prompt-evals-implement`, `prompt-evals-talks` and `prompt-evals-walk` run when a PR is marked ready for review or labeled `evals`, not on each push, and only when it touches the workflow's `paths:`. Each lists the files every eval prompt is built from, and `EvalTriggers` in `plugins/workshop/tests/test_evals.py` holds them to that list.
+- Dispatch those six by name, with inputs `model`, `effort`, `runs` and `fresh`; `prompt-evals.yml` is only called by them.
 - `skill-evals` runs on each PR push that touches `claude/skills/**`, `plugins/workshop/config.example.toml` or its own workflow file.
 
 ## Conventions
