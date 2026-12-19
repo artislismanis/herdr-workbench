@@ -189,9 +189,8 @@ class Reviews:
         if not step or not (report := self._report(run, step)).exists():
             return []
         captures, wanted = self.store.files(run) / app_evidence.CAPTURES, self._criteria(run)
-        count = sum(path.is_file() for path in captures.rglob("*"))
         unseen = app_evidence.not_visible(report.read_text(encoding="utf-8", errors="replace"))
-        return [f"- Captures from the app: {count} in {captures}", *(f"- Not visible in the app: {wanted[n - 1]}" for n in unseen if 0 < n <= len(wanted))]
+        return [f"- Captures from the app: {app_evidence.tally(captures)} in {captures}", *(f"- Not visible in the app: {wanted[n - 1]}" for n in unseen if 0 < n <= len(wanted))]
 
     def _security_handover(self, run: Run) -> list[str]:
         """What security found and sent nothing back for. It writes no `## Handover`, as only one report's is shown."""

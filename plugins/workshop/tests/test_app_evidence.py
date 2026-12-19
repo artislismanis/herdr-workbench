@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.app_evidence import problems  # noqa: E402
+from workshop.app_evidence import problems, tally  # noqa: E402
 
 HEAD = "| # | Criterion | Status | Capture | What was seen |\n|---|---|---|---|---|"
 SHOWN = "| 1 | Saves | shown | `save.png` | it saved |"
@@ -60,3 +60,22 @@ class Problems(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Tally(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.captures = Path(folder.name)
+
+    def made(self, *names):
+        for name in names:
+            (self.captures / name).write_bytes(b"x")
+        return tally(self.captures)
+
+    def test_screenshots_alone_are_a_count(self):
+        self.assertEqual(self.made("save.png", "flow.webm"), "2")
+
+    def test_a_produced_file_and_its_page_images_are_counted_apart(self):
+        self.assertEqual(self.made("save.png", "report.pdf", "report.pdf.page-1.png", "report.pdf.page-2.png", "sales.csv", "sales.csv.rows.png"), "1 screenshot, 2 files and 3 page images")
+
