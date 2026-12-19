@@ -800,11 +800,11 @@ You said no to a sweep's proposal. Since 2026-11-01.
 
 ## `spent`
 
-What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
+What a round of an agent step, your talk with a draft's agent in self-review, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `step` | always |  | the step's id, `lead`, `workstream-lead`, `score`, `publish` for an agent publisher, or a chat call's name |
+| `step` | always |  | the step's id, `self-review`, `lead`, `workstream-lead`, `score`, `publish` for an agent publisher, or a chat call's name |
 | `turns` | always |  | the agent's turns |
 | `model` | always | 2026-11-01 | the model most turns used, empty if there were none |
 | `tokens_in` | always |  | input tokens, cache writes and reads included |

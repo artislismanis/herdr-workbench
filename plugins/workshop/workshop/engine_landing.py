@@ -22,6 +22,8 @@ class Landing:
         try:
             pr = self.tools.pr_state(run.pr)
             run.opened = run.opened or not pr["isDraft"]
+            if run.opened or pr["state"] != "OPEN":
+                self._cost_self_review(run)
             if pr["state"] != "OPEN":
                 self._end_fixes(run.pr, pr["state"].lower())  # first, as a merge leaves through _merged, which removes the checkout
             if pr["state"] == "MERGED" and not run.on_a_pr:

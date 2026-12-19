@@ -260,8 +260,17 @@ class Reviews:
         self.save(run)
         return self.advance(run)
 
+    def _cost_self_review(self, run: Run) -> None:
+        if not run.handed_at:
+            return
+        spent = self.tools.spent(Path(run.worktree), run.handed_at, self.clock())
+        run.handed_at = 0.0
+        if spent["turns"]:
+            self.store.event(run, "spent", step="self-review", **spent)
+
     def _take_back(self, run: Run, said: str) -> None:
         """A delivery goes back into the pipeline on your word in self-review."""
+        self._cost_self_review(run)
         if run.opened:  # back to a draft, so reviewers wait and the result comes back to you before it reopens
             self.tools.mark_draft(Path(run.worktree), run.pr)
             run.opened = False
