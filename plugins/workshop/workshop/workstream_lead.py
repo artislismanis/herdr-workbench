@@ -44,17 +44,19 @@ def _home(engine: Engine, name: str) -> Path:
 
 
 def collect(engine: Engine) -> None:
-    """Logs each turn of every workstream lead session once, from the end of the last logging. A closed session's last turns are logged on the next pass."""
+    """Logs each turn of every workstream lead session once, by its message id, which the record keeps. A closed session's last turns are logged on the next pass."""
     for path in sorted((engine.store.root / workstreams.FOLDER).glob("*/record.json")):
         name, record = path.parent.name, engine.store.read(f"{workstreams.FOLDER}/{path.parent.name}/record.json")
         if not record.get("lead") or not record.get("tickets"):
             continue
         since, until = record["lead"].get("logged_at", 0), engine.clock()
-        found = cost.spent(_home(engine, name), since + 1e-6 if since else 0, until, by_start=True)
+        seen = set(record["lead"].get("seen", []))
+        found = cost.spent(_home(engine, name), since, until, skip=seen)
+        ids = found.pop("ids")
         if found["turns"]:
             repo, key = _parent(record)
             engine.store.note(repo, key, "spent", step=WORKSTREAM_LEAD, **found)
-        workstreams.set_lead(engine.store, name, logged_at=until)
+        workstreams.set_lead(engine.store, name, logged_at=until, seen=sorted(seen | set(ids)))
 
 
 def switch(engine: Engine, cfg: dict[str, Any], asked: str, on: bool, usd: float | None) -> str:

@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -336,18 +336,14 @@ def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:
             continue
 
 
-def messages(folder: Path, since: float, until: float, pattern: str = "**/*.jsonl", by_start: bool = False) -> dict[str, dict[str, Any]]:
-    """Each message sent in this window, by id. The default pattern takes in subagents' transcripts, which `*.jsonl` leaves out. With `by_start`, a message belongs to the window of its first line, so one still being written when a window closes isn't found again in the next."""
+def messages(folder: Path, since: float, until: float, pattern: str = "**/*.jsonl", skip: Collection[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Each message sent in this window, by id. The default pattern takes in subagents' transcripts, which `*.jsonl` leaves out. With `skip`, every message not in it counts whatever its time, as a line is written some seconds after the time it carries and a window can't tell which are in yet."""
     found: dict[str, dict[str, Any]] = {}
-    starts: dict[str, float] = {}
     for path in folder.glob(pattern):
         for at, message in turns(path):
-            if "id" not in message:
-                continue
-            starts[message["id"]] = min(at, starts.get(message["id"], at))
-            if by_start or since <= at <= until:
+            if "id" in message and (skip is None and since <= at <= until or skip is not None and message["id"] not in skip):
                 found[message["id"]] = message  # One message spans several lines; the last holds its final count.
-    return {i: m for i, m in found.items() if not by_start or since <= starts[i] <= until}
+    return found
 
 
 def input_tokens(message: dict[str, Any]) -> int:
@@ -366,14 +362,16 @@ def peak(folder: Path, since: float, until: float) -> int:
     return max((input_tokens(m) for m in messages(folder, since, until, "*.jsonl").values() if m.get("model") != SYNTHETIC), default=0)
 
 
-def spent(work: Path, since: float, until: float, by_start: bool = False) -> dict[str, Any]:
+def spent(work: Path, since: float, until: float, skip: Collection[str] | None = None) -> dict[str, Any]:
     folder = transcripts(work)
-    sent = [m for m in messages(folder, since, until, by_start=by_start).values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
+    every = messages(folder, since, until, skip=skip)
+    sent = [m for m in every.values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
     written = [writes(m.get("usage", {})) for m in sent]
     first = setup(folder, since, until)
     most_held = peak(folder, since, until)
     return {
+        **({} if skip is None else {"ids": sorted(every)}),  # what this pass read, so the caller marks exactly those
         "turns": len(sent),
         "model": most[0][0] if (most := Counter(m.get("model", "") for m in sent).most_common(1)) else "",
         "tokens_in": sum(map(input_tokens, sent)),

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import __main__ as command  # noqa: E402
 from workshop.shell import Unanswered  # noqa: E402
-from workshop.tools import Tools  # noqa: E402
+from workshop.tools import Tools, agent_settings  # noqa: E402
 
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 
@@ -29,14 +29,14 @@ class Start(unittest.TestCase):
             (talks / "a.jsonl").write_text("{}")  # an earlier talk, which this start must not continue
             with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[SPACES, made]), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
                 pane = Tools().open_workstream_lead(home, "The briefing.", [], [], "Lead repo--DE-1")
+                expected = agent_settings(home, [])["permissions"]["deny"]
             kept = json.loads((home / ".claude" / "settings.local.json").read_text())
             typed = shlex.split(called.call_args.args[4])
             self.assertEqual((home / "CLAUDE.md").read_text(), "The briefing.")
         self.assertEqual(pane, "w2:p5")
         self.assertEqual(typed[:2], ["claude", "--settings"])
         self.assertNotIn("--continue", typed)
-        for rule in ("Bash(git push --force*)", "Bash(gh pr merge *)"):
-            self.assertIn(rule, kept["permissions"]["deny"])
+        self.assertEqual(kept["permissions"]["deny"], expected)  # every rule, the Edit ones that keep the record and its settings out of reach included
 
 
 class PaneExists(unittest.TestCase):
