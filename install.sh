@@ -223,9 +223,14 @@ else
       install) herdr integration install claude >/dev/null; ok "installed herdr's Claude integration" ;;
     esac
   fi
+  bridge_was="$(sha256sum "$HERDR_BIN/win-bridge" 2>/dev/null || true)"
   for script in "${HERDR_SCRIPTS[@]}"; do
     install_file "$REPO_ROOT/bin/$script" "$HERDR_BIN/$script" 755
   done
+  # A running server keeps its old code until it restarts. Windows' listener follows on its own, as each poll says which one is current.
+  if [ "$MODE" = install ] && [ "$(sha256sum "$HERDR_BIN/win-bridge" 2>/dev/null || true)" != "$bridge_was" ]; then
+    systemctl --user try-restart win-bridge.service 2>/dev/null || true
+  fi
   # gh, herdr's link clicks and the board all look for xdg-open. A real one wins.
   if [ -L "$XDG_OPEN" ] || ! command -v xdg-open >/dev/null 2>&1; then
     ensure_symlink "$HERDR_BIN/open-link" "$XDG_OPEN"
