@@ -26,9 +26,9 @@ from .engine_steps import Steps
 from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
-from .review import decisions
+from .review import decisions, proposed_places
 from .shell import Offline, Unanswered
-from .sources import Source, owner, summary_of
+from .sources import Source, for_readers, owner, short_summary
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
 from .tools import CommitRefused, Tools, slug
@@ -173,6 +173,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._copilot(run, step)
                 elif step.get("proposals"):
                     self._settle(run, step)
+                elif step["kind"] == "gate" and run.analysing:
+                    self._report_gate(run)
                 elif step["kind"] == "gate":
                     if not (run.on_a_pr or run.preparing or run.sweeping or run.merged_by) and step["id"] != "release":
                         self._shadow(run, step["id"])
@@ -468,13 +470,22 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self.store.event(run, "review_failed", reason=str(failed))
             self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again.")
 
+    def _report_gate(self, run: Run) -> None:
+        """Your go on an analysis report: the ticket hears only that it waits, and the board shows the summary and the places it proposes."""
+        report = self.store.files(run) / "report.md"
+        text = report.read_text(encoding="utf-8") if report.exists() else ""
+        ticket = self.source_for(run).get(run.key).url
+        places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the ticket alone"
+        self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""))
+        run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, answer `places:` then the places, split by `;`. Any other answer sends it back to write-up."
+
     def _post_report(self, run: Run) -> None:
         """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done."""
         report = self.store.files(run) / "report.md"
         if not report.exists():
             raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.")
-        text = re.sub(r"^VERDICT: \w+\s*$", "", report.read_text(encoding="utf-8"), flags=re.MULTILINE).strip() + "\n"  # for workshop, not the reader
-        summary = re.split(r"^#{1,6} ", summary_of(text), flags=re.MULTILINE)[0].strip() or "The report has no summary."  # up to the next heading of any level
+        text = for_readers(report.read_text(encoding="utf-8"))
+        summary = short_summary(text)
         source, ticket = owner(self.source_for(run), run.key)
         if attach := getattr(source, "attach", None):  # Jira's, as a comment there can't fold text away
             try:

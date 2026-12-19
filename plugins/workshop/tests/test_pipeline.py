@@ -177,6 +177,7 @@ class Validate(unittest.TestCase):
             "queue": ("opus", "medium", "", True),
             "investigate": ("sonnet", "medium", "", True),
             "write-up": ("opus", "high", "", False),
+            "report-review": ("opus", "high", "", True),
             "sweep": ("sonnet", "medium", "", True),
             "fix-ci": ("sonnet", "medium", "opus", False),
             "fix-conflict": ("sonnet", "medium", "opus", False),

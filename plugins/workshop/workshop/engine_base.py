@@ -320,3 +320,8 @@ def refused_note(denied: list[str], worktree: str) -> str:
     """A yes can't lift a deny rule, so the person runs it or names another way."""
     shown = "\n".join(f"- `{command}`" for command in denied[:3])
     return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nRun what you agree to yourself in `{worktree}`, then answer that it's done. Or answer with another way."
+
+
+PLACES = "places.md"  # where you confirmed an analysis report goes, one place a line
+PLACES_ANSWER = "places:"  # starts a typed answer at the gate of an analysis report that names other places, split by ; or by line
+
