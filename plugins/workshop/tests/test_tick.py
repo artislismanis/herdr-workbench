@@ -396,7 +396,7 @@ class Filling(unittest.TestCase):
         self.assertEqual(printed.getvalue().splitlines(), ["r: starting 3"])
 
     def test_a_full_pile_starts_nothing_until_it_clears(self):
-        stopped = mock.Mock(status="parked", pr="u", preparing=False)
+        stopped = mock.Mock(status="parked", pr="u", preparing=False, on_data=False)
         self.assertEqual(self.tick(["1"], max_waiting=1, pile=[stopped]), [])
         self.assertEqual(self.tick(["1"], max_waiting=2, pile=[stopped]), ["1"])
 

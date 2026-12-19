@@ -745,6 +745,15 @@ class JsonOutput(unittest.TestCase):
         engine.approve.assert_called_once()
         engine.answer.assert_not_called()
 
+    def test_waiting_on_data_at_a_gate_leaves_it_with_people(self):
+        engine = mock.Mock()
+        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, status="waiting")
+        with cli_patch("waited", side_effect=lambda root, work: work()):
+            code, _, _ = self.run_main("answer", "1", "waiting on data", engine=engine)
+        self.assertEqual(code, 0)
+        engine.wait_on_data.assert_called_once_with(engine.store.find.return_value)
+        engine.reject.assert_not_called()
+
     def test_answering_an_agent_step_looks_the_run_up_again_once_the_lock_is_held(self):
         engine = mock.Mock()
         before, after = a_run("1", status="waiting"), a_run("1", status="done")

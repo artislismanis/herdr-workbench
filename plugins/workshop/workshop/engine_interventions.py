@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers
 from .cost import figures, summary
-from .engine_base import MOVED, OTHERS, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -305,8 +305,19 @@ class Interventions:
         self.save(run)
         return self.advance(run)
 
+    def wait_on_data(self, run: Run) -> Run:
+        """Release steps or checks after the merge that wait on data, maybe for weeks. The run stays at its gate, with people, and the ticket stays open, until you answer the gate."""
+        step = self._at_gate(run)
+        if step["id"] not in DATA_GATES:
+            raise KeyError(f"{run.key} isn't at release steps or checks after the merge")
+        self._intervened(run, "answer", said=DATA_WAIT)
+        run.on_data = True
+        self.save(run)
+        return run
+
     def approve(self, run: Run) -> Run:
         step = self._at_gate(run)
+        run.on_data = False
         if step["kind"] == "ci":
             try:
                 self._push_ci(run)
@@ -346,6 +357,7 @@ class Interventions:
         if to:
             return self._send_back(run, note, to)
         step = self._at_gate(run)
+        run.on_data = False
         self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
             return self._answer(run, note)
@@ -513,7 +525,8 @@ class Interventions:
                 found = self._proposals(run)[run.sent]
                 go = {"create": "Create it", "close": "Close it", "comment": "Post the comment", "decision": "Remove it" if found.get("remove") else "Write it", "skip": "Fine"}[found["action"]]
                 return [(go, "approve", ""), ("Skip it", "reject", "n")], step.get("change", "Say what to change"), "reject"
-            return [(step.get("go", "Accept it"), "approve", "")], step.get("change", "Say what to change"), "reject"
+            data = [(DATA_WAIT, "answer", DATA_WAIT)] if step["id"] in DATA_GATES and not run.on_data else []
+            return [(step.get("go", "Accept it"), "approve", ""), *data], step.get("change", "Say what to change"), "reject"
         if run.status == "waiting" and step.get("kind") == "ci":
             return [("Push it", "approve", "")], "Say what to change", "reject"
         if run.status == "waiting":

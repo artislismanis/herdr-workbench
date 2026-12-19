@@ -379,6 +379,8 @@ def rank(word: str) -> int:
 
 
 def heading(run: Run) -> str:
+    if run.on_data and run.status == "waiting":
+        return HEADINGS["done"]
     return "Needs you" if run.with_you or run.your_turn else HEADINGS[run.status]
 
 
@@ -530,7 +532,7 @@ def waiting(runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[
 
 def full_pile(runs: list[Run], items: list[dict[str, Any]], limit: int) -> str:
     """Why no new work starts, if your pile has reached `max_waiting`. Agents make work faster than a person clears it."""
-    waiting = {r.pr or r.key for r in runs if not r.preparing and (r.status in ("parked", "waiting") or r.with_you)}
+    waiting = {r.pr or r.key for r in runs if not r.preparing and not r.on_data and (r.status in ("parked", "waiting") or r.with_you)}
     waiting |= {p["url"] for p in items if p["move"] == "you" and p["state"] != "draft"}
     return f"{len(waiting)} waiting on you" if 0 < limit <= len(waiting) else ""
 
