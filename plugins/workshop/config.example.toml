@@ -193,6 +193,19 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # mon = [20, 23]
 # sat = [8, 23]
 
+# ── Publishers ───────────────────────────────────────────────────────────────────────────────────
+# Where an approved analysis report goes besides its ticket. A place `<name>: <where>` uses the publisher of
+# that name. Off until you add one. README: Analysis tickets
+# [[publishers]]
+# name = "wiki"
+# command = ["~/bin/post-wiki"]   # gets the report's path on stdin and the place in WORKSHOP_PLACE, and prints the link last
+# [[publishers]]
+# name = "slite"
+# agent = "Post the report as a new doc in the channel the place names."
+# tools = ["mcp__claude_ai_Slite__create-note"]   # allowed with no prompt, beside what your settings allow. Leave out any that delete
+# model = "claude-sonnet-5-5"
+# max_usd = 1
+
 # ── Scorers ──────────────────────────────────────────────────────────────────────────────────────
 # Grades a sample of real deliveries against a rubric, and shows the scores in workshop stats.
 # Off until you add one. It never acts on a run. README: Scorers

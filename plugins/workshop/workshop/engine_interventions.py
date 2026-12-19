@@ -333,6 +333,15 @@ class Interventions:
             self.store.event(run, "approved")
             self.save(run)
             return self.advance(run)
+        if run.analysing:
+            text = (self.store.files(run) / "report.md").read_text(encoding="utf-8") if (self.store.files(run) / "report.md").exists() else ""
+            chosen = [line.strip() for line in places.replace(";", "\n").splitlines() if line.strip()] if places.strip() else proposed_places(text)
+            chosen = [] if [place.lower() for place in chosen] == ["none"] else chosen
+            if unknown := [place for place in chosen if place.partition(":")[0].strip() not in self.publishers]:
+                named = ", ".join(self.publishers) or "none"
+                raise KeyError(f"No publisher is set up for {'; '.join(unknown)}. The publishers are: {named}. Answer `{PLACES_ANSWER}` with places that start with one, or `{PLACES_ANSWER} none` for the ticket alone")
+            (self.store.files(run) / PLACES).write_text("".join(f"{place}\n" for place in chosen), encoding="utf-8")
+            self.store.event(run, "placed", places=chosen, changed=bool(places.strip()))
         if "section" in step:
             self._sign_off(run, step)
         self._intervened(run, "approve", said=None if step.get("proposals") else "approve")
@@ -340,11 +349,6 @@ class Interventions:
             if (found := self._proposals(run)[run.sent])["action"] == "decision":
                 run.agreed.append(_agreed_as(found))
             return self._decided(run, "do")
-        if run.analysing:
-            text = (self.store.files(run) / "report.md").read_text(encoding="utf-8") if (self.store.files(run) / "report.md").exists() else ""
-            chosen = [line.strip() for line in places.replace(";", "\n").splitlines() if line.strip()] if places.strip() else proposed_places(text)
-            (self.store.files(run) / PLACES).write_text("".join(f"{place}\n" for place in chosen), encoding="utf-8")
-            self.store.event(run, "placed", places=chosen, changed=bool(places.strip()))
         self._post(run, "Approved.")
         run.status, run.reason = "running", ""
         self.store.event(run, "step", step=step["id"], state="done", verdict="APPROVED", **self._peak_context(run, step))

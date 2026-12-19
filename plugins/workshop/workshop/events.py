@@ -150,6 +150,7 @@ EVENTS = {
     "premise_checked": Event("2026-12-13", "A diagnostic run after two fixes failed on one premise was checked, before any third fix.", {"step": STEP, "supported": Field("whether the fix went ahead"), "reason": Field("why, from the judge or workshop's own check")}),
     "premise_compared": Event("2026-12-13", "The premises of a step's last two failed fixes were compared.", {"step": STEP, "same": Field("whether they match, so a diagnostic comes first")}),
     "placed": Event("2026-12-19", "You approved an analysis report, which settled where it goes.", {"places": Field("the places, one text each, empty for the ticket alone"), "changed": Field("true where your go named other places than the report proposed")}),
+    "published": Event("2026-12-19", "A publisher posted an approved analysis report to a place you confirmed.", {"place": Field("the place as confirmed, `<publisher>: <where>`"), "publisher": Field("the publisher's name"), "link": Field("the link it gave back")}),
     "prepared": Event("2026-11-01", "A talk to prepare a ticket ended."),
     "pushed": Event(
         "2026-10-31",
@@ -263,7 +264,7 @@ EVENTS = {
         "2026-10-31",
         "What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
         {
-            "step": Field("the step's id, `lead`, `score`, or a chat call's name"),
+            "step": Field("the step's id, `lead`, `score`, `publish` for an agent publisher, or a chat call's name"),
             "turns": Field("the agent's turns"),
             "model": Field("the model most turns used, empty if there were none", "2026-11-01"),
             "tokens_in": Field("input tokens, cache writes and reads included"),

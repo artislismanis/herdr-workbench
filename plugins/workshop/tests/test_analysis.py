@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from workshop import launch as cli  # noqa: E402
 from workshop.boardview import doing  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.profiles import analysis  # noqa: E402
+from workshop.publishers import publishers, warnings  # noqa: E402
 from workshop.sources import CommandSource, GitHubSource, PrepareSource  # noqa: E402
 
 REPORT = "### Summary\n\nThe cache is never read.\n\n## Findings\n\nAll of it.\n\n## Where this goes\n\nOne place is enough.\n\n- slite: Data/Caching, for the team\n\nVERDICT: READY\n"
@@ -82,6 +84,20 @@ class FakeJira(FakeSource):
 
 
 class Analysing(Case):
+    def setUp(self):
+        super().setUp()
+        script = self.root / "post"
+        script.write_text('#!/bin/sh\nread path\necho "posting $path"\necho "https://wiki.test/$WORKSHOP_PLACE"\n', encoding="utf-8")
+        script.chmod(0o755)
+        self.engine.publishers = {name: {"name": name, "command": [str(script)]} for name in ("wiki", "confluence")}
+        self.engine.publishers["slite"] = {"name": "slite", "agent": "Post it as a doc.", "tools": ["mcp__slite__create-note"]}
+
+        def agent(prompt, model, tools, **how):
+            self.tools.asked.append({"tools": tools, "prompt": prompt})
+            return {"result": "Posted it.\nhttps://slite.test/doc/1", "model": model, "models": [model], "turns": 3, "tokens_in": 10, "tokens_out": 2, "minutes": 0.5, "usd": 0.2}
+
+        self.tools.claude = agent
+
     def start(self):
         return self.start_as("DE-1")
 
@@ -189,6 +205,69 @@ class Gate(Analysing):
         self.assertEqual(run.current["id"], "write-up")
         run = self.step(run, "write-up", REPORT.replace("never read", "read once"))
         self.assertEqual((run.current["id"], run.phase), ("report-review", "prompted"))
+
+
+class Config(unittest.TestCase):
+    def test_a_publisher_is_a_command_or_an_agent_with_tools(self):
+        found, bad = publishers({"publishers": [
+            {"name": "wiki", "command": ["~/bin/post-wiki"]},
+            {"name": "slite", "agent": "Post it as a doc.", "tools": ["mcp__slite__create-note"]},
+            {"name": "both", "command": ["/bin/x"], "agent": "Post it."},
+            {"name": "bare", "agent": "Post it."},
+            {"name": "near", "command": ["bin/x"]},
+            {"name": "wiki", "command": ["/bin/y"]},
+        ]})
+        self.assertEqual(list(found), ["wiki", "slite"])
+        self.assertEqual(set(bad), {"both", "bare", "near", "wiki"})
+
+    def test_doctor_warns_of_tools_that_can_delete_and_a_command_that_isnt_there(self):
+        self.assertIn("can delete: mcp__slite__delete-note", warnings({"name": "s", "agent": "x", "tools": ["mcp__slite__create-note", "mcp__slite__delete-note"]}))
+        self.assertIn("isn't there", warnings({"name": "w", "command": ["/no/such/post"]}))
+
+
+class Publish(Analysing):
+    def test_each_place_logs_a_link_and_the_ticket_comment_lists_them_all(self):
+        run = self.through(self.start(), places="wiki: Eng\nslite: Data")
+        links = json.loads((self.engine.store.files(run) / "links.json").read_text())
+        self.assertEqual([(found["publisher"], found["link"]) for found in links], [("wiki", "https://wiki.test/Eng"), ("slite", "https://slite.test/doc/1")])
+        comment = self.source.reports[-1]
+        self.assertIn("- wiki: Eng: https://wiki.test/Eng", comment)
+        self.assertIn("- slite: Data: https://slite.test/doc/1", comment)
+        events = self.engine.store.events(run)
+        self.assertEqual(len([e for e in events if e["type"] == "published"]), 2)
+        self.assertEqual([e["usd"] for e in events if e["type"] == "spent" and e["step"] == "publish"], [0.2])
+        self.assertEqual(self.tools.asked[-1]["tools"], ["mcp__slite__create-note"])
+        self.assertIn("The cache is never read.", self.tools.asked[-1]["prompt"])
+        self.assertNotIn("VERDICT", self.tools.asked[-1]["prompt"])
+        self.assertEqual(run.landed, "done")
+
+    def test_a_plain_go_posts_to_the_places_the_report_proposed(self):
+        run = self.through(self.start(), REPORT.replace("slite: Data/Caching, for the team", "wiki: Data/Caching"))
+        self.assertIn("- wiki: Data/Caching: https://wiki.test/Data/Caching", self.source.reports[-1])
+        self.assertEqual(run.landed, "done")
+
+    def test_a_place_with_no_publisher_is_refused_at_the_gate(self):
+        run = self.to_gate(self.start())
+        with self.assertRaisesRegex(KeyError, "No publisher is set up for nowhere: x"):
+            self.engine.approve(run, "nowhere: x")
+        self.assertEqual(self.engine.approve(run, "none").landed, "done")
+        self.assertNotIn("Posted to", self.source.reports[-1])
+
+    def test_a_place_changed_at_the_gate_changes_where_it_posts(self):
+        run = self.through(self.start(), places="wiki: Other")
+        self.assertIn("https://wiki.test/Other", self.source.reports[-1])
+
+    def test_a_failed_publisher_stops_the_run_and_a_retry_posts_only_the_rest(self):
+        good = self.engine.publishers["wiki"]
+        self.engine.publishers["wiki"] = {"name": "wiki", "command": ["/no/such/post"]}
+        run = self.through(self.start(), places="slite: Data\nwiki: Eng")
+        self.assertEqual(run.status, "parked")
+        self.assertIn("Publishing to wiki: Eng failed", run.reason)
+        self.engine.publishers["wiki"] = good
+        run = self.engine.retry(run)
+        published = [e["place"] for e in self.engine.store.events(run) if e["type"] == "published"]
+        self.assertEqual(published, ["slite: Data", "wiki: Eng"])
+        self.assertEqual(run.landed, "done")
 
 if __name__ == "__main__":
     unittest.main()
