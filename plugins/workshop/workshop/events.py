@@ -264,7 +264,7 @@ EVENTS = {
         "2026-10-31",
         "What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used.",
         {
-            "step": Field("the step's id, `lead`, `score`, `publish` for an agent publisher, or a chat call's name"),
+            "step": Field("the step's id, `lead`, `workstream-lead`, `score`, `publish` for an agent publisher, or a chat call's name"),
             "turns": Field("the agent's turns"),
             "model": Field("the model most turns used, empty if there were none", "2026-11-01"),
             "tokens_in": Field("input tokens, cache writes and reads included"),

@@ -688,9 +688,18 @@ class Tools:
             if tab["label"] == LEAD_TAB:
                 run("herdr", "tab", "focus", tab["tab_id"])
                 return
+        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, resume=True)
+
+    def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
+        """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start."""
+        self.open_board()
+        space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
+        return self._lead_tab(space, home, brief, servers, allow, label, resume=False)
+
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, resume: bool) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
-        (home / "CLAUDE.md").write_text(LEAD_BRIEF.read_text(encoding="utf-8"), encoding="utf-8")
+        (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
         settings = agent_settings(home, servers)
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
@@ -699,10 +708,12 @@ class Tools:
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         (home / LOCAL_SETTINGS).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
         flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
-        made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", LEAD_TAB, "--focus")
-        talked = any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
+        made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
+        talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
-        run("herdr", "pane", "run", made["result"]["root_pane"]["pane_id"], f"claude --settings {flag}" + (" --continue" if talked else ""))
+        pane = made["result"]["root_pane"]["pane_id"]
+        run("herdr", "pane", "run", pane, f"claude --settings {flag}" + (" --continue" if talked else ""))
+        return pane
 
     def _to_top(self, workspace: str) -> None:
         # Only the socket API can reorder workspaces. The board works anywhere, so failing here doesn't matter.
@@ -964,6 +975,15 @@ class Tools:
 
     def pane_alive(self, pane: str) -> bool:
         return herdr_run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
+
+    def pane_exists(self, pane: str) -> bool:
+        """Whether herdr has the pane. Any other failure raises, as not being able to tell isn't a gone pane."""
+        done = herdr_run(["herdr", "pane", "get", pane], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
+        if done.returncode == 0:
+            return True
+        if _herdr_code(done) == "pane_not_found":
+            return False
+        raise Unanswered(f"Can't tell whether pane {pane} is there. herdr pane get failed: {(done.stderr or done.stdout).strip()[:200]}")
 
     def close_pane(self, pane: str) -> None:
         herdr_run(["herdr", "pane", "close", pane], capture_output=True)

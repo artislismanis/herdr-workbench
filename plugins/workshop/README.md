@@ -38,6 +38,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop reject <key> <note> --to <step>` | [Sends the work back](#sending-work-back) to a step you choose, at a gate or in your self-review |
 | `workshop answers` | Every answer you've given a run, newest first: see [The lead agent](#the-lead-agent) |
 | `workshop reconcile [apply\|skip <number>]` | The notes proposed for the open parts of a workstream when another part merged or changed. `apply` adds the note to the ticket, `skip` leaves it: see [Reconcile on merge](#reconcile-on-merge) |
+| `workshop workstream on\|off\|open <[repo/]key> [<usd>]` | The workstream lead for the workstream a ticket is in: turn it on, with a cap in dollars (default 5) or off, or open a session briefed from the record: see [The workstream lead](#the-workstream-lead) |
 | `workshop decisions [go\|no <number>]` | The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](#the-lead-agent) |
 | `workshop answer <key> <text>` | Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that |
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
@@ -661,6 +662,14 @@ A build whose ticket is in a workstream (a split design, or a stack) is asked to
 - `[reconcile]` in `config.toml`: `enabled = false` turns it off, `model` (default `claude-sonnet-5-5`) and `daily_usd` (default 5, as `[lead]`'s) cap it.
 
 Escalation, which asks you to reopen the design after enough deviations, is a later layer.
+
+### The workstream lead
+
+A Claude session for one workstream, briefed from its record on each start: the design, where each part stands, the tickets in order and the log. It answers questions about the whole design and drafts realignments and sibling edits as text for you to paste. It changes nothing without your go, and writes to no ticket. It is off for every workstream until `workshop workstream on <[repo/]key>` turns it on for that one. `workshop workstream open <[repo/]key>` opens it in a tab of its own, with a fresh session each time, so it never carries an old briefing. The ticket can be any in the workstream.
+
+- It runs on Opus with the Lead tab's deny list, connectors and `[lead] allow`. It can't edit the record, its briefing or its settings, which sit in `lead/` in workshop's state folder.
+- Its spend is logged as `spent` on the workstream's first ticket, under `workstream-lead`. The cap, `on ... <usd>` (a number over 0, default 5), counts only that spend, and a new claim of the ticket doesn't reset it. A refused start says what was spent and the cap, and raising the cap lets it start. The cap blocks starts only: an open session can pass it. Its spend is shown with the ticket's but isn't in the run's `max_usd`, and it isn't in the lead agent's or reconcile's `daily_usd`.
+- It doesn't start while the throttle holds new tickets or steps, and gives the throttle's reason. Opening it again goes to the session that's open, whatever the hold or the cap. A session is found through its pane: one gone lets a new start, and one herdr can't answer for blocks it.
 
 ### Talk to the lead
 

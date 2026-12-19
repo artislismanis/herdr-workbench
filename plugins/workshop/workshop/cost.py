@@ -407,9 +407,12 @@ def by_step(events: Iterable[dict[str, Any]]) -> dict[str, float]:
     return dict(found.most_common())
 
 
+WORKSTREAM_LEAD = "workstream-lead"  # a session of the person's about the whole workstream: it has a cap of its own, so it isn't the run's budget
+
+
 def total(events: Iterable[dict[str, Any]]) -> float:
-    """What this run has spent, to the 4 places a round is logged to, so a sum that shows as the budget counts as it."""
-    return round(sum(by_step(events).values()), 4)
+    """What this run has spent against its budget, to the 4 places a round is logged to, so a sum that shows as the budget counts as it. The workstream lead's rounds are shown beside it but not counted."""
+    return round(sum(usd for step, usd in by_step(events).items() if step != WORKSTREAM_LEAD), 4)
 
 
 def breakdown(events: list[dict[str, Any]]) -> str:
