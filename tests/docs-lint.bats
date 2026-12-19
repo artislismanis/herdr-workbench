@@ -16,7 +16,11 @@ setup() {
   # A fresh HOME per test would download pyyaml and Python each time.
   export UV_CACHE_DIR=${UV_CACHE_DIR:-$REAL_HOME/.cache/uv}
   export UV_PYTHON_INSTALL_DIR=${UV_PYTHON_INSTALL_DIR:-$REAL_HOME/.local/share/uv/python}
-  export PATH="$(dirname "$UV"):$PATH"
+  # A mise shim finds its tool through HOME, so uv runs under the real one.
+  mkdir -p "$BATS_TEST_TMPDIR/uvbin"
+  printf '#!/bin/sh\nHOME=%q exec %q "$@"\n' "$REAL_HOME" "$UV" >"$BATS_TEST_TMPDIR/uvbin/uv"
+  chmod +x "$BATS_TEST_TMPDIR/uvbin/uv"
+  export PATH="$BATS_TEST_TMPDIR/uvbin:$PATH"
   REPO=$BATS_TEST_TMPDIR/repo
   mkdir -p "$REPO/lib" "$REPO/docs/reference"
   cp "$REPO_ROOT/lint.sh" "$REPO/lint.sh"
