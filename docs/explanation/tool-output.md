@@ -1,5 +1,10 @@
-# Keeping big tool output out of context: a trial
-
+---
+type: Explanation
+title: "Keeping big tool output out of context: a trial"
+description: "Over 17 runs an arm, `implement` cost about 5% less a run with the hook, under the 10% bar set before the runs."
+tags: ["context", "tool-output", "research"]
+status: draft
+---
 **Do not ship the hook on this evidence, and file no follow-up ticket.** Over 17 runs an arm, `implement` cost about 5% less a run with it ($0.166 against $0.175) and `ai-review` about 3% less ($0.564 against $0.579), under the 10% bar set before the runs. Runs took about 4 more turns with it. No case lost a found bug or an `implement` grader pass, but on `lost-lines` the hook arm blocked on a finding that is no known bug in 2 of 3 reviews, against none without. This follows [the paid check](memory.md#paid-check) for cut tool results, run on 2026-12-16 with Claude Code 2.1.350. No code was taken from [context-mode](https://github.com/mksglu/context-mode) (ELv2), only the idea.
 
 ## What was tried

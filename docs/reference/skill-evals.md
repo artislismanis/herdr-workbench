@@ -1,5 +1,10 @@
-# Skill evals
-
+---
+type: Reference
+title: "Skill evals"
+description: "`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, once each."
+tags: ["evals", "skills", "ci"]
+status: draft
+---
 `.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, once each. A case fails below a score of 0.8, the share of its graders that pass.
 
 Each run attaches the HTML report, each skill's `aggregate-result.json` (every grader's judge votes; the runner records no reasons) and, when a case fails, each case run's whole trace under `traces/`. The repo is public, so a passing run keeps no trace, and every upload is kept for 7 days. Files holding a credential are deleted first.
