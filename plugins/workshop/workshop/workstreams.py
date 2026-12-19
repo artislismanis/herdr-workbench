@@ -40,7 +40,7 @@ def _write(store: Store, name: str, tickets: list[tuple[str, str]], owns: dict[s
 def split(store: Store, repo: str, tickets: list[tuple[str, str]], design: str, owns: dict[str, list[str]] | None = None) -> str:
     """Records a split, from each part's key and the key it's blocked by, the original ticket first, and the files each key plans to change. A design that looks to hold a secret is left out, and the kind of secret returned."""
     kind = next((found for line in design.splitlines() if (found := leaks.kind_of(line))), "")
-    _write(store, f"{repo}--{tickets[0][0]}", [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip())
+    _write(store, f"{repo}--{tickets[0][0]}", [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip(), withheld=bool(kind))
     return kind
 
 

@@ -8,7 +8,6 @@ from typing import Any
 from . import lead, leaks, workstreams
 from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
-from .pipeline import SECTIONS
 from .review import section
 from .shell import ToolError
 from .sources import HEADING, ORIGINAL_LINE, make_source, summary_of, wiki
@@ -135,9 +134,13 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
             break
     else:
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
-    text = text.replace("\r\n", "\n").split("\n## What the tickets before it agreed\n")[0]  # a web edit on GitHub hands the body back with CRLF
-    if (design := record.get("design", "").strip()) and landed not in workstreams.below(record, f"{repo}/{key}"):
-        text = text.replace(design, "").replace(wiki(design), "")  # first, so a design that shows a Requirements or Original ticket line goes whole; on Jira the description holds the design in wiki markup
+    text = text.replace("\r\n", "\n")  # a web edit on GitHub hands the body back with CRLF
+    design = record.get("design", "").strip()
+    ends = max((text.find(form) + len(form) for form in (design, wiki(design)) if form and form in text), default=0)  # a design may show the blockers' heading itself
+    text = text[:ends] + text[ends:].split("\n## What the tickets before it agreed\n")[0]
+    if (design or record.get("withheld")) and landed not in workstreams.below(record, f"{repo}/{key}"):
+        if design:
+            text = text.replace(design, "").replace(wiki(design), "")  # first, so a design that shows a Requirements or Original ticket line goes whole; on Jira the description holds the design in wiki markup
         if original and (cut := ORIGINAL_LINE.search(text)):  # then what publish shortened or a person edited: sign-off's design sits above the original ticket, and a Design heading anyone else wrote stays whole
             text = DESIGN_SECTION.sub("", text[:cut.start()], count=1) + text[cut.start():]
         if summary := summary_of(design):  # sign-off puts the design's summary on the ticket, after the full design is cut, as it is a part of it
