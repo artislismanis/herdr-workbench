@@ -28,7 +28,7 @@ echo '{uv}'
 @unittest.skipUnless(shutil.which("uv") and shutil.which("bats"), "needs uv and bats")
 class DocsLintShim(unittest.TestCase):
     def test_the_bats_cases_pass_where_uv_is_a_mise_shim(self):
-        real = os.path.expanduser("~")
+        real = isolation.REAL_ENV["HOME"]
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp) / "home" / ".local" / "share" / "mise"
             shims = data / "shims"
