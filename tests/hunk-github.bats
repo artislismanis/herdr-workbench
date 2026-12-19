@@ -24,6 +24,7 @@ case "$*" in
   "pr view --json"*)
     [ -f "$STUB/gh-down" ] && { echo "error connecting to api.github.com" >&2; exit 1; }
     [ -f "$STUB/no-pr" ] && { echo 'no pull requests found for branch "x"' >&2; exit 1; }
+    [ -f "$STUB/gh-warns" ] && echo "A new release of gh is available" >&2
     cat "$STUB/pr.json" ;;
   "api user --jq .login") echo me ;;
   *pulls/7/reviews\ --input*) cat >"$STUB/posted.json"; echo https://example.test/review ;;
@@ -249,6 +250,14 @@ AGENT_NOTE='{"source": "agent", "author": "claude", "filePath": "f.txt", "newRan
   push --as comment
   [ "$status" -ne 0 ]
   echo "$stderr" | grep -q "nothing to post"
+}
+
+@test "push: a warning from gh stays out of the PR's JSON" {
+  touch "$STUB/gh-warns"
+  notes "{\"comments\": [$AGENT_NOTE]}"
+  push --as comment
+  [ "$status" -eq 0 ]
+  [ "$(posted .event)" = COMMENT ]
 }
 
 @test "push: a GitHub failure isn't mistaken for no PR" {

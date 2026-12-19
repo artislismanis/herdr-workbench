@@ -98,7 +98,8 @@ install_file "$REPO_ROOT/claude/skills/operate-workshop/SKILL.md" "$OPERATE_SKIL
 
 # Review happens in hunk, so Claude Code's own diff panel only opens over the agent. Yours if you've set it.
 _diff_panel_off() {
-  local dst="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" tmp
+  local dst tmp
+  dst="$(through_link "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json")"
   if grep -qs '"diffSidebarOpen"' "$dst"; then
     skip "$dst up to date"
     return 0
@@ -118,7 +119,8 @@ _diff_panel_off
 # Each workshop run gives its agent a folder of its own here, with --add-dir. Claude Code asks
 # before it trusts an added folder, which stops an unattended run, so the parent is trusted once.
 _trust_run_folder() {
-  local dst="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" runs="${XDG_STATE_HOME:-$HOME/.local/state}/workshop/runs" tmp
+  local dst runs="${XDG_STATE_HOME:-$HOME/.local/state}/workshop/runs" tmp
+  dst="$(through_link "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json")"
   if python3 -c 'import json, sys; sys.exit(not json.load(open(sys.argv[1])).get("projects", {}).get(sys.argv[2], {}).get("hasTrustDialogAccepted"))' "$dst" "$runs" 2>/dev/null; then
     skip "$runs trusted"
     return 0

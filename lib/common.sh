@@ -21,10 +21,8 @@ MODE=install
 DRIFT=0
 
 # Shared by both writers: report, or replace dst with the prepared tmp file.
-# A dst that is a link, such as a dotfiles manager's, is written through it.
 _apply() {
   local tmp="$1" dst="$2" mode="$3"
-  [ -L "$dst" ] && dst="$(readlink -f "$dst")"
   if [ -f "$dst" ] && cmp -s "$tmp" "$dst" && [ "$(stat -c %a "$dst")" = "$mode" ]; then
     rm -f "$tmp"
     skip "$dst up to date"
@@ -68,6 +66,12 @@ ensure_symlink() {
   esac
 }
 
+# through_link <path>: where a file shared with its owner really is. A
+# dotfiles manager may link it, and writing the link would cut it loose.
+through_link() {
+  if [ -L "$1" ]; then readlink -f "$1"; else printf '%s\n' "$1"; fi
+}
+
 # _block_closed <begin> <end> <dst>: a begin marker with no end after it would
 # take everything below it as our block, so the install stops there instead.
 _block_closed() {
@@ -87,7 +91,8 @@ _outside_block() {
 # everything below it alone. First in the file because a TOML key after a
 # [table] header belongs to that table.
 ensure_top_block() {
-  local marker="$1" src="$2" dst="$3" tmp mode=644
+  local marker="$1" src="$2" dst tmp mode=644
+  dst="$(through_link "$3")"
   local begin="# >>> $marker >>>" end="# <<< $marker <<<"
   _block_closed "$begin" "$end" "$dst"
   tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
@@ -106,7 +111,8 @@ ensure_top_block() {
 # at the end can't capture settings of yours. validate, if given, is called
 # with the prepared file and must succeed before anything is written.
 ensure_bottom_block() {
-  local marker="$1" src="$2" dst="$3" validate="${4:-}" tmp mode=644
+  local marker="$1" src="$2" dst validate="${4:-}" tmp mode=644
+  dst="$(through_link "$3")"
   local begin="# >>> $marker >>>" end="# <<< $marker <<<"
   _block_closed "$begin" "$end" "$dst"
   tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"

@@ -22,12 +22,16 @@ done
 repo="$(git -C "${path:-$PWD}" rev-parse --show-toplevel)"
 cd "$repo"
 
-if ! pr="$(gh pr view --json number,url,title,headRefOid,author,autoMergeRequest 2>&1)"; then
+# Its warnings go to a file, so they never land in the JSON.
+said="$(mktemp)"
+if ! pr="$(gh pr view --json number,url,title,headRefOid,author,autoMergeRequest 2>"$said")"; then
+  pr="$(cat "$said")"
   case "$pr" in
     *"no pull requests found"*) die "no PR has branch '$(git branch --show-current)' as its head. Open the PR's own branch with prefix+shift+g, typing pr:<number>." ;;
     *) die "couldn't read the PR: $pr" ;;
   esac
 fi
+rm -f "$said"
 number="$(jq -r .number <<<"$pr")"
 head="$(jq -r .headRefOid <<<"$pr")"
 me="$(gh api user --jq .login)"
