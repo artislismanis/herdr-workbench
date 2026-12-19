@@ -1,5 +1,9 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,6 +51,117 @@ class Isolation(unittest.TestCase):
         os.utime(other, (time.time() - DAY - 60,) * 2)
         sweep(folder)
         self.assertEqual((old.exists(), fresh.exists(), other.exists()), (False, True, True))
+
+    def old_root(self, folder, name="workshop-tests-old"):
+        """An old root with a file in a nested folder."""
+        root = Path(folder) / name
+        (root / "a" / "b").mkdir(parents=True)
+        (root / "a" / "b" / "file").write_text("x")
+        os.utime(root, (time.time() - DAY - 60,) * 2)
+        return root
+
+    def enforce_modes(self):
+        """Makes the folder modes bind even for root, which they never do on their own: a folder needs r and x to be opened, and its parent w and x to lose a child. Without this a sealed folder seals nothing as root, and the tests below would prove nothing there."""
+        if os.getuid() != 0 and not os.environ.get("WORKSHOP_TEST_FORCE_MODES"):
+            return
+        real_open, real_unlink, real_rmdir = os.open, os.unlink, os.rmdir
+
+        def lacks(mode, bits):
+            return mode & bits != bits
+
+        def open_(path, flags, *args, dir_fd=None, **kw):
+            info = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode) and lacks(info.st_mode, 0o500):
+                raise PermissionError(13, "Permission denied", path)
+            return real_open(path, flags, *args, dir_fd=dir_fd, **kw)
+
+        def parent_mode(path, dir_fd):
+            return os.fstat(dir_fd).st_mode if dir_fd is not None else os.stat(os.path.dirname(os.path.abspath(path))).st_mode
+
+        def unlink(path, *, dir_fd=None):
+            if lacks(parent_mode(path, dir_fd), 0o300):
+                raise PermissionError(13, "Permission denied", path)
+            return real_unlink(path, dir_fd=dir_fd)
+
+        def rmdir(path, *, dir_fd=None):
+            if lacks(parent_mode(path, dir_fd), 0o300):
+                raise PermissionError(13, "Permission denied", path)
+            return real_rmdir(path, dir_fd=dir_fd)
+
+        for name, fake in (("open", open_), ("unlink", unlink), ("rmdir", rmdir)):
+            patcher = mock.patch.object(os, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def seal(self, path, mode):
+        """Sets a mode, and puts it back in a cleanup so a failed test leaves no root for the next sweep to hit."""
+        os.chmod(path, mode)
+        self.addCleanup(lambda: os.path.lexists(path) and os.chmod(path, 0o700))
+
+    def test_the_sweep_removes_a_root_holding_a_sealed_folder(self):
+        self.enforce_modes()
+        for mode in (0o000, 0o300, 0o400, 0o500, 0o600):
+            with self.subTest(mode=oct(mode)):
+                folder = Path(tempfile.mkdtemp())
+                root = self.old_root(folder)
+                self.seal(root / "a", mode)
+                sweep(folder)
+                self.assertFalse(root.exists())
+
+    def test_the_sweep_removes_a_sealed_root(self):
+        self.enforce_modes()
+        folder = Path(tempfile.mkdtemp())
+        root = self.old_root(folder)
+        self.seal(root, 0o000)
+        sweep(folder)
+        self.assertFalse(root.exists())
+
+    def test_the_sweep_unlinks_a_link_without_following_it(self):
+        self.enforce_modes()
+        folder = Path(tempfile.mkdtemp())
+        outside = Path(tempfile.mkdtemp()) / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("x")
+        self.seal(outside, 0o500)
+        root = self.old_root(folder)
+        (root / "a" / "link").symlink_to(outside)
+        self.seal(root / "a", 0o500)
+        sweep(folder)
+        self.assertFalse(root.exists())
+        self.assertEqual((oct(outside.stat().st_mode & 0o777), (outside / "keep").exists()), ("0o500", True))
+
+    def test_a_root_that_cannot_be_removed_is_named_and_the_others_still_go(self):
+        folder = Path(tempfile.mkdtemp())
+        stuck, other = self.old_root(folder, "workshop-tests-a"), self.old_root(folder, "workshop-tests-b")
+        (stuck / "a" / "stuck").write_text("x")
+        real_unlink = os.unlink
+
+        def unlink(path, *args, **kw):
+            if os.path.basename(path) == "stuck":  # Fails the retry by full path too.
+                raise PermissionError(13, "Permission denied", path)
+            return real_unlink(path, *args, **kw)
+
+        err = io.StringIO()
+        # The folder's listing order is not fixed, so pin the stuck root first.
+        with mock.patch.object(os, "unlink", unlink), mock.patch.object(Path, "glob", return_value=[stuck, other]), contextlib.redirect_stderr(err):
+            sweep(folder)
+        self.assertIn(str(stuck), err.getvalue())
+        self.assertNotIn(str(other), err.getvalue())
+        self.assertEqual((stuck.exists(), other.exists()), (True, False))
+
+    def test_a_file_that_vanishes_during_the_removal_is_not_reported(self):
+        folder = Path(tempfile.mkdtemp())
+        root = self.old_root(folder)
+        real_unlink = os.unlink
+
+        def unlink(path, *args, **kw):
+            real_unlink(path, *args, **kw)  # Another worktree's sweep got there first.
+            raise FileNotFoundError(2, "No such file or directory", path)
+
+        err = io.StringIO()
+        with mock.patch.object(os, "unlink", unlink), contextlib.redirect_stderr(err):
+            sweep(folder)
+        self.assertEqual((root.exists(), err.getvalue()), (False, ""))
 
     def test_importing_isolation_sweeps_the_old_roots_in_the_temp_folder(self):
         folder = Path(tempfile.mkdtemp())
