@@ -20,7 +20,7 @@ from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
 from .sources import MultiSource, ReplySource, failures, for_key, make_source
-from .store import Run
+from .store import HERDR, Run
 from .tools import owner_repo
 
 
@@ -78,17 +78,29 @@ def check_chat(engine: Engine, cfg: dict[str, Any], root: Path | None = None) ->
 
     save(record)
 
+def note_herdr(engine: Engine, whole: bool = False) -> None:
+    """What the board says of herdr: that it gave no answer, until a tick where it is asked and answers. Kept in a file, as the board is another process. A part of a tick that asked nothing leaves it; a whole tick that asked nothing clears it."""
+    reason = engine.tools.silent
+    if not reason and not whole and not engine.tools.asked:
+        return
+    if reason != engine.store.read(HERDR).get("reason", ""):
+        engine.store.write(HERDR, {"reason": reason})
+
 def advance_talks(engine: Engine) -> None:
     """Cheap enough for a refresh: one look at each talk's agent, so one you closed is noticed without the timer."""
+    engine.tools.begin_tick()
     for run in engine.store.all():
         if run.status == "running" and run.phase == "prompted" and run.current and run.current.get("interactive"):
             engine.advance(run)
+    note_herdr(engine)
 
 def advance_all(engine: Engine) -> None:
+    engine.tools.begin_tick()
     for run in engine.store.all():
         run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
         if run.status == "running":
             engine.advance(run)
+    note_herdr(engine)
 
 def warm_tickets(engine: Engine) -> None:
     """The GitHub reads check_tickets makes, done before the lock so a tick holds it briefly. One that differs by then is read again live."""
@@ -507,6 +519,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
         check_chat(engine, cfg)
     start_ready(engine, cfg)
     start_sweeps(engine, cfg)
+    note_herdr(engine, whole=True)  # last, as watch_prs and the rest ask herdr too
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:
     """The error, after the pipeline's name where the fault is the pipeline's and its text doesn't name it or a profile cell."""

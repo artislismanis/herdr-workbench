@@ -1,0 +1,169 @@
+---
+type: Reference
+title: "Pipelines"
+description: "The pipelines, their steps and what each step hands on."
+tags: ["pipelines", "steps"]
+status: draft
+---
+## Pipelines
+
+A pipeline is a list of steps, and `steps.toml` says what each step does. Set one per repo with `pipeline = "<name>"`. The shipped ones are in `pipelines/`:
+
+```toml
+ticket_stage = "Plan and Design"
+steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "copilot"]
+```
+
+| Pipeline | Steps |
+|---|---|
+| `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `proof`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for green checks on the draft and sends red back to `implement`, and `copilot` when `[review] copilot` is on |
+| `gated` | The same, with your approval after `tasks` |
+| `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort with no advisor. A repo opts in. There's no plan gate, so `gated` has no solo twin |
+| `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
+| `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR |
+| `fix-ci` | `fix-ci`, an agent finding why your PR's CI fails and fixing it, then `qa`, then `ci`, which pushes and watches the checks |
+| `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
+| `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
+| `sweep-learn` | The same, from the rounds that failed on the repo, which workshop gathers for it. It proposes guards and standing decisions |
+| `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L, or a high-risk M |
+| `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M, or a high-risk S |
+| `prepare-draft` | `draft-plan`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
+| `analysis` | `tasks` plans the questions, `investigate` reads the sources in a fresh read-only agent, and `write-up` writes `report.md`. `report-review`, another fresh agent, checks each claim against its source. Then your go at `approve`. A ticket with the `analysis` label runs it, and gets no PR. See [Analysis tickets](#analysis-tickets) |
+
+A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size and risk pick, raised to its [floor](#a-floor-for-one-ticket) if it has one, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review`, `security` or a failing CI can send the work back to `implement` (`rounds`), and the run's budget (`max_usd`). The copilot round, CI reruns and the approve gate's revisions keep their own limits. Both are chosen when the ticket is [prepared](tickets.md#backlog). Risk is how much could go wrong: changes to auth, data, migrations, rule files and public interfaces raise it. A ticket never rated is low:
+
+| Cell | Steps | tasks / implement / ai-review | Rounds | `max_usd` |
+|---|---|---|---|---|
+| S-low | `ticket` without `copilot` | sonnet medium / sonnet medium, no advisor / opus high | 1 | 5 |
+| S-medium, S-high | `ticket` + `security` | opus high / sonnet medium + opus advisor / opus high | 2 | 8, 12 |
+| M-low | `ticket`, as it is | the same | 2 | 10 |
+| M-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | the same | 2 | 15 |
+| M-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus medium / opus high | 3 | 25 |
+| L-low | `ticket` | opus high / opus medium / opus high | 2 | 20 |
+| L-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | opus high / opus medium / opus high | 3 | 30 |
+| L-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus high / opus high | 3 | 50 |
+
+`security` is a second reviewer, run after `ai-review` in every medium and high cell, on `opus` at `high`. It looks for security faults alone, marks each finding `blocking`, `note` or `pre-existing`, and sends the work back to `implement` for a `blocking` one. Its findings are handled like [`ai-review`'s](#pipelines): a new `blocking` one is checked, each gets its outcome in `findings.json`, hunk shows its notes marked `security:`, and the handover lists its `pre-existing` and `note` findings. Its report is `security.md` in the run's folder. In the high cells, it and `ai-review` are also held to the [high-risk rubric](../how-to/change-a-pipeline.md#changing-how-a-step-works).
+
+The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
+
+#### Analysis tickets
+
+A ticket with the `analysis` label ends in a report, not a PR. `[backlog] analysis` renames the label. The label wins over the repo's `pipeline`. The run takes the ticket from the queue as any ticket does, and its checkout is read-only. Its branch is never pushed.
+
+- The cell comes from `profiles-analysis.toml` by size alone, as a report changes no code. S plans and writes on `sonnet`, M and L on `opus`. The budgets are $4, $8 and $15.
+- `investigate` reads code, docs, logs and tickets. `analysis_mcp` in the repo's table names the connectors it gets, and no other step gets them. A connector comes whole, so `analysis_deny` lists its write tools by full name, such as `{ "claude.ai Slite" = ["mcp__claude_ai_Slite__create-note"] }`. Workshop puts them in the deny list of the agent, and Claude Code then hides them. A connector that only reads takes an empty list. `workshop doctor` warns of a connector missing from `analysis_deny`. `analysis_deny_commands` blocks CLI writes the same way, as Claude Code rules such as `Bash(gh pr merge:*)`. A rule on a command matches its start only, so the prompt still asks the agent to read alone.
+- `write-up` opens `report.md` with `### Summary`. Workshop posts the summary as a comment. Jira gets the whole report attached. Elsewhere it sits folded under the summary.
+- `report-review` checks each claim against its source, and sends the report back to `write-up` up to twice. It passes again only on the same report.
+- At `approve`, the board lists the run under Needs you with the PRs to review, oldest first. It shows the path of `report.md`, the ticket, the summary and the places the report proposes under `## Where this goes`. Your go keeps those places. To name others, answer `places:` then the places, split by `;`, or run `workshop approve <key> "<places>"`. `places.md` in the run folder holds the ones that stand. A no sends the report back to `write-up`.
+- On your go, each place goes through the publisher whose name starts it, as `<publisher>: <where>`. `[[publishers]]` in config sets them, and `write-up` gets their names. The gate refuses a place with no publisher, and `places: none` keeps the report to the ticket. A command gets the path of the report on stdin and the place in `WORKSHOP_PLACE`, and prints a link last. An agent gets the report and the place in its prompt. It may use its `tools`, and any your own settings allow, and ends its reply with the link. Neither gets the verdict line or `## Where this goes`. `links.json` keeps each link, and a retry posts only to places not yet in it. The ticket comment lists every link. A report that belongs in a repo, such as an ADR, needs an ordinary ticket and a PR instead.
+- `workshop doctor` checks each publisher. It warns of an agent whose tools can delete.
+- The ticket then moves to `done`, and the run ends with its checkout removed.
+- `stats` counts analysis runs on their own line, outside every ticket figure.
+
+**Evidence from the running app (off by default).** The `evidence` step goes after `proof`, so no browser is run on a build that `proof` would send back. No shipped pipeline or profile cell has it: list it in a pipeline of your own, or add it to a cell with `insert = { evidence = "proof" }`. A fresh read-only agent starts the app as the repo's README, `CLAUDE.md` and skills say, drives it with Playwright through the bullets or table rows under the plan's `## Done…` heading (or, with none, the rows of the builder's acceptance-criteria table), and saves captures in `captures/` in the run's folder, emptied each round. Its report, `app-evidence.md`, has a row for each criterion that can be seen in the app, and lists the rest as not visible. Workshop reads the rows, not the verdict line: all `shown` goes on; any `not shown` goes back to the builder, counted like other send-backs; any `couldn't run` stops for you, even beside a `not shown`. A criterion left out, or a `shown` row whose capture is missing, is told to the agent once and then stops the run, as does a run with nothing to check. A report with every criterion listed as not visible stops the run at once and names them, unless the task list says `Visible in the app: no`, a line the planner is asked for only in a pipeline with this step, and read as the planning step ends. Where a criterion is about a file the app produces, such as a PDF report or a CSV, the agent saves the file in `captures/` with a PNG of each page beside it, `<file>.page-<n>.png`, or of its first rows, `<file>.rows.png`. It renders PDF pages with `uvx` and `pymupdf`, so the repo needs nothing added. To start the app another way, such as on made-up data, say how in the repo's [`workflow.md`](../how-to/change-a-pipeline.md#changing-how-a-step-works), which every step follows over the repo's own guidance. The handover names the captures folder and each criterion not visible in the app. It counts the captures, with produced files and their page images apart from screenshots. After the step, workshop stops the run where it changed or created a lockfile git can see (put back in a worktree the run owns), or where a process it started is still running: the stop names each by pid and command, and workshop stops none of them. Processes are found by a variable in the environment of the commands the agent runs, which `nohup`, `setsid` and a double fork keep. Not seen: what a daemon starts for the agent, such as a Docker container or a `tmux` window; a program that moves or clears its environment, as Chromium does (Playwright's browser ends with the script that drives it, which is seen, but one started by itself isn't); and an agent herdr brings back with a bare `claude --resume`. The step needs `fresh = true` and `read_only = true`. Nothing is uploaded or posted to GitHub. Playwright and its browser are fetched as needed, and a machine that can't get them stops the run.
+
+#### A floor for one ticket
+
+Where a ticket needs more care than its size and risk give it, put a line of its own in the ticket's description:
+
+```
+profile-floor: M-medium
+```
+
+The cell is one of the nine, `S-low` to `L-high`. A floor only raises, and each axis on its own: a low-risk L ticket with floor `M-medium` runs L-medium, a low-risk S ticket runs M-medium, and a high-risk S ticket runs M-high. With several floor lines, the highest on each axis counts. Only the description counts, not comments, and only a whole line outside a code block, so a mention inside a sentence or an example sets no floor. A line that names no cell, or a floor that reaches a broken cell, holds the ticket unclaimed: `workshop status` and the Backlog say why, `workshop start` refuses, and other tickets still start. A repo that sets `pipeline` ignores floors. Preparing the ticket doesn't change with its floor.
+
+A repo replaces a whole cell, not single keys, with a table named for it. A cell takes `pipeline` (what it starts from, default `ticket`), `steps` (a whole new list), or `drop` and `insert` to change the pipeline's own list, `step` tables as a pipeline's `[step.<name>]` tables, `rounds`, `max_usd` and `prepare`. `prepare` is `none`, `prepare-medium`, `prepare` or a pipeline of your own, and says how a new ticket of the cell is prepared. A cell you replace without it keeps the `prepare` of workshop's cell of that size and risk. On your own `ticket` pipeline, a cell's settings for a workshop step you left out are skipped, and so is an `insert` of a step you already have. An `insert` after a step you don't have fails, so M-medium and L-medium need `tasks`, M-high and L-high need `tasks` or your own `approve`, and every medium and high cell needs `ai-review` or your own `security`. A replaced medium or high cell has `security` only where it lists it, and the rubric only where its `step` tables ask for it, with `rubric = "high-risk"`. The other eight cells stay workshop's. A cell with an unknown step, a bad effort, round count or budget fails `workshop doctor`, and a ticket that reaches it won't start.
+
+```toml
+[repos.my-app.profiles.S-low]
+rounds = 2
+max_usd = 6
+step.implement = { model = "sonnet", effort = "high" }
+```
+
+`ticket_stage` names the stage the ticket itself stands for. It has no steps yet, so it leads the Workflow panel with the ticket, and it counts in the strip. Any step can set `stage`, and the Workflow panel groups by it. It's a free name, so use your own, and leave it out for a flat list. The shipped pipelines use Build, Test and Deploy, from [the AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
+
+Every run folder holds a `where.md`, which only workshop writes. It lists the pipeline's steps in order, says which step the run is at and whether it is not started, working, waiting, parked or finished, names the last step's result, and says where each result of the current step goes next, with the rounds a send-back has used. A fresh agent reads it to tell what runs next, and every step's prompt points to it. Workshop rewrites it on each save where its text has changed, so a hand edit doesn't last. A failed write is logged as a `check_failed` event and the run carries on. The board leaves it out of a run's reports. A run that has never saved since this was added has none.
+
+`pr-text` writes the PR title and description to `pr.md` in the run folder. A fresh agent fills the repo's PR template from the ticket, the builder's report and the review. It uses your own prose style skill, or the repo's where you have none. `open-pr` checks that the title starts with the ticket key and that every `##` heading of the template is there. It sends the text back once with what's missing, and stops the run if it's still wrong. The commit takes the same title, and a later round rewrites the open PR's text. When a design splits a ticket, the ticket takes the name of PR 1, the only PR it builds.
+
+A `command` step runs what the repo sets for that step id under `[repos.<name>.commands]`, with no agent and no tokens. Its output is the report, and a failed `qa` goes back to `implement`. If `implement` then leaves the files as `qa` failed on them, the run stops before `qa` runs again. Fix the cause, then `retry`. A command is a string, or a list of them: each item runs in its own shell from the worktree root, a failure doesn't stop the ones after it, and the step fails at the end, naming each item that failed. A repo without the command skips the step, shown as `SKIPPED`, and `ai-review` runs the repo's checks itself. Commands run as you, with your access, so only set them on repos you trust. A `ci` command starts CI on a draft, for a repo whose CI skips drafts, such as `az pipelines run --id 12 --branch "$BRANCH"`, and is one string, not a list. The `ci` step runs it after each push, so the draft reaches you with green checks. A `ci_by_hand` command runs only on `workshop ci`, so a draft stays quiet until you want CI. A `ci_status` command prints the CI runs for `$BRANCH` that GitHub doesn't show, such as Azure runs started by hand, and `workshop pr-context` adds its output. A repo with no checks at all goes on after 10 minutes. When red CI comes from a conflict with the base, `implement` moves the branch onto the base, and `open-pr` replaces the branch on GitHub. It does that only while the branch still holds the commit workshop pushed last, or one this worktree has been on, such as an agent's own push. A push by anyone else stops the run.
+
+#### Tests for blocking findings
+
+Where the repo sets a `test` command and the pipeline has a `qa` step, `ai-review` may write a test with a `blocking` finding: a new file, in the run's folder under `finding-tests/`, with a `Test:` line and a `Files:` line in the finding. After the rework, `qa` runs the reviewer's own copy of it twice with `test`, at the code the review read, where it has to fail or run past the time limit, and with the change, where it has to pass. This runs after the `qa` command, or with no `qa` command at all, whether or not the ticket is a bug. A test that fails with the change, or isn't at its path in the worktree, goes back to `implement` under `qa`'s own round cap, unless the builder lists the finding under `## Disputed` that round. A test that passes at the reviewed code proves nothing, so its finding is judged as prose. The next review reads both runs and any difference in the landed copy from `finding-tests.md`. A finding with no test works as it did, and reviews of other people's PRs write none.
+
+The `proof` step, in `ticket`, `ticket-solo` and `gated`, checks the builder's claims. The builder's report, `implement.md`, has a table of acceptance criteria, each `pass`, `fail` or `unverified`, with evidence you can rerun. A missing table, a `fail` row, a status outside those three or a `pass` with no evidence goes back to `implement`, twice at most. So does a skip, xfail, retry or sleep added to a test file the branch's base already has: if you mean it, `workshop pass` at `proof` lets those lines through for the rest of the run. One written in a string or a comment doesn't count, apart from `--reruns` and a quoted `retries` key, which are config values. In a JS or TS line, a `/` that doesn't start a comment could start a regex or divide, so everything after it counts. `ai-review` judges each criterion itself from `evidence.md`, which has the evidence but not the builder's status. `implement.md` is still in the run's folder, so this keeps the statuses out of what the reviewer is pointed to, not out of its reach, and a review step of your own has it listed among the earlier reports. An `unverified` criterion doesn't block: you see it under Needs you in the review and the handover. The PR carries the table, under Testing where `pr-text` writes it, and a `## How to revert` section.
+
+For a bug, the `proof` step also runs the test itself, where the repo sets a `test` command. The task list says `Bug: yes` or `Bug: no`, and a ticket the tracker marks a bug counts either way: a GitHub `bug` label or a Jira `Bug` issue type. The builder names a regression test and its files under `## Regression test`, and workshop runs `test` twice in the run's worktree: first with the files as the base has them, plus those test files, then with the change. The test has to fail, or run past its time limit, at the base and pass with the change, or the work goes back to `implement`. Each run gets the step's `minutes`, else `qa_minutes`, else 45. `ai-review` gets both runs' output in `evidence.md`. With the `acceptance-tests` step, `proof` then runs the [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works), whether or not the ticket is a bug. Without a `test` command no test runs and no `## Regression test` is asked for: the bug's proof is `unverified`, which blocks nothing and is listed under Needs you.
+
+The base run swaps files in the worktree and puts them back before anything else reads them. It leaves the branch and the index alone, and a file that's the same on both sides, so your ignored files stay. Where the base has a file that's ignored or otherwise not the change's, the run stops and names it before anything moves. A file changed while the base's were laid is kept as a git blob before the change's goes back over it, and the run stops and names both. A test that writes a new file stops the run too. If workshop can't put the files back, the run stops and says how to.
+
+An agent step's `again` names the prompt for later rounds. In `ticket`, `ticket-solo` and `gated`, a later `ai-review` looks only at what changed since the last one: are the blocking findings fixed, and do the changes add new blocking bugs. It raises no new notes. That stops reviewers and agents changing code back and forth.
+
+A read-only step that comes round again in a delivery, such as after a CI rerun, is skipped while its files are as they were when it last passed, whatever commits came since, so long as the commit it passed on is still in the branch. That's a step with a `PASS` verdict, or one that can only say `READY`, such as `pr-text`, which keeps the `pr.md` it wrote. `retry` runs it anyway.
+
+`ai-review` marks each finding by kind in its report, and its verdict follows the most serious one:
+
+| Kind | What it is | What happens |
+|---|---|---|
+| `blocking` | A bug, a security problem, data loss, a requirement not met, or tests that test nothing. A fault the reviewer reproduced, or one that loses data, blocks however rare its input, in every round | `CHANGES_NEEDED` sends it back to `implement`, which fixes only these |
+| `note` | Something that doesn't change behaviour, such as naming, comments, docs or structure, or a suspected fault the reviewer couldn't confirm, marked `Unconfirmed:` | Nothing is sent back. It waits in hunk at self-review, for you to keep or drop |
+| `needs you` | A redesign, a bigger scope, or a security fix the reviewer can't see how to make | `NEEDS_YOU` stops the run for you. Go with its recommendation, pass it as it is, or say what to do instead, and the review runs again with your answer |
+| `pre-existing` | A fault already there at the base, whatever the change does, as the reviewer finds it with git. A line outside the diff isn't the test: a change that breaks a caller it didn't touch still blocks | Nothing is sent back. It's in the handover and the notes as a candidate follow-up: workshop files no ticket for it itself |
+
+The reviewer probes a suspected fault before filing it. One that reproduces is `blocking`. One it can't confirm never blocks: a first review files it as a `note` starting `Unconfirmed:`, saying what was tried, and a later one, which raises no new notes, says it in a sentence under what it checked.
+
+A finding names the class of bug and every place in the diff where it occurs, so that one round of fixes clears it. A builder that thinks a `blocking` finding is wrong changes nothing for it and says why under `## Disputed`, and the next review decides.
+
+Before a new `blocking` finding sends work back, a cheaper model (`sonnet`) checks it against the code, reading callers and guards outside the diff too. It's a call of its own, so the reviewer doesn't judge its own findings, and it runs once a round, only when there's a new blocking finding. When in doubt it keeps the finding, as it does if the call fails. A dropped one moves to `## Checked and dropped` in `ai-review.md`, with the reason. If none is left to send back, the reviewer is asked to finish its report to match.
+
+Each finding gets an outcome, kept in the run's `findings.json` and logged as a `finding` event, once a finding in each claim:
+
+| Outcome | When |
+|---|---|
+| `fixed` | A later review lists it under `## Addressed` as fixed |
+| `dropped` | The check above dropped it, or the reviewer withdrew it |
+| `disputed` | The builder or you said it's wrong, and the review agreed |
+| `accepted` | Kept as it is: by your answer, by your `pass` at the review, or as a `note` still there when the review passes |
+| `open` | Still unsettled when the run was dropped or restarted, a `pre-existing` finding handed on at a pass, or a finding a pass says nothing of |
+
+A finding settled as anything but `open` and raised again is moved to `## Checked and dropped`, unless a file it names as `path:line` has changed since the round that settled it, or it names no file that can be found. It's the same finding by its id, so one that comes back under a new id gets through: the prompts, not the code, keep a reviewer to the earlier id.
+
+A finding can give its location first, as in `### F1 (a.py:3) blocking: one line` or `- F1 (a.py:3) blocking: one line`.
+
+A report whose verdict doesn't match its findings goes back to the reviewer once a round, and after that the verdict stands. A report with a finding written some other way than those, or its `###` heading, under `## Findings` isn't checked. When the rounds run out, the report's `## Needs you` lists each blocking finding still open and what each round tried on it. A pipeline that gives `ai-review` its own `verdict` list needs `NEEDS_YOU` in it, with a `then.NEEDS_YOU` rule, or such a verdict stops the run as invalid, and the report isn't checked.
+
+No third fix goes in on a theory that has failed twice. Each fix after a failed `qa`, CI or review states its premise, a line on what it believes is wrong. A fix counts as failed until the check that sent it passes. When the last two failed ones rest on the same premise, which a `sonnet` call judges, the next round may only run a diagnostic: the failing check with more output, a minimal repro or a probe. A second call checks that its output supports a new premise. If it does, the same agent fixes on that premise in the same round, and if not, the run stops for you with both premises and the output. A loop gets one diagnostic, and no limit on rounds changes. It starts again when you retry with a note, answer a question, reject at a gate or ask for rework. A bare retry or resume doesn't, and nor does the lead agent.
+
+Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `subagent_model`, `rubric` (`high-risk`, the stricter bar a reviewer is also held to) and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. Workshop's steps start with:
+
+| Step | Model | Effort | Advisor | Agent |
+|---|---|---|---|---|
+| `tasks` | `opus` | `high` | | shared |
+| `implement` | `sonnet` | `medium` | `opus` | fresh each round |
+| `ai-review`, `security` | `opus` | `high` | | fresh |
+| `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
+| `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
+| `grill-plan`, `draft-plan` | `sonnet` | `medium` | | fresh |
+| `reply` | `opus` | `medium` | | shared |
+| `fix-ci`, `fix-conflict` | `sonnet` | `medium` | `opus` | shared |
+
+`ticket-solo` runs `tasks` and `implement` on `opus` at `medium` with no advisor, as one shared agent that can edit. The restack agent, which resolves a conflict with the branch below, is a Sonnet with the Opus advisor, and the after-merge agent a Sonnet. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
+
+Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, the advisor, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`.
+
+Every agent starts trimmed, as each tool, connector and skill it doesn't use is input it pays for on every turn:
+
+- `tools` is the list the agent gets, passed as `--tools`. Workshop's read-only steps get Bash, Read, Write, the web and task tools, and no Edit, and a deny rule stops Write reaching the checkout while it still writes reports in the run's folder. `ai-review` and `security` keep Edit, as reviewers test a finding by changing the code for a moment and workshop puts it back. A step with no `tools` gets Claude Code's default set, and a repo can change any step's list with `[step.<name>] tools = [...]`.
+- Skills and slash commands are off (`--disable-slash-commands`), unless the step sets `skills = true`, a prompt it can get opens with a `/skill`, the repo has `.claude/skills` or `.claude/commands`, or a `workflow.md` applies. For the run's own agent that covers every prompt of every step that isn't `fresh`, and `self-review.md`.
+- Auto-memory is off, and `subagent_model` (default `sonnet`) is the model the agent's own sub-agents run on.
+
+Settings survive a restart, as they're in `.claude/settings.local.json`, and the flags don't: a resumed agent keeps its tools' deny rule, no auto-memory and its sub-agent model, but loses `--tools`, `--strict-mcp-config` and `--disable-slash-commands`. Once a draft is handed over, the worktree keeps only the sub-agent model: a deny on editing its code, or no memory, would bind your own Claude sessions there, so a resumed lead loses those too. `workshop doctor` starts a real agent with all of them.
+
+The prompt cache follows from the step. A `fresh` step that isn't `interactive` gets the 5-minute cache. A talk, the shared agent, and the reviewer of someone else's PR, which stays beside hunk to answer you, get the 1-hour one, so a pause while you think doesn't rewrite it.
+
+The first step that isn't `fresh` sets the model self-review talks to, such as `tasks` in `ticket`. A pipeline whose steps are all fresh gets the `tasks` step's settings for it. When an agent comes back on the wrong model, look at `.claude/settings.local.json` in the run's worktree: workshop writes each agent's model, effort, advisor and cache there, and that's what a resume reads.
+
+`workshop doctor` warns when your own Claude settings, or a repo's `.claude/settings.json`, set `opusplan`, which is Sonnet outside plan mode, or `defaultMode: plan`, which stops an agent at its plan. It also warns when a repo's settings run a file in the checkout, from a hook, `statusLine`, `fileSuggestion`, `apiKeyHelper` or another credential or header helper: Claude Code runs these past the deny list, and an agent can edit the file to write workshop's config or state. A command that runs the checkout's code without naming a file, such as `npm run lint`, isn't flagged. It probes each model and advisor the pipelines name with one short call, which spends a few tokens, and names the steps where one isn't available or another model answers. It also warns of an advisor alias ranked below its step's model (`haiku`, `sonnet`, `opus`, `fable`).

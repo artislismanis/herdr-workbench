@@ -832,6 +832,7 @@ class CheckOutcomes(unittest.TestCase):
         self.now = self.AT + 86400
         self.tools, self.source = mock.Mock(), mock.Mock(spec=["closed"])
         self.tools.reads = Counter()
+        self.tools.silent, self.tools.asked = "", False
         self.tools.base_log.return_value = [("r1", self.AT + 60, "Revert\n\nThis reverts commit m9.")]
         fix = {"title": "Fix it", "pull_request": {"html_url": "https://github.com/o/r/pull/11", "merged_at": "2026-11-02T10:00:00Z"}}
         self.tools.timeline.return_value = [{"event": "cross-referenced", "source": {"issue": fix}}]

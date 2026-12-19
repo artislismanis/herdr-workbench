@@ -1,0 +1,112 @@
+---
+type: Reference
+title: "Cost and trust"
+description: "What a run costs, the shadow verdict, auto-approve eligibility and the scorers."
+tags: ["cost", "trust", "scorers"]
+status: draft
+---
+## Cost
+
+Each agent step records its turns, tokens, minutes and API-equivalent dollars, read from Claude Code's transcripts. It records its peak context too: the largest input to any one turn, cache writes and reads included, from the step's own sessions and not its subagents'. It's a token count, not a share of the model's window. A step's `done` event has the largest of its rounds, and a step that ran no agent has none. `workshop explain` shows them, the ticket gets the summary with the draft PR, and `workshop stats` adds them up across runs. On a subscription the dollars aren't a bill, they're for comparing steps. Prices live in `workshop/cost.py`, and a model not listed there shows as unpriced.
+
+All of this comes from `~/.local/state/workshop/events.jsonl`, one JSON object a line. [docs/reference/events.md](events.md) lists each event and its fields, and workshop refuses to log one that isn't there or lacks a field it must have. For your own questions, use `jq` or DuckDB, such as `duckdb -c "select type, count(*) from read_json_auto('~/.local/state/workshop/events.jsonl') group by 1"`. A new event goes in `workshop/events.py`, then `cd plugins/workshop && python3 -m workshop.events > ../../docs/reference/events.md` rewrites the page.
+
+`max_usd` in the config limits what one run spends, in the same dollars. Where it isn't set, a ticket delivery gets the budget of its profile cell (see Pipelines), and nothing else has one. Set it at the top level, or in a repo's table, which wins, with 0 turning it off for that repo. Either beats the cell's. Each run counts from when it was claimed, so `--restart` and a new sweep or re-review start at nothing. Preparing, reviews and sweeps are runs too, and a ticket's preparing has a budget of its own, which the table doesn't set. The lead agent's looks at a run count towards it. A [scorer's](#scorers) grades don't.
+
+- At 80% you get one notification with the spend by step, and the run carries on.
+- At 100% the run stops as `decide`, with the spend by step. `a` on the board offers to carry on with another `max_usd` or to run the step again, and `d` drops it. Raising `max_usd` applies to a run already going, from the next step it finishes.
+- `budget_stop = false` turns that stop into a second notice, and the run carries on. A repo's table beats the top level.
+- It's checked as each agent step finishes, so one long step can pass the budget before the run stops. A talk with you is never stopped, only noticed, and nor is a run after its last step.
+- Some spend isn't seen: a step that times out or whose agent goes records none, unless a rule starts it again, and a model with no price counts as 0, which the breakdown marks `plus unpriced`.
+
+The run's detail on the board shows its spend against the budget, and the sidebar shows the spend.
+
+`workshop stats --share [--since <date>]` writes one JSON file of counts, rates, medians and money, to carry from one machine to another, such as from a work instance to the repo where trials are written up. `stats --json` can't be shared, as it names repos and tickets. The file holds no repo names, ticket keys, titles, branches, paths, URLs, people or free text: repos are `repo-1`, `repo-2` and so on, in the order they first appear in the log, and a step, model, sweep or scorer that workshop doesn't ship reads as `other`. It goes in `shares/` under the state folder, named by the day, and its path is printed. A second export on the same day replaces it. `--since` takes a day such as `2026-12-01`, in UTC, and counts that day: a ticket counts when it finished from then on, with all its spend, and stops, send-backs and the like by their own day. A `--since` that isn't a day, or comes without `--share`, is refused. **Read the file through before you share it**: a group with one ticket in it shows that ticket's cost. [docs/reference/field-stats.md](field-stats.md) explains each field and lists the exports that write-ups cite. Nothing is sent anywhere.
+
+`workshop stats` also shows:
+
+| Line | What it counts |
+|---|---|
+| First pass | Finished tickets where no step ran twice. A round that stopped to ask you something doesn't count |
+| First pass by the machine | Finished tickets no step sent back on its own verdict, such as `ai-review`, `qa`, `ci` or `copilot`. Your feedback doesn't count against it |
+| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews, `--to` included. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
+| Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
+| Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
+| Prepare cost by size | For each size, drafted tickets apart from talked ones and from drafts that became a talk, how many tickets, what preparing one cost on average, the size and risk reads included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |
+| Files outside a split's plan | Per split whose parts all have a count: the files its parts' PRs changed outside their `OWNS:` lines, added up, as the PRs were opened. The line gives the median and max over those splits, and is left out with none |
+| Cost split by step | Rounds per ticket × tokens per round (in and out) × price per million tokens, so a change in spend shows as more rework, more context or a dearer price. The price also moves with how much is read from the cache |
+| Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
+| Setup tokens by step | The first turn's input of a new agent, before it has done anything, as an average before and after the trimmed launch, such as `12,310 after (4)` |
+| Peak context by step | How full each step's context got: the median and the largest of its peaks, in input tokens, and how many times the step ended with one. A shared agent's step includes what it held from earlier steps |
+| PR watch, GitHub calls per tick | For each repo that watches, the ticks with a watched PR, the GitHub reads the watch made per tick, and the ticks that fell back to single reads. Logged about hourly |
+| Findings by kind, by model, by month | What became of the review's findings (see Pipelines): each outcome's count, the share fixed, which is how often the review was right, and the share disputed or dropped, which is its noise. By the model that raised them, and the month they were settled |
+| Scores, by repo, by step model, by week | Each [scorer's](#scorers) grades: how many, how many passed and the mean score. The week is the ISO week the delivery finished |
+| Why runs stopped | By kind: login, budget, watch, conflict, round cap, time limit, agent gone, question, Copilot, CI or other |
+| Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
+| Where you stepped in | The five most frequent, by action and the step the run was at |
+| Retried by rule, before reaching you | Stops a rule took and flaky checks it reran, by rule. It doesn't say whether the retry cleared them |
+| Reviews skipped, nothing changed since they passed | Times a read-only step that passed, or can only say `READY`, was skipped in a delivery, by step. A skip logs no spend, so first-pass rates and rounds per ticket don't change |
+| Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
+| Shadow false approvals | Runs the [shadow verdict](#shadow-verdict) would have passed that you changed, each named. Fix these before relaxing any rule |
+| Shadow verdict by source | Handovers and gates apart: how many were judged, matched you, were false approvals, or asked where you changed nothing. Changed is a rejection at a gate. At handover it's a rework, a PR closed or a run dropped before the merge, or a merge at another commit than the one judged |
+| Interventions an automatic approval would have saved | Your approvals and self-reviews where the verdict passed, by what and step |
+| Rated risk against what review found | For each [risk](tickets.md#backlog) rated at prepare, the tickets compared with what `ai-review` rated the change it passed, and how many matched, were rated too low (review found more risk) or too high. Each ticket counts once, by its last passing review at handover, so after a rework that changed the scope, that's a different change from the one rated. `by default` is a ticket nobody rated, which ran as low. `Rated, not yet reviewed` has no rating from review to compare: it's still running, its review didn't pass or gave none, or its pipeline has no `ai-review` step. Tickets never rated aren't in it |
+| Outcomes by month merged | One block for each month, in UTC, over the delivery PRs merged in it, so every line under it is about the same PRs. The first line has how many, and what each cost: delivering and preparing their tickets, and the fix and reply runs on them. A ticket that merged twice gives each round to the next merge after it, or else the last. Spend on tickets that never merged isn't in it |
+| Merged unchanged | PRs whose code didn't change between the first handover and the merge, and the median lines changed in the rest. A rework you agreed counts as change. The handover is moved onto the base the PR ended on, so a rebase or a merge of the base counts as nothing. The shadow lines compare commits instead, so a merge of the base reads as changed there. Not measured is a PR where moving it conflicts, where git or the log couldn't say, or that merged before this was recorded. A binary file counts as 1 line |
+| Lead time, medians | Wall clock: from the ticket being queued, or claimed where its source can't say, to the draft PR, to ready, to merged, and in all. Ready is the last time GitHub shows it marked ready, or else your marking it on the board. A PR missing one end of a leg is left out of that median |
+| After merge | PRs whose `after-merge` checks failed, out of those that had checks, even if a later try passed. Then how many tickets were reopened, how many PRs a fix followed, and how many were reverted, each within 14 days of the merge |
+
+Send-backs and stops count every run, finished or not. The cache split and setup tokens leave out chat checks, the lead agent's looks and rounds from before they were recorded. Peak context leaves out step ends from before 2026-12-16. Send-backs have only been recorded since 2026-11-08, so tickets from before then can look better on first pass by the machine. Interventions and waits have only been recorded since 2026-11-29, so a ticket already under way then counts only what you did afterwards.
+
+For 14 days after a merge, a tick looks at most every 6 hours at what became of the PR, and logs `reverted`, `followed_up` or `reopened` once for each. A revert is a commit on the repo's `base` that names the merge commit or the PR, in the words git and GitHub write. A fix is another PR of the repo, merged in those days, that mentions the PR, or its GitHub ticket, and has `fix`, `bug`, `hotfix`, `bugfix`, `regression` or `revert` in its title, so one that mentions neither is missed. Reopened is a ticket seen open after it was seen closed, so a source that doesn't close a ticket on merge shows none. The latest month is still inside its 14 days, so its after-merge line can only get worse.
+
+## Shadow verdict
+
+At each gate and at handover, workshop logs whether an automatic approval would have passed a ticket's run or asked you, and why. Nothing acts on it. The handover shows only the diff's risk percentile against the repo's past runs, so the verdict doesn't colour yours. It passes a handover when no changed file is `never_auto`, the percentile is within the source's bar, 20 for a `deps`, `docs` or `backlog` sweep's ticket and 5 otherwise, and the AI reviewer rates the risk low, every part in a safe category, with confidence 8 or more. A gate has no diff, so there a sweep's ticket passes and yours asks. A ticket [sized](tickets.md#backlog) M or L at prepare asks at handover too, as only S is a candidate, and one never sized is judged on the rest. The size is read from the log, so a label changed afterwards doesn't count, and the score doesn't change with it.
+
+Files that set rules, check config, CI, auth, billing, migrations and workshop's own prompts and pipelines are always `never_auto`, and so is any file whose own or folder name holds `auth`, `login`, `session`, `permission`, `security`, `secret`, `crypto`, `jwt`, `oauth`, `token`, `password` or `credential`. Add your own rules in an `approvals.toml` beside the prompt folders: the first of `~/.config/workshop/repos/<repo>/`, `<repo>/.workshop/` and `~/.config/workshop/`. Every matching rule applies and the strictest wins, so a file can only tighten. `comments` is `never_auto` unless an `override` sets the bars a run must meet instead. Paths are globs from the repo's root, with `*` and `**`. A file that doesn't load means no pass.
+
+```toml
+[[rules]]
+purpose = "Public API"
+paths = ["src/api/**"]
+verdict = "comments"
+override = { percentile = 3, confidence = 9 }
+```
+
+### Auto-approve eligibility
+
+`auto_approve = ["ticket", "deps"]` in a repo's table names the sources whose record you want judged for automatic approval: `ticket`, or a sweep's name. It's off by default, `workshop doctor` fails on any other value, and it's read only from your own `config.toml`, so a repo can't switch itself on. **Nothing acts on it yet.** `workshop stats` then says whether each source is eligible and why not. It takes all of:
+
+- 20 judged shadow handovers, or 60 days in shadow with at least 10 judged
+- at least 95% of them matched, counted as `stats` counts them, so a missed saving counts against it as a false approval does
+- no reverted PR
+- no rejection of yours at a gate
+
+The record starts at the source's first shadow event. A revert or a rejection keeps the source ineligible until `workshop reset-auto <repo> <source>` starts the record again. Every agent is denied that command. `doctor` also warns for a repo with `auto_approve` on where marking a draft ready could merge it: GitHub allows auto-merge there, and the base needs one approval or none.
+
+## Scorers
+
+A scorer grades a sample of real deliveries against a rubric with a cheap model, so quality that drifts, or a repo that does worse than the others, shows in `workshop stats`. It only records a score: it never sends work back, stops a run, notifies you or writes to a ticket or PR. There are none until you add one:
+
+```toml
+[[scorers]]
+name = "standards"
+labels = { good = 1.0, fair = 0.5, poor = 0.0 }
+pass_mark = 0.5
+```
+
+| Key | What it is | Default |
+|---|---|---|
+| `name` | What `stats` calls it. Each scorer needs its own | |
+| `labels` | The labels it can give, each with a score. At least one must reach `pass_mark` and one fall short | |
+| `pass_mark` | The score that passes | |
+| `rubric` | A Markdown file, from the config's folder if the path is relative | The repo's [standards](../how-to/change-a-pipeline.md#changing-how-a-step-works), as the build and review steps resolve them |
+| `target` | A step's id, or `run` for the whole run | `run` |
+| `sampling` | The percentage of deliveries graded | 20 |
+| `max_usd` | The cost cap of one score, in API-equivalent dollars | 0.5 |
+| `model` | The model that grades | `claude-haiku-5-5` |
+
+Each tick decides once for every new delivery, at its first handover, whether each scorer takes it, then grades at most two, after its other work. A delivery that finished before the scorer's first tick is never graded, and sweeps, reviews, replies and CI and conflict fixes aren't either. While the usage limits hold new agent steps, a sampled delivery waits. The scorer gets the diff from the branch point to the handover, the ticket and each step's report, or just the target step's, with read-only tools and the run's folder. A long diff or report is cut. A run whose pipeline didn't run the target step isn't graded by that scorer.
+
+A failed call, a reply that isn't one of the labels or a reached cap records no score and isn't tried again: the event log has `check_failed`. A grade the usage limit refuses is made after the reset. `workshop doctor` names a scorer whose config is wrong, and that one doesn't run. The spend shows as the `score` step in `stats`, and counts towards cost per ticket, but not towards a run's budget, rounds or first pass, and a run's own cost on the board and in `explain` leaves it out.

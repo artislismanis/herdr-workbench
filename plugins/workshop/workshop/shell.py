@@ -106,9 +106,12 @@ def _run_bounded(argv: tuple[str, ...], cwd: Path | str | None, stdin: str | Non
         return subprocess.CompletedProcess(argv, process.returncode, out.read(), err.read())
 
 
+SOCKET = ""  # the config's herdr_socket, set once at start
+
+
 def herdr_socket() -> str:
-    """The server workshop's runs live on. Never taken from the environment: a herdr started for a test would otherwise steer every call."""
-    return str(Path.home() / ".config/herdr/herdr.sock")
+    """The server workshop's runs live on: the config's herdr_socket, else the default server's. Never taken from the environment: a herdr started for a test would otherwise steer every call."""
+    return str(Path(SOCKET).expanduser()) if SOCKET else str(Path.home() / ".config/herdr/herdr.sock")
 
 
 def herdr_run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:

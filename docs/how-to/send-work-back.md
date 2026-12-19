@@ -1,0 +1,34 @@
+---
+type: How-to
+title: "Send work back"
+description: "Send a run back to an earlier step, conclude a stopped run, and deal with a ticket that keeps failing."
+tags: ["reject", "stopped runs"]
+status: draft
+---
+## Sending work back
+
+A rejection goes where the gate's own rule points, which at `approve` is `tasks`. When the plan itself is wrong, or you want another step run again, name it: `workshop reject <key> <note> --to tasks`. It works at a gate, for any step before it, and in self-review on a delivered run, for any step of its pipeline. A gate is no target, and a proposal's no takes no `--to`. On the board, a change you type at a gate asks which step, with the gate's own first, where there's another to choose. The board has no control for it in self-review.
+
+Workshop runs on from that step. Your note goes to `feedback.md`, and the prompts point at it until a step passes. What the later steps wrote, earlier rounds included, is renamed `stale-<n>.<name>` in the run folder, `n` counting your send-backs, so no later step reads it: reports, line notes, PR text and the findings record. A reviewer you send it back to starts over, so its own are renamed too. The next review is a first one. The branch's commits stay. From self-review it counts as a rework: the PR goes back to draft if you'd opened it.
+
+Only `--to` renames anything. The loops that send work to `implement` by themselves, and a plan you agree in self-review, read the round before on purpose.
+
+## Concluding a stopped run
+
+A stopped run always has a way out: `a` or `d` on the board, or from the terminal or the ticket:
+
+| Terminal | Your own ticket comment | Does |
+|---|---|---|
+| `workshop retry` | `/ai retry [note]`, or any plain comment | Runs the step again, with your note as guidance |
+| `workshop pass` | `/ai pass [note]` | Takes the step as good enough, even over a reviewer, and moves on. Parked or waiting agent and command steps, and a `ci` step that stopped while watching checks |
+| `workshop drop` | `/ai drop [reason]`, or close the ticket | Ends the run. It moves to Done lately as `dropped` |
+
+At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`, and so does answering with `workshop answer`.
+
+Terminal actions happen at once. Comments made on the ticket itself are read on the next `tick` or `workshop refresh`, because nothing tells workshop about them sooner. Everything leaves a comment, so the ticket holds the full history. Guidance from a person gives the step a fresh set of review rounds, and every step can read it. `/ai` follows `comment_prefix`. Only your own unedited comment counts, and gates still need `approve` or `reject` from the terminal.
+
+## A ticket that keeps failing
+
+After 3 runs of a ticket in a row that stopped as `fix`, or that workshop dropped, workshop labels it `<label>-quarantined` (`ai-quarantined` with the default label) and tells you once, with why each run stopped. A run starts when the ticket is claimed, by `workshop start` or `--restart`, so one that's retried and stops again counts once. A run that finishes resets the count. One you drop doesn't count, and neither does a stop as `decide`, or one your no at a gate caused. If the run that reached the limit is later dropped by you or finishes, the label comes off again.
+
+`workshop start`, `--restart` included, refuses a quarantined ticket. Remove the label to let it run again: the count starts over. `workshop start <repo> <key> --override` runs it with the label on. Markdown intents have no labels, so nothing is refused there: you're told, and the file stays claimed. Set `quarantine_after` in the repo's table for another number, or 0 to turn it off. `workshop doctor` lists the quarantined tickets.

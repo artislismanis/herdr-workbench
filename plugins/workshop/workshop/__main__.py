@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, lead, outcomes, reconcile, risk, sizing, tools, workstream_lead
+from . import answers, autoapprove, lead, outcomes, reconcile, risk, shell, sizing, tools, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import Work, full_pile, heading, waiting
@@ -223,6 +223,10 @@ def main(argv: list[str]) -> int:
         # Without one, workshop's comments would read as yours and nothing could tell them apart.
         print(f"workshop: comment_prefix in {config_path()} can't be empty", file=sys.stderr)
         return 1
+    if not isinstance(cfg.get("herdr_socket", ""), str):
+        print(f"workshop: herdr_socket in {config_path()} must be a path", file=sys.stderr)
+        return 1
+    shell.SOCKET = cfg.get("herdr_socket", "")
     if bad_budget(cfg):
         print(f"workshop: max_usd in {config_path()} must be a number, 0 or more", file=sys.stderr)
         return 1

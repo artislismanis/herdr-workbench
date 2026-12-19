@@ -1,0 +1,39 @@
+---
+type: How-to
+title: "Run on a schedule"
+description: "Run workshop on a timer, and what its maintenance sweeps do."
+tags: ["schedule", "sweeps"]
+status: draft
+---
+## Running it on a schedule
+
+Nothing runs by itself by default: without a schedule, a run moves only on agent events or a `tick`, so held runs stay held and new tickets wait. A systemd user timer is installed but off. Turning it on means ready tickets start unattended:
+
+```bash
+workshop schedule 5m    # on, ticks now and then every 5 minutes. Run it again with a new value to change the frequency
+workshop schedule off
+workshop schedule       # shows on or off, and how often
+journalctl --user -u workshop-tick.service
+```
+
+The frequency takes a number and `s`, `m`, `min` or `h`. A tick costs no tokens, so shorter only means tickets start, and held runs carry on, sooner. It's kept in a systemd drop-in, so reinstalling doesn't reset it. `off` clears it.
+
+It only runs while the distro is up.
+
+## Maintain
+
+Sweeps are scheduled looks at a repo that keep the backlog full and tidy. Set them per repo with `sweeps = { deps = "weekly", docs = "monthly" }`. A tick starts one when it's due, behind the same limits and `max_active` as tickets, so they need the timer on. `manual` instead of a cadence makes one you only run yourself. Enter on a sweep on Operate, or `workshop sweep <repo> <name>`, runs one now.
+
+| Sweep | Looks at |
+|---|---|
+| `deps` | Dependabot alerts and PRs, and lock files |
+| `docs` | Where the docs and the code disagree |
+| `backlog` | Tickets done, duplicated, overtaken or too vague |
+| `logs` | Output of the repo's `logs` command under `[repos.<name>.commands]`, for repeating or growing failures. Without one it proposes nothing |
+| `learn` | What keeps failing: review findings, failed `qa`, your rejections and people's comments on PRs, to propose the guard that would stop it |
+
+The `learn` sweep turns what recurs into checks. Workshop, not the agent, works out what recurs over the last 90 days, under a key that stays the same from sweep to sweep: `review:<kind>:<file>` for `blocking` and `needs you` findings, `stop:<kind>` for why runs parked, and `qa:<file>` for failed `qa`. A finding, stop or failure that names none of these gives no key. A key counts once it shows on two PRs. The agent proposes at most one guard for it, the cheapest that enforces it: a lint rule, a test, a command in `qa`, a rule with a check in the [standards file](change-a-pipeline.md#changing-how-a-step-works), or, only with a reason why none of those fits, a prompt line. The ticket's `## Done when` asks for the failing test and the guard. Each key is proposed once: the ledger is the `correction` events in the [event log](../reference/events.md). A key waiting for you, approved and not landed, or landed, isn't proposed again. A ticket closed or dropped before its guard merges, or a run on it you drop, releases its key, which then comes back only after it shows on two PRs again, as a rejected one does. One you rejected comes back only after it shows on two PRs again, and a sweep you drop releases its keys. `workshop stats` lists those still open. The sweep can also file a ticket to delete a rule nothing has matched in 90 days or you keep overruling. It can also propose a standing decision, to add or to delete, which is the one thing written on your go rather than filed as a ticket: into the `workflow.md` in use, which the card names, saying where that's the one every repo reads. With no `workflow.md`, or where a line to delete isn't there, the sweep says it left it alone, and why. So does a line your guidance had the agent rewrite, as you weren't shown it, with the line to add by hand. Workshop gathers the last 90 days of rounds into the run's folder, from what it kept: a PR you answered by hand, with no reply run, isn't in it. Each report is copied there whole, and `rounds.md` and `rounds-earlier.md` index the copies. It counts a ticket's preparing, delivery, fixes and replies as one PR, and counts a review of someone else's PR only once you've posted it. It checks each proposal against its key or the runs it cites, drops one they don't back without asking, logged as `not_asked`, and lists the runs on the card and in the ticket. After your guidance only what the agent changed or added is checked again, and an approved proposal the agent changed is never dropped: if its rewrite isn't backed, the sweep stops and says why. One the rework added that you approve, and that isn't backed, is skipped, and the sweep lists it as left alone, with its reason. A rule nothing matched has no runs to cite, so it's asked only once workshop's log goes back 90 days.
+
+Any `sweep-<name>` pipeline works, so a repo can add its own. `learns = true` on its proposing step gathers the rounds and checks what's cited, as for `learn`. What a sweep reaches is set by the repo's table: see [the workflow](../reference/workflow.md).
+
+A sweep is a run in its own read-only checkout. It proposes tickets to create, close or comment on, then asks about them one at a time, unless there's nothing to say. Nothing changes until you've answered them all. Each one offers do it or skip it, or your own words as guidance. Then a fresh agent acts on your guidance and it all goes ahead, with no second ask unless the agent has a real question. What it writes from your guidance isn't shown to you first. Skipped ones are remembered, so the next sweep won't ask again. Sweeps never add the delivery label, and can't touch a queued ticket or one with a run that's still going. Nor can they touch one that's closed or claimed. Queued tickets show in a sweep's list of open tickets, marked as queued, so it doesn't propose them again. The board says what a sweep left alone, and why. On Jira, `[jira]` needs `project` to create and `moves.dropped` to close.

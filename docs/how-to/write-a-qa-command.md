@@ -1,0 +1,28 @@
+---
+type: How-to
+title: "Write a qa command"
+description: "Write the command a repo's qa step runs."
+tags: ["qa"]
+status: draft
+---
+## Writing a qa command
+
+`qa` is worth most when it runs what CI runs, including checks against your warehouse or cloud, so a run fixes its own failures before you see them. One line is fine for a small repo. Past that, put a script in `~/.config/workshop/qa/` and point `commands.qa` at it. What a run expects of it:
+
+- **Leave the worktree as it found it.** After `qa`, workshop compares the files with how they were before it, ignored ones aside, and fails the step on any change, naming the files in `qa.md`, as they'd land in the PR. It lists them for a `qa` stopped at its time limit too, where the list may include temporary files its cleanup then removes. It doesn't put them back. A run that stops with such files waits for you, and the lead agent leaves it alone. A review parks instead if `qa` changed tracked files. Run tools that rewrite files, such as `terraform init` and its lock file, in a temporary copy.
+- **Check logins first.** Set `preflight` beside `qa` to a cheap command that fails on an expired login and says how to renew it:
+
+  ```toml
+  [repos.my-app.commands]
+  preflight = "aws sts get-caller-identity"
+  qa = ["npm run lint", "npm test"]
+  ```
+
+  It runs before `qa`, and its output is the report until `qa` starts. If it fails, or hasn't finished in 2 minutes, as a login waiting for you in a browser won't, the run stops as `login` without running `qa` or sending any work back. Renew the login, then `retry`. `workshop doctor` runs it too.
+- **Clean up what it builds.** Drop schemas, stop clusters, remove temp files in a `trap … EXIT`. Add `trap "exit 143" TERM INT`: a `qa` past its time limit gets `SIGTERM` (to its whole process group), and without that line the cleanup doesn't run. Whatever is still running 30 seconds later is killed. In a list, each item needs its own traps.
+- **Keep runs apart.** Two runs can test at once, so name anything shared by the worktree, such as a schema suffix from `basename "$PWD"`.
+- **Fit the time limit.** `qa_minutes` under `[repos.<name>]`, else the step's `minutes`, else 45. It covers the whole of `qa`, a list included. A `qa` stopped there that changed no files runs once more, a minute later, before the run stops for you, so a hang can take twice the limit to reach you. A new `qa_minutes` counts for a `qa` already running, but workshop wakes itself only at the limit `qa` started with, so after raising it, a hang past the new limit waits for the next `tick` or agent event to be stopped. Build or test less than CI if needed, such as changed models and their direct children, and leave the rest to CI. For pytest, workshop sets `faulthandler_timeout` in `PYTEST_ADDOPTS` to a quarter of the limit, at most 300 seconds, so a test stuck that long leaves a stack dump in `qa.md`. That beats the repo's own ini setting, and one on the command line beats it.
+- **Settings arrive through `.worktreeinclude`.** A gitignored `.env` reaches the worktree only if the repo's `.worktreeinclude` lists it, and nothing loads it for you: `set -a; . ./.env; set +a`. In a list, load it in each item that needs it.
+- **Decide how it fails.** One string stops where your script does. A list runs every item and fails at the end, so one report shows every problem. Items share nothing, so a `cd` or a variable in one doesn't reach the next.
+
+The `proof` step, and [tests for blocking findings](../reference/pipelines.md#tests-for-blocking-findings), need a second command, `test`, which runs one test, such as `test = "uv run pytest \"$TEST\""`. It's one string, and the builder's test id, or a hidden test's, arrives in `$TEST`. Keep the quotes, as the id comes from an agent. It must exit non-zero when the test fails, and leave the files as they were, so send any output it writes to an ignored path.
