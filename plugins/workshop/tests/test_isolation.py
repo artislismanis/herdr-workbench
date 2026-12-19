@@ -142,7 +142,8 @@ class Isolation(unittest.TestCase):
             return real_unlink(path, *args, **kw)
 
         err = io.StringIO()
-        with mock.patch.object(os, "unlink", unlink), contextlib.redirect_stderr(err):
+        # The folder's listing order is not fixed, so pin the stuck root first.
+        with mock.patch.object(os, "unlink", unlink), mock.patch.object(Path, "glob", return_value=[stuck, other]), contextlib.redirect_stderr(err):
             sweep(folder)
         self.assertIn(str(stuck), err.getvalue())
         self.assertNotIn(str(other), err.getvalue())
