@@ -964,6 +964,17 @@ class Prepare(unittest.TestCase):
         self.assertEqual(len([n for n in self.tools.notes if "prep-7" in n]), 1)
         self.assertEqual(self.written(), ("Body", [], [], []))
 
+    def test_talk_in_a_draft_starts_the_talk_in_the_same_run_from_the_draft(self):
+        for said, talk, label in (("TALK", "grill-plan", "designed"), ("TALK_LARGE", "requirements", "planned")):
+            self.setUp()
+            run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-draft"), self.source, preparing=True, until=1), "draft-plan", f"VERDICT: {said}\n")
+            self.assertEqual((run.status, run.current["id"], run.current["interactive"], run.landed), ("running", talk, True, ""), said)
+            self.assertEqual(self.written(), ("Body", [], [], []), said)
+            files = self.engine.store.files(run)
+            self.assertIn(f"Where `{files}/draft.md` exists, this talk follows a draft", self.tools.prompts[-1][1], said)
+            run = self.agree(run, talk, "### What\n\nA thing.\n\nQUEUE: hold\nVERDICT: READY\n")
+            self.assertEqual((run.status, run.landed, self.ticket.tags), ("done", label, [label]), said)
+
     def test_your_go_on_a_draft_writes_what_the_talks_yes_does(self):
         report = "### How\n\nLike so.\n\nHANDOFF: 9 | Do the rest.\nESTIMATE: Small\nPR: One\nPR: Two\nQUEUE: 1\nVERDICT: READY\n"
         seen = []
