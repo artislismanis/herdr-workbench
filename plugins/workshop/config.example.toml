@@ -116,6 +116,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # preprod = "In Preprod"            # merged to a preprod branch (see environments, section 3)
 # merged = "Ready for Release"      # merged to prod. Later statuses, like Done, belong to your release process
 # dropped = "Won't Do"              # you dropped the run, or a sweep closed the ticket. Sweeps can't close Jira tickets without it
+# done = "Done"                    # an analysis run posted its report. Without it the ticket stays where it is
 # When the transition into a status requires a Resolution, name it with a table instead:
 # merged = { status = "Done", resolution = "Done" }
 # dropped = { status = "Done", resolution = "Dropped" }
@@ -231,6 +232,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # low_risk = "risk-low"       # the risk labels. A ticket's size and risk pick its profile cell
 # medium_risk = "risk-medium"
 # high_risk = "risk-high"
+# analysis = "analysis"      # a ticket that ends in a report, not a PR. README: Analysis tickets
 
 # ── Per-repo extras ──────────────────────────────────────────────────────────────────────────────
 # These go in a repo's own [repos.<name>] table, above its sub-tables such as .commands.
@@ -257,6 +259,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # watch_days = 7              # how long each PR is watched
 # bots = ["copilot-pull-request-reviewer"]
 #                             # default: none. Bots whose PR comments count for a reply, as those of people with write access do
+# analysis_mcp = ["https://api.slite.com/mcp"]   # default: none. Connectors the investigate step of an analysis ticket gets. Only ones whose tools read
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
 #                             # on top of the blocker's open PR, up to five layers deep
 # auto_approve = ["ticket"]   # default: none. Sources whose automatic-approval eligibility `workshop stats` shows:

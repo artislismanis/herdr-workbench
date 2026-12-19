@@ -60,7 +60,8 @@ class Item:
 
 # Where a ticket has got to. Each source shows these its own way.
 SIZE_NAMES = {"S": "small", "M": "medium", "L": "large"}  # what [backlog] calls each size when you rename its label
-TICKET_MOVES = ("queued", "working", "blocked", "review", "approved", "preprod", "merged", "dropped")
+TICKET_MOVES = ("queued", "working", "blocked", "review", "approved", "preprod", "merged", "dropped", "done")
+CLOSING = ("merged", "done")  # moves that end the ticket: a PR in prod, or an analysis run's report posted
 ORIGINAL = "Original ticket"
 MARKER = re.compile(r"\n\n<!-- workshop:(\w+) -->$")  # ends each comment, so a retry can tell it has landed
 HEADING = r"(?:## |h2\. )"  # Markdown, or Jira's wiki markup
@@ -288,7 +289,7 @@ class GitHubSource:
         run("gh", "issue", "comment", key, "--body", text, cwd=self.repo)
 
     def at(self, key: str, move: str) -> bool:
-        return f"{self.label}-{move}" in self.labels(key) and (move != "merged" or self.closed(key))
+        return f"{self.label}-{move}" in self.labels(key) and (move not in CLOSING or self.closed(key))
 
     def finish(self, key: str) -> None:
         pass
@@ -299,7 +300,7 @@ class GitHubSource:
         run("gh", "label", "create", f"{self.label}-{move}", "--force", cwd=self.repo)
         removals = [arg for name in stale for arg in ("--remove-label", name)]
         run("gh", "issue", "edit", key, "--add-label", f"{self.label}-{move}", *removals, cwd=self.repo)
-        if move == "merged":
+        if move in CLOSING:
             run("gh", "issue", "close", key, cwd=self.repo)
 
     def comments(self, key: str, since: float) -> list[Comment]:
@@ -903,7 +904,7 @@ class CommandSource:
         self._call("close", key)
 
     def move(self, key: str, move: str) -> None:
-        if move == "merged":  # the fix has landed, so an upstream item such as a Sentry issue can be resolved
+        if move in CLOSING:  # the fix has landed, or the report is posted, so an upstream item such as a Sentry issue can be resolved
             self.close(key, move)
 
     def guard(self, key: str, below: str = "") -> str:
@@ -1172,6 +1173,10 @@ class PrepareSource:
             if other != value and label(other) in found:
                 self.ticket.untag(ticket, label(other))
         self.ticket.tag(ticket, label(value))
+
+    def analysis(self, key: str) -> bool:
+        """Whether the ticket carries the analysis label, which runs the analysis pipeline."""
+        return self._label("analysis") in self.ticket.labels(self._key(key))
 
     def in_queue(self, key: str) -> bool:
         """Whether the ticket carries the delivery label."""

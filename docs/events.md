@@ -201,13 +201,14 @@ A finding of a delivery's `ai-review` or `security` step got its outcome. Once a
 
 ## `finished`
 
-A run delivered its PR. Since 2026-10-31.
+A run delivered its PR, or an analysis run posted its report. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `pr` | always |  | the PR's URL |
+| `pr` | always |  | the PR's URL, empty for an analysis run |
 | `head` | sometimes | 2026-12-01 | the commit handed over, empty on a run on a PR |
 | `fork` | sometimes | 2026-12-01 | the commit it branched from, empty on a run on a PR |
+| `pipeline` | sometimes | 2026-12-19 | the pipeline's name, such as `ticket` or `analysis` |
 
 ## `follow_up_filed`
 

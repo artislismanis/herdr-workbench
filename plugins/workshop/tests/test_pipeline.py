@@ -175,6 +175,8 @@ class Validate(unittest.TestCase):
             "grill-plan": ("sonnet", "medium", "", True),
             "draft-plan": ("sonnet", "medium", "", True),
             "queue": ("opus", "medium", "", True),
+            "investigate": ("sonnet", "medium", "", True),
+            "write-up": ("opus", "high", "", False),
             "sweep": ("sonnet", "medium", "", True),
             "fix-ci": ("sonnet", "medium", "opus", False),
             "fix-conflict": ("sonnet", "medium", "opus", False),

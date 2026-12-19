@@ -54,7 +54,7 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "analysis", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
 
 
@@ -619,6 +619,15 @@ class Stats(unittest.TestCase):
         events += [{"type": "parked", "repo": "a", "key": "1", "reason": r} for r in parked]
         self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  4 x question", "  3 x other"])
 
+
+
+class Analysis(unittest.TestCase):
+    def test_an_analysis_run_is_counted_apart_from_the_tickets(self):
+        log = [spent("1", "implement", 2.0), done("1"), spent("2", "write-up", 1.0), {**done("2"), "pipeline": "analysis", "pr": ""}]
+        found = stats_data(log)
+        self.assertEqual((found["tickets_finished"], found["cost_per_ticket"]["total"]), (1, 2.0))
+        self.assertEqual(found["analysis"], {"finished": 1, "cost_per_run": 1.0})
+        self.assertIn("Analysis runs finished: 1, $1.00 each", stats(log))
 
 if __name__ == "__main__":
     unittest.main()

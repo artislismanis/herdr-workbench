@@ -1,6 +1,7 @@
 """Moves runs through their pipelines. It holds no state between calls: every decision
 reads the run's file and an outside fact, so any process can take over from any point."""
 
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -27,11 +28,13 @@ from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .review import decisions
 from .shell import Offline, Unanswered
-from .sources import Source
+from .sources import Source, owner, summary_of
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
 from .tools import CommitRefused, Tools, slug
 
+
+REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub refuses one over 65,536 characters
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
@@ -111,7 +114,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if restart and not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
             self._intervened(run, "restart", "")
         self._move(run, "working")
-        self._post(run, f"Started, on branch workshop/{slug(key)}" + (f", on top of the PR for {below}." if below else "."))
+        self._post(run, "Started an analysis. The report comes here when it's done." if run.analysing else f"Started, on branch workshop/{slug(key)}" + (f", on top of the PR for {below}." if below else "."))
         return self.advance(run)
 
     def advance(self, run: Run) -> Run:
@@ -424,6 +427,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self.tools.notify(f"Workshop: {run.key} left {len(run.left_alone)} alone", " ".join(run.left_alone))
             self._tidy(run)
             return
+        if run.analysing:
+            self._post_report(run)
+            run.status, run.landed = "done", "done"
+            self.store.event(run, "finished", pr="", pipeline="analysis")
+            self.save(run)
+            self.tools.notify(f"Workshop: {run.key} done", "The report is on the ticket.")
+            self._tidy(run)
+            return
         if not run.on_a_pr:
             self._guard_hooks(run)  # before anything is posted, as the lead agent starts here
         elif (run.replying or run.reviewing) and run.worktree:
@@ -442,7 +453,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 head, fork = self.tools.head(Path(run.worktree)), self.tools.fork_point(Path(run.worktree), run.base)
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"handover commit: {failed}")
-        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork)
+        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""))
         self._maybe_quarantine(run)
         self.save(run)
         try:
@@ -456,6 +467,27 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         except (Park, *STOPS) as failed:  # the PR is delivered either way, and g tries again
             self.store.event(run, "review_failed", reason=str(failed))
             self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again.")
+
+    def _post_report(self, run: Run) -> None:
+        """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done."""
+        report = self.store.files(run) / "report.md"
+        if not report.exists():
+            raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.")
+        text = report.read_text(encoding="utf-8")
+        summary = re.split(r"^#{1,6} ", summary_of(text), flags=re.MULTILINE)[0].strip() or "The report has no summary."  # up to the next heading of any level
+        source, ticket = owner(self.source_for(run), run.key)
+        if attach := getattr(source, "attach", None):  # Jira's, as a comment there can't fold text away
+            try:
+                attach(ticket, report.name, text)
+            except STOPS as failed:
+                raise Park(f"Attaching {report.name} to {run.key} failed: {failed}. Retry posts it again.") from failed
+            body = f"{summary}\n\nThe whole report is in the attachment {report.name}."
+        else:
+            folded = text if len(text) <= REPORT_ROOM else f"{text[:REPORT_ROOM]}\n\n_Cut short here: the whole report is {report}._"
+            body = f"{summary}\n\n<details>\n<summary>The whole report</summary>\n\n{folded.strip()}\n\n</details>"
+        self._post(run, body)
+        self._move(run, "done")
+        self.source_for(run).finish(run.key)
 
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.

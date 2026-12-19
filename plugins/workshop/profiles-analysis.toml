@@ -1,0 +1,15 @@
+# The analysis profile table: one cell for each size (S, M, L). Risk is how much a change to code could break, and a
+# report changes no code, so it picks nothing here. Keys as in profiles.toml. tasks and write-up share one agent, so
+# they need the same model and effort.
+
+[S]
+max_usd = 4
+step.tasks = { model = "sonnet", effort = "medium" }
+step.write-up = { model = "sonnet", effort = "medium" }
+
+[M]
+max_usd = 8
+
+[L]
+max_usd = 15
+step.investigate = { model = "opus", effort = "high" }

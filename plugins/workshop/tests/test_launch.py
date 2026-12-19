@@ -819,6 +819,7 @@ class BeginByProfile(unittest.TestCase):
             tickets.return_value.get.return_value.body = "\n\n".join([body, comments])
             prepared.return_value.size.return_value = label
             prepared.return_value.risk.return_value = risk_label
+            prepared.return_value.analysis.return_value = False
             cli.begin(engine, {"repos": {"r": {"path": "/x", **(repo or {})}}, "review": {"copilot": True}, **(cfg or {})}, "r", "7")
         return engine.start.call_args, engine.store.event.call_args
 

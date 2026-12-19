@@ -16,14 +16,14 @@ from .findings import OUTCOMES
 from .learn import STOPPED
 from .pipeline import RISKS, SHIPPED, SIZES, blocks
 from .shell import ToolError, run
-from .stats import _by, _count, _drafted, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
+from .stats import _by, _count, _drafted, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
 from .usage import spent_at
 
 SPREAD = ("n", "median", "p90", "max")  # a figure's sample size, median, nearest-rank 90th percentile and largest
 FIELDS = {
     "schema", "exported", "since", "first_day", "last_day", "workshop_version", "claude_code_version",
     "models[].model", "models[].rounds",
-    "tickets.finished", "tickets.other_runs_finished", "tickets.unpriced", "tickets.cost_usd", "tickets.rounds", "tickets.minutes",
+    "tickets.finished", "tickets.other_runs_finished", "analysis.finished", "analysis.cost_usd", "tickets.unpriced", "tickets.cost_usd", "tickets.rounds", "tickets.minutes",
     "cells[].cell", "cells[].tickets", "cells[].cost_usd", "cells[].rounds", "cells[].minutes",
     "repos[].repo", "repos[].tickets", "repos[].cost_usd",
     "send_backs[].by", "send_backs[].count", "self_review_reworks",
@@ -104,13 +104,14 @@ def _read(pattern: str, *argv: str) -> str | None:
     return found[0] if found else None
 
 
-def _tickets(events: list[dict[str, Any]], numbers: dict[str, str], since: str) -> tuple[set[tuple[str, str]], int]:
-    """The ticket deliveries that finished in the window, and how many other runs did: on a PR, a review or a sweep."""
+def _tickets(events: list[dict[str, Any]], numbers: dict[str, str], since: str) -> tuple[set[tuple[str, str]], int, set[tuple[str, str]]]:
+    """The ticket deliveries that finished in the window, how many other runs did (on a PR, a review or a sweep), and the analysis runs, counted apart."""
     finished = {(e["repo"], e["key"]): e["at"][:10] for e in events if e["type"] == "finished" and e["repo"] in numbers}
     paid = {(e["repo"], e["key"]) for e in events if e["type"] == "spent" and not e.get("scorer")}  # a grade alone makes no ticket
     found = {run for run in finished.keys() & paid if finished[run] >= since}
-    tickets = {run for run in found if not NOT_A_TICKET.fullmatch(run[1])}
-    return tickets, len(found) - len(tickets)
+    analysis = found & analysed(events)
+    tickets = {run for run in found if not NOT_A_TICKET.fullmatch(run[1])} - analysis
+    return tickets, len(found) - len(tickets) - len(analysis), analysis
 
 
 def _listed(counts: dict[str, int], allowed: set[str], name: str, count: str = "count") -> list[dict[str, Any]]:
@@ -236,7 +237,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
     inside = [e for e in events if e["at"][:10] >= since]
     spent = [e for e in events if e["type"] == "spent" and e["repo"] in numbers]
     by_ticket = _by(spent, _ticket_of)  # preparing a ticket is part of what it cost
-    tickets, other_runs = _tickets(events, numbers, since)
+    tickets, other_runs, analysis = _tickets(events, numbers, since)
     cells = {(e["repo"], e["key"]): word(e["cell"] or "none", CELLS) for e in events if e["type"] == "profiled"}  # the last one a run got
 
     def figures(runs: list[tuple[str, str]]) -> dict[str, Any]:
@@ -260,6 +261,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "claude_code_version": claude,
         "models": _listed(models, MODELS, "model", "rounds"),
         "tickets": {"finished": len(tickets), "other_runs_finished": other_runs, "unpriced": sum(_totals(by_ticket[f"{repo}/{key}"])["unpriced"] for repo, key in tickets), **figures(sorted(tickets))},
+        "analysis": {"finished": len(analysis), "cost_usd": figures(sorted(analysis))["cost_usd"]},
         "cells": [{"cell": cell, "tickets": len(runs), **figures(runs)} for cell in sorted({cells.get(run, "none") for run in tickets}) for runs in [sorted(run for run in tickets if cells.get(run, "none") == cell)]],
         "repos": [{"repo": name, "tickets": len(runs), "cost_usd": figures(runs)["cost_usd"]} for repo, name in numbers.items() for runs in [sorted(run for run in tickets if run[0] == repo)]],
         "send_backs": _listed(_senders(inside), STEPS | {"you"}, "by"),
