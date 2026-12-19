@@ -377,7 +377,11 @@ def main(argv: list[str]) -> int:
                 if argv[1] not in ("on", "off", "open") or len(argv) > 4:
                     print(__doc__, file=sys.stderr)
                     return 2
-                waited(root, lambda: print(workstream_lead.open_session(engine, cfg, argv[2]) if argv[1] == "open" else workstream_lead.switch(engine, cfg, argv[2], argv[1] == "on", float(argv[3]) if len(argv) > 3 else None)))
+                try:
+                    cap = float(argv[3]) if len(argv) > 3 else None
+                except ValueError:
+                    raise ToolError(f"The cap must be a number over 0, not {argv[3]}.") from None
+                waited(root, lambda: print(workstream_lead.open_session(engine, cfg, argv[2]) if argv[1] == "open" else workstream_lead.switch(engine, cfg, argv[2], argv[1] == "on", cap)))
             case "lead":
                 engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []))
         return 0

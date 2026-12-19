@@ -920,6 +920,11 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual(free, [True])  # once, so what was read isn't read again under the lock
         self.assertEqual([kind for kind, *_ in self.logged("reverted")], ["reverted"])
 
+    def test_a_tick_logs_the_workstream_leads_turns(self):
+        with mock.patch("workshop.workstream_lead.collect") as collected:
+            self.tick()
+        collected.assert_called_once_with(self.engine)
+
     def test_a_look_a_busy_lock_dropped_is_made_again_by_the_next_tick(self):
         with cli_patch("locked", return_value=False):
             self.tick()

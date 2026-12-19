@@ -37,7 +37,7 @@ class Lead(Case):
         self.opened, self.alive, self.focused = [], {}, []
         self.engine.tools.open_workstream_lead = lambda home, brief, servers, allow, label: self.opened.append((home, brief, label)) or f"p{len(self.opened)}"
         self.engine.tools.pane_exists = lambda pane: self.alive[pane] if not isinstance(self.alive[pane], Exception) else (_ for _ in ()).throw(self.alive[pane])
-        self.engine.tools.focus = self.focused.append
+        self.engine.tools.focus_tab = self.focused.append
 
     def on(self, usd=None):
         return workstream_lead.switch(self.engine, CFG, "repo/DE-1", True, usd)

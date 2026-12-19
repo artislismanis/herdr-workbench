@@ -1,5 +1,6 @@
 """The workstream lead: a session the person opens for one workstream, briefed from its record on each start. Off until turned on per workstream, with a cap of its own. Only the engine writes the record."""
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,7 @@ def collect(engine: Engine) -> None:
         if not record.get("lead") or not record.get("tickets"):
             continue
         since, until = record["lead"].get("logged_at", 0), engine.clock()
-        found = cost.spent(_home(engine, name), since + 1e-6 if since else 0, until)
+        found = cost.spent(_home(engine, name), since + 1e-6 if since else 0, until, by_start=True)
         if found["turns"]:
             repo, key = _parent(record)
             engine.store.note(repo, key, "spent", step=WORKSTREAM_LEAD, **found)
@@ -61,7 +62,7 @@ def switch(engine: Engine, cfg: dict[str, Any], asked: str, on: bool, usd: float
     name, record = workstreams.find(engine.store, ref)
     if not name:
         raise ToolError(f"{ref} is in no workstream.")
-    if usd is not None and not usd > 0:
+    if usd is not None and not 0 < usd < math.inf:
         raise ToolError("The cap must be a number over 0.")
     collect(engine)  # what the last session spent is logged before the cap changes
     fields = {"on": on, **({"max_usd": usd or record.get("lead", {}).get("max_usd", DEFAULT_USD)} if on else {})}
@@ -87,7 +88,7 @@ def open_session(engine: Engine, cfg: dict[str, Any], asked: str) -> str:
     if not lead.get("on"):
         raise ToolError(f"The workstream lead is off for {name}. `workshop workstream on {ref}` turns it on.")
     if lead.get("pane") and engine.tools.pane_exists(lead["pane"]):  # a pane that can't be checked raises, and starts nothing
-        engine.tools.focus(lead["pane"])
+        engine.tools.focus_tab(lead["pane"])
         return f"The workstream lead for {name} is already open."
     collect(engine)  # what it spent since the last logging counts in the cap
     if (spent := logged(engine, record)) >= lead.get("max_usd", DEFAULT_USD):

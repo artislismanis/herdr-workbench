@@ -336,14 +336,18 @@ def turns(path: Path) -> Iterator[tuple[float, dict[str, Any]]]:
             continue
 
 
-def messages(folder: Path, since: float, until: float, pattern: str = "**/*.jsonl") -> dict[str, dict[str, Any]]:
-    """Each message sent in this window, by id. The default pattern takes in subagents' transcripts, which `*.jsonl` leaves out."""
+def messages(folder: Path, since: float, until: float, pattern: str = "**/*.jsonl", by_start: bool = False) -> dict[str, dict[str, Any]]:
+    """Each message sent in this window, by id. The default pattern takes in subagents' transcripts, which `*.jsonl` leaves out. With `by_start`, a message belongs to the window of its first line, so one still being written when a window closes isn't found again in the next."""
     found: dict[str, dict[str, Any]] = {}
+    starts: dict[str, float] = {}
     for path in folder.glob(pattern):
         for at, message in turns(path):
-            if since <= at <= until and "id" in message:
+            if "id" not in message:
+                continue
+            starts[message["id"]] = min(at, starts.get(message["id"], at))
+            if by_start or since <= at <= until:
                 found[message["id"]] = message  # One message spans several lines; the last holds its final count.
-    return found
+    return {i: m for i, m in found.items() if not by_start or since <= starts[i] <= until}
 
 
 def input_tokens(message: dict[str, Any]) -> int:
@@ -362,9 +366,9 @@ def peak(folder: Path, since: float, until: float) -> int:
     return max((input_tokens(m) for m in messages(folder, since, until, "*.jsonl").values() if m.get("model") != SYNTHETIC), default=0)
 
 
-def spent(work: Path, since: float, until: float) -> dict[str, Any]:
+def spent(work: Path, since: float, until: float, by_start: bool = False) -> dict[str, Any]:
     folder = transcripts(work)
-    sent = [m for m in messages(folder, since, until).values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
+    sent = [m for m in messages(folder, since, until, by_start=by_start).values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
     written = [writes(m.get("usage", {})) for m in sent]
     first = setup(folder, since, until)

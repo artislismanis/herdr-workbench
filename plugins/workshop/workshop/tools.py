@@ -655,6 +655,10 @@ class Tools:
     def focus(self, pane: str) -> None:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 
+    def focus_tab(self, pane: str) -> None:
+        """The tab that holds the pane, for a session that is a tab among the board's, where its workspace alone would show whichever tab was last in front."""
+        run("herdr", "tab", "focus", run_json("herdr", "pane", "get", pane)["result"]["pane"]["tab_id"])
+
     def open_board(self) -> None:
         """A second press goes back to the same board, and starts it again where a herdr restart left a bare shell."""
         for space in run_json("herdr", "workspace", "list")["result"]["workspaces"]:
@@ -706,6 +710,8 @@ class Tools:
         settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
+        if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
+            local["claudeMdExcludes"] = [str(home.parent / name) for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")]
         (home / LOCAL_SETTINGS).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
         flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
@@ -978,7 +984,10 @@ class Tools:
 
     def pane_exists(self, pane: str) -> bool:
         """Whether herdr has the pane. Any other failure raises, as not being able to tell isn't a gone pane."""
-        done = herdr_run(["herdr", "pane", "get", pane], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
+        try:
+            done = herdr_run(["herdr", "pane", "get", pane], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
+        except subprocess.TimeoutExpired as hung:
+            raise Unanswered(f"Can't tell whether pane {pane} is there. herdr pane get ran past {LOOKUP_TIMEOUT} seconds.") from hung
         if done.returncode == 0:
             return True
         if _herdr_code(done) == "pane_not_found":
