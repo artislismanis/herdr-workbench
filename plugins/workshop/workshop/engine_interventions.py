@@ -10,7 +10,7 @@ from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_AN
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
-from .review import proposed_places
+from .review import proposed_places, verdicts
 from .shell import Unanswered
 from .store import Run, run_fields
 
@@ -228,7 +228,7 @@ class Interventions:
         if not (step["kind"] == "agent" and step.get("interactive") and "section" in step):
             return None
         report = self._report(run, step)
-        found = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE) if report.exists() else []
+        found = verdicts(report.read_text(encoding="utf-8")) if report.exists() else []
         return (report, found[-1]) if found and found[-1] in step.get("verdict", []) else None
 
     def _carry_on(self, run: Run, step: dict[str, Any], note: str) -> Run:

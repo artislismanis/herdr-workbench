@@ -326,9 +326,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
             title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run))
             if problem:
-                step, report = run.current, self._report(run, run.current)
-                report.write_text(f"{problem}\n\nVERDICT: FAILED\n", encoding="utf-8")
-                self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
+                step = run.current
+                report = self._fail_step(run, step, problem)
                 self._follow(run, step, {"goto": "pr-text", "max": 1, "prompt": "fix-pr-text.md"}, "FAILED", f"See {report}.")
                 return
         try:
@@ -337,9 +336,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if "implement" not in [s["id"] for s in run.pipeline["steps"]]:
                 raise
             # A check in the repo's commit hooks is the builder's to fix, like a failed qa.
-            step, report = run.current, self._report(run, run.current)
-            report.write_text(f"{refused}\n\nVERDICT: FAILED\n", encoding="utf-8")
-            self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
+            step = run.current
+            report = self._fail_step(run, step, str(refused))
             self._follow(run, step, {"goto": "implement", "max": 2, "prompt": "fix-commit.md"}, "FAILED", f"See {report}.")
             return
         if run.below:  # the work is committed now, so the branch can move before its PR names a base

@@ -16,9 +16,9 @@ from .engine_base import SELF_REVIEW_FILES, hidden_notes
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
-from .store import Run
+from .store import Run, stamp
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
-from .usage import DAY, KEEP_DAYS, by_load, outlook, spent_at, top, totals, week_cost
+from .usage import DAY, KEEP_DAYS, by_load, outlook, top, totals, week_cost
 
 Usage = dict[str, tuple[float, float]]
 Work = Hours  # your hours, from the throttle's settings
@@ -348,7 +348,7 @@ def usage_view(rows: list[dict[str, Any]], events: list[dict[str, Any]], machine
 
 def lead_view(events: list[dict[str, Any]], now: float, width: int) -> list[Line]:
     """What the lead agent did this week: the questions it answered from your decisions, the stops it retried, and those it left you."""
-    recent = lambda e, days: now - datetime.fromisoformat(e["at"]).timestamp() < days * 86400  # noqa: E731
+    recent = lambda e, days: now - stamp(e["at"]) < days * 86400  # noqa: E731
     week = [e for e in events if e["type"] in ("lead_answered", "lead_retried", "lead_left") and recent(e, 7)]
     today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") == "lead" and recent(e, 1))
     if not week and not today:
@@ -392,7 +392,7 @@ def deliveries(runs: list[Run], events: list[dict[str, Any]], title: Callable[[R
 
 def run_groups(runs: list[Run], events: list[dict[str, Any]], title: Callable[[Run], str], width: int, now: float = 0.0, ci: Callable[[str], str] = lambda url: "", work: Work = WORK, keep_hours: float = DONE_HOURS) -> list[Line]:
     last = moved_at(events)
-    landed = sorted((r for r in runs if r.landed and (r.repo, r.key) in last and now - spent_at({"at": last[(r.repo, r.key)]}) <= keep_hours * 3600), key=lambda r: last[(r.repo, r.key)], reverse=True)  # newest first
+    landed = sorted((r for r in runs if r.landed and (r.repo, r.key) in last and now - stamp(last[(r.repo, r.key)]) <= keep_hours * 3600), key=lambda r: last[(r.repo, r.key)], reverse=True)  # newest first
     active = sorted((r for r in runs if not r.landed), key=lambda r: (rank(doing(r)), last.get((r.repo, r.key), "")) if heading(r) == "Needs you" else (len(NEXT_UP) + 1 + ORDER.index(r.status), ""))
     groups = {name: [r for r in active if heading(r) == name] for name in dict.fromkeys(heading(r) for r in active)} | ({"Done lately": landed} if landed else {})
     items = {name: [run_item(r, title(r), last.get((r.repo, r.key), ""), ci(r.pr)) for r in group] for name, group in groups.items()}
@@ -619,12 +619,12 @@ def pulls(snapshot: dict[str, Any], width: int = 120, linked: Callable[[dict[str
     lines = [plain(LIMITED, "yellow")] if limited else [plain(f"Couldn't update: {first_line(found['error'])}", "red")] if found["error"] else []
     grouped = {heading: [(p, linked(p)) for p in found["items"] if pull_group(p, linked(p)) == heading] for heading in REVIEW_GROUPS}
     grouped["Needs you"].sort(key=lambda found: pull_rank(*found))
-    grouped["Done lately"] = sorted(((p, run) for p, run in grouped["Done lately"] if now - datetime.fromisoformat(p["updated"]).timestamp() <= keep_hours * 3600), key=lambda found: found[0]["updated"], reverse=True)
+    grouped["Done lately"] = sorted(((p, run) for p, run in grouped["Done lately"] if now - stamp(p["updated"]) <= keep_hours * 3600), key=lambda found: found[0]["updated"], reverse=True)
     return [*lines, *rows_under({heading: [pull_item(p, run) for p, run in items] for heading, items in grouped.items()}, width, now, work)]
 
 
-def since(stamp: str, now: float) -> str:
-    return ago(max(now - datetime.fromisoformat(stamp).timestamp(), 0)) if stamp else ""
+def since(at: str, now: float) -> str:
+    return ago(max(now - stamp(at), 0)) if at else ""
 
 
 @dataclass
@@ -661,9 +661,9 @@ def run_item(run: Run, title: str, stamp: str, checks: str = "") -> Item:
     return Item((rank(doing(run)), stamp), OWNER[True], (doing(run), colour), name(run), title, "you" if run.with_you or doing(run) == "waiting" and run.pr else "" if run.status == "done" else step_id(run), stamp, dot, kind, run=run, waiting=heading(run) == "Needs you" and not run.landed, tone="yellow" if run.left_alone else "")
 
 
-def stale(stamp: str, now: float, work: Work = WORK) -> str:
+def stale(at: str, now: float, work: Work = WORK) -> str:
     """Amber after an hour waiting on you, red after a working day."""
-    waited = working(datetime.fromisoformat(stamp).timestamp(), now, work) if stamp else 0
+    waited = working(stamp(at), now, work) if at else 0
     day = sum(end - start for start, end in work.values()) * 3600 / len(work) if work else float("inf")  # the average of your days
     return "red" if waited >= day else "yellow" if waited >= STALE_AMBER else "dim"
 
@@ -807,7 +807,7 @@ def clock(run: Run, events: list[dict[str, Any]], now: float) -> dict[str, float
     took: dict[str, float] = {}
     last = None
     for e in events:
-        at = datetime.fromisoformat(e["at"]).timestamp()
+        at = stamp(e["at"])
         last = at if last is None else last
         if (e["type"] == "step" and e.get("state") == "done") or e["type"] == "passed":
             took[e["step"]] = took.get(e["step"], 0.0) + at - last

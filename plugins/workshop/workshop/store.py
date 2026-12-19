@@ -215,6 +215,21 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def stamp(at: str) -> float:
+    """Seconds since the epoch, from a time as logs and GitHub and Jira write it."""
+    return datetime.fromisoformat(at).timestamp()
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    found = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        try:
+            found.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue  # a reader can catch a line still being written
+    return found
+
+
 def write_json(path: Path, data: dict[str, Any]) -> None:
     # Renamed into place, so a crash or a reader never sees half a file.
     fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
@@ -298,14 +313,7 @@ class Store:
         return next((e[field] for e in reversed(self.history()) if e["type"] == kind and e["repo"] == repo and e["key"] == f"prep-{key}"), "")
 
     def history(self) -> list[dict[str, Any]]:
-        log = self.root / "events.jsonl"
-        found = []
-        for line in log.read_text(encoding="utf-8").splitlines() if log.exists() else []:
-            try:
-                found.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue  # a reader can catch a line still being written
-        return found
+        return read_jsonl(self.root / "events.jsonl")
 
     def events(self, run: Run) -> list[dict[str, Any]]:
         return [e for e in self.history() if e["repo"] == run.repo and e["key"] == run.key]

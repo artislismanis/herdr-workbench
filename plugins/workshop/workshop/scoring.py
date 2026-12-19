@@ -13,7 +13,7 @@ from .launch import PATIENCE, config_path, locked
 from .pipeline import contract_text, standards
 from .shadow import claims
 from .shell import ToolError
-from .store import Run
+from .store import Run, stamp
 from .tools import UsageLimit
 from .usage import spent_at
 
@@ -142,7 +142,7 @@ def _cut(text: str, room: int) -> str:
 
 def _reports(engine: Engine, run: Run, target: str, delivery: Delivery) -> str:
     """Each step's latest round as it stood at the handover, so a later rework or restart isn't graded in its place."""
-    claimed, handed = spent_at({"at": delivery.claimed}), spent_at(delivery.finished)
+    claimed, handed = stamp(delivery.claimed), spent_at(delivery.finished)
     found = {}
     for step in run.pipeline["steps"]:
         if target not in ("run", step["id"]):
