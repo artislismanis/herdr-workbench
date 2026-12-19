@@ -19,11 +19,14 @@ jobs:
           # Ubuntu's sources only: a third-party list such as packages.microsoft.com can answer 403.
           .github/apt-install.sh bats shellcheck
 
+      # Puts uv on the PATH for the docs check in lint.sh and for uvx ruff.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
       - name: Lint
         run: ./lint.sh
 
       - name: workshop undefined names
-        run: pipx run --spec ruff==0.17.6 ruff check --select F821 plugins/workshop
+        run: uvx ruff@0.17.6 check --select F821 plugins/workshop
 
       - name: bats
         run: bats --print-output-on-failure tests/

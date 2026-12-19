@@ -1,4 +1,4 @@
-"""`workshop stats --share`: one JSON file of aggregates, to carry from one machine to another. Built up from an allowlist of fields, never by filtering the events: every text value is from a fixed list that ships with workshop, or is a `repo-N`, a date, or a version or commit hash, and anything else is `other`. docs/field-stats.md explains each field."""
+"""`workshop stats --share`: one JSON file of aggregates, to carry from one machine to another. Built up from an allowlist of fields, never by filtering the events: every text value is from a fixed list that ships with workshop, or is a `repo-N`, a date, or a version or commit hash, and anything else is `other`. docs/reference/field-stats.md explains each field."""
 
 import json
 import re

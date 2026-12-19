@@ -17,7 +17,7 @@ from workshop.chat import Chat  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
-DOCS = PLUGIN.parents[1] / "docs" / "events.md"
+DOCS = PLUGIN.parents[1] / "docs" / "reference" / "events.md"
 
 
 def calls():
@@ -102,7 +102,7 @@ class Events(unittest.TestCase):
         self.assertEqual(self.store.events(self.run_), old)
 
     def test_the_reference_page_is_the_tables(self):
-        self.assertEqual(DOCS.read_text(encoding="utf-8"), events.render(), "run: cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md")
+        self.assertEqual(DOCS.read_text(encoding="utf-8"), events.render(), "run: cd plugins/workshop && python3 -m workshop.events > ../../docs/reference/events.md")
 
 
 if __name__ == "__main__":
