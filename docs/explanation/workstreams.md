@@ -53,7 +53,7 @@ The recommendation is the state folder. It is the only home that both kinds of t
 
 **How a child finds its record.** `_split` writes the record when it writes `parts.json`, listing the original and every part. A stack that workshop didn't split gets a record when a run starts on top of another (`run.below`), named for the bottom layer. An engine lookup by `repo/key` finds it. Adding a ticket by hand, which work across repos needs since `_split` files parts in one repo, is a later command.
 
-**How it reaches a brief.** `_write_brief` reads the record itself and adds the design and the log entries for that ticket. This works the same on GitHub and Jira, with no change to any source, and closes the `upstream` gap for workstreams. Blockers outside a workstream keep today's behaviour.
+**How it reaches a brief.** `_write_brief` reads the record itself and adds the design, the log entries for that ticket, and the `interface` entries of the tickets below it, which it finds from the record's `after` chain, not from `run.below`, as that moves on when a layer merges. Its `order` and `scope` entries stay out, as does anything of a ticket above. When reconcile logs an `interface` entry, it writes the brief again for each open ticket above the landed one, so a running layer's next prompt says it changed. This works the same on GitHub and Jira, with no change to any source, and closes the `upstream` gap for workstreams. Blockers outside a workstream keep today's behaviour.
 
 ## The reconcile step
 
@@ -74,7 +74,7 @@ The recommendation is the first three, plus the PR's list of changed files. The 
 
 **What it writes.** Log entries for what differs from the design, or "nothing differs".
 
-**Judging a sibling.** One call covers every open sibling of that landing, reading each one's ticket body and its part of the design. To propose an edit it must quote the sentence that is now wrong and name the log entry that makes it so. The engine drops a proposal whose quote isn't in the text, which is a cheap guard against false ones. A sibling the model doesn't quote gets nothing.
+**Judging a sibling.** One call covers every open sibling of that landing, reading each one's `brief.md` where its run has one, as that holds what the tickets below it changed, and its ticket body on the tracker where not, as a split's body is only a pointer. What the tickets before it agreed is cut from that text, and so is the design unless the sibling builds on the part that landed, as one design sentence would otherwise pass the quote guard for every sibling. To propose an edit it must quote the sentence that is now wrong and name the log entry that makes it so. The engine drops a proposal whose quote isn't in the text, which is a cheap guard against false ones. A sibling the model doesn't quote gets nothing.
 
 **Your go.** One card per affected sibling, with the quote, the change and apply or skip. Apply appends a "Since the design" note to the sibling's ticket and never rewrites the design. It needs a source method for both trackers: today only `JiraSource` has `hand_on`, which does nearly this.
 

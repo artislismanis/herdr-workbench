@@ -34,7 +34,7 @@
           "cards": ["widgets/DE-2 pending"],
           "notes": []
         },
-        "runs": {"DE-2": {"files": {"brief.md": null}}}
+        "runs": {"DE-2": {"files": {"brief.md": "## Changes below it"}}}
       }
     },
     {"reconcile": {"answer": "apply 1"}},

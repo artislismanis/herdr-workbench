@@ -1384,6 +1384,33 @@ class Prepare(unittest.TestCase):
         self.assertIn("## Changes since the design\n\n- interface: Renamed it. (https://example.test/pr/1)\n", brief)
         self.assertNotIn("Dropped.", brief)
 
+    def stack_of_three(self):
+        self.splitting()
+        self.design(self.ALONE)
+        tickets = [{"ticket": "r/7", "after": ""}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": "r/8"}]
+        entries = [{"ticket": "r/8", "kind": "interface", "text": "`slug` is now `slugify`.", "pr": "https://example.test/pr/1"}, {"ticket": "r/8", "kind": "order", "text": "Land first."}, {"ticket": "r/8", "kind": "scope", "text": "Moved."}, {"ticket": "r/9", "kind": "interface", "text": "Own change."}]
+        self.engine.store.write("workstreams/r--7/record.json", self.record() | {"tickets": tickets, "log": entries})
+
+    def test_a_brief_lists_the_interface_entries_of_the_tickets_below_it_by_name(self):
+        self.stack_of_three()
+        brief = self.brief("9")  # no run below it: the layer under it has merged, and the record still says who it was
+        self.assertIn("## Changes below it\n\nA part this ticket builds on changed what this ticket may rely on.\n\n- r/8, interface: `slug` is now `slugify`. (https://example.test/pr/1)\n", brief)
+        self.assertIn("## Changes since the design\n\n- interface: Own change.\n", brief)
+        self.assertNotIn("Land first.", brief)
+        self.assertNotIn("Moved.", brief)
+
+    def test_a_brief_shows_nothing_of_the_tickets_above_it(self):
+        self.stack_of_three()
+        brief = self.brief("8")
+        self.assertNotIn("Own change.", brief)
+        self.assertNotIn("Changes below it", brief)
+        self.assertIn("- order: Land first.", brief)
+
+    def test_a_part_alone_in_its_workstream_gets_nothing_from_a_part_it_is_not_after(self):
+        self.stack_of_three()
+        self.engine.store.write("workstreams/r--7/record.json", self.record() | {"tickets": [{"ticket": "r/7", "after": ""}, {"ticket": "r/8", "after": "r/7"}, {"ticket": "r/9", "after": ""}]})
+        self.assertNotIn("Changes below it", self.brief("9"))
+
     def test_outside_a_workstream_the_brief_is_as_it_was(self):
         self.assertEqual(self.brief(), "# 8: Title\n\nBody\n")
         self.ticket.upstream = lambda key: [("5", "Edges go to 8.")]
