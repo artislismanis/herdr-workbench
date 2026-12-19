@@ -13,6 +13,8 @@ COLUMNS = ["#", "criterion", "status", "capture", "what was seen"]
 NOT_VISIBLE = "not visible in the app"
 STATUSES = {"shown": "PASS", "notshown": "NOT_SHOWN", "couldntrun": "COULD_NOT_RUN", "couldnotrun": "COULD_NOT_RUN"}
 NO_VISIBLE_PART = re.compile(r"^[-*\s]*\**Visible in the app\**\s*:\**\s*no\b", re.IGNORECASE | re.MULTILINE)
+PAGE_IMAGE = re.compile(r"\.(page-\d+|rows)\.png$")  # an image of a page, or of the first rows, of a file the app produced, named after that file
+SCREEN_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
 LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "uv.lock", "poetry.lock", "Pipfile.lock", "pylock.toml", "requirements.txt", "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum"}
 
 
@@ -82,3 +84,15 @@ def route(report: str) -> str:
     """The verdict the rows give. Couldn't run beats not shown, as a person has to step in anyway."""
     said = {STATUSES.get(row["status"]) for row in _rows(report) or []}
     return next((verdict for verdict in ("COULD_NOT_RUN", "NOT_SHOWN") if verdict in said), "PASS")
+
+
+def tally(captures: Path) -> str:
+    """How many captures, with the files the app produced and their page images counted apart from screenshots."""
+    names = [path.name for path in captures.rglob("*") if path.is_file()]
+    pages = sum(bool(PAGE_IMAGE.search(name)) for name in names)
+    files = sum(Path(name).suffix.lower() not in SCREEN_TYPES for name in names)
+    if not (files or pages):
+        return str(len(names))
+    counts = ((len(names) - files - pages, "screenshot"), (files, "file"), (pages, "page image"))
+    said = [f"{n} {what}{'s' * (n != 1)}" for n, what in counts]
+    return f"{said[0]}, {said[1]} and {said[2]}"

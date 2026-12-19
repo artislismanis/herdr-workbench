@@ -201,13 +201,14 @@ A finding of a delivery's `ai-review` or `security` step got its outcome. Once a
 
 ## `finished`
 
-A run delivered its PR. Since 2026-10-31.
+A run delivered its PR, or an analysis run posted its report. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `pr` | always |  | the PR's URL |
+| `pr` | always |  | the PR's URL, empty for an analysis run |
 | `head` | sometimes | 2026-12-01 | the commit handed over, empty on a run on a PR |
 | `fork` | sometimes | 2026-12-01 | the commit it branched from, empty on a run on a PR |
+| `pipeline` | sometimes | 2026-12-19 | the pipeline's name, such as `ticket` or `analysis` |
 
 ## `follow_up_filed`
 
@@ -439,6 +440,15 @@ A stopped step was taken as good enough by hand. Since 2026-10-31.
 | `step` | always |  | the step's id |
 | `note` | always |  | what you wrote with it, which may be empty |
 
+## `placed`
+
+You approved an analysis report, which settled where it goes. Since 2026-12-19.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `places` | always |  | the places, one text each, empty for the ticket alone |
+| `changed` | always |  | true where your go named other places than the report proposed |
+
 ## `posted`
 
 A review was posted to its PR. Since 2026-11-01.
@@ -496,6 +506,16 @@ The proof step checked the builder's acceptance criteria, and for a bug ran its 
 | `base` | always | 2026-12-13 | the test's exit code over the base, or `timeout`, empty if it didn't run |
 | `head` | always | 2026-12-13 | its exit code with the change, or `timeout`, empty if it didn't run |
 | `hidden_failed` | sometimes | 2026-12-17 | how many hidden acceptance tests failed, 0 where none ran |
+
+## `published`
+
+A publisher posted an approved analysis report to a place you confirmed. Since 2026-12-19.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `place` | always |  | the place as confirmed, `<publisher>: <where>` |
+| `publisher` | always |  | the publisher's name |
+| `link` | always |  | the link it gave back |
 
 ## `pushed`
 
@@ -778,7 +798,7 @@ What a round of an agent step, a lead agent's or a reconcile look, a chat call, 
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `step` | always |  | the step's id, `lead`, `score`, or a chat call's name |
+| `step` | always |  | the step's id, `lead`, `score`, `publish` for an agent publisher, or a chat call's name |
 | `turns` | always |  | the agent's turns |
 | `model` | always | 2026-11-01 | the model most turns used, empty if there were none |
 | `tokens_in` | always |  | input tokens, cache writes and reads included |

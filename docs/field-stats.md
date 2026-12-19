@@ -4,13 +4,13 @@
 
 ## What never gets out
 
-Repo names, ticket keys, titles, branches, paths, URLs, people, prompts and free text. Each text value is from a list that ships with workshop, or is a `repo-N`, a day, a version or a commit hash. Anything else reads as `other`. That covers a step of a repo's own pipeline, a repo's own sweep, a scorer, and a model that isn't in workshop's price list. A scorer's spend shows under the `score` step, and its name nowhere. The `chat` and `workshop` pseudo-repos get no number and no row of their own.
+Repo names, ticket keys, titles, branches, paths, URLs, people, prompts and free text. Each text value is from a list that ships with workshop, or is a `repo-N`, a `scorer-N`, a day, an ISO week, a version or a commit hash. Anything else reads as `other`. That covers a step of a repo's own pipeline, a repo's own sweep, the kind given to a finding, and a model that isn't in workshop's price list. A scorer's spend shows under the `score` step, and its name nowhere. The `chat` and `workshop` pseudo-repos get no number and no row of their own.
 
 Read the file before you share it. A group with one ticket in it shows that ticket's cost, so the file gives the count and hides nothing.
 
 ## How the figures are worked out
 
-- A **ticket** is a finished ticket delivery. Runs on a PR (CI, conflict and reply fixes), reviews and sweeps also finish, and are counted apart as `tickets.other_runs_finished`. A ticket counts when it finished on or after `--since`, with all its spend, whenever it was spent. Stops, send-backs, interventions, per-step rounds and the shadow verdicts count by their own day. Days are UTC days, and the file holds no times.
+- A **ticket** is a finished ticket delivery. Runs on a PR (CI, conflict and reply fixes), reviews and sweeps also finish, and are counted apart as `tickets.other_runs_finished`. So are analysis runs, which end in a report and no PR, under `analysis`. A ticket counts when it finished on or after `--since`, with all its spend, whenever it was spent. Stops, send-backs, interventions, per-step rounds and the shadow verdicts count by their own day. Days are UTC days, and the file holds no times.
 - **Cost** is API-equivalent dollars, preparing included, as `stats` counts it. A round with no price is left out of a figure, as `stats` prints "plus unpriced" for it. A ticket, split or preparation with no priced round at all is left out of its spread, so `n` shows the gap, and `tickets.unpriced` counts the tickets that are partly or wholly unpriced. **Rounds** are delivery rounds only. **Minutes** are agent minutes, preparing included, not wall time.
 - A **spread** is `{n, median, p90, max}`. `n` is how many values it rests on. The p90 is the nearest-rank 90th percentile: sort the `n` values and take the one at place `ceil(0.9 * n)`. With no values, every figure but `n` is null, never 0.
 - A **cell** is the size and risk cell from the run's `profiled` event, such as `M-low`. A ticket with none is in the `none` row, and one whose cell isn't one of workshop's is in `other`.
@@ -19,6 +19,9 @@ Read the file before you share it. A group with one ticket in it shows that tick
 - **Splits.** `splits.parts` is the PRs a split made, the original included. Spend and wall time cover the original ticket and its parts, from the first event of any of them to the last one finishing, and only for splits whose parts have all finished. `splits.files_outside_plan` is a spread over the splits in the window whose parts all have a count: for each split, the files its parts' PRs changed outside their `OWNS:` lines, added up, counted when each PR is opened and not again after rework. A part with no `OWNS:` line has no count, so its split drops out, and `n` beside `splits.count` shows the gap. Files workshop itself commits, such as glossary entries and ADRs, count unless the talk listed them (`docs/parallel-parts.md`).
 - **Shadow.** What an automatic approval would have decided, against what you did. `matched` is where they agreed, `false_approvals` where it would have passed and you changed it, `missed_savings` where it asked and you changed nothing. A verdict a restack moved the head under counts as `restacked`, and not as judged. `agreement` is `matched` over `judged`.
 - **Prepare.** For each size, tickets prepared by `prepare-draft` apart from talked ones. Cost is what preparing spent. Minutes run from the first `sized` event to the last `signed_off`. Only tickets that were signed off are in it.
+- **First pass** follows the first two lines of `stats`, over the tickets in the window. `first_pass` is a ticket where no step ran twice. `first_pass_machine` is a ticket that no step sent back, so a send-back by you doesn't count against it.
+- **Findings** are what became of each finding of `ai-review` and `security`, by the day it was settled. `fixed_share` is the share fixed. `noise_share` is the share disputed or dropped. A finding with no model reads `not recorded`.
+- **Scores** come from each scorer, by the day of the grade. Scorer numbers follow each one's first grade in the whole log, as repo numbers do. The week is the ISO week the delivery finished, such as `2026-W50`. A grade with no step model reads `not recorded`.
 - **Acceptance tests.** The step's rounds and what each cost, and the sends back by `proof`, by whether a hidden acceptance test failed. A `proof` event from before the count was recorded is `proof_not_recorded`.
 
 ## Fields
@@ -38,6 +41,8 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `models[].rounds` | the rounds it ran, as `stats` counts them: no checks of a review's findings or scorer grades, and no chat. A model used only for checks is listed with 0 |
 | `tickets.finished` | ticket deliveries that finished in the window |
 | `tickets.other_runs_finished` | runs on a PR, reviews and sweeps that finished in the window |
+| `analysis.finished` | analysis runs that finished in the window, which no `tickets` figure includes |
+| `analysis.cost_usd` | a spread, over each analysis run's cost, preparing included |
 | `tickets.unpriced` | tickets with a round that has no price, so their cost reads too low or is left out |
 | `tickets.cost_usd` | a spread, over each ticket's cost, with no ticket that has no priced round |
 | `tickets.rounds` | a spread, over each ticket's delivery rounds |
@@ -78,6 +83,43 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `prepare[].style` | `drafted` or `talked` |
 | `prepare[].cost_usd` | a spread, over what preparing cost |
 | `prepare[].minutes` | a spread, over the minutes from `sized` to `signed_off` |
+| `first_pass.tickets` | tickets finished in the window |
+| `first_pass.first_pass` | of those, tickets where no step ran twice |
+| `first_pass.first_pass_machine` | of those, tickets no step sent back |
+| `findings.by_kind[].kind` | `blocking`, `note`, `needs you`, `pre-existing` or `other` |
+| `findings.by_kind[].total` | findings in the row |
+| `findings.by_kind[].fixed` | how many ended `fixed` |
+| `findings.by_kind[].dropped` | how many ended `dropped` |
+| `findings.by_kind[].disputed` | how many ended `disputed` |
+| `findings.by_kind[].accepted` | how many ended `accepted` |
+| `findings.by_kind[].open` | how many ended `open` |
+| `findings.by_kind[].fixed_share` | `fixed` over `total` |
+| `findings.by_kind[].noise_share` | `disputed` and `dropped` over `total` |
+| `findings.by_model[].model` | the model that raised it, `not recorded` or `other` |
+| `findings.by_model[].total` | findings in the row |
+| `findings.by_model[].fixed` | how many ended `fixed` |
+| `findings.by_model[].dropped` | how many ended `dropped` |
+| `findings.by_model[].disputed` | how many ended `disputed` |
+| `findings.by_model[].accepted` | how many ended `accepted` |
+| `findings.by_model[].open` | how many ended `open` |
+| `findings.by_model[].fixed_share` | `fixed` over `total` |
+| `findings.by_model[].noise_share` | `disputed` and `dropped` over `total` |
+| `scores[].scorer` | `scorer-1`, `scorer-2` and so on |
+| `scores[].by_repo[].repo` | `repo-N`, or `other` for a pseudo-repo |
+| `scores[].by_repo[].scored` | grades in the row |
+| `scores[].by_repo[].passed` | grades that reached the pass mark |
+| `scores[].by_repo[].pass_share` | `passed` over `scored` |
+| `scores[].by_repo[].mean_score` | the mean score |
+| `scores[].by_model[].model` | the graded step's model, `not recorded` or `other` |
+| `scores[].by_model[].scored` | grades in the row |
+| `scores[].by_model[].passed` | grades that reached the pass mark |
+| `scores[].by_model[].pass_share` | `passed` over `scored` |
+| `scores[].by_model[].mean_score` | the mean score |
+| `scores[].by_week[].week` | an ISO week, or `other` |
+| `scores[].by_week[].scored` | grades in the row |
+| `scores[].by_week[].passed` | grades that reached the pass mark |
+| `scores[].by_week[].pass_share` | `passed` over `scored` |
+| `scores[].by_week[].mean_score` | the mean score |
 | `acceptance_tests.rounds` | rounds of the `acceptance-tests` step |
 | `acceptance_tests.cost_usd` | a spread, over those rounds |
 | `acceptance_tests.proof_hidden_test_failed` | sends back by `proof` where a hidden test failed |

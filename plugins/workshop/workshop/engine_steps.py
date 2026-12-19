@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, rules, workstreams
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
@@ -245,7 +245,7 @@ class Steps:
         if run.on_a_pr or run.preparing or run.sweeping or run.merged_by or run.next_prompt:
             return False
         work = Path(run.worktree)
-        run.seen = tree = self.tools.snapshot(work)
+        run.seen = tree = self.tools.snapshot(work) + (self._report_hash(run) if run.analysing else "")  # an analysis run's work is its report, not the checkout
         tree_then, head = run.passed.get(step["id"], ["", ""])
         if not head or tree != tree_then or not self.tools.contains(work, head):
             return False
@@ -253,6 +253,10 @@ class Steps:
         self.store.event(run, "review_skipped", step=step["id"], head=head)
         self._step_done(run, step, self._report(run, step), kept)
         return True
+
+    def _report_hash(self, run: Run) -> str:
+        report = self.store.files(run) / "report.md"
+        return ":" + hashlib.sha256(report.read_bytes()).hexdigest() if report.exists() else ""
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
@@ -581,6 +585,8 @@ class Steps:
             fills["{standards}"] = str(self._standards(run))
         if "{rubric}" in text:
             fills["{rubric}"] = str(self._rubric(run))
+        if "{publishers}" in text:
+            fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
         if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
@@ -637,7 +643,10 @@ class Steps:
                 raise Park(f"{step['id']} showed nothing: every criterion is listed as not visible in the app, and the plan doesn't say the change has no visible part. {listed} See {report}. Pass it if that's right, or retry saying what to look at.")
         if self._over_budget(run, step, verdict):
             return
-        if step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
+        if verdict in TALKS:  # the talk signs off in the draft's place, so nothing reaches the ticket yet
+            run.pipeline["steps"].insert(run.step + 1, {"id": TALKS[verdict]} | blocks()[TALKS[verdict]])
+            run.until = run.step + 2
+        elif step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
             run.phase = "finished"  # a failed write resumes here, not with a fresh agent
             self._sign_off(run, step)
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
@@ -811,7 +820,7 @@ class Steps:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do."""
         asked = f"{step['id']}!"
         report = self._report(run, step)
-        needed = any(s.get("report") == step["id"] and not s.get("proposals") for s in run.pipeline["steps"])
+        needed = not run.analysing and any(s.get("report") == step["id"] and not s.get("proposals") for s in run.pipeline["steps"])  # an analysis gate shows the report's summary instead
         if not needed or run.loops.get(asked) or not report.exists() or decisions(report.read_text(encoding="utf-8"))[1]:
             return False
         run.loops[asked] = 1

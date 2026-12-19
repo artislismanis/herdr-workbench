@@ -346,7 +346,7 @@ class Filling(unittest.TestCase):
         source.ready.return_value = ["1", "2"]
         source.guard.return_value = ""
         source.held.return_value = []
-        source.body.return_value = ""
+        source.body.return_value, source.labels.return_value = "", []
         repos = {name: {"path": str(tmp / name)} for name in ("broken", "fine")}
         printed, skipped = io.StringIO(), {}
         with (
@@ -380,6 +380,7 @@ class Filling(unittest.TestCase):
         source.guard.return_value = ""
         source.held.return_value = []
         # 2's floor reaches a cell the repo broke, which its size alone never would.
+        source.labels.return_value = []
         source.body.side_effect = {"1": "profile-floor: XL-high", "2": "profile-floor: M-medium", "3": "Fine."}.get
         skipped, printed = {}, io.StringIO()
         with (
@@ -396,7 +397,7 @@ class Filling(unittest.TestCase):
         self.assertEqual(printed.getvalue().splitlines(), ["r: starting 3"])
 
     def test_a_full_pile_starts_nothing_until_it_clears(self):
-        stopped = mock.Mock(status="parked", pr="u", preparing=False)
+        stopped = mock.Mock(status="parked", pr="u", preparing=False, on_data=False)
         self.assertEqual(self.tick(["1"], max_waiting=1, pile=[stopped]), [])
         self.assertEqual(self.tick(["1"], max_waiting=2, pile=[stopped]), ["1"])
 
@@ -443,6 +444,15 @@ class CheckingTickets(unittest.TestCase):
         cli.check_tickets(engine)
         engine.unblock.assert_not_called()
         self.assertEqual(engine.land.call_count, 1)
+
+    def test_a_green_fix_is_followed_until_its_pr_ends(self):
+        store = Store(Path(tempfile.mkdtemp()))
+        for key, landed in (("ci-7", "green"), ("ci-8", "merged")):
+            store.save(cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status="done", fixing=True, landed=landed))
+        engine = mock.Mock(store=store)
+        cli.check_tickets(engine)
+        self.assertEqual([c.args[0].key for c in engine.follow_green.call_args_list], ["ci-7"])
+        engine.land.assert_not_called()
 
 class Watching(unittest.TestCase):
     URL = "https://github.com/o/r/pull/7"
@@ -1005,7 +1015,7 @@ class FailedStarts(unittest.TestCase):
         self.engine.store.event = mock.Mock()  # start is a stand-in, so there's no run to log
         source = mock.Mock()
         source.ready.return_value, source.guard.return_value, source.held.return_value = ["1", "2"], "", []
-        source.body.return_value = "Fine."
+        source.body.return_value, source.labels.return_value = "Fine.", []
         cfg = {"repos": {"r": {"path": str(self.root), "profiles": {"S-low": cell}}}, "max_active": 9}
         with cli_patch_multiple(make_source=mock.Mock(return_value=source), save_skipped=mock.Mock(side_effect=self.skipped.update), running=mock.Mock(return_value=[])), contextlib.redirect_stdout(io.StringIO()):
             cli.start_ready(self.engine, cfg)

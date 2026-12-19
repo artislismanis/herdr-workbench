@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
+"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead"""
 
 import fcntl
 import json
@@ -20,12 +20,14 @@ from .board import show
 from .boardview import Work, full_pile, heading, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
+from .engine_base import DATA_WAIT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import FOLLOW_UP_FIELDS, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
 from .merging import merge, merge_listed
 from .pipeline import RISKS, PipelineError, load
+from .publishers import publishers
 from .remind import remind
 from .review import needs_you
 from .schedule import schedule
@@ -239,7 +241,7 @@ def main(argv: list[str]) -> int:
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
-    engine = Engine(Tools(token), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg))
+    engine = Engine(Tools(token), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0])
     try:
         match command:
             case "tick":
@@ -304,19 +306,22 @@ def main(argv: list[str]) -> int:
             case "approve":
                 if awaits_go(engine, run := engine.store.find(argv[1])):
                     return finish_reply(engine, run, run.worktree, root)  # a reply run has no gate: your go is the finish preview
-                waited(root, lambda: print(engine.explain(engine.approve(engine.store.find(argv[1])))))
+                waited(root, lambda: print(engine.explain(engine.approve(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "reject":
                 waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), " ".join(argv[2:]) if to else argv[2], to))))
             case "answer":
                 run = engine.store.find(argv[1])
-                if run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
+                if run.status == "waiting" and run.current and run.current["kind"] == "gate" and argv[2].strip().lower() == DATA_WAIT.lower():  # its option's command is this one
+                    waited(root, lambda: print(engine.explain(engine.wait_on_data(engine.store.find(argv[1])))))
+                elif run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
                     # A stop that offers options: an option's label runs its command, and any other text is the typed answer.
                     options, _, typed = engine.choices(run)
                     chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
                     if chosen is None:
                         return main([typed, argv[1], argv[2]])
                     return main([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])])
-                waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
+                else:
+                    waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
             case "merge-listed":
                 waited(root, lambda: print(merge_listed(engine, cfg, engine.store.find(argv[1]))))
             case "merge-after":

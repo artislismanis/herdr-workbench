@@ -116,6 +116,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # preprod = "In Preprod"            # merged to a preprod branch (see environments, section 3)
 # merged = "Ready for Release"      # merged to prod. Later statuses, like Done, belong to your release process
 # dropped = "Won't Do"              # you dropped the run, or a sweep closed the ticket. Sweeps can't close Jira tickets without it
+# done = "Done"                    # an analysis run posted its report. Without it the ticket stays where it is
 # When the transition into a status requires a Resolution, name it with a table instead:
 # merged = { status = "Done", resolution = "Done" }
 # dropped = { status = "Done", resolution = "Dropped" }
@@ -192,6 +193,19 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # mon = [20, 23]
 # sat = [8, 23]
 
+# ── Publishers ───────────────────────────────────────────────────────────────────────────────────
+# Where an approved analysis report goes besides its ticket. A place `<name>: <where>` uses the publisher of
+# that name. Off until you add one. README: Analysis tickets
+# [[publishers]]
+# name = "wiki"
+# command = ["~/bin/post-wiki"]   # gets the report's path on stdin and the place in WORKSHOP_PLACE, and prints the link last
+# [[publishers]]
+# name = "slite"
+# agent = "Post the report as a new doc in the channel the place names."
+# tools = ["mcp__claude_ai_Slite__create-note"]   # allowed with no prompt, beside what your settings allow. Leave out any that delete
+# model = "claude-sonnet-5-5"
+# max_usd = 1
+
 # ── Scorers ──────────────────────────────────────────────────────────────────────────────────────
 # Grades a sample of real deliveries against a rubric, and shows the scores in workshop stats.
 # Off until you add one. It never acts on a run. README: Scorers
@@ -231,6 +245,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # low_risk = "risk-low"       # the risk labels. A ticket's size and risk pick its profile cell
 # medium_risk = "risk-medium"
 # high_risk = "risk-high"
+# analysis = "analysis"      # a ticket that ends in a report, not a PR. README: Analysis tickets
 
 # ── Per-repo extras ──────────────────────────────────────────────────────────────────────────────
 # These go in a repo's own [repos.<name>] table, above its sub-tables such as .commands.
@@ -257,6 +272,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # watch_days = 7              # how long each PR is watched
 # bots = ["copilot-pull-request-reviewer"]
 #                             # default: none. Bots whose PR comments count for a reply, as those of people with write access do
+# analysis_mcp = ["https://api.slite.com/mcp"]   # default: none. Connectors the investigate step of an analysis ticket gets
+# analysis_deny = { "https://api.slite.com/mcp" = ["mcp__slite__create-note"] }   # each connector's write tools, by full name, which investigate never gets. [] marks one that only reads
+# analysis_deny_commands = ["Bash(gh pr merge:*)"]   # CLI writes investigate never runs. A rule matches the start of a command only
 # stack = true                # default: a blocked ticket waits for its blocker to merge. true starts it
 #                             # on top of the blocker's open PR, up to five layers deep
 # auto_approve = ["ticket"]   # default: none. Sources whose automatic-approval eligibility `workshop stats` shows:

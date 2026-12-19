@@ -43,6 +43,9 @@ MERGE_HEADS = "merge-heads.json"  # each one's head when you were asked, so your
 UPDATES = "updates.json"  # by PR URL: the [head, base] of each update workshop asked GitHub for, kept after its merge stops waiting
 UPDATES_CHECKED = "updates-checked.json"  # by PR URL: when each PR in UPDATES was last asked whether it's still open
 UPDATES_POLL = 3600
+DATA_WAIT = "Waiting on data"  # the answer at a gate after the merge that leaves it with people, not on you
+DATA_GATES = ("release", "after-merge-by-hand")  # by id, as each run keeps its steps as they were made
+TALKS = {"TALK": "grill-plan", "TALK_LARGE": "requirements"}  # a draft's verdict when you ask for a talk instead, and the talk it becomes
 MOVED = "someone else has pushed"  # in a stop's reason: the PR has a head workshop didn't put there, so only a person goes on
 UNMERGED = "into the fix failed"  # in a stop's reason: the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
@@ -317,3 +320,8 @@ def refused_note(denied: list[str], worktree: str) -> str:
     """A yes can't lift a deny rule, so the person runs it or names another way."""
     shown = "\n".join(f"- `{command}`" for command in denied[:3])
     return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nRun what you agree to yourself in `{worktree}`, then answer that it's done. Or answer with another way."
+
+
+PLACES = "places.md"  # where you confirmed an analysis report goes, one place a line
+PLACES_ANSWER = "places:"  # starts a typed answer at the gate of an analysis report that names other places, split by ; or by line
+

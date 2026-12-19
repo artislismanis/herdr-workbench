@@ -1,6 +1,8 @@
 """Moves runs through their pipelines. It holds no state between calls: every decision
 reads the run's file and an outside fact, so any process can take over from any point."""
 
+import json
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -9,7 +11,7 @@ from typing import Any
 from . import where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, outside_plan, pr_text, template_headings
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, outside_plan, pr_text, template_headings
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
@@ -24,18 +26,22 @@ from .engine_steps import Steps
 from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
-from .review import decisions
+from .publishers import LINKS, publish
+from .review import decisions, proposed_places
 from .shell import Offline, Unanswered
-from .sources import Source
+from .sources import Source, for_readers, owner, short_summary
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
 from .tools import CommitRefused, Tools, slug
 
 
+REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub refuses one over 65,536 characters
+
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None) -> None:
         self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
+        self.publishers = publishers or {}  # where an approved analysis report can go besides its ticket, by name
         self.keeps_adrs = keeps_adrs  # the repo's `decisions` key: a glossary and ADRs, not workflow.md's standing decisions
         self.budget_for = budget_for  # dollars a run may spend before it stops for you, 0 for no limit
         self.quarantine_after = quarantine_after  # failed runs in a row before a ticket is quarantined, 0 for never
@@ -110,7 +116,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if restart and not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
             self._intervened(run, "restart", "")
         self._move(run, "working")
-        self._post(run, f"Started, on branch workshop/{slug(key)}" + (f", on top of the PR for {below}." if below else "."))
+        self._post(run, "Started an analysis. The report comes here when it's done." if run.analysing else f"Started, on branch workshop/{slug(key)}" + (f", on top of the PR for {below}." if below else "."))
         return self.advance(run)
 
     def advance(self, run: Run) -> Run:
@@ -169,6 +175,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._copilot(run, step)
                 elif step.get("proposals"):
                     self._settle(run, step)
+                elif step["kind"] == "gate" and run.analysing:
+                    self._report_gate(run)
                 elif step["kind"] == "gate":
                     if not (run.on_a_pr or run.preparing or run.sweeping or run.merged_by) and step["id"] != "release":
                         self._shadow(run, step["id"])
@@ -210,7 +218,13 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def save(self, run: Run) -> None:
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
         self.store.save(run)
-        where.write(self.store.files(run), run)
+        try:
+            where.write(self.store.files(run), run)  # a convenience copy: the state file above is the record
+        except STOPS as failed:
+            try:
+                self.store.event(run, "check_failed", reason=f"where.md: {failed}")
+            except STOPS as unlogged:  # the same fault can stop the log, and the save still finishes
+                print(f"workshop: where.md: {failed}; and the log: {unlogged}", file=sys.stderr)
         self.show(run)
 
     def show(self, run: Run) -> None:
@@ -417,6 +431,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self.tools.notify(f"Workshop: {run.key} left {len(run.left_alone)} alone", " ".join(run.left_alone))
             self._tidy(run)
             return
+        if run.analysing:
+            self._post_report(run)
+            run.status, run.landed = "done", "done"
+            self.store.event(run, "finished", pr="", pipeline="analysis")
+            self.save(run)
+            self.tools.notify(f"Workshop: {run.key} done", "The report is on the ticket.")
+            self._tidy(run)
+            return
         if not run.on_a_pr:
             self._guard_hooks(run)  # before anything is posted, as the lead agent starts here
         elif (run.replying or run.reviewing) and run.worktree:
@@ -435,7 +457,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 head, fork = self.tools.head(Path(run.worktree)), self.tools.fork_point(Path(run.worktree), run.base)
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"handover commit: {failed}")
-        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork)
+        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""))
         self._maybe_quarantine(run)
         self.save(run)
         try:
@@ -449,6 +471,62 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         except (Park, *STOPS) as failed:  # the PR is delivered either way, and g tries again
             self.store.event(run, "review_failed", reason=str(failed))
             self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again.")
+
+    def _report_gate(self, run: Run) -> None:
+        """Your go on an analysis report: the ticket hears only that it waits, and the board shows the summary and the places it proposes."""
+        report = self.store.files(run) / "report.md"
+        text = report.read_text(encoding="utf-8") if report.exists() else ""
+        ticket = self.source_for(run).get(run.key).url
+        places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the ticket alone"
+        self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""))
+        run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, answer `places:` then the places, split by `;`. Any other answer sends it back to write-up."
+
+    def _post_report(self, run: Run) -> None:
+        """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done."""
+        report = self.store.files(run) / "report.md"
+        if not report.exists():
+            raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.")
+        text = for_readers(report.read_text(encoding="utf-8"))
+        summary = short_summary(text)
+        links, missed = self._publish(run, text)
+        posted = "".join(f"\n- {found['place']}: {found['link']}" for found in links) + "".join(f"\n- {place}: not posted, as no publisher is called {place.partition(':')[0].strip()}" for place in missed)
+        summary += f"\n\nPosted to:{posted}" if posted else ""
+        source, ticket = owner(self.source_for(run), run.key)
+        if attach := getattr(source, "attach", None):  # Jira's, as a comment there can't fold text away
+            try:
+                attach(ticket, report.name, text)
+            except STOPS as failed:
+                raise Park(f"Attaching {report.name} to {run.key} failed: {failed}. Retry posts it again.") from failed
+            body = f"{summary}\n\nThe whole report is in the attachment {report.name}."
+        else:
+            folded = text if len(text) <= REPORT_ROOM else f"{text[:REPORT_ROOM]}\n\n_Cut short here: the whole report is {report}._"
+            body = f"{summary}\n\n<details>\n<summary>The whole report</summary>\n\n{folded.strip()}\n\n</details>"
+        self._post(run, body)
+        self._move(run, "done")
+        self.source_for(run).finish(run.key)
+
+    def _publish(self, run: Run, text: str) -> tuple[list[dict[str, str]], list[str]]:
+        """Each place you confirmed, through the publisher it names, as `<publisher>: <where>`. links.json keeps what went, so a retry posts only the rest."""
+        files = self.store.files(run)
+        report = files / "published.md"  # the report as readers get it
+        report.write_text(text, encoding="utf-8")
+        kept = files / LINKS
+        links = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else []
+        places = (files / PLACES).read_text(encoding="utf-8").splitlines() if (files / PLACES).exists() else []
+        missed = []
+        for place in [p for p in places if p.strip() and p not in [found["place"] for found in links]]:
+            name, _, where = place.partition(":")
+            if (publisher := self.publishers.get(name.strip())) is None:
+                missed.append(place)
+                continue
+            try:
+                link = publish(self.tools, publisher, report, where.strip(), lambda reply: self.store.event(run, "spent", step="publish", **{k: v for k, v in reply.items() if k != "result"}))
+            except STOPS as failed:
+                raise Park(f"Publishing to {place} failed: {failed}. Retry tries it again, and what went out stays out.") from failed
+            links.append({"place": place, "publisher": name.strip(), "link": link})
+            kept.write_text(json.dumps(links, indent=2), encoding="utf-8")
+            self.store.event(run, "published", place=place, publisher=name.strip(), link=link)
+        return links, missed
 
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.

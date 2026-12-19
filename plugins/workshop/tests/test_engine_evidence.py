@@ -52,6 +52,15 @@ class AppEvidence(Case):
         self.assertIn(f"Captures from the app: 1 in {self.kept()}/captures", handed)
         self.assertIn("Not visible in the app: The API logs it.", handed)
 
+    def test_a_pdf_the_app_made_shows_with_its_pages(self):
+        pages = ("report.pdf", "report.pdf.page-1.png", "report.pdf.page-2.png")
+        run = self.to_evidence()
+        self.assertIn("named `<file>.page-<n>.png` from 1", self.tools.prompts[-1][1])
+        self.assertIn("`uvx --with pymupdf python`", self.tools.prompts[-1][1])
+        run = self.finish(run, said(f"| 1 | The button saves | shown | {', '.join(pages)} | a bar under the table |"), pages)
+        self.assertTrue(run.pr)
+        self.assertIn(f"Captures from the app: 0 screenshots, 1 file and 2 page images in {self.kept()}/captures", self.engine.handover(run))
+
     def test_not_shown_goes_back_to_the_builder_with_the_report(self):
         run = self.finish(self.to_evidence(), said(MISSING, "NOT_SHOWN"), ())
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))

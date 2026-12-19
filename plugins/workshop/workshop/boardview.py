@@ -367,6 +367,8 @@ def doing(run: Run) -> str:
         return "done" if run.deployed == "prod" else run.landed
     if run.landed or (run.status == "done" and not run.with_you and run.on_a_pr):
         return "done"
+    if run.analysing and run.status == "waiting" and run.current and run.current["kind"] == "gate":
+        return "review"  # a report to read, which waits its turn with the PRs to review
     if heading(run) == "Needs you":
         return "fix" if run.status == "parked" else "decide" if run.status == "waiting" or run.your_turn else "check"
     if run.deployed == "preprod" and run.status != "running":  # merged to the branch before prod, so it waits on a promotion, not on reviewers
@@ -379,6 +381,8 @@ def rank(word: str) -> int:
 
 
 def heading(run: Run) -> str:
+    if run.on_data and run.status == "waiting":
+        return HEADINGS["done"]
     return "Needs you" if run.with_you or run.your_turn else HEADINGS[run.status]
 
 
@@ -530,7 +534,7 @@ def waiting(runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[
 
 def full_pile(runs: list[Run], items: list[dict[str, Any]], limit: int) -> str:
     """Why no new work starts, if your pile has reached `max_waiting`. Agents make work faster than a person clears it."""
-    waiting = {r.pr or r.key for r in runs if not r.preparing and (r.status in ("parked", "waiting") or r.with_you)}
+    waiting = {r.pr or r.key for r in runs if not r.preparing and not r.on_data and (r.status in ("parked", "waiting") or r.with_you)}
     waiting |= {p["url"] for p in items if p["move"] == "you" and p["state"] != "draft"}
     return f"{len(waiting)} waiting on you" if 0 < limit <= len(waiting) else ""
 

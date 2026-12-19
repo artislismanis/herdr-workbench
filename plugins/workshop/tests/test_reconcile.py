@@ -495,17 +495,50 @@ class Restack(Reconcile):
         self.assertEqual((self.log(), self.cards()), ([], []))
         self.assertFalse(any(key in str(e) for e in self.store.history()))
 
+    def end(self, landed, since="2000-01-01T00:00:00Z"):
+        """The lower layer ends as the real code ends it, and the pass first ran at `since`."""
+        lower = self.store.load("repo", "DE-1")
+        lower.landed = landed
+        self.store.save(lower)
+        if landed == "closed":
+            self.store.event(lower, "landed", state="closed")
+        else:
+            self.store.event(lower, "dropped", reason="stopped")
+        reconcile.write_state(self.engine, {"since": since})
+
     def test_a_layer_closed_or_dropped_is_one_scope_entry_and_no_call(self):
         self.run_of("DE-2", below="DE-1")
         for landed in ("closed", "dropped"):
-            lower = self.store.load("repo", "DE-1")
-            lower.landed = landed
-            self.store.save(lower)
+            self.end(landed)
             self.look(DEVIATION)
             self.look(DEVIATION)
             self.assertEqual(self.log()[-1]["kind"], "scope")
             self.assertIn(f"was {landed}", self.log()[-1]["text"])
         self.assertEqual((self.tools.asked, len(self.log())), ([], 2))
+
+    def test_a_layer_closed_or_dropped_before_the_pass_began_gives_no_entry(self):
+        self.run_of("DE-2", below="DE-1")
+        for landed in ("closed", "dropped"):
+            self.end(landed, since="2999-01-01T00:00:00Z")
+            self.look(DEVIATION)
+            self.look(DEVIATION)
+        self.assertEqual((self.log(), self.tools.asked), ([], []))
+
+    def test_a_layer_closed_with_no_event_is_taken_as_closed_before_the_pass(self):
+        self.run_of("DE-2", below="DE-1")
+        lower = self.store.load("repo", "DE-1")
+        lower.landed = "closed"
+        self.store.save(lower)
+        self.look(DEVIATION)
+        self.assertEqual((self.log(), self.tools.asked), ([], []))
+
+    def test_the_newest_close_decides_for_a_layer_reopened_and_closed_again(self):
+        self.run_of("DE-2", below="DE-1")
+        old = {"at": "2000-01-01T00:00:00Z", "type": "landed", "repo": "repo", "key": "DE-1", "state": "closed"}
+        (self.store.root / "events.jsonl").write_text(json.dumps(old) + "\n", encoding="utf-8")  # closed before the pass, then reopened
+        self.end("closed", since="2000-06-01T00:00:00Z")  # closed again after it
+        self.look(DEVIATION)
+        self.assertEqual([e["kind"] for e in self.log()], ["scope"])
 
 
 class Ask(Case):

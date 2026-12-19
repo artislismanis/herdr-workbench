@@ -93,6 +93,12 @@ def advance_all(engine: Engine) -> None:
 def warm_tickets(engine: Engine) -> None:
     """The GitHub reads check_tickets makes, done before the lock so a tick holds it briefly. One that differs by then is read again live."""
     for run in engine.store.all():
+        if run.fixing and run.landed == "green" and run.pr:
+            try:
+                engine.tools.warm("pr_state", run.pr)
+            except STOPS:
+                pass
+            continue
         if run.status != "done" or not run.pr or run.landed or not engine.prod_due(run):
             continue
         try:
@@ -113,6 +119,8 @@ def check_tickets(engine: Engine) -> None:
             engine.advance(engine.unblock(run))
         elif run.status == "done" and run.pr and not run.landed:
             engine.land(run)
+        elif run.fixing and run.landed == "green" and run.pr:
+            engine.follow_green(run)
 
 def compare_due(engine: Engine, entry: dict[str, Any]) -> bool:
     return bool(entry["had"]) and engine.clock() - entry["at"] >= APPROVALS_AFTER

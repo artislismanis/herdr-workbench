@@ -1,0 +1,13 @@
+# A ticket labelled analysis: a report in the run's folder, posted to the ticket, which then moves to done. Its branch
+# is never pushed and no PR opens. A delivery runs it through profiles-analysis.toml, as ticket runs through profiles.toml.
+steps = ["tasks", "investigate", "write-up", "report-review", "approve"]
+
+[step.tasks]
+prompt = "analysis-tasks.md"
+
+# Your go on the report and where it goes. A no sends it back to write-up.
+[step.approve]
+report = "write-up"
+go = "Post it"
+change = "Say what to change"
+then.REJECTED = { goto = "write-up", max = 2, prompt = "revise-report.md" }

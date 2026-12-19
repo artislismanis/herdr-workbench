@@ -408,6 +408,7 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     # Edit rules cover every tool that writes a file, so Write still reaches the run's folder and not the checkout.
     deny = [worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else []
     deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
+    deny += step.get("deny", [])  # a connector's write tools, which a read-only step gets with the rest of the connector
     if deny:
         settings["permissions"] = {"deny": deny}
     if mark:

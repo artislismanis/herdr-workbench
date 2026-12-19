@@ -12,17 +12,18 @@ from typing import Any
 
 from . import cost
 from .engine_base import AFTER_MERGE_STEP, RESTACK_STEP
+from .findings import OUTCOMES
 from .learn import STOPPED
 from .pipeline import RISKS, SHIPPED, SIZES, blocks
 from .shell import ToolError, run
-from .stats import _by, _count, _drafted, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
+from .stats import _by, _count, _drafted, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
 from .usage import spent_at
 
 SPREAD = ("n", "median", "p90", "max")  # a figure's sample size, median, nearest-rank 90th percentile and largest
 FIELDS = {
     "schema", "exported", "since", "first_day", "last_day", "workshop_version", "claude_code_version",
     "models[].model", "models[].rounds",
-    "tickets.finished", "tickets.other_runs_finished", "tickets.unpriced", "tickets.cost_usd", "tickets.rounds", "tickets.minutes",
+    "tickets.finished", "tickets.other_runs_finished", "analysis.finished", "analysis.cost_usd", "tickets.unpriced", "tickets.cost_usd", "tickets.rounds", "tickets.minutes",
     "cells[].cell", "cells[].tickets", "cells[].cost_usd", "cells[].rounds", "cells[].minutes",
     "repos[].repo", "repos[].tickets", "repos[].cost_usd",
     "send_backs[].by", "send_backs[].count", "self_review_reworks",
@@ -32,17 +33,23 @@ FIELDS = {
     "splits.count", "splits.parts", "splits.spend_usd", "splits.wall_minutes", "splits.files_outside_plan",
     "shadow[].source", "shadow[].judged", "shadow[].matched", "shadow[].false_approvals", "shadow[].missed_savings", "shadow[].restacked", "shadow[].agreement",
     "prepare[].size", "prepare[].style", "prepare[].cost_usd", "prepare[].minutes",
+    "first_pass.tickets", "first_pass.first_pass", "first_pass.first_pass_machine",
+    *(f"findings.{table}[].{field}" for table, name in (("by_kind", "kind"), ("by_model", "model")) for field in (name, "total", *OUTCOMES, "fixed_share", "noise_share")),
+    *(f"scores[].{table}[].{field}" for table, name in (("by_repo", "repo"), ("by_model", "model"), ("by_week", "week")) for field in (name, "scored", "passed", "pass_share", "mean_score")),
+    "scores[].scorer",
     "acceptance_tests.rounds", "acceptance_tests.cost_usd", "acceptance_tests.proof_hidden_test_failed", "acceptance_tests.proof_other", "acceptance_tests.proof_not_recorded",
 }  # the dotted path of each field, `[]` for a list of records. A figure that is a spread has no fields under it in this list
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number
 NOT_A_TICKET = re.compile(r"(?:ci|conflict|reply|pr)-\d+|sweep-.+-\d{8}")  # runs on a PR, a review and a sweep also log `finished`, under the keys launch.py gives them
 WHAT = {"answer", "retry", "pass", "drop", "resume", "approve", "reject", "talk", "override", "restart", "self-review"}
-STEPS = {*blocks(), "lead", "score", "self-review", "handover", "size", "risk", AFTER_MERGE_STEP["id"], RESTACK_STEP["id"]}  # the last four are defined in code, not in a pipeline
+STEPS = {*blocks(), "lead", "score", "self-review", "handover", "size", "risk", "publish", AFTER_MERGE_STEP["id"], RESTACK_STEP["id"]}  # the last four and publish are defined in code, not in a pipeline
 SOURCES = {"ticket", *(path.stem.removeprefix("sweep-") for path in SHIPPED.glob("sweep-*.toml"))}
-CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {"none"}
+CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {f"analysis-{size}" for size in SIZES} | {"none"}
 MODELS = set(cost.RATES)
 STOP_KINDS = {kind for kind, _ in STOPPED} | {"other"}
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+WEEK = re.compile(r"\d{4}-W\d{2}")
+KINDS = {"blocking", "note", "needs you", "pre-existing"}
 STEPS |= {step for path in SHIPPED.glob("*.toml") for step in tomllib.loads(path.read_text(encoding="utf-8"))["steps"]}
 
 
@@ -97,13 +104,14 @@ def _read(pattern: str, *argv: str) -> str | None:
     return found[0] if found else None
 
 
-def _tickets(events: list[dict[str, Any]], numbers: dict[str, str], since: str) -> tuple[set[tuple[str, str]], int]:
-    """The ticket deliveries that finished in the window, and how many other runs did: on a PR, a review or a sweep."""
+def _tickets(events: list[dict[str, Any]], numbers: dict[str, str], since: str) -> tuple[set[tuple[str, str]], int, set[tuple[str, str]]]:
+    """The ticket deliveries that finished in the window, how many other runs did (on a PR, a review or a sweep), and the analysis runs, counted apart."""
     finished = {(e["repo"], e["key"]): e["at"][:10] for e in events if e["type"] == "finished" and e["repo"] in numbers}
     paid = {(e["repo"], e["key"]) for e in events if e["type"] == "spent" and not e.get("scorer")}  # a grade alone makes no ticket
     found = {run for run in finished.keys() & paid if finished[run] >= since}
-    tickets = {run for run in found if not NOT_A_TICKET.fullmatch(run[1])}
-    return tickets, len(found) - len(tickets)
+    analysis = found & analysed(events)
+    tickets = {run for run in found if not NOT_A_TICKET.fullmatch(run[1])} - analysis
+    return tickets, len(found) - len(tickets) - len(analysis), analysis
 
 
 def _listed(counts: dict[str, int], allowed: set[str], name: str, count: str = "count") -> list[dict[str, Any]]:
@@ -181,6 +189,31 @@ def _prepare(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
     return [{"size": size, "style": "drafted" if style else "talked", "cost_usd": spread(found[size, style][0]), "minutes": spread(found[size, style][1])} for size in SIZES for style in (True, False)]
 
 
+def _first_pass(events: list[dict[str, Any]], tickets: set[tuple[str, str]]) -> dict[str, int]:
+    """The first two lines of `stats`, over the tickets in the window only."""
+    mine = [e for e in events if (e["repo"], e["key"]) in tickets]
+    head, _, _ = _headline(mine, [e for e in mine if e["type"] == "spent"])
+    return {"tickets": len(tickets), "first_pass": head["first_pass"], "first_pass_machine": head["first_pass_machine"]}
+
+
+def _findings(inside: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Each name is made safe before the counts, so two names that both read `other` count as one row."""
+    found = [e | {"kind": word(e.get("kind"), KINDS), "model": word(e["model"], MODELS) if e.get("model") else ""} for e in inside if e["type"] == "finding"]
+    tables = _finding_figures(found)
+    return {table: [{name: row, **n} for row, n in tables[table].items()] for table, name in (("by_kind", "kind"), ("by_model", "model"))}
+
+
+def _scores(events: list[dict[str, Any]], inside: list[dict[str, Any]], numbers: dict[str, str]) -> list[dict[str, Any]]:
+    """A scorer's name is free text, so each is numbered from its first grade in the whole log, as repos are."""
+    names: dict[str, str] = {}
+    for e in events:
+        if e["type"] == "scored":
+            names.setdefault(str(e["scorer"]), f"scorer-{len(names) + 1}")
+    safe = [e | {"scorer": names[str(e["scorer"])], "repo": numbers.get(e["repo"], "other"), "step_model": word(e["step_model"], MODELS) if e.get("step_model") else "", "week": e["week"] if isinstance(e.get("week"), str) and WEEK.fullmatch(e["week"]) else "other"} for e in inside if e["type"] == "scored"]
+    columns = {"by_repo": "repo", "by_model": "model", "by_week": "week"}
+    return [{"scorer": scorer, **{table: [{columns[table]: row, **n} for row, n in rows.items()] for table, rows in tables.items()}} for scorer, tables in _score_figures(safe).items()]
+
+
 def _proof_send_backs(events: list[dict[str, Any]], since: str) -> Counter[str]:
     """The sends back by `proof`, by whether a hidden acceptance test failed. A `proof` event from before the count was recorded says nothing."""
     latest: dict[tuple[str, str], dict[str, Any]] = {}
@@ -204,7 +237,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
     inside = [e for e in events if e["at"][:10] >= since]
     spent = [e for e in events if e["type"] == "spent" and e["repo"] in numbers]
     by_ticket = _by(spent, _ticket_of)  # preparing a ticket is part of what it cost
-    tickets, other_runs = _tickets(events, numbers, since)
+    tickets, other_runs, analysis = _tickets(events, numbers, since)
     cells = {(e["repo"], e["key"]): word(e["cell"] or "none", CELLS) for e in events if e["type"] == "profiled"}  # the last one a run got
 
     def figures(runs: list[tuple[str, str]]) -> dict[str, Any]:
@@ -228,6 +261,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "claude_code_version": claude,
         "models": _listed(models, MODELS, "model", "rounds"),
         "tickets": {"finished": len(tickets), "other_runs_finished": other_runs, "unpriced": sum(_totals(by_ticket[f"{repo}/{key}"])["unpriced"] for repo, key in tickets), **figures(sorted(tickets))},
+        "analysis": {"finished": len(analysis), "cost_usd": figures(sorted(analysis))["cost_usd"]},
         "cells": [{"cell": cell, "tickets": len(runs), **figures(runs)} for cell in sorted({cells.get(run, "none") for run in tickets}) for runs in [sorted(run for run in tickets if cells.get(run, "none") == cell)]],
         "repos": [{"repo": name, "tickets": len(runs), "cost_usd": figures(runs)["cost_usd"]} for repo, name in numbers.items() for runs in [sorted(run for run in tickets if run[0] == repo)]],
         "send_backs": _listed(_senders(inside), STEPS | {"you"}, "by"),
@@ -238,6 +272,9 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "splits": _splits(events, inside, by_ticket),
         "shadow": _shadow(events, since),
         "prepare": _prepare(events, since),
+        "first_pass": _first_pass(events, tickets),
+        "findings": _findings(inside),
+        "scores": _scores(events, inside, numbers),
         "acceptance_tests": {
             "rounds": next((s["rounds"] for s in steps if s["step"] == "acceptance-tests"), 0),
             "cost_usd": next((s["cost_usd"] for s in steps if s["step"] == "acceptance-tests"), spread([])),

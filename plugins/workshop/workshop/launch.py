@@ -17,7 +17,7 @@ from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root
-from .profiles import RISK, cell_for, choose, floor_in, preparing, raise_to, where_of
+from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, EditableSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, bad_sources, failures, for_key, make_source
 from .store import SIZING, Run, Store
@@ -232,11 +232,24 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
+    analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
     try:
-        floor = floor_of(engine, cfg, name, key) if floor is None else floor
+        floor = "" if analysing else floor_of(engine, cfg, name, key) if floor is None else floor
     except BadFloor as bad:
         raise Park(f"{key}: {bad}") from bad
-    if "pipeline" in repo:
+    if analysing:
+        size, by = size_of(engine, cfg, name, key)
+        cell, settings, pipeline = analysis(size, path, name)
+        decided, budget = "workshop", settings.get("max_usd", 0.0)
+        for step in pipeline["steps"]:
+            if step["id"] != "investigate":
+                continue
+            if repo.get("analysis_mcp"):
+                step["mcp"] = list(repo["analysis_mcp"])
+            deny = [tool for server in step.get("mcp", []) for tool in repo.get("analysis_deny", {}).get(server, [])] + list(repo.get("analysis_deny_commands", []))
+            if deny:
+                step["deny"] = deny
+    elif "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:
         size, by = size_of(engine, cfg, name, key)
@@ -245,7 +258,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
-    if below is None and repo.get("stack") and (reason := source.guard(key)):
+    if below is None and repo.get("stack") and not analysing and (reason := source.guard(key)):
         below = stack_on(engine, repo, name, reason, key)
     base = below.branch if below else repo.get("base", "main")
     try:

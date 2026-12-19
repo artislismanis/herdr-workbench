@@ -36,4 +36,6 @@ Their go is the sign-off, and nothing reaches the ticket before it. When you say
 
 {queued}
 
+At any point they can ask to talk it through instead. `talk` starts the one talk over what and how, and `talk large` starts the talk over what's needed alone, for a draft that opens deep questions of design. Add any notes they gave to `{run}/annotations.md`. Then write `{run}/draft-plan.md` with a last line that is exactly `VERDICT: TALK` for `talk`, or `VERDICT: TALK_LARGE` for `talk large`, and stop. The talk starts from the draft and the notes, and nothing reaches the ticket until it ends in a yes.
+
 On their go, write `{run}/draft-plan.md`, then stop: workshop puts it on the ticket as soon as you finish, and this workspace closes. It is the draft as agreed, within the same limits, for the agent who'll build this alone, with each open question replaced by its answer. It has a line that is exactly `QUEUE:` and its place counting this ticket, so `QUEUE: 1` is first, or `QUEUE: hold` if it isn't going in yet, just before a last line that is exactly `VERDICT: READY`. Don't write that file before their go.
