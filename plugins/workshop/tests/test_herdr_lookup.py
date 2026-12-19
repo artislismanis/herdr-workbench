@@ -4,13 +4,15 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import shell, tools  # noqa: E402
+from workshop import shell, tick, tools  # noqa: E402
+from workshop.store import HERDR, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from fakes import Case, Unanswered  # noqa: E402
 
@@ -77,6 +79,63 @@ class PaneAgent(unittest.TestCase):
         with self.assertRaises(Unanswered):
             self.active(answer(0, "not json"))
 
+    def test_a_lookup_that_times_out_is_no_answer(self):
+        with mock.patch.object(tools, "herdr_run", side_effect=subprocess.TimeoutExpired("herdr", 10)), self.assertRaises(Unanswered):
+            Tools().pane_agent_active("wFV:p4")
+
+    def test_a_pane_error_about_one_pane_is_an_answer_and_silences_nothing(self):
+        tool = Tools()
+        with mock.patch.object(tools, "herdr_run", return_value=answer(1, "", '{"error":{"code":"pane_busy","message":"x"},"id":"cli:pane:get"}')), self.assertRaises(Unanswered):
+            tool.pane_agent_active("p")
+        self.assertEqual(tool.silent, "")
+
+
+class Silent(unittest.TestCase):
+    """A herdr that gives no answer costs a tick one lookup's wait, and the next tick asks in full."""
+
+    def test_an_agent_lookup_that_fails_every_try_is_the_whole_wait_and_no_server_is_the_same(self):
+        for failed in (subprocess.TimeoutExpired("herdr", 10), answer(1, "", NO_SERVER)):
+            with self.subTest(failed=failed):
+                tool = Tools()
+                with mock.patch.object(tools, "herdr_run", side_effect=[failed] * 50) as herdr, mock.patch.object(tools.time, "sleep") as slept:
+                    for name in ("a", "b", "c"):
+                        with self.assertRaises(Unanswered):
+                            tool.agent_status(name)
+                        with self.assertRaises(Unanswered):
+                            tool.pane_agent_active("p")
+                self.assertEqual((herdr.call_count, [c.args[0] for c in slept.call_args_list]), (tools.LOOKUP_TRIES, [1, 2]))
+                tool.begin_tick()  # the next tick asks again in full
+                with mock.patch.object(tools, "herdr_run", return_value=answer(0, LIVE)) as herdr:
+                    self.assertEqual(tool.agent_status("a"), "working")
+
+    def test_an_unreadable_answer_does_not_stop_other_agents_being_asked(self):
+        tool = Tools()
+        with mock.patch.object(tools, "herdr_run", side_effect=[answer(0, "not json")] * tools.LOOKUP_TRIES + [answer(0, LIVE)]), mock.patch.object(tools.time, "sleep"):
+            with self.assertRaises(Unanswered):
+                tool.agent_status("bad")
+            self.assertEqual(tool.agent_status("good"), "working")
+
+    def test_a_gone_agent_is_an_answer_and_silences_nothing(self):
+        tool = Tools()
+        with mock.patch.object(tools, "herdr_run", side_effect=[answer(1, "", NOT_FOUND), answer(0, LIVE)]):
+            self.assertEqual((tool.agent_status("a"), tool.agent_status("b")), ("gone", "working"))
+
+
+class Notice(unittest.TestCase):
+    def test_the_board_is_told_while_herdr_is_silent_and_not_after(self):
+        from workshop import tick
+        from workshop.store import HERDR, Store
+        import tempfile
+        engine = mock.Mock(store=Store(Path(tempfile.mkdtemp())), tools=Tools())
+        engine.tools.silent = "herdr agent get ran past 10 seconds"
+        tick.note_herdr(engine)
+        self.assertEqual(engine.store.read(HERDR), {"reason": "herdr agent get ran past 10 seconds"})
+        engine.tools.begin_tick()
+        tick.note_herdr(engine)  # a part of a tick that asked nothing leaves it
+        self.assertEqual(engine.store.read(HERDR), {"reason": "herdr agent get ran past 10 seconds"})
+        tick.note_herdr(engine, whole=True)
+        self.assertEqual(engine.store.read(HERDR), {"reason": ""})
+
 
 class Pinned(unittest.TestCase):
     """Whatever the caller's environment says, herdr is asked on the server the runs live on."""
@@ -110,6 +169,28 @@ class Pinned(unittest.TestCase):
         with mock.patch.object(tools.socket, "socket") as made:
             Tools()._to_top("w1")
         made.return_value.__enter__.return_value.connect.assert_called_once_with(self.pin)
+
+
+class Chosen(unittest.TestCase):
+    """The config's herdr_socket sets the server, whatever the caller's environment says."""
+
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": "/tmp/foreign.sock"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        chosen = mock.patch.object(shell, "SOCKET", "/run/named.sock")
+        chosen.start()
+        self.addCleanup(chosen.stop)
+
+    def test_a_lookup_a_pane_call_run_and_to_top_use_it(self):
+        with mock.patch.object(shell.subprocess, "run", return_value=answer(0, LIVE)) as ran:
+            Tools().agent_status("x")
+            Tools().close_pane("p1")
+            shell.run("herdr", "agent", "start", "x")
+        self.assertEqual([call.kwargs["env"]["HERDR_SOCKET_PATH"] for call in ran.call_args_list], ["/run/named.sock"] * 3)
+        with mock.patch.object(tools.socket, "socket") as made:
+            Tools()._to_top("w1")
+        made.return_value.__enter__.return_value.connect.assert_called_once_with("/run/named.sock")
 
 
 class Alive(Case):
@@ -192,6 +273,34 @@ class Alive(Case):
         self.tools.unanswered = {run.agent}
         run = self.engine.resume(run)
         self.assertEqual((run.status, run.phase), ("running", "prompted"))
+
+
+
+
+class Ticks(unittest.TestCase):
+    """advance_all over several runs: a silent herdr costs one lookup's wait, the board is told, and the next tick asks again."""
+
+    def test_a_tick_over_several_runs_with_herdr_silent_is_told_and_the_next_one_asks_again(self):
+        store, tool = Store(Path(tempfile.mkdtemp())), Tools()
+        runs = [mock.Mock(status="running") for _ in range(3)]
+        engine = mock.Mock(store=mock.Mock(all=lambda: runs), tools=tool)
+        engine.rework.side_effect = engine.answered_in_pane.side_effect = engine.answered_prompt.side_effect = lambda run: run
+
+        def advance(run):
+            with self.assertRaises(Unanswered):
+                tool.agent_status("a")
+
+        engine.advance.side_effect = advance
+        engine.store = store
+        engine.store.all = lambda: runs
+        with mock.patch.object(tools, "herdr_run", side_effect=subprocess.TimeoutExpired("herdr", 10)) as herdr, mock.patch.object(tools.time, "sleep"):
+            tick.advance_all(engine)
+            self.assertEqual(herdr.call_count, tools.LOOKUP_TRIES)
+            self.assertIn("ran past", store.read(HERDR).get("reason", ""))
+        engine.advance.side_effect = lambda run: tool.agent_status("a")
+        with mock.patch.object(tools, "herdr_run", return_value=answer(0, LIVE)) as herdr:
+            tick.advance_all(engine)
+        self.assertEqual((herdr.call_count, store.read(HERDR).get("reason", "")), (3, ""))
 
 
 if __name__ == "__main__":

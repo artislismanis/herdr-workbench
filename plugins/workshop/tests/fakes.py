@@ -299,6 +299,9 @@ class FakeTools:
     def scratchpads(self, work, files):
         return Tools().scratchpads(work, files)  # real, over transcripts a test writes
 
+    def scratchpads_in_use(self, files):
+        return Tools().scratchpads_in_use(files)
+
     def remove_scratchpad(self, where):
         process = Tools().remove_scratchpad(where)
         process and process.wait()
@@ -517,6 +520,11 @@ class FakeTools:
     def left_running(self, mark):
         self.marks.append(mark)
         return list(self.left.get(mark, []))
+
+    silent = ""
+
+    def begin_tick(self):
+        self.silent = ""
 
     def agent_status(self, name):
         if name in self.unanswered:

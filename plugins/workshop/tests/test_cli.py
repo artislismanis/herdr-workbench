@@ -946,6 +946,16 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("comment_prefix", err)
 
+    def test_herdr_socket_in_the_config_sets_the_server_and_a_non_path_is_refused(self):
+        with mock.patch.object(cli.shell, "SOCKET", ""):
+            self.config.write_text('herdr_socket = "/run/named.sock"\n[repos]\n', encoding="utf-8")
+            self.run_main("status")
+            self.assertEqual(cli.shell.SOCKET, "/run/named.sock")
+            self.config.write_text("herdr_socket = 3\n[repos]\n", encoding="utf-8")
+            code, err = self.run_main("status")
+            self.assertEqual(code, 1)
+            self.assertIn("herdr_socket", err)
+
     def test_a_max_usd_that_isnt_a_number_of_0_or_more_is_refused(self):
         for text in ('max_usd = "20"\n[repos]\n', "max_usd = true\n[repos]\n", "max_usd = -1\n[repos]\n", "max_usd = nan\n[repos]\n", '[repos.r]\npath = "/"\nmax_usd = "20"\n'):
             with self.subTest(text=text):

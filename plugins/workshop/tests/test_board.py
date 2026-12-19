@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.board import Board  # noqa: E402
 from workshop.boardview import FILE_NOTES, home_step, pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
-from workshop.store import Run, Store  # noqa: E402
+from workshop.store import HERDR, Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from board_fakes import PIPELINE, WIDE, event, joined, pr, run, texts  # noqa: E402
 
@@ -506,6 +506,25 @@ class WatchNote(unittest.TestCase):
 
     def test_a_pr_nothing_was_fixed_on_has_no_watch_section(self):
         self.assertFalse(any("Watch" in line for line in self.board(("7", {}))))
+
+class HerdrNotice(unittest.TestCase):
+    def status(self, reason):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = Store(Path(tmp.name))
+        store.write(HERDR, {"reason": reason})
+        engine = mock.Mock(store=store)
+        engine.throttle.hold_new.return_value = ""
+        engine.throttle.pace.return_value = {}
+        board = Board(engine, {"repos": {}}, lambda: 500.0)
+        board.runs, board.snapshot = [], {}
+        board.meter = mock.Mock(read=mock.Mock(return_value=None))
+        return board.status().text
+
+    def test_the_status_line_says_herdr_is_silent_until_it_answers(self):
+        self.assertIn("herdr isn't answering", self.status("herdr agent get ran past 10 seconds"))
+        self.assertNotIn("herdr isn't answering", self.status(""))
+
 
 class Operate(unittest.TestCase):
     def test_sweeps_say_when_they_ran_and_when_they_run_next(self):
