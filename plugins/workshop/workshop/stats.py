@@ -35,6 +35,9 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
     return lines
 
 
+TALKED = ("requirements", "design", "grill-plan")  # the talks a draft can turn into, or a later prepare runs
+
+
 def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
     """The tickets prepare-draft prepared, as its step is what ran."""
     return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == "draft-plan"}
@@ -53,12 +56,14 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
             rounds[ticket].append(e)
         elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
             blocked.add(ticket)
+    talked = {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in TALKED}
+    how = {t: ", drafted then talked" if t in talked else ", drafted" for t in drafted}
     lines = []
-    for size, draft in ((size, draft) for size in (*SIZES, "unsized") for draft in (False, True)):
-        if tickets := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), t in drafted) == (size, draft)]:
+    for size, kind in ((size, kind) for size in (*SIZES, "unsized") for kind in ("", ", drafted", ", drafted then talked")):
+        if tickets := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), how.get(t, "")) == (size, kind)]:
             spent = [e for t in tickets for e in rounds.get(t, [])]
             unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
-            lines.append(f"  {size}{', drafted' if draft else ''}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
+            lines.append(f"  {size}{kind}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
     return ["Prepare cost by size:", *lines] if lines else []
 
 
