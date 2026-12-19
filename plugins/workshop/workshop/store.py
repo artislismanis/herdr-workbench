@@ -77,6 +77,7 @@ class Run:
     noticed: list[str] = field(default_factory=list)  # what others did on the PR, once told
     preparing: bool = False  # a talk about a ticket, so it delivers nothing and writes only on your go
     your_turn: bool = False  # an interactive step's agent is waiting for you, as planned
+    on_data: bool = False  # its release steps or after-merge checks wait on data, so it waits with people until you answer
     told: str = ""  # the interactive step you've been told about
     environments: dict[str, str] = field(default_factory=dict)  # the repo's, branch to environment, if it names its own
     deployed: str = ""  # the furthest environment its PR has reached
