@@ -472,9 +472,14 @@ def figures(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
 
 
 def summary(events: Iterable[dict[str, Any]]) -> str:
+    """Every round of every attempt. After a restart, the attempt the budget measures is shown too, so the total doesn't read as an overrun."""
+    events = list(events)
     if not (found := figures(events))["rounds"]:
         return ""
-    return "\n".join(["Cost (API-equivalent USD):", *(line(e["step"], e) for e in found["rounds"]), line("Total", found["total"])])
+    lines = ["Cost (API-equivalent USD):", *(line(e["step"], e) for e in found["rounds"]), line("Total", found["total"])]
+    if len((attempt := figures(_since_claim(events)))["rounds"]) < len(found["rounds"]):
+        lines.append(line("This attempt (what the budget counts)", attempt["total"]))
+    return "\n".join(lines)
 
 
 def unread_sessions(work: Path, since: float) -> list[str]:

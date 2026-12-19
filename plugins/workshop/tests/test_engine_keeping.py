@@ -2089,6 +2089,22 @@ class Stacked(Case):
         self.assertIn("Rework round 1 has landed: implement done", self.tools.prompts[-1][1])
         self.assertFalse(self.engine.store.load("repo", "DE-1").reworked)
 
+    def test_a_rework_that_ends_in_a_restack_is_handed_over_again(self):
+        run = self.restacked()
+        self.tools.conflict = False
+        finished = lambda: sum(e["type"] == "finished" for e in self.engine.store.events(run))  # noqa: E731
+        reports, reloads, before = len(self.source.reports), len(self.tools.reloads), finished()
+        (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        run = self.engine.rework(run)
+        verdicts = {"ai-review": "VERDICT: PASS\n"}
+        while run.status == "running" and run.current and run.current["kind"] == "agent":
+            run = self.finish_agent(run, run.step_agent or run.agent, run.current["id"], verdicts.get(run.current["id"], "done"))
+        self.assertIn("Draft PR ready", self.source.reports[-1])
+        self.assertGreater(len(self.source.reports), reports)
+        self.assertGreater(len(self.tools.reloads), reloads)
+        self.assertEqual(finished(), before + 1)
+        self.assertIn("Workshop: DE-1 ready", " ".join(self.tools.notes))
+
     def test_a_pr_below_that_merged_mid_build_moves_it_before_its_pr_opens(self):
         run = self.start()
         self.below(merged_by="me")

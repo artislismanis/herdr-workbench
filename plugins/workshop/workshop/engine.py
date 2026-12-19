@@ -388,18 +388,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         return not run.on_a_pr or run.branch.startswith("workshop/")
 
     def _finish(self, run: Run) -> None:
-        if run.pr and run.pipeline["steps"][-1]["id"] == "restack":
+        if run.pr and run.pipeline["steps"][-1]["id"] == "restack" and not run.reworked:  # a rework round is handed over as any other
             run.status = "done"  # delivered before, so it goes back to waiting on its PR
             self.save(run)
             if not run.on_a_pr:
                 try:
                     self._keep_lead(run)  # the restack agent's settings are still in the file
-                    if run.reworked and self.tools.agent_status(run.agent) != "gone":
-                        self.tools.prompt(run.agent, self._reworked(run))
                 except STOPS as failed:
                     self.store.event(run, "check_failed", reason=str(failed))
-                run.reworked = False
-                self.save(run)
             return
         if run.merged_by and run.pipeline["steps"][-1]["id"].startswith("after-merge"):
             run.status = "done"  # the next tick follows the PR on to prod, as before the checks
