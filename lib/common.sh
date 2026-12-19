@@ -21,8 +21,10 @@ MODE=install
 DRIFT=0
 
 # Shared by both writers: report, or replace dst with the prepared tmp file.
+# A dst that is a link, such as a dotfiles manager's, is written through it.
 _apply() {
   local tmp="$1" dst="$2" mode="$3"
+  [ -L "$dst" ] && dst="$(readlink -f "$dst")"
   if [ -f "$dst" ] && cmp -s "$tmp" "$dst" && [ "$(stat -c %a "$dst")" = "$mode" ]; then
     rm -f "$tmp"
     skip "$dst up to date"
@@ -66,6 +68,20 @@ ensure_symlink() {
   esac
 }
 
+# _block_closed <begin> <end> <dst>: a begin marker with no end after it would
+# take everything below it as our block, so the install stops there instead.
+_block_closed() {
+  [ -f "$3" ] || return 0
+  awk -v b="$1" -v e="$2" '$0 == b { open = 1 } $0 == e { open = 0 } END { exit open }' "$3" ||
+    die "$3 has the line '$1' but no end marker '$2' after it; put that line back below our block"
+}
+
+# _outside_block <begin> <end> <dst>: dst without our block.
+_outside_block() {
+  [ -f "$3" ] || return 0
+  awk -v b="$1" -v e="$2" '$0 == b { skip = 1; next } $0 == e { skip = 0; next } !skip' "$3"
+}
+
 # ensure_top_block <marker> <src> <dst>: dst is shared with its owner. Keep our
 # block, delimited by marker lines, as the first thing in the file and leave
 # everything below it alone. First in the file because a TOML key after a
@@ -73,16 +89,15 @@ ensure_symlink() {
 ensure_top_block() {
   local marker="$1" src="$2" dst="$3" tmp mode=644
   local begin="# >>> $marker >>>" end="# <<< $marker <<<"
+  _block_closed "$begin" "$end" "$dst"
   tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
   {
     printf '%s\n' "$begin"
     cat "$src"
     printf '%s\n' "$end"
-    if [ -f "$dst" ]; then
-      awk -v b="$begin" -v e="$end" '$0 == b { skip = 1; next } $0 == e { skip = 0; next } !skip' "$dst"
-    fi
+    _outside_block "$begin" "$end" "$dst"
   } >"$tmp"
-  [ -f "$dst" ] && mode="$(stat -c %a "$dst")"
+  [ -f "$dst" ] && mode="$(stat -L -c %a "$dst")"
   _apply "$tmp" "$dst" "$mode"
 }
 
@@ -93,11 +108,10 @@ ensure_top_block() {
 ensure_bottom_block() {
   local marker="$1" src="$2" dst="$3" validate="${4:-}" tmp mode=644
   local begin="# >>> $marker >>>" end="# <<< $marker <<<"
+  _block_closed "$begin" "$end" "$dst"
   tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
   {
-    if [ -f "$dst" ]; then
-      awk -v b="$begin" -v e="$end" '$0 == b { skip = 1; next } $0 == e { skip = 0; next } !skip' "$dst"
-    fi
+    _outside_block "$begin" "$end" "$dst"
     printf '%s\n' "$begin"
     cat "$src"
     printf '%s\n' "$end"
@@ -106,6 +120,6 @@ ensure_bottom_block() {
     rm -f "$tmp"
     die "$dst would be invalid with our block; fix the settings above it (a table can't appear twice)."
   fi
-  [ -f "$dst" ] && mode="$(stat -c %a "$dst")"
+  [ -f "$dst" ] && mode="$(stat -L -c %a "$dst")"
   _apply "$tmp" "$dst" "$mode"
 }
