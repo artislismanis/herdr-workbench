@@ -11,7 +11,7 @@ from .engine_base import RETRY_AFTER
 from .pipeline import SECTIONS
 from .review import section
 from .shell import ToolError
-from .sources import HEADING, ORIGINAL, make_source, summary_of, wiki
+from .sources import HEADING, ORIGINAL_LINE, make_source, summary_of, wiki
 from .store import Run, now
 from .tools import UsageLimit
 
@@ -123,7 +123,7 @@ def run_of(engine: Engine, repo: str, key: str) -> Run | None:
     return engine.store.load(repo, name) if name else None
 
 
-DESIGN_SECTION = re.compile(rf"^{HEADING}Design[ \t]*$.*?(?=^{HEADING}(?:{'|'.join(s for s in SECTIONS if s != 'Design')}|{ORIGINAL})[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)  # the heading to the next one sign-off writes, as a numbered list or a code comment holds lines that look like headings
+DESIGN_SECTION = re.compile(rf"^{HEADING}Design[ \t]*$.*?(?=^{HEADING}(?:{'|'.join(s for s in SECTIONS if s != 'Design')})[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)  # the heading to the next one sign-off writes, or the end of the text above the original ticket
 
 
 def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: dict[str, Any], landed: str, original: bool = False) -> str:
@@ -137,7 +137,8 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
     text = text.replace("\r\n", "\n").split("\n## What the tickets before it agreed\n")[0]  # a web edit on GitHub hands the body back with CRLF
     if (design := record.get("design", "").strip()) and landed not in workstreams.below(record, f"{repo}/{key}"):
-        text = DESIGN_SECTION.sub("", text)  # sign-off writes the design under its own heading, which publish may have cut short
+        if original and (cut := ORIGINAL_LINE.search(text)):  # sign-off's design sits above the original ticket; a Design heading anyone else wrote stays whole
+            text = DESIGN_SECTION.sub("", text[:cut.start()], count=1) + text[cut.start():]
         text = text.replace(design, "").replace(wiki(design), "")  # on Jira the description holds the design in wiki markup
         if summary := summary_of(design):  # sign-off puts the design's summary on the ticket, after the full design is cut, as it is a part of it
             text = text.replace(summary, "").replace(wiki(summary), "")
