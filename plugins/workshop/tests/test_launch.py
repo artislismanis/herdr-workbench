@@ -35,6 +35,7 @@ class StackOn(unittest.TestCase):
         found = {run.key: run for run in runs}
         engine.store.exists.side_effect = lambda name, key: key in found
         engine.store.load.side_effect = lambda name, key: found[key]
+        engine.store.stacked_on.side_effect = lambda run: Store.stacked_on(engine.store, run)
         return cli.stack_on(engine, {"stack": True} if repo is None else repo, "r", reason)
 
     def layer(self, key, below="", **fields):
@@ -62,6 +63,9 @@ class StackOn(unittest.TestCase):
         self.assertIsNone(self.stack_on(chain))
         self.assertIsNotNone(self.stack_on(chain[1:], reason="blocked by DE-1."))
 
+    def test_run_files_below_each_other_in_a_loop_end_the_walk(self):
+        self.assertIsNotNone(self.stack_on([self.layer("DE-0", below="DE-1"), self.layer("DE-1", below="DE-0")]))
+
 class StartOnAStack(unittest.TestCase):
     """A start by hand stacks a blocked ticket as the tick does."""
 
@@ -71,6 +75,7 @@ class StartOnAStack(unittest.TestCase):
         below = cli.Run(repo="r", key="DE-0", repo_path="/x", base="main", pipeline={"steps": []}, branch="workshop/de-0", pr="u")
         engine.store.exists.side_effect = lambda name, key: key == "DE-0"
         engine.store.load.return_value = below
+        engine.store.stacked_on.return_value = []
         with cli_patch("make_source") as tickets, cli_patch("load"):
             tickets.return_value.guard.return_value = reason
             cli.begin(engine, {"repos": {"r": {"path": "/x", "stack": stack}}}, "r", "DE-1", **kwargs)

@@ -24,11 +24,14 @@ BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Backgroun
 
 def section(text: str, heading: str) -> list[str]:
     """The lines under a report's heading, subheadings included."""
+    lines = text.splitlines()
+    code = fenced(lines)
     found: list[str] = []
     depth = 0
-    for line in text.splitlines():
-        level = len(line) - len(line.lstrip("#"))
-        if level and not depth and line.lstrip("#").strip().lower() == heading:
+    for number, line in enumerate(lines):
+        mark = None if number in code else HEADING.match(line)
+        level = len(mark[1]) if mark else 0
+        if level and not depth and (mark[2] or "").lower() == heading:
             depth = level
         elif level and depth and level <= depth:
             depth = 0

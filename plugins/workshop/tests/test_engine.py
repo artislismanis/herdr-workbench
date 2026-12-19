@@ -354,6 +354,12 @@ class HappyPath(Case):
         self.assertEqual(self.source.finished, ["DE-1"])
         self.assertIn("Draft PR ready", self.source.reports[-1])
 
+    def test_a_finish_that_fails_parks_the_run(self):
+        run = self.to_verify()
+        with mock.patch.object(self.source, "finish", side_effect=OSError("disk full")):
+            run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(self.engine.store.load("repo", "DE-1").status, "parked")
+
     def test_the_brief_is_written_for_the_agents(self):
         self.start()
         self.assertIn("Body", (self.kept() / "brief.md").read_text(encoding="utf-8"))
@@ -526,6 +532,13 @@ class ClosedTicket(Case):
         self.assertEqual((run.status, run.landed), ("done", "dropped"))
         self.assertIn("Dropped. The ticket was closed.", self.source.reports[-1])
         self.assertEqual((self.tools.pushes, self.tools.created, self.tools.commits, acted(self.engine)), (0, 0, [], []))
+
+    def test_a_drop_that_fails_is_saved_parked(self):
+        run = self.to_verify()
+        self.source.is_closed = True
+        with mock.patch.object(self.engine, "_drop", side_effect=ToolError("herdr gave no answer")):
+            run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(self.engine.store.load("repo", "DE-1").status, "parked")
 
     def test_a_running_step_isnt_interrupted(self):
         run = self.start()

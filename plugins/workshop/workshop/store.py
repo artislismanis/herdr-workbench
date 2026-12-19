@@ -215,6 +215,14 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def write_json(path: Path, data: dict[str, Any]) -> None:
+    # Renamed into place, so a crash or a reader never sees half a file.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(data, out, indent=2)
+    os.replace(tmp, path)
+
+
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -233,21 +241,15 @@ class Store:
         return self.path(repo, key).exists()
 
     def save(self, run: Run) -> None:
-        self._replace(self.path(run.repo, run.key), asdict(run))
+        write_json(self.path(run.repo, run.key), asdict(run))
 
     def write(self, name: str, data: dict[str, Any]) -> None:
-        self._replace(self.root / name, data)
+        write_json(self.root / name, data)
 
     def read(self, name: str) -> dict[str, Any]:
         path = self.root / name
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
-    def _replace(self, path: Path, data: dict[str, Any]) -> None:
-        # Renamed into place, so a crash or a reader never sees half a file.
-        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump(data, out, indent=2)
-        os.replace(tmp, path)
 
     def load(self, repo: str, key: str) -> Run:
         return run_from(self.path(repo, key).read_text(encoding="utf-8"))
