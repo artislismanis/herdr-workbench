@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
+from . import hidden
 from .backlog import SNAPSHOT
 from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, waiting, watch_notes, wrapped
 from .cost import transcripts
@@ -20,6 +21,7 @@ from .lead import left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .engine_base import MERGES, MERGING, listed_prs, merge_heads
 from .pipeline import RISKS
+from .where import WHERE
 from .prs import FAILING
 from .review import decisions
 from .shell import ToolError
@@ -67,6 +69,7 @@ TALK = "talk"
 SIZE = "size"  # the command that reads a ticket's size before it's asked
 CHOOSE_REPO = "choose-repo"  # stays on the board: its answer leads to the next question
 CHOOSE_SIZE = "choose-size"  # so does this one, as the risk is asked next
+CHOOSE_STEP = "choose-step"  # and this one, asked after your change at a gate, which it then sends
 RENEWED = ("re-review", "new commits")
 ENTERS = (10, 13, curses.KEY_ENTER)
 BACKSPACES = (8, 127, curses.KEY_BACKSPACE)
@@ -188,7 +191,7 @@ class Board:
         return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
     def reports(self, run: Run) -> tuple[str, ...]:
-        found = [p for p in self.store.files(run).iterdir() if p.suffix in (".md", ".json") and not p.name.startswith("prompt-")]
+        found = [p for p in self.store.files(run).iterdir() if p.suffix in (".md", ".json") and not p.name.startswith("prompt-") and p.name != WHERE]
         return tuple(str(p) for p in sorted(found, key=lambda p: p.stat().st_mtime, reverse=True))
 
     def panelled(self, width: int) -> bool:
@@ -245,7 +248,7 @@ class Board:
         now, files = time.time(), self.store.files(run)
         try:
             if step["kind"] in ("command", "proof"):
-                report = files / (f"{run.phase}.log" if step["kind"] == "proof" else files_name(step))
+                report = hidden.command_file(files, run.phase, "log") if run.phase.startswith("proof-") else files / files_name(step)
                 lines = [line for line in report.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
                 return pulse("command", now, report.stat().st_mtime, tuple(clean(line) for line in lines[-3:]), width=width - 8)
             if step["kind"] == "ci":
@@ -665,6 +668,18 @@ class Board:
         if waiting := next((r for r in self.runs if self.run_actions(r).get(ANSWER)), None):
             self.picked = (waiting.repo, waiting.key)
 
+    def step_ask(self, run: Run, note: str) -> Ask | None:
+        """Which step a change typed at a gate goes back to, asked where the gate sends it somewhere and there's another step to choose."""
+        step = run.current or {}
+        if run.status != "waiting" or step.get("kind") not in ("gate", "ci") or step.get("proposals"):
+            return None
+        usual = step.get("then", {}).get("FAILED" if step["kind"] == "ci" else "REJECTED", {}).get("goto", "")
+        others = [target for target in self.engine.targets(run) if target != usual] if usual else []
+        if not others:
+            return None
+        options = ((f"{usual}, as usual", CHOOSE_STEP, ""), *((target, CHOOSE_STEP, target) for target in others))
+        return Ask(run.key, "Send it back to which step?", (), options, "", CHOOSE_STEP, flags=(note,))
+
     def ask_size(self, asked: str) -> None:
         """What the size command found. A ticket past new has nothing to ask, so it's prepared at once."""
         entry = self.store.read(SIZING).get(asked)
@@ -731,7 +746,10 @@ class Board:
         if asking is None:
             return
         if key == ESCAPE:
-            self.drafts[asking.key + asking.command] = self.typed
+            if asking.command == CHOOSE_STEP:  # your words go back into the card they were typed in
+                self.drafts[asking.key + "reject"] = asking.flags[0]
+            else:
+                self.drafts[asking.key + asking.command] = self.typed
             if self.series:
                 self.paused[asking.key] = (asking, self.queue, self.given)
             self.asking, self.series = None, False
@@ -757,8 +775,15 @@ class Board:
                         return
                     notes = [note for note in self.given if note]
                     command, words = (asking.command, "\n".join(notes)) if notes else (command, "")
-                self.asking, self.series = None, False
                 run = next((r for r in self.runs if r.key == asking.key), None)
+                flags = asking.flags
+                if command == CHOOSE_STEP:  # the options' words are the step, empty for the gate's own
+                    command, words, flags = "reject", asking.flags[0], ("--to", words) if words else ()
+                elif command == "reject" and (typing or self.series) and run and (card := self.step_ask(run, words)):
+                    self.series = False
+                    self.begin_note(card)
+                    return
+                self.asking, self.series = None, False
                 if command == "merge-listed" and run and not set(self.listed_heads(run)) <= set(asking.context):
                     self.say("The PRs listed changed since this card opened. Open it again.")
                     return
@@ -768,7 +793,7 @@ class Board:
                 words = f"{asking.within}/{words}" if asking.within else words
                 if command == SIZE:
                     self.sizing.append(words)
-                self.send(*filter(None, (command, asking.key, *asking.flags, words)))
+                self.send(*filter(None, (command, asking.key, *flags, words)))
         elif key in (curses.KEY_UP, curses.KEY_DOWN):
             self.choice = max(0, min(self.choice + (1 if key == curses.KEY_DOWN else -1), len(asking.options) - (not asking.typed)))
         elif key in BACKSPACES:

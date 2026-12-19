@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -13,12 +14,14 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead  # noqa: E402
+from workshop import findings as findings_ledger, lead, profiles  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
+from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
-from workshop.engine import PREFIX, Engine, Park  # noqa: E402
+from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
+from workshop.engine_base import SETTINGS  # noqa: E402
 from workshop.cost import figures  # noqa: E402
-from workshop.pipeline import load, prompt_text  # noqa: E402
+from workshop.pipeline import blocks, load, prompt_text  # noqa: E402
 from workshop.review import findings  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, PullRequestSource, Ticket  # noqa: E402
@@ -706,6 +709,120 @@ class ReviewKinds(unittest.TestCase):
         self.built()
         self.assertEqual((self.files() / "notes-3.json").read_text(), "[]\n")
 
+class SecurityFindings(unittest.TestCase):
+    """ai-review and then security, as a medium cell runs them. Both number from F1."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+        by = {s["id"]: s for s in profiles.build("S-medium", profiles.shipped()["S-medium"])["steps"]}
+        self.security = by["security"]
+        pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"]]}
+        self.run = self.engine.start("r", "1", self.root, "main", pipeline, self.source)
+
+    def files(self):
+        return self.engine.store.files(self.run)
+
+    def finish(self, step, text):
+        (self.files() / f"{step}.md").write_text(text)
+        self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
+        self.run = self.engine.advance(self.run)
+
+    def to_security(self, ai_review="## Findings\n"):
+        self.finish("implement", "Done\n")
+        self.finish("ai-review", f"{ai_review}\nVERDICT: PASS\n")
+
+    def ledger(self):
+        return json.loads((self.files() / "findings.json").read_text())
+
+    def test_only_workshops_security_step_has_its_findings_handled(self):
+        self.assertTrue(_sorts_findings({"id": "security"} | blocks()["security"]))
+        self.assertFalse(_sorts_findings({"id": "security"} | blocks()["security"] | {"own": True}))
+        self.assertFalse(_sorts_findings({"id": "audit", "kind": "agent", "prompt": "security.md", "verdict": ["PASS", "CHANGES_NEEDED"]}))
+
+    def test_a_verdict_the_findings_dont_call_for_never_asks_for_needs_you(self):
+        for kind, wanted in (("note", "PASS"), ("needs you", "CHANGES_NEEDED")):
+            with self.subTest(kind):
+                self.setUp()
+                self.to_security()
+                self.finish("security", f"## Findings\n\n### F1 {kind}: A name\n\nVERDICT: {'CHANGES_NEEDED' if kind == 'note' else 'PASS'}\n")
+                told = self.tools.prompts[-1][1]
+                self.assertIn(f"call for `VERDICT: {wanted}`", told)
+                self.assertNotIn("NEEDS_YOU", told)
+
+    def test_each_reviewers_f1_is_its_own_and_settles_on_its_own(self):
+        self.tools.replies = ["F1 | KEEP | real"]
+        self.to_security("## Findings\n\n### F1 note: A name\n")
+        self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual({k: (e["step"], e["id"], e["outcome"]) for k, e in self.ledger().items()}, {"F1": ("ai-review", "F1", "accepted"), "security:F1": ("security", "F1", "")})
+        self.finish("implement", "Done\n")
+        self.finish("ai-review", "## Findings\n\n## Addressed\n\n- F1 fixed: not security's\n\nVERDICT: PASS\n")
+        self.assertEqual(self.ledger()["security:F1"]["outcome"], "")
+        self.finish("security", "## Findings\n\n## Addressed\n\n- F1 fixed: it's quoted now\n\nVERDICT: PASS\n")
+        entry = self.ledger()["security:F1"]
+        self.assertEqual((entry["outcome"], entry["reason"]), ("fixed", "it's quoted now"))
+        self.assertEqual([(e["step"], e["id"]) for e in self.engine.store.events(self.run) if e["type"] == "finding"], [("ai-review", "F1"), ("security", "F1")])
+
+    def test_settling_one_reviewers_findings_leaves_the_others_open(self):
+        one = {"id": "F1", "kind": "blocking", "summary": "x"}
+        known = {}
+        for step in ("ai-review", "security"):
+            findings_ledger.take(known, step, 1, "", "tree", [one], {}, {}, [])
+        findings_ledger.finish(known, "passed", "", step="ai-review")
+        self.assertEqual([e["step"] for e in findings_ledger.unlogged(known)], ["ai-review"])
+        self.assertEqual(known["security:F1"]["outcome"], "")
+
+    def test_a_ledger_written_with_bare_ids_still_matches_ai_reviews(self):
+        known = {"F1": {"id": "F1", "kind": "blocking", "summary": "x", "files": [], "step": "ai-review", "round": 1, "model": "", "outcome": "", "reason": "", "settled": 0, "tree": "", "logged": False}}
+        findings_ledger.take(known, "ai-review", 2, "", "tree", [], {}, {"F1": ("fixed", "done")}, [])
+        self.assertEqual((list(known), known["F1"]["outcome"]), (["F1"], "fixed"))
+
+    def test_what_the_check_drops_from_security_is_kept_apart(self):
+        self.tools.replies = ["F1 | DROP | a.py:40 already quotes it"]
+        self.to_security()
+        (self.files() / "checked.json").write_text("[]")
+        self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual([d["id"] for d in json.loads((self.files() / "security-checked.json").read_text())], ["F1"])
+        self.assertEqual((self.files() / "checked.json").read_text(), "[]")
+        self.assertIn(str(self.files() / "security-notes.json"), self.tools.prompts[-1][1])
+        self.finish("security", "## Findings\n\nVERDICT: PASS\n")
+        self.assertEqual(self.ledger()["security:F1"]["outcome"], "dropped")
+
+    def test_hunk_gets_both_reviewers_notes_and_a_rework_clears_both(self):
+        self.finish("implement", "Done\n")
+        (self.files() / "notes.json").write_text('[{"file": "a.py", "line": 1, "note": "mine"}]')
+        self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
+        (self.files() / "security-notes.json").write_text('[{"file": "a.py", "line": 1, "note": "note: quoting"}, {"file": "a.py", "line": 1, "note": "security: already marked"}]')
+        self.finish("security", "## Findings\n\nVERDICT: PASS\n")
+        self.run = replace(self.run, pr="https://github.com/o/r/pull/1")
+        self.engine.review(self.run)
+        self.assertEqual([n["summary"] for n in self.tools.review_notes], ["mine", "security: note: quoting", "security: already marked"])
+        (self.files() / "rework.md").write_text("Change it.\n")
+        self.run = self.engine.rework(self.run)
+        self.assertEqual([(self.files() / n).read_text() for n in ("notes.json", "security-notes.json")], ["[]\n", "[]\n"])
+
+    def test_the_board_lists_securitys_files_under_its_step(self):
+        for name in ("security-notes.json", "security-notes-1.json", "security-checked.json"):
+            self.assertEqual(home_step(str(self.files() / name), self.run, []), 2, name)
+
+    def test_securitys_earlier_notes_are_kept_for_a_round_that_stopped(self):
+        self.tools.replies = ["F1 | KEEP | real"]
+        self.to_security()
+        (self.files() / "security-notes.json").write_text('[{"file": "a.py", "line": 1, "note": "first"}]')
+        self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish("implement", "Done\n")
+        self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
+        self.assertFalse((self.files() / "security-notes.json").exists())
+        self.engine.review(replace(self.run, pr="https://github.com/o/r/pull/1"))
+        self.assertEqual([n["summary"] for n in self.tools.review_notes], ["security: first"])
+
+    def test_the_handover_lists_what_security_sent_nothing_back_for_after_the_reviews(self):
+        self.to_security("## Findings\n\n## Handover\n\n- Built it.\n- Recommendation: approve\n")
+        self.finish("security", "## Findings\n\n### F2 pre-existing: An old hole\n### F3 note: A weak default\n\nVERDICT: PASS\n")
+        self.assertEqual(self.engine.handover(self.run, []), "- Built it.\n- Recommendation: approve\n- security F2 pre-existing (candidate follow-up): An old hole\n- security F3 note: A weak default")
+
+
 class Replies(unittest.TestCase):
     URL = "https://example.test/o/r/pull/7"
 
@@ -721,6 +838,17 @@ class Replies(unittest.TestCase):
 
     def start(self, restart=False, commands=None):
         return self.engine.start("r", "reply-7", self.root, "main", load("reply"), self.source, restart=restart, commands=commands, pr=self.URL, replying=True)
+
+    def test_a_checkout_shared_with_the_delivery_and_removed_is_made_again(self):
+        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=load("reply"), worktree=str(self.tools.work), branch="their-branch", pr=self.URL, status="done"))
+        self.tools.work.mkdir()
+        run = self.start()
+        shutil.rmtree(self.tools.work)
+        self.tools.statuses[run.agent] = "gone"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, run.worktree), ("running", "prompted", str(self.tools.work)), run.reason)
+        self.assertTrue(self.tools.work.is_dir())
+        self.assertEqual([e["path"] for e in self.engine.store.history() if e["type"] == "worktree_gone"], [str(self.tools.work)])
 
     def test_a_second_reply_keeps_what_people_said_the_first_time(self):
         self.finished()
@@ -787,6 +915,39 @@ class Replies(unittest.TestCase):
         run = self.qa_ends(run, 0)
         self.assertEqual(run.status, "done")
         self.assertEqual(self.prompted("ai-review"), [])
+
+    def test_leaving_a_reply_on_a_delivered_pr_leaves_the_deliverys_checkout(self):
+        work = str(self.tools.work)
+        delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=work, pane="w1:p1", agent="ws-7", branch="their-branch", pr=self.URL, status="done")
+        self.engine.store.save(delivery)
+        run = self.finished()
+        self.engine.store.write(SETTINGS, {work: {"before": "mine", "wrote": None}})
+        run.step_pane, run.step_agent = "p3", "ws-reply-7-b"
+        close, seen = self.tools.close_pane, []
+        self.tools.close_pane = lambda pane: (seen.append((self.engine.store.load("r", "reply-7").worktree, self.tools.pointed[-1])), close(pane))
+        self.engine.leave(run)
+        self.assertEqual(seen[0], ("", "w1:p1"))  # a close can end the popup this runs in, so the rest is done by then
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.tools.closed), ([], [], ["p3", "p2"]))
+        self.assertEqual(self.engine.store.load("r", "7").worktree, work)
+        self.assertIn(work, self.engine.store.read(SETTINGS))
+        left = self.engine.store.load("r", "reply-7")
+        self.assertEqual((left.worktree, left.pane, left.agent, left.step_pane, left.step_agent), ("", "", "", "", ""))
+
+    def test_leaving_a_reply_beside_a_live_fix_hands_the_checkout_back_to_the_delivery(self):
+        work = str(self.tools.work)
+        fields = dict(repo="r", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=work, pr=self.URL)
+        self.engine.store.save(Run(key="conflict-7", pane="w1:p3", fixing=True, **fields))
+        self.engine.store.save(Run(key="tidy-logs", pane="w1:p1", status="done", **fields))  # the store lists it after the fix
+        self.engine.leave(self.finished())
+        self.assertEqual(self.tools.pointed[-1], "w1:p1")
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces, self.tools.closed), ([], [], ["p2"]))
+
+    def test_leaving_a_reply_on_a_pr_with_no_delivery_takes_everything(self):
+        run = self.finished()
+        self.engine.leave(run)
+        self.assertEqual((self.tools.removed, self.tools.closed_workspaces), ([self.tools.work], ["p1"]))
+        left = self.engine.store.load("r", "reply-7")
+        self.assertEqual((left.worktree, left.pane, left.agent), ("", "", ""))
 
     def test_a_small_fix_that_fails_the_checks_is_fixed_and_keeps_its_replies(self):
         run = self.qa_ends(self.finished(verdict="FIXED", commands={"qa": "make test"}), 1)
@@ -1209,6 +1370,15 @@ class Review(Case):
             raise ToolError("hunk didn't open a review.")
 
         self.tools.open_review = fails
+        run = self.finished()
+        self.assertEqual(run.status, "done")
+        self.assertIn("review_failed", [e["type"] for e in self.engine.store.events(run)])
+
+    def test_an_agent_that_cant_start_at_the_handover_leaves_the_run_delivered(self):
+        def blocked(run):
+            raise Park("tasks is blocked at Claude Code's trust prompt")
+
+        self.engine._brief_lead = blocked
         run = self.finished()
         self.assertEqual(run.status, "done")
         self.assertIn("review_failed", [e["type"] for e in self.engine.store.events(run)])

@@ -81,18 +81,16 @@ class FinishMerges(unittest.TestCase):
 
     def test_a_check_that_never_starts_on_the_update_stops_holding_the_merge(self):
         self.approved_with_evals()
-        self.now = 1000.0 + 299
+        self.now = 1000.0 + CI_SETTLE - 1
         self.assertIn(self.URL, self.finish())
         self.tools.merge.assert_not_called()
-        self.now = 1000.0 + 300
+        self.now = 1000.0 + CI_SETTLE
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
 
-    def test_a_check_that_starts_late_is_waited_for(self):
+    def test_a_check_that_has_started_holds_the_merge_past_the_settle_time(self):
         self.approved_with_evals()
-        self.now = 1000.0 + 200
-        self.assertIn(self.URL, self.finish())
-        for now in (1000.0 + 250, 1000.0 + 400):
+        for now in (1000.0 + CI_SETTLE, 1000.0 + 400):
             self.checks, self.now = self.evals("IN_PROGRESS"), now
             self.assertIn(self.URL, self.finish())
         self.tools.merge.assert_not_called()
@@ -312,6 +310,7 @@ class Filling(unittest.TestCase):
         source.ready.return_value = ready
         source.guard.return_value = ""
         source.held.return_value = []
+        source.body.return_value = ""
         with (
             cli_patch("read_limits"),
             cli_patch("advance_all"),
@@ -323,7 +322,7 @@ class Filling(unittest.TestCase):
             cli_patch("make_source", return_value=source),
             mock.patch("workshop.tick.ticket_pipeline"),
             cli_patch("running", side_effect=lambda _: started),
-            cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None: started.append(key)),
+            cli_patch("begin", side_effect=lambda _e, _c, _n, key, below=None, **_: started.append(key)),
         ):
             cli.tick(engine, {"repos": repos or {"r": {}}, "max_active": max_active, "max_waiting": max_waiting})
         return started
@@ -347,6 +346,7 @@ class Filling(unittest.TestCase):
         source.ready.return_value = ["1", "2"]
         source.guard.return_value = ""
         source.held.return_value = []
+        source.body.return_value, source.labels.return_value = "", []
         repos = {name: {"path": str(tmp / name)} for name in ("broken", "fine")}
         printed, skipped = io.StringIO(), {}
         with (
@@ -366,8 +366,38 @@ class Filling(unittest.TestCase):
         self.assertEqual(list(skipped), ["broken/1", "broken/2"])
         self.assertEqual(skipped["broken/1"], said[0].removeprefix("broken: nothing starts here, "))
 
+    def test_a_floor_that_isnt_a_cell_holds_its_ticket_and_the_next_one_starts(self):
+        engine = mock.Mock()
+        engine.store.all.return_value = []
+        engine.store.read.return_value = {}
+        engine.store.exists.return_value = False
+        engine.store.sized.return_value = "S"
+        engine.store.rated.return_value = "low"
+        engine.in_order.side_effect = lambda repo, keys: keys
+        engine.throttle.hold_new.return_value = ""
+        source = mock.Mock()
+        source.ready.return_value = ["1", "2", "3"]
+        source.guard.return_value = ""
+        source.held.return_value = []
+        # 2's floor reaches a cell the repo broke, which its size alone never would.
+        source.labels.return_value = []
+        source.body.side_effect = {"1": "profile-floor: XL-high", "2": "profile-floor: M-medium", "3": "Fine."}.get
+        skipped, printed = {}, io.StringIO()
+        with (
+            cli_patch("make_source", return_value=source),
+            cli_patch("running", return_value=[]),
+            cli_patch("save_skipped", side_effect=skipped.update),
+            contextlib.redirect_stdout(printed),
+        ):
+            cli.start_ready(engine, {"repos": {"r": {"path": "/x", "profiles": {"M-medium": {"rounds": 0}}}}, "max_active": 9})
+        self.assertEqual([c.args[:2] for c in engine.start.call_args_list], [("r", "3")])
+        self.assertEqual(list(skipped), ["r/1", "r/2"])
+        self.assertIn("'profile-floor: XL-high' names no cell: they are S-low", skipped["r/1"])
+        self.assertIn("profile-floor M-medium: profiles.M-medium: rounds", skipped["r/2"])
+        self.assertEqual(printed.getvalue().splitlines(), ["r: starting 3"])
+
     def test_a_full_pile_starts_nothing_until_it_clears(self):
-        stopped = mock.Mock(status="parked", pr="u", preparing=False)
+        stopped = mock.Mock(status="parked", pr="u", preparing=False, on_data=False)
         self.assertEqual(self.tick(["1"], max_waiting=1, pile=[stopped]), [])
         self.assertEqual(self.tick(["1"], max_waiting=2, pile=[stopped]), ["1"])
 
@@ -414,6 +444,15 @@ class CheckingTickets(unittest.TestCase):
         cli.check_tickets(engine)
         engine.unblock.assert_not_called()
         self.assertEqual(engine.land.call_count, 1)
+
+    def test_a_green_fix_is_followed_until_its_pr_ends(self):
+        store = Store(Path(tempfile.mkdtemp()))
+        for key, landed in (("ci-7", "green"), ("ci-8", "merged")):
+            store.save(cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status="done", fixing=True, landed=landed))
+        engine = mock.Mock(store=store)
+        cli.check_tickets(engine)
+        self.assertEqual([c.args[0].key for c in engine.follow_green.call_args_list], ["ci-7"])
+        engine.land.assert_not_called()
 
 class Watching(unittest.TestCase):
     URL = "https://github.com/o/r/pull/7"
@@ -939,9 +978,10 @@ class FailedStarts(unittest.TestCase):
         def source(name, *_):
             made = mock.Mock()
             made.ready.return_value, made.guard.return_value, made.held.return_value = self.ready[name], "", []
+            made.body.return_value = "Fine."
             return made
 
-        def begin(_engine, _cfg, name, key, below=None):
+        def begin(_engine, _cfg, name, key, below=None, floor=""):
             if error := self.errors.get(f"{name}/{key}"):
                 raise error
             self.started.append(f"{name}/{key}")
@@ -975,6 +1015,7 @@ class FailedStarts(unittest.TestCase):
         self.engine.store.event = mock.Mock()  # start is a stand-in, so there's no run to log
         source = mock.Mock()
         source.ready.return_value, source.guard.return_value, source.held.return_value = ["1", "2"], "", []
+        source.body.return_value, source.labels.return_value = "Fine.", []
         cfg = {"repos": {"r": {"path": str(self.root), "profiles": {"S-low": cell}}}, "max_active": 9}
         with cli_patch_multiple(make_source=mock.Mock(return_value=source), save_skipped=mock.Mock(side_effect=self.skipped.update), running=mock.Mock(return_value=[])), contextlib.redirect_stdout(io.StringIO()):
             cli.start_ready(self.engine, cfg)

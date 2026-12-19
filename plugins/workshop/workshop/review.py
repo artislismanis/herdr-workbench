@@ -37,6 +37,11 @@ def section(text: str, heading: str) -> list[str]:
     return found
 
 
+def proposed_places(text: str) -> list[str]:
+    """The places a report's `## Where this goes` section lists, one a bullet."""
+    return [line.strip()[2:].strip() for line in section(text, "where this goes") if line.strip()[:2] in ("- ", "* ", "+ ") and line.strip()[2:].strip()]
+
+
 def risk_view(text: str) -> dict[str, Any] | None:
     """The reviewer's rating of a change it passed. It writes this by hand, so anything missing or odd means no rating. `safe` is empty when part of the change falls in no safe category."""
     verdicts = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)

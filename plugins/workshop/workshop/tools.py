@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
@@ -23,9 +24,9 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, leaks, prs
-from .pipeline import SUBAGENT_MODEL
-from .shell import ToolError, run, run_json, unresolved, write_private
+from . import cost, hidden, leaks, prs, system, workstreams
+from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
+from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 
 BOARD = "workshop"  # the board's workspace
@@ -322,11 +323,61 @@ def permission_mode() -> str:
     return claude_settings().get("permissions", {}).get("defaultMode") or "default"
 
 
+def _spellings(path: Path) -> list[str]:
+    """A path as a command might write it."""
+    home = Path.home()
+    return [str(path), *(f"{start}/{path.relative_to(home)}" for start in ("~", "$HOME") if path.is_relative_to(home))]
+
+
+def _bash_writes(target: str, folder: bool) -> list[str]:
+    """The usual ways a command writes to a file, or under a folder. A copy out of the folder counts too when a flag comes before the source, as a rule can't tell which argument is the target."""
+    under = f"{target}/" if folder else target
+    quotes = ("", '"', "'")
+    return [
+        *(f"Bash(*>{space}{quote}{under}*)" for space in ("", " ") for quote in quotes),
+        *(f"Bash({verb} *{under}*)" for verb in ("tee", "mv", "rm", "truncate")),
+        *(f"Bash({verb}{under}*)" for verb in ("sed -i*", "sed * -i*")),
+        *(f"Bash(dd *of={quote}{under}*)" for quote in quotes),
+        *(f"Bash({verb} * {quote}{under}{'*' if folder else quote})" for verb in ("cp", "rsync", "ln", "install") for quote in quotes),
+        # The folder named without its slash.
+        *(f"Bash({verb} *{target}{end})" for verb in ("rm", "mv", "cp *", "rsync *", "ln *") if folder for end in ("", '"')),
+        *([f"Bash(mv *{target} *)"] if folder else []),  # as what's moved
+    ]
+
+
+def own_folder_rules(work: Path | None = None) -> list[str]:
+    """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
+
+    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders.
+    """
+    state = Path(os.path.abspath(state_root()))
+    keep = [state, Path.home(), *([work] if work else [])]
+    folders, files = [], []
+    for number, found in enumerate(config_folders()):
+        folder = Path(os.path.abspath(found))
+        if not any(kept.is_relative_to(folder) for kept in keep):
+            folders.append(folder)
+        elif not number:  # config.toml sits in a folder that holds more than your settings
+            files.append(Path(os.path.abspath(config_path())))
+    folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
+    folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER]
+    files.append(state / "events.jsonl")
+    return list(dict.fromkeys([
+        *(f"Edit(/{folder}/**)" for folder in folders),
+        *(f"Edit(/{file})" for file in files),
+        # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
+        *(f"Edit(/{state}/{name})" for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
+        *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
+        *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
+        *(f"Bash({verb} *{spelled}{end})" for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
+    ]))
+
+
 def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "") -> dict[str, Any]:
     """What every agent starts with: the deny list, and no MCP server its step didn't name."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert is yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
-    resets = [f"Bash({before}workshop reset-auto*)" for before in ("", "/*/", "python* -m ", *(f"{shell} *" for shell in SHELLS))]
+    resets = ["Bash(*workshop reset-auto*)"]  # whatever runs it: uv run, env, a path or a shell
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     refs = (base, f"HEAD:{base}") if base else ()
     pushes = [
@@ -334,7 +385,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *pushes, *edits, *resets] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *pushes, *edits, *resets, *own_folder_rules(work)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -349,14 +400,19 @@ class Launch(NamedTuple):
         return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")})
 
 
-def launch_profile(step: dict[str, Any], work: Path, *, skills: bool) -> Launch:
+def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "") -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
     settings: dict[str, Any] = {"autoMemoryEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
     # Edit rules cover every tool that writes a file, so Write still reaches the run's folder and not the checkout.
-    if step.get("read_only") and tools and "Edit" not in tools:
-        settings["permissions"] = {"deny": [worktree_edit(work)]}
+    deny = [worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else []
+    deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
+    deny += step.get("deny", [])  # a connector's write tools, which a read-only step gets with the rest of the connector
+    if deny:
+        settings["permissions"] = {"deny": deny}
+    if mark:
+        settings["env"][system.MARK] = mark
     return Launch(args, settings)
 
 
@@ -406,10 +462,12 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = rules.get("deny", [])
     if servers and set(DENY) <= set(kept):  # an earlier agent's file, so its block on every server is workshop's
         kept = [rule for rule in kept if rule != "mcp__*"]
-    kept = [rule for rule in kept if rule != worktree_edit(work)]  # an earlier read-only step's, which would lock a builder out of the code
+    # An earlier read-only step's, which would lock a builder out of the code, and another's on hidden tests, which would lock out their writer.
+    kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_token(with_launch(found, launch), token)
+    found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the token is never in a file git would pick up.
     if subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
@@ -429,6 +487,36 @@ def temp_folder() -> str:
     """Where your Claude settings keep temp files, so the checks workshop runs keep theirs there too and off a /tmp held in memory."""
     env = claude_settings().get("env", {})
     return env.get("TMPDIR") or env.get("CLAUDE_CODE_TMPDIR") or ""
+
+
+LOOKUP_TRIES = 3  # a lookup that fails is asked again after 1 and then 2 seconds, within one tick
+LOOKUP_TIMEOUT = 10  # seconds for one lookup, as a hung herdr must not hold a tick
+
+
+def _herdr_code(done: subprocess.CompletedProcess[str]) -> str:
+    """The code in herdr's error answer, which it writes to stderr. The exit status is 1 for a missing agent and for no server alike."""
+    try:
+        return json.loads(done.stderr or done.stdout)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
+SCRATCHPAD = re.compile(r"claude-(\d+)/s/[^/]+")
+
+
+def temp_roots() -> set[Path]:
+    """Where Claude Code puts its temp folders: its own setting, then the process's, then /tmp."""
+    named = [temp_folder(), os.environ.get("CLAUDE_CODE_TMPDIR", ""), tempfile.gettempdir(), "/tmp"]
+    return {Path(name).resolve() for name in named if name}
+
+
+def scratchpad_under(where: str) -> Path:
+    """The path with symlinks resolved, if it is a claude-<uid>/s/<id> folder, or inside one, under a temp root and yours. Anything else raises: a transcript names it, and so an agent could."""
+    path = Path(where).resolve()
+    for root in temp_roots():
+        if path.is_relative_to(root) and (found := SCRATCHPAD.fullmatch("/".join(path.relative_to(root).parts[:3]))) and int(found[1]) == os.getuid():
+            return path
+    raise ToolError(f"{where} isn't a scratchpad under the temp folder, so it stays")
 
 
 class Tools:
@@ -618,7 +706,7 @@ class Tools:
 
     def _to_top(self, workspace: str) -> None:
         # Only the socket API can reorder workspaces. The board works anywhere, so failing here doesn't matter.
-        path = os.environ.get("HERDR_SOCKET_PATH", str(Path.home() / ".config/herdr/herdr.sock"))
+        path = herdr_socket()  # never the caller's own, which can be another server's
         request = {"id": "workshop", "method": "workspace.move", "params": {"workspace_id": workspace, "insert_index": 0}}
         try:
             with socket.socket(socket.AF_UNIX) as server:
@@ -875,10 +963,10 @@ class Tools:
                 raise
 
     def pane_alive(self, pane: str) -> bool:
-        return subprocess.run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
+        return herdr_run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
 
     def close_pane(self, pane: str) -> None:
-        subprocess.run(["herdr", "pane", "close", pane], capture_output=True)
+        herdr_run(["herdr", "pane", "close", pane], capture_output=True)
 
     def open_review(self, pane: str, work: Path, against: str, reload: bool = False) -> list[dict[str, Any]]:
         """Opens hunk beside the agent, or reuses a review already open, and returns its files."""
@@ -910,10 +998,10 @@ class Tools:
     def mark(self, pane: str, label: str) -> None:
         """The run's state beside its workspace in herdr's sidebar, as the $workshop token. Best effort: a closed workspace is fine."""
         token = ["--token", f"workshop={label}"] if label else ["--clear-token", "workshop"]
-        subprocess.run(["herdr", "workspace", "report-metadata", pane.split(":")[0], "--source", "workshop", *token], capture_output=True)
+        herdr_run(["herdr", "workspace", "report-metadata", pane.split(":")[0], "--source", "workshop", *token], capture_output=True)
 
     def title(self, pane: str, label: str) -> None:
-        subprocess.run(["herdr", "pane", "rename", pane, *([label] if label else ["--clear"])], capture_output=True)
+        herdr_run(["herdr", "pane", "rename", pane, *([label] if label else ["--clear"])], capture_output=True)
 
     def point_review(self, work: Path, pane: str) -> None:
         """Sets the pane hunk sends review comments to. hunkdiff keeps the last agent it saw in a worktree, which can be a pane workshop has closed."""
@@ -941,20 +1029,20 @@ class Tools:
     def notify(self, title: str, body: str) -> None:
         # Best effort: a notification must never stop a run.
         # A click on a notification sent this way does nothing in herdr, so it says how to reach the board.
-        subprocess.run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
+        herdr_run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
 
     def screen(self, pane: str) -> str:
         """What a pane is showing, on one line: usually the prompt that stopped its agent."""
         if not pane:
             return ""
-        done = subprocess.run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
+        done = herdr_run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
         return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())[-300:]
 
     def pane_text(self, pane: str) -> str:
         """All a pane shows, to tell a frozen agent from a moving one: a working Claude's spinner counts the seconds. Empty when it can't be read."""
         if not pane:
             return ""
-        return subprocess.run(["herdr", "pane", "read", pane, "--source", "visible"], capture_output=True, text=True).stdout
+        return herdr_run(["herdr", "pane", "read", pane, "--source", "visible"], capture_output=True, text=True).stdout
 
     def nudge(self, name: str, pane: str, text: str) -> None:
         """Escape first, as a frozen turn takes no prompt, and herdr would see it working already."""
@@ -962,13 +1050,44 @@ class Tools:
         time.sleep(2)  # for Claude Code to end the turn and take input again
         run("herdr", "agent", "prompt", name, text)
 
+    def left_running(self, mark: str) -> list[str]:
+        return system.marked(mark)
+
     def agent_status(self, name: str) -> str:
-        """The agent's status, or "gone" if herdr no longer knows it."""
-        done = subprocess.run(["herdr", "agent", "get", name], capture_output=True, text=True)
+        """The agent's status, or "gone" when herdr says it knows no such agent. Any other failure raises Unanswered, as a run must not end on a lookup that failed."""
+        failure = ""
+        for tried in range(LOOKUP_TRIES):
+            if tried:
+                time.sleep(tried)
+            try:
+                done = herdr_run(["herdr", "agent", "get", name], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                failure = f"herdr agent get ran past {LOOKUP_TIMEOUT} seconds"
+                continue
+            if done.returncode == 0:
+                try:
+                    return json.loads(done.stdout)["result"]["agent"]["agent_status"]
+                except (ValueError, KeyError, TypeError):
+                    failure = f"herdr agent get gave an answer that can't be read: {done.stdout.strip()[:200]}"
+                    continue
+            if _herdr_code(done) == "agent_not_found":
+                return "gone"
+            failure = f"herdr agent get failed: {(done.stderr or done.stdout).strip()[:200]}"
+        raise Unanswered(f"Can't tell whether agent {name} is alive. {failure}")
+
+    def pane_agent_active(self, pane: str) -> bool:
+        """Whether a pane holds an agent that is working or waiting on a person. A finished one is let go of as usual."""
+        done = herdr_run(["herdr", "pane", "get", pane], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
         if done.returncode != 0:
-            return "gone"
-        return json.loads(done.stdout)["result"]["agent"]["agent_status"]
-        return json.loads(done.stdout)["result"]["agent"]["agent_status"]
+            if _herdr_code(done) == "pane_not_found":
+                return False
+            raise Unanswered(f"Can't tell whether pane {pane} holds a live agent. herdr pane get failed: {(done.stderr or done.stdout).strip()[:200]}")
+        try:
+            pane_info = json.loads(done.stdout)["result"]["pane"]
+            status = pane_info.get("agent_status") if pane_info.get("agent") else None
+        except (ValueError, KeyError, TypeError, AttributeError) as bad:
+            raise Unanswered(f"Can't tell whether pane {pane} holds a live agent. herdr pane get gave an answer that can't be read: {bad}") from bad
+        return status in ("working", "blocked")
 
     def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path) -> None:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
@@ -1024,9 +1143,40 @@ class Tools:
     def refused(self, work: Path, since: float) -> list[str]:
         return cost.refused(cost.transcripts(work), since)
 
+    def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
+        """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
+        home = str(Path.home())
+        spots = [str(folder), *(str(folder).replace(home, mark, 1) for mark in ("~", "$HOME", "${HOME}") if str(folder).startswith(home))]
+        codes = {code for path in (folder / hidden.TREE).rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
+        return cost.touched(cost.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
+
+    def _at_base(self, work: Path, base: str, lines: set[str]) -> set[str]:
+        """The lines, of these, that a file at the run's fork point holds."""
+        found = subprocess.run(["git", "grep", "-h", "-F", "-f", "-", self.fork_point(work, base), "--"], cwd=work, input="\n".join(lines), capture_output=True, text=True)
+        if found.returncode > 1:
+            raise ToolError(f"git grep failed: {found.stderr.strip()}")
+        return {line for line in lines if line in found.stdout}
+
+    def saw(self, work: Path, since: float, text: str) -> bool:
+        """Whether this text is anywhere in what an agent's sessions in this checkout hold since then."""
+        return any(text in path.read_text(encoding="utf-8", errors="replace") for path in cost.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)
+
     def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
         return cost.unread(cost.transcripts(work), since)
+
+    def scratchpads(self, work: Path, files: Path) -> list[str]:
+        """The scratchpads of the sessions in this checkout that were given the run's folder."""
+        return cost.scratchpads(cost.transcripts(work), files)
+
+    def remove_scratchpad(self, where: str) -> subprocess.Popen[bytes] | None:
+        """Moves a scratchpad aside, so it's gone at once, and deletes it in the background: one can hold 300,000 files, and a tick holds the lock."""
+        path = scratchpad_under(where)
+        if not path.is_dir():
+            return None  # an earlier sweep took it
+        aside = path.with_name(f"{path.name}.removing-{uuid.uuid4().hex[:8]}")
+        path.rename(aside)
+        return subprocess.Popen(["rm", "-rf", "--", str(aside)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def talk(self, pane: str, files: Path, text: str) -> None:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
@@ -1082,6 +1232,18 @@ class Tools:
                     run("git", "update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip(), missing
 
+    def with_files(self, work: Path, tree: str, files: dict[str, str]) -> str:
+        """The tree with these files written into it, by path and content."""
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", tree, cwd=work, env=index)
+            for path, content in files.items():
+                copy = Path(folder) / "copy"
+                copy.write_text(content, encoding="utf-8")
+                blob = run("git", "hash-object", "-w", "--no-filters", str(copy), cwd=work).strip()
+                run("git", "update-index", "--add", "--replace", "--cacheinfo", f"100644,{blob},{path}", cwd=work, env=index)
+            return run("git", "write-tree", cwd=work, env=index).strip()
+
     def in_the_way(self, work: Path, head: str, base: str) -> list[str]:
         """The files on disk that laying base over head would overwrite or delete, and head doesn't hold as they are, so nothing could put them back."""
         held = set(_names(work, "ls-tree", "-r", "--name-only", head))
@@ -1100,6 +1262,10 @@ class Tools:
                 inside = (Path(folder) / entry for folder, folders, names in os.walk(path) for entry in [*names, *(f for f in folders if (Path(folder) / f).is_symlink())])
                 found.update(at for file in inside if (at := file.relative_to(work).as_posix()) not in held)
         return sorted(found)
+
+    def ignored(self, work: Path, paths: list[str]) -> list[str]:
+        """Which of these files git ignores, so they're never committed."""
+        return _names(work, "ls-files", "-o", "-i", "--exclude-standard", "--", *(f":(literal){path}" for path in paths))
 
     def lay_tree(self, work: Path, before: str, after: str) -> None:
         """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""
@@ -1154,7 +1320,9 @@ class Tools:
     def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
-        settings = {"permissions": {"deny": list(DENY)}} if any(t.startswith("mcp__") for t in tools) else agent_settings()
+        settings = agent_settings()
+        if any(t.startswith("mcp__") for t in tools):
+            settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}}
         # Through the environment, as settings given here go on the command line, where ps shows them.
         env = os.environ | token_env(self.agent_token) if self.agent_token else None
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
@@ -1256,10 +1424,19 @@ class Tools:
     def merging(self, work: Path) -> bool:
         return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0
 
+    def merge_in(self, work: Path, commit: str) -> None:
+        """Merges a commit that's been fetched into HEAD. One that fails leaves the checkout as it was."""
+        if self.merging(work):  # before the abort below, which would throw that one away
+            raise Conflict(f"a merge is already in progress in {work}")
+        done = subprocess.run(["git", "merge", "--no-edit", commit], cwd=work, capture_output=True, text=True)
+        if done.returncode != 0:
+            subprocess.run(["git", "merge", "--abort"], cwd=work, capture_output=True)
+            raise Conflict((done.stdout + done.stderr).strip())
+
     def undo(self, work: Path, old: str) -> list[str]:
         """The commands that revert what's been committed since old, newest first. One can't cover both kinds, as a merge needs its first parent named."""
         found = run("git", "log", "--first-parent", "--format=%H %P", f"{old}..HEAD", cwd=work).splitlines()
-        return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found)]
+        return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found) if old not in parents[1:]]  # a merge of old itself brought in nothing that wasn't pushed already
 
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
         """Files that look like secrets, and lines that do as path:line, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
@@ -1328,6 +1505,10 @@ class Tools:
         done = subprocess.run(["git", "cat-file", "blob", f"{ref}:{path}"], cwd=work, capture_output=True)
         return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
 
+    def listed_at(self, work: Path, ref: str, folder: str) -> list[str]:
+        """The files a commit has directly in a folder."""
+        return _names(work, "ls-tree", "--name-only", ref, "--", f"{folder}/")
+
     def read_file(self, path: Path) -> str | None:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
@@ -1369,6 +1550,18 @@ class Tools:
     def tip(self, work: Path, branch: str) -> str:
         run("git", "fetch", "origin", branch, cwd=work)
         return run("git", "rev-parse", f"origin/{branch}", cwd=work).strip()
+
+    def same_work(self, work: Path, was: str, now: str, base: str, sat: tuple[str, ...] = ()) -> bool:
+        """Whether a branch at `now` is what `was` becomes once it sits on what `now` sits on: its old work replayed there gives the files of `now`. A move, or taking in what it sat on, passes; more work, an edit put elsewhere, or a conflict doesn't. What a commit sat on is the nearest of the merge base with the base and the `sat` commits that are its ancestors. The base is fetched first, as a look may run before anything else has. Needs git 2.40 for `--merge-base`."""
+        run("git", "fetch", "origin", base, cwd=work)
+
+        def under(commit: str) -> str:
+            found = [run("git", "merge-base", f"origin/{base}", commit, cwd=work).strip()]
+            found += [c for c in sat if c and c != commit and subprocess.run(["git", "merge-base", "--is-ancestor", c, commit], cwd=work, capture_output=True).returncode == 0]
+            return min(found, key=lambda c: int(run("git", "rev-list", "--count", f"{c}..{commit}", cwd=work)))
+
+        replayed = subprocess.run(["git", "merge-tree", "--write-tree", f"--merge-base={under(was)}", under(now), was], cwd=work, capture_output=True, text=True)
+        return replayed.returncode == 0 and replayed.stdout.split()[0] == run("git", "rev-parse", f"{now}^{{tree}}", cwd=work).strip()
 
     def move_onto(self, work: Path, base: str, old: str) -> None:
         """The commits after old, replayed onto the base. A conflict leaves the branch as it was."""

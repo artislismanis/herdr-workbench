@@ -103,6 +103,32 @@ class Table(Case):
         self.assertIn(str(self.kept() / "disputed.md"), sent)
         self.assertNotIn("implement.md", sent)
 
+    def disputing(self, said):
+        """A run with a security step too, whose builder has answered ai-review's blocking finding with these disputes."""
+        pipeline = to_draft("proof")
+        pipeline["steps"].insert(-1, {"id": "security", "kind": "agent", "prompt": "security.md"})
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement", built())
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        return self.finish_agent(run, run.step_agent, "implement", built() + f"\n## Disputed\n\n{said}\n")
+
+    def test_a_dispute_of_another_steps_finding_never_reaches_the_re_review(self):
+        run = self.disputing("- F1 from security: not reachable")
+        self.assertFalse((self.kept() / "disputed.md").exists())
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F2 blocking: Still\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish_agent(run, run.step_agent, "implement", built() + "\n## Disputed\n\n- F1 from security: not reachable\n- F2 from ai-review: the caller keeps them\n")
+        self.assertEqual(self.file("disputed.md"), "## Disputed\n\n- F2 from ai-review: the caller keeps them\n")
+
+    def test_a_dispute_that_doesnt_clearly_name_another_step_is_kept(self):
+        said = "\n".join(f"- F{n} from {who}: the caller keeps them" for n, who in enumerate(("ai review", "the ai-review step", "aireview", "AI review", "`ai-review`", "security-review"), 1))
+        self.disputing(said)
+        self.assertEqual(self.file("disputed.md"), f"## Disputed\n\n{said}\n")
+
+    def test_another_steps_dispute_takes_its_indented_lines_with_it(self):
+        self.disputing("- F1 from ai-review: the caller keeps them\n  in a list.\n- F1 from `Security`: not reachable:\n  nothing calls it.\n\n  - not even the tests.\n- F2: it's sorted")
+        self.assertEqual(self.file("disputed.md"), "## Disputed\n\n- F1 from ai-review: the caller keeps them\n  in a list.\n- F2: it's sorted\n")
+
     def test_the_reviewer_gets_the_departures_without_the_verdicts(self):
         said = "\n## Departures\n\n- S3: a second parser, because the first can't stream.\n"
         run = self.to_proof(built() + said)
@@ -290,6 +316,23 @@ class Bugs(Proving):
         self.assertEqual(self.file("departures.md"), said.lstrip())
         run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.current["id"], self.tools.prompts[-1][0]), ("implement", "ws-de-1"))
+
+    def test_a_solo_run_tells_the_builder_the_brief_changed_when_work_is_sent_back_after_the_reviewer_saw_the_line(self):
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")}):
+            pipeline = load("ticket-solo")
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands=self.commands)
+        run = self.finish_agent(run, "ws-de-1", "tasks", "Bug: yes\n\nVERDICT: READY\n")
+        run.brief_changed = True  # set while it builds, as apply does
+        self.engine.save(run)
+        run = self.finish_agent(run, "ws-de-1", "implement", built(regression=TEST))
+        run = self.ran(self.ran(run, "base", 1), "head", 0)
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertIn("brief.md` changed", (self.kept() / "prompt-ai-review-1.md").read_text(encoding="utf-8"))
+        self.assertTrue(self.engine.store.load("repo", "DE-1").brief_changed)  # the agent that read the old brief hasn't been told
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual(run.current["id"], "implement")
+        self.assertIn("brief.md` changed", (self.kept() / "prompt-implement-2.md").read_text(encoding="utf-8"))
+        self.assertFalse(self.engine.store.load("repo", "DE-1").brief_changed)
 
     def test_a_tasks_step_passed_by_hand_still_says_its_a_bug(self):
         run = self.start()

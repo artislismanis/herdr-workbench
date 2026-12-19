@@ -7,6 +7,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Callable
 
+from .review import section
+
 KINDS = ("agent", "gate", "command", "proof", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
 EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume relies on refuses it
@@ -16,10 +18,11 @@ SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in t
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
 RISKS = ("low", "medium", "high")  # how much could go wrong building it
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model", "rubric", "own"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
+FAILS = {"gate": ["REJECTED"], "ci": ["FAILED"], "proof": ["FAILED"], "copilot": ["COMMENTS"]}  # the one verdict a step of that kind can route, as it has no verdict list
 CI_KEYS = {"id", "stage", "kind", "minutes", "then"}  # a proof step takes the same
 RULE_KEYS = {"goto", "max", "prompt", "park", "last"}
 SHIPPED = Path(__file__).resolve().parent.parent / "pipelines"
@@ -29,8 +32,32 @@ STANDARDS = SHIPPED.parent / "standards.md"  # the rules a repo without its own 
 REPO_STANDARDS = ".workshop/standards.md"  # a repo's own, only ever read from the base branch, so a change can't relax the rules it's judged by
 
 
+LENT = ("security",)  # workshop's steps where a table that sets a prompt is a step of the repo's own
+RUBRICS = ("high-risk",)  # a stricter bar a step's reviewer is also held to
+HIGH_RISK = SHIPPED.parent / "rubric-high.md"  # beside STANDARDS, for the same reason
+REVIEW = "REVIEW.md"  # its `## High risk` section is a repo's own high-risk rubric, only ever read from the base branch
+
+
 class PipelineError(ValueError):
     pass
+
+
+def config_path() -> Path:
+    return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
+
+
+def state_root() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "workshop"
+
+
+def _yours(kind: str) -> Path:
+    """Your pipelines or prompts for every repo."""
+    return Path(os.environ.get(f"WORKSHOP_{kind.upper()}", f"~/.config/workshop/{kind}")).expanduser()
+
+
+def config_folders() -> list[Path]:
+    """Every folder your own settings are read from, config.toml's first."""
+    return [config_path().parent, _repos(), _yours("pipelines"), _yours("prompts")]
 
 
 def _repos() -> Path:
@@ -42,8 +69,7 @@ def folders(kind: str, path: Path | None = None, repo: str = "") -> list[tuple[s
     """Where your and a repo's pipelines or prompts live, the first with the file winning: yours for this repo, the repo's, then yours for every repo."""
     # The repo's main checkout, never a run's worktree: a PR under review can't rewrite its own reviewer.
     repos = _repos()
-    mine = Path(os.environ.get(f"WORKSHOP_{kind.upper()}", f"~/.config/workshop/{kind}")).expanduser()
-    return ([("yours for this repo", repos / repo / kind)] if repo else []) + ([("repo", path / ".workshop" / kind)] if path else []) + [("yours", mine)]
+    return ([("yours for this repo", repos / repo / kind)] if repo else []) + ([("repo", path / ".workshop" / kind)] if path else []) + [("yours", _yours(kind))]
 
 
 def contract_text(name: str) -> str:
@@ -68,9 +94,16 @@ def standards(repo: str, path: Path | None, ref: str, file_at: Callable[[Path, s
     return "workshop's default", STANDARDS.read_text(encoding="utf-8")
 
 
-def write_standards(target: Path, source: str, text: str) -> None:
+def high_risk(path: Path | None, ref: str, file_at: Callable[[Path, str, str], str | None]) -> tuple[str, str]:
+    """The high-risk rubric, and where it came from: the repo's own section at `ref`, or else workshop's."""
+    if path and (found := section(file_at(path, ref, REVIEW) or "", "high risk")):
+        return f"`{REVIEW}` at `{ref}`", "\n".join(found)
+    return "workshop's default", "\n".join(section(HIGH_RISK.read_text(encoding="utf-8"), "high risk"))
+
+
+def write_standards(target: Path, source: str, text: str, what: str = "Standards") -> None:
     """The snapshot agents read, headed by where it came from, so they and a person can tell which applied."""
-    target.write_text(f"Standards from {source}.\n\n{text.strip()}\n", encoding="utf-8")
+    target.write_text(f"{what} from {source}.\n\n{text.strip()}\n", encoding="utf-8")
 
 
 def approvals_source(path: Path | None = None, repo: str = "") -> Path | None:
@@ -91,13 +124,15 @@ def prompt_source(name: str, path: Path | None = None, repo: str = "") -> str:
     return next((where for where, folder in prompt_dirs(path, repo) if (folder / name).is_file()), "workshop")
 
 
-def prompt_text(name: str, path: Path | None = None, repo: str = "") -> str:
-    """A step's method, from the first folder that has it, then workshop's contract, which nothing replaces."""
+def prompt_text(name: str, path: Path | None = None, repo: str = "", own: bool = False) -> str:
+    """A step's method, from the first folder that has it, then workshop's contract, which nothing replaces. A repo's `own` step gets the method alone, as its rules come from its settings."""
     method, _, rules = (contract_text(name) if shipped(name) else "").partition(MARK)
     if (where := prompt_source(name, path, repo)) != "workshop":
         method = (dict(prompt_dirs(path, repo))[where] / name).read_text(encoding="utf-8").partition(MARK)[0]
     elif not shipped(name):
         raise PipelineError(f"no prompt called {name}: put one in {' or '.join(str(folder) for _, folder in prompt_dirs(path, repo))}")
+    if own:
+        rules = ""
     return "\n\n".join(part for part in (method.strip(), rules and contract(path, repo), rules.strip()) if part)
 
 
@@ -174,6 +209,8 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: tools is a non-empty list of tool names")
             if "skills" in step and not isinstance(step["skills"], bool):
                 raise PipelineError(f"{where}: skills is true or false")
+            if "rubric" in step and step["rubric"] not in RUBRICS:
+                raise PipelineError(f"{where}: rubric must be one of {RUBRICS}")
             if "subagent_model" in step and (not isinstance(step["subagent_model"], str) or not step["subagent_model"]):
                 raise PipelineError(f"{where}: subagent_model is a model name")
             if "mcp" in step:
@@ -211,9 +248,11 @@ def validate(raw: Any) -> dict[str, Any]:
         elif set(step) - {"id", "stage", "kind"}:
             raise PipelineError(f"{where}: {step['kind']} takes no options")
         for verdict, rule in step.get("then", {}).items():
-            if verdict not in {"gate": ["REJECTED"], "ci": ["FAILED"], "proof": ["FAILED"], "copilot": ["COMMENTS"]}.get(step["kind"], step.get("verdict", [])):
+            if verdict not in FAILS.get(step["kind"], step.get("verdict", [])):
                 raise PipelineError(f"{where}: then names {verdict}, which isn't in verdict")
             _check_rule(f"{where}.then.{verdict}", rule, set(ids))
+        if step["id"] == "evidence" and not (step.get("fresh") and step.get("read_only")):
+            raise PipelineError(f"{where}: needs fresh = true and read_only = true, as workshop checks what its own agent left behind")
     # They share the main agent, which has one model, one effort, one advisor and one launch.
     for key, unset in (("model", None), ("effort", EFFORT), ("advisor", None), ("tools", None), ("skills", None), ("subagent_model", None), ("read_only", False)):
         if len({str(s.get(key, unset)) for s in steps if s["kind"] == "agent" and not s.get("fresh")}) > 1:
@@ -225,8 +264,8 @@ def blocks() -> dict[str, dict[str, Any]]:
     return tomllib.loads(STEPS.read_text(encoding="utf-8"))["step"]
 
 
-def expand(raw: dict[str, Any], name: str) -> dict[str, Any]:
-    """A list of step names to the steps themselves: workshop's, changed by any [step.<name>] table, and yours, which a table defines."""
+def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[str, Any]:
+    """A list of step names to the steps themselves: workshop's, changed by any [step.<name>] table, and yours, which a table defines. A step of yours under a name in LENT has its unset keys filled from workshop's only where `lend` names it."""
     if not isinstance(raw.get("steps"), list) or not all(isinstance(step, str) for step in raw["steps"]):
         raise PipelineError(f'{name}: steps is a list of step names, like ["implement", "qa", "open-pr"]')
     tables = raw.get("step", {})
@@ -236,15 +275,22 @@ def expand(raw: dict[str, Any], name: str) -> dict[str, Any]:
         raise PipelineError(f"{name}: [step.{extra[0]}] isn't in steps")
     if named := sorted(id for id, table in tables.items() if "id" in table):
         raise PipelineError(f"{name}.{named[0]}: a step's id is its name in steps")
+    if set_by := sorted(id for id, table in tables.items() if "own" in table):
+        raise PipelineError(f"{name}.{set_by[0]}: `own` is set by workshop")
     ours = blocks()
     steps = []
     for id in raw["steps"]:
         if id not in ours and id not in tables:
             raise PipelineError(f"{name}: workshop has no step called {id}, so define it with [step.{id}]")
         base, mine = ours.get(id, {"kind": "agent"}), tables.get(id, {})
+        own = id in LENT and "prompt" in mine
+        if own and id not in lend:
+            base = {"kind": "agent"}
+        if mine.get("kind", base["kind"]) != base["kind"]:  # another kind of step under a name of workshop's is yours alone
+            base = {}
         # Workshop's rules are for workshop's verdicts, so new verdicts start without them.
         then = ({} if "verdict" in mine else base.get("then", {})) | mine.get("then", {})
-        step = {"id": id} | {k: v for k, v in (base | mine).items() if k != "then"} | ({"then": then} if then else {})
+        step = {"id": id} | {k: v for k, v in (base | mine).items() if k != "then"} | ({"then": then} if then else {}) | ({"own": True} if own else {})
         steps.append(step)
     return {k: v for k, v in raw.items() if k != "step"} | {"name": raw.get("name", name), "steps": steps}
 

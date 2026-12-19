@@ -3,9 +3,12 @@
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
+import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -19,6 +22,21 @@ RESOLV = Path("/etc/resolv.conf")
 
 class ToolError(RuntimeError):
     pass
+
+
+TRUST = "a folder-trust prompt"
+
+
+def on_screen(text: str) -> str:
+    """What kind of prompt a screen shows, by its wording."""
+    lowered = text.lower()
+    if "trust" in lowered:
+        return TRUST
+    return "plan mode" if "plan mode" in lowered else "a prompt"
+
+
+class Unanswered(ToolError):
+    """A lookup that got no answer, which is not the same as the answer no. The run is left as it was, to ask again next tick."""
 
 
 class Offline(ToolError):
@@ -70,9 +88,45 @@ def write_private(path: Path, text: str) -> None:
         out.write(text)
 
 
-def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None) -> str:
+def _run_bounded(argv: tuple[str, ...], cwd: Path | str | None, stdin: str | None, env: dict[str, str] | None, timeout: float) -> subprocess.CompletedProcess[str]:
+    """subprocess.run with a limit that also kills what the command started, as a timeout alone kills only the command."""
+    # Output goes to files, as a pipe would be held open by whatever the command leaves running, which would keep us waiting past the limit.
+    with tempfile.TemporaryFile("w+", encoding="utf-8") as out, tempfile.TemporaryFile("w+", encoding="utf-8") as err, tempfile.TemporaryFile("w+", encoding="utf-8") as given:
+        given.write(stdin or "")
+        given.seek(0)
+        process = subprocess.Popen(argv, cwd=cwd, stdin=given, stdout=out, stderr=err, env=env, start_new_session=True)
+        try:
+            process.wait(timeout=timeout)
+        finally:
+            if process.poll() is None:  # the whole group, also on Ctrl-C, which doesn't reach its session
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(argv, process.returncode, out.read(), err.read())
+
+
+def herdr_socket() -> str:
+    """The server workshop's runs live on. Never taken from the environment: a herdr started for a test would otherwise steer every call."""
+    return str(Path.home() / ".config/herdr/herdr.sock")
+
+
+def herdr_run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+    """subprocess.run for a herdr command, pinned to herdr_socket()."""
+    return subprocess.run(argv, **kwargs, env={**os.environ, "HERDR_SOCKET_PATH": herdr_socket()})
+
+
+def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None, timeout: float | None = None) -> str:
+    if argv[0] == "herdr":
+        env = {**(os.environ if env is None else env), "HERDR_SOCKET_PATH": herdr_socket()}
     for tried in range(1, GH_TRIES + 1):
-        done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True, text=True, env=env)
+        try:
+            if timeout is None:
+                done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True, text=True, env=env)
+            else:
+                done = _run_bounded(argv, cwd, stdin, env, timeout)
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"{argv[0]} {argv[1] if len(argv) > 1 else ''} ran past {timeout:g} seconds") from None
         offline = done.returncode != 0 and argv[0] == "gh" and bool(OFFLINE.search(done.stderr))
         if not offline or tried == GH_TRIES:
             break

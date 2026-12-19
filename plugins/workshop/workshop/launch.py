@@ -9,17 +9,17 @@ import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .backlog import SNAPSHOT, github_repo
 from .boardview import Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
-from .pipeline import PipelineError, load
-from .profiles import RISK, choose, preparing, where_of
+from .pipeline import PipelineError, config_path, load, state_root
+from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, make_source
+from .sources import CLAIMS, CiSource, EditableSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, bad_sources, failures, for_key, make_source
 from .store import SIZING, Run, Store
 from .throttle import hours_of
 from .tools import Tools
@@ -33,14 +33,8 @@ TITLE = 72
 
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 
-def config_path() -> Path:
-    return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
-
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
-
-def state_root() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "workshop"
 
 def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]:
     """Yours, and a repo's can differ. The defaults assume nothing about how a team claims reviews."""
@@ -82,7 +76,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             return PrepareSource(make_source(run.repo, repo, cfg.get("jira", {})), cfg.get("backlog", {}))
         if run.sweeping:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
-            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined)
+            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""))
         if run.replying:
             return ReplySource(path, repo.get("bots", []))
         if run.fixing:
@@ -185,10 +179,15 @@ def bad_commands(cfg: dict[str, Any]) -> str:
                 return f"repos.{name}.commands.{step} must be a command" + ("" if single else " or a list of commands") + ", none of them empty"
     return ""
 
+def adrs_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("decisions", False) is True
+
 def bad_watch(cfg: dict[str, Any]) -> str:
     for name, repo in cfg.get("repos", {}).items():
         if not isinstance(repo.get("watch", False), bool):
             return f"repos.{name}.watch must be true or false"
+        if not isinstance(repo.get("decisions", False), bool):
+            return f"repos.{name}.decisions must be true or false"
         days = repo.get("watch_days", WATCH_DAYS)
         if isinstance(days, bool) or not isinstance(days, int) or days < 1:
             return f"repos.{name}.watch_days must be a whole number, 1 or more"
@@ -197,25 +196,70 @@ def bad_watch(cfg: dict[str, Any]) -> str:
             return f"repos.{name}.bots must be a list of logins"
     return ""
 
+def bad_repo_sources(cfg: dict[str, Any]) -> str:
+    """Checked at startup, as bad_commands is."""
+    return next((wrong for name, repo in cfg.get("repos", {}).items() if (wrong := bad_sources(name, repo))), "")
+
 def ticket_pipeline(name: str, repo: dict[str, Any]) -> dict[str, Any]:
     return load(repo.get("pipeline", "ticket"), Path(repo["path"]).expanduser(), name)
 
-def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None) -> Run:
-    repo = cfg["repos"][name]
+class BadFloor(Park):
+    """A ticket's profile floor can't be used, so the ticket is held unclaimed."""
+
+def floor_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
+    """The floor the ticket's description asks for, read without its comments, so only those who can edit it set one. A repo's own pipeline has none."""
+    repo = for_key(cfg["repos"][name], key)
+    if "pipeline" in repo:
+        return ""
+    source = cast(EditableSource, make_source(name, repo, cfg.get("jira", {})))
+    try:
+        floor = floor_in(source.body(key))
+    except PipelineError as bad:
+        raise BadFloor(str(bad)) from bad
+    if floor:
+        size, risk = size_of(engine, cfg, name, key)[0], risk_of(engine, cfg, name, key)[0]
+        # A floor can reach a cell the ticket's size and risk never would, so a broken one must hold this ticket alone.
+        if raise_to(cell_for(size, risk), floor) != cell_for(size, risk):
+            try:
+                choose(repo, size, risk=risk, path=Path(repo["path"]).expanduser(), repo_name=name, floor=floor)
+            except PipelineError as bad:
+                raise BadFloor(f"profile-floor {floor}: {bad}") from bad
+    return floor
+
+def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bool = False, restart: bool = False, below: Run | None = None, floor: str | None = None) -> Run:
+    """A floor already read is passed in, or it's read here."""
+    repo = for_key(cfg["repos"][name], key)
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
-    if "pipeline" in repo:
+    analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
+    try:
+        floor = "" if analysing else floor_of(engine, cfg, name, key) if floor is None else floor
+    except BadFloor as bad:
+        raise Park(f"{key}: {bad}") from bad
+    if analysing:
+        size, by = size_of(engine, cfg, name, key)
+        cell, settings, pipeline = analysis(size, path, name)
+        decided, budget = "workshop", settings.get("max_usd", 0.0)
+        for step in pipeline["steps"]:
+            if step["id"] != "investigate":
+                continue
+            if repo.get("analysis_mcp"):
+                step["mcp"] = list(repo["analysis_mcp"])
+            deny = [tool for server in step.get("mcp", []) for tool in repo.get("analysis_deny", {}).get(server, [])] + list(repo.get("analysis_deny_commands", []))
+            if deny:
+                step["deny"] = deny
+    elif "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:
         size, by = size_of(engine, cfg, name, key)
         risk, rated_by = risk_of(engine, cfg, name, key)
-        cell, settings, pipeline, replaced = choose(repo, size, risk, path, name)
+        cell, settings, pipeline, replaced = choose(repo, size, risk, path, name, floor)
         decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
-    if below is None and repo.get("stack") and (reason := source.guard(key)):
-        below = stack_on(engine, repo, name, reason)
+    if below is None and repo.get("stack") and not analysing and (reason := source.guard(key)):
+        below = stack_on(engine, repo, name, reason, key)
     base = below.branch if below else repo.get("base", "main")
     try:
         run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
@@ -223,7 +267,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise
         raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
-    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided)
+    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
     return run
 
 def size_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:
@@ -298,15 +342,35 @@ def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, 
         if len(cfg["repos"]) != 1:
             raise KeyError(f"say which repo, as repo/key: {', '.join(cfg['repos'])}")
         name = next(iter(cfg["repos"]))
-    if not TICKET_KEY.fullmatch(key):
+    several = "sources" in cfg["repos"][name]
+    if several or not TICKET_KEY.fullmatch(key):
         tickets = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
+        found = listed_key(tickets, key) if isinstance(tickets, MultiSource) else ""
         # An intent file's key is its name, and creating it again would write over it.
-        if not (isinstance(tickets, MarkdownSource) and tickets.has(key)):
+        if found:
+            key = found
+        elif not (isinstance(tickets, MarkdownSource) and tickets.has(key)):
             title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
             key = tickets.create(title, key)
     if engine.store.exists(name, key):
         raise KeyError(f"{key} is already in delivery, so preparing it would change what's being built")
     return name, key
+
+def listed_key(tickets: MultiSource, typed: str) -> str:
+    """The key that what you typed stands for in a repo with several sources, or nothing where it's words for a new ticket."""
+    prefix, colon, bare = typed.partition(":")
+    if colon and prefix in tickets.tables and bare and not bare[0].isspace():
+        source = tickets.child(prefix)
+        if isinstance(source, MarkdownSource) and not source.has(bare):
+            raise KeyError(f"no intent file named {bare} in {source.folder}")
+        return typed
+    if TICKET_KEY.fullmatch(typed):
+        raise KeyError(f"say which source {typed} is in, as {' or '.join(f'{p}:{typed}' for p in tickets.tables)}")
+    for prefix in tickets.tables:
+        source = tickets.child(prefix)
+        if isinstance(source, MarkdownSource) and source.has(typed):
+            return tickets.key(prefix, typed)
+    return ""
 
 def prepare_source(cfg: dict[str, Any], name: str) -> PrepareSource:
     return PrepareSource(make_source(name, cfg["repos"][name], cfg.get("jira", {})), cfg.get("backlog", {}))
@@ -386,7 +450,7 @@ def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> R
         raise Park(f"The {sweep} sweep on {name} is still going, as {going.key}.")
     seen = engine.store.read(SWEEPS)
     entry = seen.setdefault(f"{name}/{sweep}", {})
-    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [])
+    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [], repo.get("sweep_into", ""))
     entry["last"] = engine.clock()  # before it starts, so one that can't doesn't try again every tick
     engine.store.write(SWEEPS, seen)
     key = f"sweep-{sweep}-{time.strftime('%Y%m%d', time.gmtime(engine.clock()))}"
@@ -397,12 +461,16 @@ def being_prepared(engine: Engine, name: str, key: str) -> bool:
     prep = f"prep-{key}"
     return engine.store.exists(name, prep) and not engine.store.load(name, prep).landed
 
-def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str) -> Run | None:
+def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str, key: str = "") -> Run | None:
     """The run a blocked ticket can start on top of: its one blocker's, with a PR open, in a repo that stacks."""
     blocker = re.fullmatch(r"blocked by #?([\w.-]+)\.", reason)
-    if not repo.get("stack") or not blocker or not engine.store.exists(name, blocker[1]):
+    if not repo.get("stack") or not blocker:
         return None
-    below = engine.store.load(name, blocker[1])
+    # A source names a blocker by its own key, and in a repo with several the run's key has the blocked ticket's prefix.
+    found = f"{key.partition(':')[0]}:{blocker[1]}" if "sources" in repo else blocker[1]
+    if not engine.store.exists(name, found):
+        return None
+    below = engine.store.load(name, found)
     if not below.pr or below.landed or below.merged_by or below.on_a_pr:
         return None
     depth, layer = 1, below
@@ -446,6 +514,7 @@ def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
                 print(f"{name}: moved {key} out of a status the timer skips")
             except STOPS as failed:
                 stuck[f"{name}/{key}"] = f"Queued, but held in a status the timer skips: {failed}"
+        stuck |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}
     return stuck
 
 def save_skipped(skipped: dict[str, str]) -> None:

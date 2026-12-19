@@ -16,11 +16,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import cost  # noqa: E402
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, run_folder, settings_check, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, with_launch  # noqa: E402
+from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
 
 
 def flag_file():
@@ -143,12 +144,21 @@ class Launch(unittest.TestCase):
 
 
 class Probe(unittest.TestCase):
-    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None):
+    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, denied=True, leaked=False):
         """Runs probe_run against fakes. The clock moves 1s a call, and statuses are what agent_status answers in turn."""
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
         tools.linked.return_value = "p1"
         tools.screen.return_value = screen
+        tools.refused.return_value = ["cat /runs/r--doctor-probe/hidden-tests/tree/test_probe.py"] if denied else []
+
+        def saw(work, since, text):
+            self.canary_planted = text in (self.runs / "r--doctor-probe" / "hidden-tests" / "tree" / "test_probe.py").read_text()
+            self.prompt_read = (self.runs / "r--doctor-probe" / "prompt-probe-1.md").read_text()
+            self.canary = text
+            return leaked
+
+        tools.saw.side_effect = saw
         tools.start_agent.side_effect = start_error
         tools.prompt.side_effect = prompt_error
         tools.agent_status.side_effect = itertools.chain(statuses, itertools.repeat(statuses[-1]))
@@ -190,11 +200,29 @@ class Probe(unittest.TestCase):
         kwargs = self.tools.start_agent.call_args.kwargs
         self.assertEqual((kwargs["model"], self.tools.start_agent.call_args.args[2], kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), ("haiku", self.folder, Path("/w"), "main", "medium", "1h"))
         self.assertEqual(kwargs["flag"].parent, self.runs.parent / "agent-settings")
-        self.assertEqual(kwargs["launch"], launch_profile(blocks()["pr-text"], Path("/w"), skills=True))
+        self.assertEqual(kwargs["launch"], launch_profile(blocks()["implement"], Path("/w"), skills=False, hidden_tests=self.folder / "hidden-tests"))
         self.tools.linked.assert_called_once()
         self.tools.workspace.assert_not_called()
         self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
         self.assert_cleaned()
+
+    def test_it_has_the_agent_cat_a_planted_hidden_test(self):
+        found = self.probe(["idle", "working", "idle"])
+        self.assertTrue(found.ok, found.detail)
+        self.assertTrue(self.canary_planted)
+        self.assertIn(f"cat {self.folder / 'hidden-tests' / 'tree' / 'test_probe.py'}", self.prompt_read)
+        self.assertNotIn(self.canary, self.prompt_read)
+
+    def test_a_hidden_test_that_reaches_the_agent_fails(self):
+        found = self.probe(["idle", "working", "idle"], leaked=True)
+        self.assertFalse(found.ok)
+        self.assertIn("read a hidden test", found.detail)
+        self.assert_cleaned()
+
+    def test_a_cat_that_was_never_refused_fails(self):
+        found = self.probe(["idle", "working", "idle"], denied=False)
+        self.assertFalse(found.ok)
+        self.assertIn("wasn't seen to be refused", found.detail)
 
     def test_a_trust_prompt_when_starting_fails_with_its_text(self):
         found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, proceed", start_error=ToolError("no start"))
@@ -327,8 +355,9 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words.
-        self.assertFalse([r for r in deny if r.startswith("Bash(*")])
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto, so only theirs do.
+        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)"}
+        self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
         deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
@@ -444,6 +473,53 @@ class RunFolder(unittest.TestCase):
     def test_an_untrusted_run_folder_fails(self):
         self.assertFalse(self.check({"/s/workshop/runs/x": {"hasTrustDialogAccepted": True}, "/s/workshop": {}}))
 
+    def test_a_run_folder_that_links_to_itself_fails_the_check_and_does_not_crash(self):
+        loop = Path(tempfile.mkdtemp()) / "runs"
+        loop.symlink_to(loop)
+        config = Path(tempfile.mkdtemp())
+        (config / ".claude.json").write_text("{}")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.assertFalse(run_folder(loop).ok)
+
+
+class RepoTrusted(unittest.TestCase):
+    def check(self, projects):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".claude.json").write_text(json.dumps({"projects": projects}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(tmp)}):
+            return repo_trusted("app", Path("/src/app"))
+
+    def test_an_untrusted_checkout_fails_naming_the_fix(self):
+        found = self.check({"/src/app/sub": {"hasTrustDialogAccepted": True}})
+        self.assertFalse(found.ok)
+        self.assertIn("cd /src/app && claude, accept, then /exit", found.detail)
+
+    def test_a_trusted_checkout_passes(self):
+        self.assertTrue(self.check({"/src/app": {"hasTrustDialogAccepted": True}}).ok)
+
+    def test_trust_on_a_folder_above_covers_it(self):
+        self.assertTrue(self.check({"/src": {"hasTrustDialogAccepted": True}}).ok)
+
+    def test_a_path_through_a_symlink_is_trusted_by_its_real_path(self):
+        real = Path(tempfile.mkdtemp()).resolve()
+        (real / "app").mkdir()
+        link = Path(tempfile.mkdtemp()) / "link"
+        link.symlink_to(real / "app")
+        config = Path(tempfile.mkdtemp())
+        (config / ".claude.json").write_text(json.dumps({"projects": {str(real): {"hasTrustDialogAccepted": True}}}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.assertTrue(repo_trusted("app", link).ok)
+
+    def test_the_repo_checks_fail_an_untrusted_checkout_without_launching(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        home = Path(tempfile.mkdtemp())
+        (home / ".claude.json").write_text("{}")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
+            found = {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, False, [])}
+        self.assertFalse(found["r checkout trusted"].ok)
+        self.assertIn(f"cd {tmp} && claude, accept, then /exit", found["r checkout trusted"].detail)
+
 
 class Prompts(unittest.TestCase):
     def test_says_which_step_files_win_and_from_where(self):
@@ -500,13 +576,13 @@ class Prompts(unittest.TestCase):
 
     def test_a_step_whose_prompt_is_nowhere_fails(self):
         tmp = Path(tempfile.mkdtemp())
-        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "security.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
+        pipeline = {"name": "x", "steps": [{"id": "a", "kind": "agent", "prompt": "audit.md"}, {"id": "b", "kind": "agent", "prompt": "implement.md"}]}
         with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(tmp / "mine")}):
             found = prompts("r", tmp / "r", [pipeline])
             self.assertFalse(found.ok)
-            self.assertEqual(found.detail, f"no security.md in {os.environ['WORKSHOP_REPOS']}/r/prompts or {tmp}/r/.workshop/prompts or {tmp}/mine")
+            self.assertEqual(found.detail, f"no audit.md in {os.environ['WORKSHOP_REPOS']}/r/prompts or {tmp}/r/.workshop/prompts or {tmp}/mine")
             (tmp / "mine").mkdir()
-            (tmp / "mine" / "security.md").write_text("Check it.")
+            (tmp / "mine" / "audit.md").write_text("Check it.")
             self.assertTrue(prompts("r", tmp / "r", [pipeline]).ok)
 
 
@@ -918,6 +994,69 @@ class Quarantined(unittest.TestCase):
         self.assertEqual(quarantined(cfg, self.runs).note, "md/idea after 3 failed runs: a")
 
 
+class TempSpace(unittest.TestCase):
+    def test_a_transcript_without_the_scratchpad_field_is_a_gap(self):
+        folder = Path(tempfile.mkdtemp())
+        reply = {"type": "assistant", "message": {"id": "m", "model": "x", "usage": {}}}
+        (folder / "s.jsonl").write_text(json.dumps(reply) + "\n", encoding="utf-8")
+        missing, _ = cost.unread(folder, 0)
+        self.assertIn("attachment.snapshot.scratchpadDirectory", missing)
+        note = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"scratchpadDirectory": "/t/claude-1/s/a/scratchpad"}}}
+        (folder / "s.jsonl").write_text("\n".join(json.dumps(e) for e in (reply, note)) + "\n", encoding="utf-8")
+        self.assertNotIn("attachment.snapshot.scratchpadDirectory", cost.unread(folder, 0)[0])
+
+    def space(self, files, ffree, blocks=1000, bfree=900):
+        return temp_space(Path("/tmp"), lambda folder: mock.Mock(f_files=files, f_ffree=ffree, f_blocks=blocks, f_bfree=bfree))
+
+    def test_over_on_inodes_warns_with_both_figures(self):
+        found = self.space(1_000_000, 50_000)
+        self.assertEqual(found.ok, True)
+        self.assertTrue(found.note.startswith("warning:"))
+        self.assertIn("inodes 95% used and space 10% used", found.note)
+
+    def test_over_on_space_warns(self):
+        found = self.space(1_000_000, 900_000, bfree=100)
+        self.assertTrue(found.note.startswith("warning:"))
+        self.assertIn("inodes 10% used and space 90% used", found.note)
+
+    def test_under_both_says_nothing(self):
+        self.assertEqual(self.space(1_000_000, 900_000).note, "")
+
+    def test_a_filesystem_with_no_inode_count_gives_no_warning_and_no_error(self):
+        found = self.space(0, 0)
+        self.assertEqual((found.ok, found.note), (True, ""))
+        self.assertIn("space 90% used", self.space(0, 0, bfree=100).note)
+
+    def test_a_folder_that_cannot_be_read_is_skipped(self):
+        def refuse(folder):
+            raise OSError("no such folder")
+        self.assertTrue(temp_space(Path("/nope"), refuse).skipped)
+
+    def test_a_filesystem_held_in_memory_adds_the_hint_and_one_on_disk_does_not(self):
+        for held, hint in ((True, True), (False, False)):
+            with mock.patch("workshop.doctor._tmpfs", return_value=held):
+                note = self.space(1_000_000, 50_000).note
+            self.assertEqual("CLAUDE_CODE_TMPDIR" in note, hint)
+
+    def test_tmpfs_is_read_from_the_mount_table_by_the_longest_mount_holding_the_folder(self):
+        table = "/dev/sda1 / ext4 rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sdb1 /tmp/disk ext4 rw 0 0\n"
+        with mock.patch.object(Path, "read_text", return_value=table):
+            self.assertTrue(_tmpfs(Path("/tmp")))
+            self.assertTrue(_tmpfs(Path("/tmp/x")))
+            self.assertFalse(_tmpfs(Path("/tmp/disk/x")))
+            self.assertFalse(_tmpfs(Path("/home")))
+        with mock.patch.object(Path, "read_text", side_effect=OSError("none")):
+            self.assertFalse(_tmpfs(Path("/tmp")))
+
+    def test_doctor_checks_the_temp_folders_and_shows_the_warning(self):
+        warned = Result("/tmp space", True, note="warning: /tmp is over 80% full")
+        with mock.patch("workshop.doctor.temp_space", return_value=warned) as checked, mock.patch("workshop.doctor.temp_folder", return_value="/claude-temp"), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._try", side_effect=lambda name, *a: Result(name, True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]):
+            found = doctor({"repos": {"a": {"path": "/a"}}}, launch=False)
+        self.assertIn(warned, found)
+        self.assertIn(Path("/tmp"), [call.args[0] for call in checked.call_args_list])
+        self.assertIn(Path("/claude-temp"), [call.args[0] for call in checked.call_args_list])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -965,6 +1104,31 @@ class ClaudeSettings(unittest.TestCase):
         for text, warns in (('{"model": "opusplan"}', True), ("{", False), ("[1]", False)):
             (repo / ".claude" / "settings.json").write_text(text)
             self.assertEqual(repo_settings("r", repo).note.startswith("warning:"), warns)
+
+    def test_a_repos_commands_that_run_its_own_files_warn(self):
+        repo = Path(tempfile.mkdtemp())
+        (repo / ".claude").mkdir()
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "check.sh").write_text("")
+
+        def hook(**command):
+            return {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", **command}]}]}}
+
+        for found, key in (
+            (hook(command="bash scripts/check.sh"), "hooks"),
+            (hook(command='"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh'), "hooks"),
+            (hook(command="bash", args=["./scripts/check.sh"]), "hooks"),
+            ({"statusLine": {"type": "command", "command": "sh scripts/check.sh"}}, "statusLine"),
+            ({"fileSuggestion": {"type": "command", "command": "scripts/check.sh"}}, "fileSuggestion"),
+            ({"apiKeyHelper": "./scripts/check.sh"}, "apiKeyHelper"),
+            ({"awsAuthRefresh": "scripts/check.sh --quiet"}, "awsAuthRefresh"),
+            (hook(command="jq . /dev/null; echo " + "x" * 300), None),
+            ({"hooks": [1], "statusLine": 3, "apiKeyHelper": None}, None),
+            ({"permissions": {"allow": ["Edit(~/.config/workshop/**)"], "additionalDirectories": ["~/.config/workshop"]}}, None),
+        ):
+            (repo / ".claude" / "settings.json").write_text(json.dumps(found))
+            note = repo_settings("r", repo).note
+            self.assertEqual(note.startswith(f"warning: {key} runs a file in the checkout") if key else note == "", True, (found, note))
 
     def test_doctor_checks_yours(self):
         config = Path(tempfile.mkdtemp())

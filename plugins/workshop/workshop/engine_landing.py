@@ -40,6 +40,19 @@ class Landing:
             self.store.event(run, "check_failed", reason=str(failed))
         return run
 
+    def follow_green(self, run: Run) -> Run:
+        """A fix that went green says so until its PR merges or closes, which may happen with no delivery run to see it."""
+        try:
+            state = self.tools.pr_state(run.pr)["state"]
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=str(failed))
+            return run
+        if state != "OPEN":
+            run.landed = state.lower()
+            self.store.event(run, "landed", state=run.landed)
+            self.save(run)
+        return run
+
     def _end_fixes(self, url: str, how: str) -> None:
         """The PR is over, so nothing is left for a fix to do: whatever one is in the middle of stops."""
         for run in self.store.all():
@@ -60,14 +73,17 @@ class Landing:
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=str(failed))
 
-    def _release(self, run: Run) -> None:
-        """A finished fix's checkout goes, unless it's a delivery's: that keeps it, with its workspace and agent, and only the fix's pane closes."""
+    def _release(self, run: Run, landed_head: str = "") -> None:
+        """A finished run on a PR loses its checkout, unless another run shares it, such as a delivery: that keeps it, with its workspace and agent, and only this run's panes close."""
         if run.worktree and self._shares_checkout(run):
-            pane, run.worktree, run.pane, run.agent = run.pane, "", "", ""
+            self._sweep_scratchpads(run)
+            panes = [pane for pane in (run.step_pane, run.pane) if pane]
+            run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
             self.save(run)
-            self.tools.close_pane(pane)
+            for pane in panes:  # last, as one can be the pane this is running in
+                self.tools.close_pane(pane)
         else:
-            self._tidy(run)
+            self._tidy(run, landed_head)
 
     def prod_due(self, run: Run) -> bool:
         return not (run.deployed == "preprod" and run.merged_by and not run.worktree and self.clock() - run.prod_checked < PROD_CHECK)
@@ -200,10 +216,26 @@ class Landing:
             raise ToolError(f"Kept {path}: {kept}")
         return f"Tidied {run.key}: worktree removed and workspace closed."
 
+    def _sweep_scratchpads(self, run: Run) -> None:
+        """The run's agents are done, so their scratchpads go: builds and downloaded libraries, up to 300,000 files each, which fill /tmp. Only sessions given this run's folder count, so a fix on the same checkout or a session of yours keeps its own. Never stops the run ending."""
+        if not run.worktree:
+            return
+        try:
+            found = self.tools.scratchpads(Path(run.worktree), self.store.files(run))
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"scratchpads not looked for, so they stay: {failed}")
+            return
+        for where in found:
+            try:
+                self.tools.remove_scratchpad(where)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"scratchpad stays: {failed}")
+
     def _tidy(self, run: Run, landed_head: str = "") -> str:
         """A landed run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head the PR's head doesn't contain has commits nobody pushed. Says why it stayed, or nothing."""
         if not run.worktree:
             return ""
+        self._sweep_scratchpads(run)  # first, as the transcripts that name them are found by the checkout
         try:
             if Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
                 if landed_head and not self.tools.on_pr(Path(run.worktree), run.pr, landed_head):

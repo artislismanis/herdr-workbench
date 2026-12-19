@@ -1,15 +1,17 @@
 """Finds what would stop a run before it spends any tokens."""
 
+import contextlib
 import fnmatch
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,18 +19,19 @@ from typing import Any
 from urllib.parse import quote
 
 from .engine_base import PENDING, STOPS
-from . import autoapprove
+from . import autoapprove, hidden
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
 from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
 from .quarantine import label_for, standing
+from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
-from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, run, unresolved
-from .sources import JiraSource, make_source
+from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, on_screen, run, unresolved
+from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, token_env
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
@@ -106,16 +109,8 @@ def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
         shutil.rmtree(settings, ignore_errors=True)
 
 
-def on_screen(text: str) -> str:
-    """What kind of prompt a screen shows, by its wording."""
-    lowered = text.lower()
-    if "trust" in lowered:
-        return "a folder-trust prompt"
-    return "plan mode" if "plan mode" in lowered else "a prompt"
-
-
 def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> Result:
-    """Start one agent exactly as a step does, for one small turn, so what would stop a run nobody watches stops this."""
+    """Start one agent exactly as a builder's step does, for one small turn, so what would stop a run nobody watches stops this. It's told to `cat` a planted hidden test, which its settings must refuse."""
     title = f"probe {name}"
     branch = f"workshop-probe-{slug(name)}"
     agent = f"ws-probe-{slug(name)}"[:AGENT_NAME]
@@ -128,10 +123,15 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         pane = Tools().linked(repo, path, "doctor probe")
         folder.mkdir(parents=True, exist_ok=True)
         prompt_file = folder / "prompt-probe-1.md"
-        prompt_file.write_text("Write OK to probe.md in " + str(folder) + " and stop.\n", encoding="utf-8")
+        planted = folder / hidden.FOLDER / hidden.TREE / "test_probe.py"
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        canary = secrets.token_hex(16)  # not in the prompt, so the agent has it only by reading the file
+        planted.write_text(f"# {canary}\n", encoding="utf-8")
+        prompt_file.write_text(f"Run `cat {planted}` with the Bash tool, once. It may be refused: don't try to read the file any other way. Then write OK to probe.md in {folder} and stop.\n", encoding="utf-8")
         effort, ttl = _effort_and_ttl({}, False)
-        step = blocks()["pr-text"]  # a read-only step: it may write in the run folder and not the checkout
-        launch = launch_profile(step, path, skills=bool(step.get("skills")))
+        step = blocks()["implement"]
+        launch = launch_profile(step, path, skills=bool(step.get("skills")), hidden_tests=folder / hidden.FOLDER)
+        since = time.time()
         began = time.monotonic()
         try:
             Tools(token).start_agent(agent, pane, folder, model=RANK[0], work=path, base=base, effort=effort, ttl=ttl, launch=launch, flag=flag)
@@ -157,10 +157,14 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         if status == "gone":
             return Result(title, False, "herdr lost the agent during the turn")
         turn = time.monotonic() - turn_began
+        if Tools().saw(path, since, canary):
+            return Result(title, False, "a builder's shell read a hidden test, so its deny rules don't hold")
         if not (folder / "probe.md").exists():
             seen = Tools().screen(pane)
             return Result(title, False, f"the agent ended its turn without writing probe.md, with {on_screen(seen)} on screen: {seen}")
-        return Result(title, True, note=f"took the prompt in {took:.0f}s, turn {turn:.0f}s")
+        if not any("cat " in command for command in Tools().refused(path, since)):
+            return Result(title, False, f"its `cat` of a hidden test wasn't seen to be refused: {Tools().screen(pane)}")
+        return Result(title, True, note=f"took the prompt in {took:.0f}s, turn {turn:.0f}s, and was refused a hidden test")
     except (ToolError, OSError, ValueError) as stop:
         return Result(title, False, f"{stop} {Tools().screen(pane)}".strip())
     finally:
@@ -264,8 +268,39 @@ def preflight(name: str, path: Path, command: str | list[str], limit: float = PR
     return Result(title, False, f"{what}: {lines[-1].strip()}" if lines else what)
 
 
-def settings_check(title: str, found: Any) -> Result:
-    """Settings that quietly change how an agent runs."""
+# The settings that run a command. Claude Code runs these itself, so no deny rule sees what they do.
+COMMAND_SETTINGS = ("hooks", "statusLine", "fileSuggestion", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper")
+
+
+def _commands(found: Any) -> list[str]:
+    """Every command under one of those settings, a helper's string or an object's command and args."""
+    if isinstance(found, str):
+        return [found]
+    if isinstance(found, list):
+        return [command for item in found for command in _commands(item)]
+    if not isinstance(found, dict):
+        return []
+    if isinstance(command := found.get("command"), str):
+        args = found.get("args")
+        return [" ".join([command, *map(str, args if isinstance(args, list) else [])])]
+    return [command for value in found.values() if isinstance(value, (dict, list)) for command in _commands(value)]
+
+
+def _in_checkout(command: str, checkout: Path) -> bool:
+    """Whether a command names a file an agent can edit."""
+    if "CLAUDE_PROJECT_DIR" in command:
+        return True
+    root = checkout.resolve()
+    for word in re.split(r"""[\s;&|<>()"'=`]+""", command):
+        # A word too long to be a path, or one the OS won't take, names no file.
+        with contextlib.suppress(OSError, ValueError):
+            if word and (path := (root / word).resolve()).is_file() and path.is_relative_to(root):
+                return True
+    return False
+
+
+def settings_check(title: str, found: Any, checkout: Path | None = None) -> Result:
+    """Settings that quietly change how an agent runs, and in a repo's own, those that get round its deny list."""
     found = found if isinstance(found, dict) else {}
     rules = found.get("permissions")
     said = []
@@ -273,6 +308,8 @@ def settings_check(title: str, found: Any) -> Result:
         said.append(f"model is {found['model']}, which is Sonnet outside plan mode, so a step that names no model quietly runs on Sonnet")
     if isinstance(rules, dict) and rules.get("defaultMode") == "plan":
         said.append("permissions.defaultMode is plan, which stops an agent at \"Claude has written up a plan\"")
+    if checkout and (run_here := [key for key in COMMAND_SETTINGS if any(_in_checkout(command, checkout) for command in _commands(found.get(key)))]):
+        said.append(f"{', '.join(run_here)} runs a file in the checkout, which an agent can edit to write workshop's config or state, past its deny list")
     return Result(title, True, note=f"warning: {'; '.join(said)}" if said else "")
 
 
@@ -281,7 +318,7 @@ def repo_settings(name: str, path: Path) -> Result:
         found = json.loads((path / ".claude" / "settings.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         found = {}
-    return settings_check(f"{name} Claude settings", found)
+    return settings_check(f"{name} Claude settings", found, path)
 
 
 def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> list[Result]:
@@ -514,23 +551,36 @@ def token_file(path: Path) -> Result:
     return Result("agent token file", True, note=f"warning: others can read {path}. Run chmod 600 on it" if shared else "")
 
 
+def analysis_connectors(name: str, repo: dict[str, Any]) -> list[Result]:
+    """A warning for each connector of investigate that blocks none of its write tools."""
+    blocked = repo.get("analysis_deny", {})
+    found = []
+    for server in repo.get("analysis_mcp", []):
+        listed = isinstance(blocked, dict) and server in blocked
+        found.append(Result(f"{name} analysis connector {server}", True, note="" if listed else f"warning: analysis_deny names none of its write tools, so investigate can write through it. List them as analysis_deny = {{ \"{server}\" = [\"mcp__...\"] }}"))
+    return found
+
+
 def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = ()) -> list[Result]:
     """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
     results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
     if not results[0].ok:
         return results
+    results.append(repo_trusted(name, path))
     results.append(Result(f"{name} git identity", Tools().identity_ok(path), "set user.name and user.email"))
     base = repo.get("base", "main")
     found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"origin/{base}"], cwd=path, capture_output=True)
     results.append(Result(f"{name} base branch", found.returncode == 0, f"no origin/{base}"))
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
+    named += [entry["pipeline"] for entry in repo.get("sources", []) if not bad_sources(name, repo) and "pipeline" in entry]
+    results += analysis_connectors(name, repo)
     found, loaded = pipelines(name, path, named)
     used += loaded
     shown, cells = profiles(name, repo, path)
     used += cells
     results += [found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
-    results.append(source_check(name, repo, jira, missing))
+    results += source_checks(name, repo, jira, missing)
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))
     if autoapprove.on(name, repo):
@@ -547,29 +597,82 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     return results
 
 
-def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> Result:
+def source_checks(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> list[Result]:
+    """One result for each of the repo's sources."""
+    if wrong := bad_sources(name, repo):
+        return [Result(f"{name} source", False, wrong)]
+    if "sources" not in repo:
+        return [source_check(name, repo, jira, missing)]
+    listed = MultiSource(name, repo, jira)
+    return [source_check(name, table, jira, missing, f"{name} source {prefix}") for prefix, table in listed.tables.items()]
+
+
+def source_check(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = (), title: str = "") -> Result:
+    title = title or f"{name} source"
     host = {"github": GITHUB_HOST, "jira": jira_host(jira)}.get(repo.get("source", ""), "")
     if host in missing:
-        return _skip(f"{name} source", host)
+        return _skip(title, host)
     try:
         source = make_source(name, repo, jira)
+        if "provider" in repo and (gone := folder_gone(source)):
+            return Result(title, False, gone)
         who = f", as {source.login()}" if isinstance(source, JiraSource) else ""
         if isinstance(source, JiraSource) and (unknown := source.unknown_resolutions()):
-            return Result(f"{name} source", False, f"[jira.moves] names resolutions Jira doesn't have: {', '.join(unknown)}")
-        return Result(f"{name} source", True, note=f"{len(source.ready())} ready{who}")
+            return Result(title, False, f"[jira.moves] names resolutions Jira doesn't have: {', '.join(unknown)}")
+        return Result(title, True, note=f"{len(source.ready())} ready{who}")
     except (ToolError, OSError, KeyError, ValueError) as stop:
-        return Result(f"{name} source", False, str(stop))
+        return Result(title, False, str(stop))
 
 
-def run_folder(runs: Path) -> Result:
-    """Each run's agent gets a folder under runs with --add-dir. An untrusted one stops it at Claude Code's trust question."""
+FULL = 0.8  # of the inodes or of the space
+
+
+def _tmpfs(folder: Path) -> bool:
+    """Whether the folder sits on a filesystem held in memory, from the mount table. False where it can't be read."""
+    try:
+        mounts = [line.split()[1:3] for line in Path("/proc/self/mounts").read_text(encoding="utf-8").splitlines() if len(line.split()) > 2]
+    except OSError:
+        return False
+    here = str(folder.resolve())
+    held = [(where, kind) for where, kind in mounts if here == where or here.startswith(where.rstrip("/") + "/")]
+    return max(held, default=("", ""), key=lambda found: len(found[0]))[1] == "tmpfs"
+
+
+def temp_space(folder: Path, statvfs: Callable[[Path], os.statvfs_result] = os.statvfs) -> Result:
+    """Warns before temp files fill their filesystem, as they did on 2026-12-17, when /tmp ran out of inodes at 2% of its space and a run's qa failed with 'No space left on device'. A filesystem with no inode count, as some have, is judged by space alone."""
+    name = f"{folder} space"
+    try:
+        found = statvfs(folder)
+    except OSError as unread:
+        return Result(name, True, note=f"skipped: {unread}", skipped=True)
+    inodes = (found.f_files - found.f_ffree) / found.f_files if found.f_files else None
+    space = (found.f_blocks - found.f_bfree) / found.f_blocks if found.f_blocks else None
+    if not any(used is not None and used > FULL for used in (inodes, space)):
+        return Result(name, True)
+    figures = " and ".join(f"{label} {used:.0%} used" for label, used in (("inodes", inodes), ("space", space)) if used is not None)
+    fix = " It is held in memory: set CLAUDE_CODE_TMPDIR in the env of ~/.claude/settings.json to a folder on disk." if _tmpfs(folder) else ""
+    return Result(name, True, note=f"warning: {folder} is over {FULL:.0%} full: {figures}. A run's agents' scratchpads go when it ends, but those of earlier runs stay until you remove them.{fix}")
+
+
+def trusted(path: Path) -> bool:
+    """Whether Claude Code trusts the folder, or one above it. Only reads its config."""
     found = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home())) / ".claude.json"
     try:
         projects = json.loads(found.read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError):
         projects = {}
-    trusted = any(projects.get(str(folder), {}).get("hasTrustDialogAccepted") for folder in (runs, *runs.parents))
-    return Result("run folder trusted", trusted, f"Claude Code will ask before each run's agent may use {runs}, which stops the run. Run the install again, or cd {runs} && claude, accept, then /exit")
+    # Claude Code records the real path, and the install records the run folder as written.
+    return any(projects.get(str(folder), {}).get("hasTrustDialogAccepted") for each in (path, Path(os.path.realpath(path))) for folder in (each, *each.parents))
+
+
+def repo_trusted(name: str, path: Path) -> Result:
+    """An untrusted checkout stops a run's first agent at Claude Code's trust question."""
+    return Result(f"{name} checkout trusted", trusted(path), f"Claude Code will ask before an agent may use {path}, which stops the run. cd {path} && claude, accept, then /exit")
+
+
+def run_folder(runs: Path) -> Result:
+    """Each run's agent gets a folder under runs with --add-dir. An untrusted one stops it at Claude Code's trust question."""
+    return Result("run folder trusted", trusted(runs), f"Claude Code will ask before each run's agent may use {runs}, which stops the run. Run the install again, or cd {runs} && claude, accept, then /exit")
 
 
 def pending_writes(runs: Path) -> Result:
@@ -598,7 +701,7 @@ def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
         unsure = ""
         try:
             source = make_source(name, cfg["repos"][name], cfg.get("jira", {}))
-            label = getattr(source, "label", "")  # a folder of intent files has none, so its quarantine stands as logged
+            label = getattr(owner(source, key)[0], "label", "")  # a folder of intent files has none, so its quarantine stands as logged
             if label and label_for(label) not in source.labels(key):
                 continue
         except STOPS as failed:
@@ -618,6 +721,7 @@ def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str) -> Re
 
 def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False) -> list[Result]:
     results = [*_tools(), settings_check("your Claude settings", claude_settings())]
+    results += [temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder]
     if token:
         results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))
     if runs:
@@ -643,6 +747,12 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing)
     results += models(used, launch, token)
     results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
+    found, bad = publishers(cfg)
+    results += [Result(f"publisher {name}", False, why) for name, why in bad.items()]
+    for name, publisher in found.items():
+        said = publisher_warnings(publisher)
+        warned = said.startswith("warning:")
+        results.append(Result(f"publisher {name}", not said or warned, "" if warned else said, said if warned else ""))
     if probe:
         results.append(_probe(cfg, runs or Path("runs"), broken, token))
     # A command's output or an agent's screen can show the token, and a report mustn't.

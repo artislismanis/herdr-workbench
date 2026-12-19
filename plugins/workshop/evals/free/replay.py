@@ -21,13 +21,14 @@ HERE = Path(__file__).resolve().parent
 PLUGIN = HERE.parents[1]
 sys.path[:0] = [str(PLUGIN), str(PLUGIN / "tests")]
 
-from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
-from workshop import __main__ as cli, launch  # noqa: E402
+from fakes import FakeSource, FakeThrottle, FakeTickets, FakeTools  # noqa: E402
+from workshop import __main__ as cli, adr, launch, reconcile, workstreams  # noqa: E402
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.review import decisions  # noqa: E402
+from workshop.sources import PrepareSource, Ticket, noted  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
-from workshop.tick import check_tickets  # noqa: E402
+from workshop.tick import ask_lead, check_tickets  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 SHIM = HERE / "bin"
@@ -35,7 +36,7 @@ REPO, SLUG = "widgets", "acme/widgets"
 HEAD = "1" * 40  # what the stand-in checkout is at, so a cassette's headRefOid can match it
 SETTLE_TRIES = 30
 # The GitHub-facing methods are the real ones, so the engine's own gh calls reach the shim. herdr, wt, git and the agents stay FakeTools'.
-REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks")
+REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks", "read_file")
 
 
 class ReplayTools(FakeTools):
@@ -47,6 +48,7 @@ class ReplayTools(FakeTools):
         self.scripts: dict[str, dict[str, list[Any]]] = {}  # by ticket key, then step
         self.doing: dict[str, tuple[Path, str]] = {}  # by agent: the run folder and step of its last step prompt
         self.said: dict[str, list[str]] = {}  # by ticket key
+        self.exits: list[int] = []  # what each of the repo's commands ends with, in turn
 
     def prompt(self, name: str, text: str) -> None:
         super().prompt(name, text)
@@ -60,12 +62,51 @@ class ReplayTools(FakeTools):
         if files is None:  # still working
             return
         for file, content in files.items():
-            (folder / file).write_text(content, encoding="utf-8")
+            path = self.work / file.removeprefix("checkout/") if file.startswith("checkout/") else folder / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
         self.statuses[name] = "idle"
+
+    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, *rest: Any, **how: Any) -> int:
+        pid = super().start_command(command, work, output, finished, *rest, **how)
+        output.write_text(f"ran {command}\n", encoding="utf-8")
+        finished.write_text(f"{self.exits.pop(0)}\n", encoding="utf-8")  # a command the case didn't script breaks it
+        return pid
+
+
+    # The stand-in checkout is also what its base has, so what one run commits is there for the next, as after a merge.
+    def file_at(self, work: Path, ref: str, path: str) -> str | None:
+        if not path.startswith("docs/"):
+            return super().file_at(work, ref, path)
+        return (self.work / path).read_text(encoding="utf-8") if (self.work / path).is_file() else None
+
+    def listed_at(self, work: Path, ref: str, folder: str) -> list[str]:
+        return sorted(f"{folder}/{found.name}" for found in (self.work / folder).glob("*"))
 
 
 for _name in REAL:
     setattr(ReplayTools, _name, getattr(Tools, _name))
+
+
+class Board(FakeSource):
+    """The tickets of a workstream, as one tracker holds them: each a body, which a note is added to as a real source adds it."""
+
+    def __init__(self, bodies: dict[str, str]) -> None:
+        super().__init__()
+        self.bodies, self.notes = bodies, []
+
+    def __call__(self, name: str, repo: dict[str, Any], jira: dict[str, Any]) -> "Board":  # stands in for make_source
+        return self
+
+    def body(self, key: str) -> str:
+        return self.bodies[key]
+
+    def get(self, key: str) -> Ticket:
+        return Ticket(key, "Title", self.bodies[key])
+
+    def note(self, key: str, origin: str, text: str) -> None:
+        self.bodies[key] = noted(self.bodies[key], origin, text)
+        self.notes.append(key)
 
 
 class Refused(RuntimeError):
@@ -118,8 +159,10 @@ class Case:
     def __init__(self, root: Path) -> None:
         self.root, self.now = root, 1000.0
         self.tools = ReplayTools(root)
-        self.sources: dict[str, FakeSource] = {}
-        self.engine = Engine(self.tools, Store(root / "state"), lambda run: self.sources[run.key], FakeThrottle(), clock=lambda: self.now)
+        self.sources: dict[str, Any] = {}
+        self.tickets: dict[str, FakeTickets] = {}  # by key: one a talk was held about, which its delivery reads too
+        self.adrs = False  # the repo's `decisions` key
+        self.engine = Engine(self.tools, Store(root / "state"), lambda run: self.sources[run.key], FakeThrottle(), clock=lambda: self.now, keeps_adrs=lambda run: self.adrs)
         (root / "checkout").mkdir()
 
     def load(self, key: str) -> Run:
@@ -138,19 +181,67 @@ class Case:
 
     def start(self, action: dict[str, Any]) -> None:
         key, url = action["start"], action.get("fix", "")
-        self.sources[key] = FakeSource()
+        self.sources[key] = self.tickets.get(key) or FakeSource()
         self.tools.scripts[key] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
+        self.tools.exits = list(action.get("exits", []))
         pipeline = load("fix-ci" if url else action.get("pipeline", "ticket"))
         if only := action.get("steps"):
             pipeline = pipeline | {"steps": [s for s in pipeline["steps"] if s["id"] in only]}
-        self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url)))
+        self.settle(self.engine.start(REPO, key, self.root / "checkout", "main", pipeline, self.sources[key], pr=url, fixing=bool(url), commands=action.get("commands")))
+
+    def seed(self, seed: dict[str, Any]) -> None:
+        """A workstream whose first part has merged, or whose lower layer has new work, as the engine would have left it: the record, a run for each ticket and the merged or restacked event. The pass has been running since long ago."""
+        self.board, self.record = Board(seed["bodies"]), f"{REPO}--{seed['tickets'][0][0]}"
+        workstreams.split(self.engine.store, REPO, [(key, after) for key, after in seed["tickets"]], seed["design"])
+        reconcile.write_state(self.engine, {"since": "2000-01-01T00:00:00Z"})
+        moved = seed.get("moved")  # the PR of a layer got new work, and the layer above moved onto it
+        landed = seed.get("merged") or moved["layer"]
+        for key, _ in seed["tickets"]:
+            self.sources[key] = self.board
+            run = Run(repo=REPO, key=key, repo_path=str(self.root / "checkout"), base="main", pipeline=load("ticket"), pr="https://github.com/acme/widgets/pull/1" if key == landed else "", below=moved["layer"] if moved and key == moved["above"] else "")
+            if key == landed:
+                run.merged_by = "someone" if "merged" in seed else ""
+                for name, text in seed["reports"].items():
+                    (self.engine.store.files(run) / name).write_text(text, encoding="utf-8")
+                if "merged" in seed:
+                    self.engine.store.event(run, "merged", by="someone", approved=True)
+            if moved and key == moved["above"]:
+                self.engine.store.event(run, "restacked", onto=f"workshop/{moved['layer'].lower()}", below=moved["layer"], was="a1", now="a2", merged=False, head="b2")
+            self.engine.save(run)
+
+    def reconcile(self, action: dict[str, Any]) -> None:
+        cfg = {"repos": {REPO: {"path": str(self.root / "checkout"), "source": "github"}}}
+        with mock.patch.object(reconcile, "make_source", self.board):
+            if "reply" in action:
+                self.tools.replies.append(json.dumps(action["reply"]))
+                ask_lead(self.engine, cfg)
+            else:
+                reconcile.decide(self.engine, cfg, *action["answer"].split())
+
+    def prepare(self, action: dict[str, Any]) -> None:
+        """The design talk about a ticket, up to your yes."""
+        key, prep = action["prepare"], f"prep-{action['prepare']}"
+        ticket = self.tickets[key] = FakeTickets()
+        self.sources[prep] = PrepareSource(ticket, {})
+        self.tools.scripts[prep] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
+        pipeline = load("prepare")
+        at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == "design")
+        self.settle(self.engine.start(REPO, prep, self.root / "checkout", "main", pipeline, self.sources[prep], preparing=True, at=at, until=at + 1))
 
     def act(self, action: dict[str, Any], log: Path) -> list[str]:
         """What a failed expectation says. Every other action only moves the case on."""
         if "start" in action:
             self.start(action)
+        elif "prepare" in action:
+            self.prepare(action)
+        elif "decisions" in action:
+            self.adrs = action["decisions"]
         elif "answer" in action:
             self.settle(self.engine.answer(self.load(action["answer"]), action["text"]))
+        elif "seed" in action:
+            self.seed(action["seed"])
+        elif "reconcile" in action:
+            self.reconcile(action["reconcile"])
         elif "tick" in action:
             check_tickets(self.engine)
         elif "merge_listed" in action:
@@ -179,6 +270,10 @@ class Case:
             return source.reports
         if what == "prompted":
             return self.tools.said.get(key, [])
+        if what == "ticket":
+            return [self.tickets[key.removeprefix("prep-")].text]
+        if what == "committed":
+            return self.tools.commits
         raise AssertionError(f"unknown expectation: {what}")
 
     def check(self, expect: dict[str, Any], log: Path) -> list[str]:
@@ -192,16 +287,35 @@ class Case:
                         if (found is not None) if holds is None else (found is None or holds not in found):
                             wrong.append(f"{key} {name}: wanted {'no file' if holds is None else repr(holds)}, got {found!r}")
                     continue
+                if what == "checkout":  # what workshop would commit
+                    for name, holds in want.items():
+                        path = self.tools.work / name
+                        found = path.read_text(encoding="utf-8") if path.is_file() else None
+                        if found is None or holds not in found:
+                            wrong.append(f"{key} checkout {name}: wanted {holds!r}, got {found!r}")
+                    continue
+                if what == "worktree":  # what the stand-in checkout holds
+                    for name, holds in want.items():
+                        path = self.tools.work / name
+                        found = path.read_text(encoding="utf-8") if path.is_file() else ""
+                        if holds not in found:
+                            wrong.append(f"{key} {name}: wanted {holds!r}, got {found!r}")
+                    continue
+                if what == "unprompted":  # none of these anywhere among them
+                    wrong += [f"{key} prompted with {part!r}" for part in want for text in self.tools.said.get(key, []) if part in text]
+                    continue
                 found = self.seen(key, what)
                 if what == "reason":
                     right = want in found
-                elif what in ("said", "prompted"):  # each of these somewhere among them
+                elif what in ("said", "prompted", "ticket", "committed"):  # each of these somewhere among them
                     right = all(any(part in text for text in found) for part in want)
                     found = f"{len(found)} without it"
                 else:
                     right = found == want
                 if not right:
                     wrong.append(f"{key} {what}: wanted {want!r}, got {found!r}")
+        seen = {"log": [f"{e['kind']}: {e['text']}" for e in self.engine.store.read(f"workstreams/{self.record}/record.json")["log"]], "cards": [f"{c['sibling']} {c['state']}" for c in reconcile.read_state(self.engine).get("cards", [])], "notes": self.board.notes} if "workstream" in expect else {}
+        wrong += [f"workstream {what}: wanted {want!r}, got {seen[what]!r}" for what, want in expect.get("workstream", {}).items() if seen[what] != want]
         calls = [" ".join(json.loads(line)["argv"]) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
         for rule in expect.get("gh", []):
             times = sum(call.startswith(rule["call"]) for call in calls)

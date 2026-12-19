@@ -11,7 +11,7 @@ from .boardview import WORK, Work, working
 from .findings import OUTCOMES
 from .learn import ASKED, BUDGET, _kind, ledger
 from .outcomes import Merged, merged_prs
-from .pipeline import SIZES
+from .pipeline import RISKS, SIZES
 from .shadow import claims
 from .usage import spent_at
 
@@ -35,28 +35,49 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
     return lines
 
 
+TALKED = ("requirements", "design", "grill-plan")  # the talks a draft can turn into, or a later prepare runs
+
+
+def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The tickets prepare-draft prepared, as its step is what ran."""
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == "draft-plan"}
+
+
 def _by_size(events: list[dict[str, Any]]) -> list[str]:
     """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
     sizes: dict[tuple[str, str], str] = {}
     rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    blocked, drafted = set(), set()
+    blocked, drafted = set(), _drafted(events)
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
-        if e.get("step") == "draft-plan":  # prepare-draft's step, so what ran says how it was prepared
-            drafted.add(ticket)
         if e["type"] == "sized":
             sizes[ticket] = e["size"]  # the last one, as you can choose again
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
             rounds[ticket].append(e)
         elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
             blocked.add(ticket)
+    talked = {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in TALKED}
+    how = {t: ", drafted then talked" if t in talked else ", drafted" for t in drafted}
     lines = []
-    for size, draft in ((size, draft) for size in (*SIZES, "unsized") for draft in (False, True)):
-        if tickets := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), t in drafted) == (size, draft)]:
+    for size, kind in ((size, kind) for size in (*SIZES, "unsized") for kind in ("", ", drafted", ", drafted then talked")):
+        if tickets := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), how.get(t, "")) == (size, kind)]:
             spent = [e for t in tickets for e in rounds.get(t, [])]
             unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
-            lines.append(f"  {size}{', drafted' if draft else ''}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
+            lines.append(f"  {size}{kind}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
     return ["Prepare cost by size:", *lines] if lines else []
+
+
+def outside_by_split(splits: list[dict[str, Any]], events: list[dict[str, Any]]) -> list[int]:
+    """For each split whose parts all have a count, the files outside the plan added up over its parts. The latest count of a ticket stands."""
+    counted = {(e["repo"], e["key"]): e["outside"] for e in events if e["type"] == "files_outside_plan"}
+    runs = ([(e["repo"], key) for key in [e["key"].removeprefix("prep-"), *e["parts"]]] for e in splits if isinstance(e["parts"], list))
+    return [sum(counted[run] for run in group) for group in runs if all(run in counted for run in group)]
+
+
+def _outside_plan(events: list[dict[str, Any]]) -> list[str]:
+    if not (found := outside_by_split([e for e in events if e["type"] == "split"], events)):
+        return []
+    return [f"Files outside a split's plan: median {median(found):g}, max {max(found)} ({len(found)} splits)"]
 
 
 def _split(rounds: list[dict[str, Any]], tickets: int) -> list[str]:
@@ -100,6 +121,16 @@ def _setup(rounds: list[dict[str, Any]]) -> list[str]:
     return ["Setup tokens by step:", *lines] if lines else []
 
 
+def _peak_context(events: list[dict[str, Any]]) -> list[str]:
+    """How full each agent step's context got, over the times it ended. A step that ran no agent, or from before it was recorded, has none."""
+    by_step = defaultdict(list)
+    for e in events:
+        if e["type"] == "step" and "peak_context" in e:
+            by_step[e["step"]].append(e["peak_context"])
+    lines = [f"  {name}: median {median(n):,.0f}, max {max(n):,} ({len(n)})" for name, n in sorted(by_step.items())]
+    return ["Peak context by step, input tokens:", *lines] if lines else []
+
+
 def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]:
     """From each stop to the first thing you did about it: the working seconds, and whether all of it was out of hours."""
     stopped: dict[tuple[str, str], float] = {}
@@ -118,7 +149,8 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
 
 
 def _tickets(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e["repo"] != "chat"}  # chat checks are no ticket
+    # Neither chat checks nor the lead agent's looks for standing decisions, logged under workshop/lead, are a ticket.
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e["repo"] != "chat" and (e["repo"], e["key"]) != ("workshop", "lead")}
 
 
 def _intervention_figures(events: list[dict[str, Any]], work: Work) -> tuple[dict[str, Any], int]:
@@ -227,6 +259,33 @@ def _shadow(events: list[dict[str, Any]]) -> list[str]:
     if saved:
         lines += [f"Interventions an automatic approval would have saved: {saved.total()}", *(f"  {n} x {what}" for what, n in saved.most_common())]
     return lines
+
+
+def _risk_figures(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each ticket's rated risk against the one its last passing review gave. Ratings nobody made, which fell back to the default, are counted apart."""
+    rated: dict[tuple[str, str], tuple[str, bool]] = {}
+    reviewed: dict[tuple[str, str], str] = {}
+    for e in events:
+        ticket = (e["repo"], e["key"].removeprefix("prep-"))
+        if e["type"] == "rated":
+            rated[ticket] = (e["risk"], e["by"] == "default")  # the last one, as `Store.rated` reads it
+        elif e["type"] == "shadow" and e["step"] == "handover" and (reviewer := e.get("reviewer")):
+            reviewed[ticket] = reviewer["risk"]
+    compared: dict[tuple[bool, str], Counter[str]] = defaultdict(Counter)
+    for ticket, (risk, default) in rated.items():
+        if ticket in reviewed:
+            gap = RISKS.index(reviewed[ticket]) - RISKS.index(risk)
+            compared[default, risk].update(["compared", "too_low" if gap > 0 else "too_high" if gap < 0 else "matched"])
+    tables = {name: {risk: {k: n[k] for k in ("compared", "matched", "too_low", "too_high")} for risk in RISKS if (n := compared.get((default, risk)))} for name, default in (("rated", False), ("by_default", True))}
+    return {**tables, "not_reviewed": len(rated.keys() - reviewed.keys())}
+
+
+def _risk(events: list[dict[str, Any]]) -> list[str]:
+    found = _risk_figures(events)
+    lines = [f"  {risk}{apart}: {n['compared']} compared, {n['matched']} matched, {n['too_low']} rated too low, {n['too_high']} rated too high" for name, apart in (("rated", ""), ("by_default", ", by default")) for risk, n in found[name].items()]
+    if found["not_reviewed"]:
+        lines.append(f"  Rated, not yet reviewed: {found['not_reviewed']}")
+    return ["Rated risk against what review found:", *lines] if lines else []
 
 
 def _finding_figures(events: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
@@ -348,13 +407,25 @@ def _outcomes(events: list[dict[str, Any]]) -> list[str]:
     return ["Outcomes by month merged:", *lines] if lines else []
 
 
+def analysed(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The runs that ended in a report, not a PR, which are counted apart so they don't skew the figures for PRs."""
+    return {(e["repo"], e["key"]) for e in events if e["type"] == "finished" and e.get("pipeline") == "analysis"}
+
+
+def _analysis(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many analysis runs finished, and what each cost with its preparing."""
+    runs = analysed(events)
+    rows = [e for e in spent if (e["repo"], e["key"].removeprefix("prep-")) in runs]
+    return {"finished": len(runs), "cost_per_run": sum(e["usd"] or 0 for e in rows) / len(runs) if runs else None}
+
+
 def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     """The figures over finished tickets, the rounds those tickets spent, and how many finished."""
     by_run, by_ticket = defaultdict(list), defaultdict(list)
     for e in spent:
         by_run[(e["repo"], e["key"])].append(e)
         by_ticket[f"{e['repo']}/{e['key'].removeprefix('prep-')}"].append(e)  # preparing a ticket is part of what it cost
-    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")}  # a grade alone makes no ticket one to measure
+    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")} - analysed(events)  # a grade alone makes no ticket one to measure
     found: dict[str, Any] = {"finished": len(done), "first_pass": 0, "first_pass_machine": 0, "cost_per_ticket": None, "rounds_per_ticket": None}
     ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
     if done:
@@ -446,7 +517,7 @@ def _rounded(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any]:
-    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, cost split, prepare cost by size) stay text only, and the findings' outcomes, which later changes to review are judged on, and the scorers' grades come with both."""
+    """The headline figures as data, for a session that drives workshop. The text of `stats` renders from the same helpers. Sections for tuning by a person (shadow verdicts, outcomes by month, cache writes, setup tokens, peak context, cost split, prepare cost by size) stay text only. The findings' outcomes, which later changes to review are judged on, the scorers' grades, and the rated risk against review's come with both."""
     spent = [e for e in events if e["type"] == "spent"]
     head, _, _ = _headline(events, spent)
     interventions, _ = _intervention_figures(events, work)
@@ -457,6 +528,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "first_pass_machine": head["first_pass_machine"],
         "cost_per_ticket": head["cost_per_ticket"],
         "rounds_per_ticket": head["rounds_per_ticket"],
+        "analysis": _analysis(events, spent),
         "sent_back": _senders(events),
         "interventions": interventions,
         "retried_by_rule": _rules(events),
@@ -467,6 +539,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "findings": _finding_figures(events),
         "corrections": _corrections(events),
         "scores": _score_figures(events),
+        "risk_review": _risk_figures(events),
     }
 
 
@@ -484,19 +557,22 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
             f"Average cost per ticket (API-equivalent USD): ${cost['total']:.2f} (delivery ${cost['delivery']:.2f}, prepare ${cost['prepare']:.2f})",
             f"Rounds per ticket: {head['rounds_per_ticket']:.2f}",
         ]
+    if (found := _analysis(events, spent))["finished"]:
+        lines.append(f"Analysis runs finished: {found['finished']}, ${found['cost_per_run']:.2f} each")
     if senders := _senders(events):
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
-    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _outcomes(events)
+    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]
     if watched := _watch_calls(events):
         lines += ["PR watch, GitHub calls per tick:", *(f"  {repo}: {n['ticks']} ticks, {n['per_tick']:.1f} calls per tick, {n['fell_back']} fell back to single reads" for repo, n in watched.items())]
     lines += _by_size(events)
+    lines += _outside_plan(events)
     if done:
         lines += _split(ticket_rounds, done)
-    lines += _cache_writes(spent) + _setup(spent) + _corrected(events)
+    lines += _cache_writes(spent) + _setup(spent) + _peak_context(events) + _corrected(events)
     if stops := _stops(events):
         lines += ["Why runs stopped:", *(f"  {n} x {kind}" for kind, n in stops.items())]
     return "\n".join(lines)

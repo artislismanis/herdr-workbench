@@ -14,6 +14,14 @@ Every line has:
 | `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
 | `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
 
+## `adrs_written`
+
+Workshop committed the glossary entries and ADRs a ticket's design talk agreed, before its builder started. Since 2026-12-16.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `paths` | always |  | the files written |
+
 ## `after_merge`
 
 A PR merged and lists checks to make after the merge, so its run went back to make them. Since 2026-11-23.
@@ -115,6 +123,10 @@ Moving a stacked branch hit a conflict, so an agent step was added to resolve it
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `onto` | always |  | the branch it moved onto, or tried to |
+| `below` | always | 2026-12-17 | the key of the layer it sat on |
+| `was` | always | 2026-12-17 | the commit of that layer it sat on |
+| `now` | always | 2026-12-17 | the commit it moved, or tried to move, onto |
+| `merged` | always | 2026-12-17 | whether that layer had merged |
 
 ## `correction`
 
@@ -165,9 +177,17 @@ A stopped run was ended without finishing. Since 2026-10-31.
 |---|---|---|---|
 | `reason` | always |  | why, as text |
 
+## `files_outside_plan`
+
+A split part's PR was opened, with how many of the files its branch changes are outside the files its design talk gave it, as `OWNS:` lines. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `outside` | always |  | the count, 0 where all are inside |
+
 ## `finding`
 
-A finding of a delivery's ai-review got its outcome. Once a finding in each claim. Since 2026-12-13.
+A finding of a delivery's `ai-review` or `security` step got its outcome. Once a finding in each claim. Since 2026-12-13.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -181,13 +201,14 @@ A finding of a delivery's ai-review got its outcome. Once a finding in each clai
 
 ## `finished`
 
-A run delivered its PR. Since 2026-10-31.
+A run delivered its PR, or an analysis run posted its report. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `pr` | always |  | the PR's URL |
+| `pr` | always |  | the PR's URL, empty for an analysis run |
 | `head` | sometimes | 2026-12-01 | the commit handed over, empty on a run on a PR |
 | `fork` | sometimes | 2026-12-01 | the commit it branched from, empty on a run on a PR |
+| `pipeline` | sometimes | 2026-12-19 | the pipeline's name, such as `ticket` or `analysis` |
 
 ## `follow_up_filed`
 
@@ -226,6 +247,16 @@ The usage limits began or stopped keeping a run's next step back, or a step they
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | why it's held, empty once the hold lifts |
+
+## `hidden_touched`
+
+An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step whose agent did |
+| `reached` | always |  | the first line of each call that got through, with its tool |
+| `refused` | always |  | the same for each call the settings refused |
 
 ## `hooks_accepted`
 
@@ -409,6 +440,15 @@ A stopped step was taken as good enough by hand. Since 2026-10-31.
 | `step` | always |  | the step's id |
 | `note` | always |  | what you wrote with it, which may be empty |
 
+## `placed`
+
+You approved an analysis report, which settled where it goes. Since 2026-12-19.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `places` | always |  | the places, one text each, empty for the ticket alone |
+| `changed` | always |  | true where your go named other places than the report proposed |
+
 ## `posted`
 
 A review was posted to its PR. Since 2026-11-01.
@@ -452,6 +492,7 @@ A delivery was given its profile cell, which sets its steps, models, effort, rou
 | `risk` | always | 2026-12-15 | `low`, `medium` or `high`, empty when the repo's own `pipeline` ran |
 | `rated_by` | always | 2026-12-15 | `prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran |
 | `decided` | always |  | `workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did |
+| `floor` | always | 2026-12-15 | the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed |
 
 ## `proof`
 
@@ -464,6 +505,17 @@ The proof step checked the builder's acceptance criteria, and for a bug ran its 
 | `skipped` | always | 2026-12-13 | true when a bug's test didn't run, as the repo has no `test` command |
 | `base` | always | 2026-12-13 | the test's exit code over the base, or `timeout`, empty if it didn't run |
 | `head` | always | 2026-12-13 | its exit code with the change, or `timeout`, empty if it didn't run |
+| `hidden_failed` | sometimes | 2026-12-17 | how many hidden acceptance tests failed, 0 where none ran |
+
+## `published`
+
+A publisher posted an approved analysis report to a place you confirmed. Since 2026-12-19.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `place` | always |  | the place as confirmed, `<publisher>: <where>` |
+| `publisher` | always |  | the publisher's name |
+| `link` | always |  | the link it gave back |
 
 ## `pushed`
 
@@ -505,6 +557,24 @@ A new ticket was given a risk as its preparing began. Since 2026-12-15.
 ## `ready`
 
 You marked a draft PR ready for review. Since 2026-10-31.
+
+## `reconcile_answered`
+
+You applied or skipped a card that proposes a note for a sibling's ticket. It is logged on the sibling. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `card` | always |  | the card's number |
+| `state` | always |  | `applied` or `skipped` |
+
+## `reconciled`
+
+A part of a workstream merged, and one look at what it changed for the others was settled. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `entries` | always |  | the entries it added to the record's log |
+| `cards` | always |  | the cards it made for siblings |
 
 ## `refused`
 
@@ -574,6 +644,11 @@ A stacked branch was moved to follow the one below it. Since 2026-11-23.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `onto` | always |  | the branch it moved onto, or tried to |
+| `below` | always | 2026-12-17 | the key of the layer it sat on |
+| `was` | always | 2026-12-17 | the commit of that layer it sat on |
+| `now` | always | 2026-12-17 | the commit it moved, or tried to move, onto |
+| `merged` | always | 2026-12-17 | whether that layer had merged |
+| `head` | always | 2026-12-17 | the branch's own head after the move |
 
 ## `resumed`
 
@@ -624,7 +699,7 @@ A read-only step was skipped, as nothing had changed since it last passed. Since
 
 ## `rework`
 
-Changes agreed in your self-review sent the run back to build. Since 2026-11-22.
+Your self-review sent the run back: changes you agreed there to build, or `reject --to` to a step you chose. Since 2026-11-22.
 
 ## `rule_retried`
 
@@ -653,13 +728,13 @@ A scorer graded a sampled delivery. Nothing acts on it. Since 2026-12-14.
 
 ## `sent_back`
 
-A step's verdict sent the work back to an earlier step. Since 2026-11-08.
+A step's verdict, or your `reject --to`, sent the work back to an earlier step. Since 2026-11-08.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `step` | always |  | the step it went back to |
-| `by` | always |  | the step that sent it |
-| `verdict` | always |  | what that step said |
+| `by` | always |  | the step that sent it, the gate you rejected at, or `self-review` |
+| `verdict` | always |  | what that step said, `REJECTED` for your no |
 
 ## `settings_restored`
 
@@ -719,11 +794,11 @@ You said no to a sweep's proposal. Since 2026-11-01.
 
 ## `spent`
 
-What a round of an agent step, a lead agent's look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
+What a round of an agent step, a lead agent's or a reconcile look, a chat call, a check of a review's findings, a judging of fix premises or a scorer's grade used. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `step` | always |  | the step's id, `lead`, `score`, or a chat call's name |
+| `step` | always |  | the step's id, `lead`, `score`, `publish` for an agent publisher, or a chat call's name |
 | `turns` | always |  | the agent's turns |
 | `model` | always | 2026-11-01 | the model most turns used, empty if there were none |
 | `tokens_in` | always |  | input tokens, cache writes and reads included |
@@ -734,6 +809,7 @@ What a round of an agent step, a lead agent's look, a chat call, a check of a re
 | `cache_write_5m` | sometimes | 2026-11-28 | input tokens written to the 5-minute cache |
 | `cache_write_1h` | sometimes | 2026-11-28 | input tokens written to the 1-hour cache |
 | `setup_tokens` | sometimes | 2026-11-28 | the first turn's input of a new agent: a `fresh` step's, or the shared agent in the round that started it |
+| `peak_context` | sometimes | 2026-12-16 | the largest input to any one turn of an agent step's round, cache writes and reads included, subagents' turns left out |
 | `launch` | sometimes | 2026-12-06 | `trimmed` when the agent started with a launch profile: only the step's tools, no connectors it didn't name, skills only where used, no auto-memory |
 | `models` | sometimes | 2026-11-29 | every model a chat call, a lead agent's look or a finding check used |
 | `check` | sometimes | 2026-12-07 | `true` for the check of a review's blocking findings a judging of fix premises or a scorer's grade, none of which is a round of a step |
@@ -758,6 +834,7 @@ A step started or ended. Since 2026-10-31.
 | `verdict` | sometimes |  | how it ended, which may be empty |
 | `usage` | sometimes |  | the usage limits as they stood, by window |
 | `pr` | sometimes |  | the PR's URL, from the step that opens it |
+| `peak_context` | sometimes | 2026-12-16 | the largest `peak_context` of an agent step's rounds, on `done` |
 
 ## `swept`
 
@@ -775,6 +852,15 @@ The watch stopped answering one thread on a PR. Since 2026-12-04.
 ## `tidied`
 
 A finished run's worktree and workspace were removed. Since 2026-11-01.
+
+## `unanswered`
+
+herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick. Since 2026-12-17.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `reason` | always |  | why, as text |
 
 ## `unparked`
 

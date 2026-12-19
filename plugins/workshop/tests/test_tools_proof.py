@@ -71,6 +71,15 @@ class RedToGreen(unittest.TestCase):
         base, _ = self.tools.base_tree(self.work, self.base, head, list(files))
         return head, base
 
+    def test_a_tree_with_written_files_is_laid_and_taken_back(self):
+        before, head = self.state(), self.tools.proof_snapshot(self.work)
+        with_test = self.tools.with_files(self.work, head, {"findings/test_new.py": "new\r\n"})
+        self.tools.lay_tree(self.work, head, with_test)
+        self.assertEqual((self.work / "findings/test_new.py").read_bytes(), b"new\r\n")
+        self.tools.lay_tree(self.work, with_test, head)
+        self.assertIsNone(self.read("findings/test_new.py"))
+        self.assertEqual((self.state(), self.tools.proof_snapshot(self.work)), (before, head))
+
     def test_the_test_fails_at_the_base_and_passes_with_the_change_which_comes_back_whole(self):
         before = self.state()
         head = self.tools.proof_snapshot(self.work)
@@ -149,6 +158,10 @@ class RedToGreen(unittest.TestCase):
         self.write("conf", "mine\n")
         self.write("build/out.log", "mine too\n")
         self.assertEqual(self.in_the_way(), ["build/out.log", "conf"])
+
+    def test_only_the_files_git_ignores_are_named_as_ignored(self):
+        self.write("run[1].log", "")
+        self.assertEqual(self.tools.ignored(self.work, ["run[1].log", "kept.log", "tests_new/test_add.py"]), ["run[1].log"])
 
     def test_a_listed_file_the_change_doesnt_have_is_missing(self):
         head = self.tools.proof_snapshot(self.work)

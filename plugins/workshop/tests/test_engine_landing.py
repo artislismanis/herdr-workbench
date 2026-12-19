@@ -10,10 +10,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.boardview import doing, full_pile, heading  # noqa: E402
 from workshop.engine import PROD_CHECK, Engine, Park  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Ticket  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
+from workshop.tick import check_tickets  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools, to_draft  # noqa: E402
 
@@ -412,6 +414,44 @@ class Deploy(unittest.TestCase):
         self.source.get = lambda key: Ticket(key, "T", "## Design\n\n### Release steps\n\n- Run the backfill\n\n## Original ticket\n")
         run = self.engine.land(self.delivered())
         self.assertIn("Run the backfill", (self.engine.store.files(run) / "release.md").read_text())
+
+    def test_a_green_fix_takes_its_prs_state_once_it_merges_or_closes(self):
+        for state in ("MERGED", "CLOSED"):
+            run = replace(self.delivered(), key="ci-7", fixing=True, landed="green")
+            self.tools.pr = {"state": "OPEN"}
+            self.assertEqual(self.engine.follow_green(run).label, "green")
+            self.tools.pr = {"state": state}
+            self.assertEqual(self.engine.follow_green(run).label, state.lower())
+            self.assertEqual(self.engine.store.load("r", "ci-7").landed, state.lower())
+
+    def test_waiting_on_data_leaves_needs_you_and_keeps_the_ticket_open(self):
+        self.merged("main", "## Release steps\n\n- Run the backfill\n")
+        run = self.engine.land(self.delivered())
+        self.assertIn(("Waiting on data", "answer", "Waiting on data"), self.engine.choices(run)[0])
+        run = self.engine.wait_on_data(run)
+        check_tickets(self.engine)  # what each tick does
+        run = self.engine.store.load("r", "7")
+        self.assertEqual((run.status, run.landed, run.current["id"], heading(run), doing(run)), ("waiting", "", "release", "With people", "waiting"))
+        self.assertNotIn("merged", self.source.moves)
+        self.assertEqual(full_pile([run], [], 1), "")
+        self.assertTrue(self.engine.facts(run)["report"].endswith("release.md"))
+        self.assertNotIn("Waiting on data", [label for label, _, _ in self.engine.choices(run)[0]])
+
+    def test_a_go_after_waiting_on_data_ends_it(self):
+        self.merged("main", "## Release steps\n\n- Run the backfill\n")
+        run = self.engine.approve(self.engine.wait_on_data(self.engine.land(self.delivered())))
+        self.assertEqual((run.status, run.landed, run.on_data, self.source.moves[-1]), ("done", "merged", False, "merged"))
+
+    def test_a_no_after_waiting_on_data_needs_you_again(self):
+        self.merged("main", "## Release steps\n\n- Run the backfill\n")
+        run = self.engine.reject(self.engine.wait_on_data(self.engine.land(self.delivered())), "The backfill failed")
+        self.assertEqual((run.status, run.on_data, heading(run)), ("parked", False, "Needs you"))
+
+    def test_only_steps_after_the_merge_can_wait_on_data(self):
+        run = replace(self.delivered(), status="waiting", pipeline={"steps": [{"id": "approve", "kind": "gate", "report": "plan"}]}, step=0)
+        self.assertEqual([label for label, _, _ in self.engine.choices(run)[0]], ["Accept it"])
+        with self.assertRaisesRegex(KeyError, "isn't at release steps"):
+            self.engine.wait_on_data(run)
 
     def test_your_go_on_the_steps_ends_it(self):
         self.merged("main", "## Release steps\n\n- Refresh the data\n")

@@ -12,10 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop import shell  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+
+Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
 from workshop.sources import MARKER, Ticket  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import Conflict  # noqa: E402
+from workshop.tools import Conflict, Tools  # noqa: E402
 
 
 class FakeSource:
@@ -67,9 +70,13 @@ class FakeTickets(FakeSource):
         super().__init__()
         self.text, self.tags, self.labelled = "Body", [], []
         self.label, self.queue = "", []
+        self.reads_text = False  # get() returns text, as a ticket that was signed off does
 
     def ready(self):
         return self.queue
+
+    def get(self, key):
+        return Ticket(key, "Title", self.text if self.reads_text else "Body")
 
     def body(self, key):
         return self.text
@@ -136,6 +143,7 @@ class FakeTools:
         self.identity = True
         self.statuses = {}
         self.screens = {}
+        self.left, self.marks = {}, []  # the processes running under each mark, and each mark asked about
         self.panes, self.nudges = {}, []  # what each pane shows in full, and the agents told to carry on
         self.models = {}
         self.advisors = {}
@@ -145,7 +153,7 @@ class FakeTools:
         self.commands, self.stopped, self.limits = [], [], []
         self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked, self.edited_under = [], [], [], [], False, [], []
         self.dead = set()  # pids of commands that were killed
-        self.touched_files, self.touched_between = [], ()
+        self.touched_files, self.touched_between, self.ignored_paths = [], (), []
         self.edited_files = []
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
@@ -159,12 +167,14 @@ class FakeTools:
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denied = []
+        self.hidden_calls, self.hidden_refused = [], []
         self.heads, self.ancestor = ["one", "two"], True
         self.behind_pr = False
         self.ci, self.ci_head = [], ""
         self.marked = {}
         self.talks, self.focused = [], ""
         self.behind, self.ci_started = 0, []
+        self.unanswered, self.at_work = set(), set()  # agents whose lookup fails, and panes holding an agent at work
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
         self.copilot_on = True
         self.made, self.secrets, self.secret_checks, self.rules, self.held, self.in_branch = [], [], [], [], [], []
@@ -172,6 +182,7 @@ class FakeTools:
         self.edited_checks, self.test_diffs = {}, {}  # by the commit compared against
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.blocked_start = ""  # the error herdr gives for an agent blocked as it starts
         self.busy = 0  # how many starts herdr refuses because the pane isn't a free shell yet
         self.reruns = []
         self.efforts, self.ttls, self.kept, self.launches = {}, {}, [], {}
@@ -191,6 +202,11 @@ class FakeTools:
 
     def patch(self, work, before, after):
         return f"diff {before} {after}"
+
+    own_changes = {}  # a commit's own change, by commit: a commit with none listed is its own
+
+    def same_work(self, work, was, now, base, sat=()):
+        return self.own_changes.get(was, was) == self.own_changes.get(now, now)
 
     def refused(self, work, since):
         return list(self.denied)
@@ -280,6 +296,14 @@ class FakeTools:
     def back_to_board(self, pane):
         self.boards.append(pane)
 
+    def scratchpads(self, work, files):
+        return Tools().scratchpads(work, files)  # real, over transcripts a test writes
+
+    def remove_scratchpad(self, where):
+        process = Tools().remove_scratchpad(where)
+        process and process.wait()
+        return process
+
     def rerequest(self, repo, number, also=()):
         self.rerequested.append(f"{repo}#{number}")
         self.also = list(also)
@@ -313,8 +337,14 @@ class FakeTools:
     def base_tree(self, work, base, head, files):
         return "base-tree", list(self.missing)
 
+    def with_files(self, work, tree, files):
+        return f"{tree}+{','.join(files)}"
+
     def in_the_way(self, work, head, base):
         return list(self.blocked)
+
+    def ignored(self, work, paths):
+        return [path for path in paths if path in self.ignored_paths]
 
     def lay_tree(self, work, before, after):
         if self.lay_fails:
@@ -346,8 +376,17 @@ class FakeTools:
     def reset_onto(self, work, base):
         self.reset = [*getattr(self, "reset", []), base]
 
+    absent = frozenset()  # commits the checkout doesn't hold, whatever ancestor says of the rest
+    merge_fails = False
+
     def contains(self, work, commit):
-        return self.ancestor
+        return self.ancestor and commit not in self.absent
+
+    def merge_in(self, work, commit):
+        if self.merge_fails:
+            raise Conflict("CONFLICT (content): Merge conflict in a.py")
+        self.merged_in = [*getattr(self, "merged_in", []), commit]
+        self.absent = self.absent - {commit}
 
     def on_pr(self, work, url, pr_head):
         return self.head(work) == pr_head or self.behind_pr
@@ -361,6 +400,8 @@ class FakeTools:
         return self.work
 
     def linked(self, repo, path, label):
+        if not Path(path).is_dir():  # as herdr refuses it
+            raise ToolError("herdr worktree failed: worktree_not_found")
         self.labels = [*getattr(self, "labels", []), label]
         return "p1"
 
@@ -457,8 +498,12 @@ class FakeTools:
     def api_error(self, work, since):
         return self.api_failed
 
+    def hidden_touched(self, work, since, until, folder, public, base):
+        self.hidden_public = public
+        return list(self.hidden_calls), list(self.hidden_refused)
+
     def spent(self, work, since, until):
-        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25}
+        return {"turns": 3, "model": "claude-sonnet-5-5", "tokens_in": 1000, "tokens_out": 50, "minutes": 1.5, "usd": 0.25, "peak_context": 600}
 
     def close_pane(self, pane):
         self.closed.append(pane)
@@ -469,8 +514,17 @@ class FakeTools:
     def point_review(self, work, pane):
         self.pointed = [*getattr(self, "pointed", []), pane]
 
+    def left_running(self, mark):
+        self.marks.append(mark)
+        return list(self.left.get(mark, []))
+
     def agent_status(self, name):
+        if name in self.unanswered:
+            raise Unanswered(f"Can't tell whether agent {name} is alive. herdr agent get failed")
         return self.statuses.get(name, "gone")
+
+    def pane_agent_active(self, pane):
+        return pane in self.at_work
 
     def screen(self, pane):
         return self.screens.get(pane, "")
@@ -507,6 +561,9 @@ class FakeTools:
             raise ToolError('herdr agent failed: {"error":{"code":"agent_pane_busy","message":"agent target pane p1 is not an available shell"},"id":"cli:agent:start"}')
         if self.start_fails:
             raise ToolError("herdr agent failed: agent_pane_not_found")
+        if self.blocked_start:  # herdr keeps the agent, blocked, under its name
+            self.statuses[name] = "blocked"
+            raise ToolError(self.blocked_start)
         self.started.append(name)
         self.files = files
         self.models[name] = model
@@ -551,6 +608,9 @@ class FakeTools:
     def file_at(self, work, ref, path):
         return self.files_at.get((ref, path), self.files_at.get(ref))
 
+    def listed_at(self, work, ref, folder):
+        return sorted(path for at, path in (key for key in self.files_at if isinstance(key, tuple)) if at == ref and path.startswith(f"{folder}/"))
+
     diff: list = []
 
     def changed_lines(self, work, base):
@@ -578,6 +638,8 @@ class FakeTools:
         return self.open_already
 
     def push(self, work, branch):
+        if self.tips.get(branch) in self.absent:
+            raise ToolError("git push failed: non-fast-forward")
         self.pushes += 1
 
     def current_branch(self, work):

@@ -54,7 +54,7 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "analysis", "sent_back", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
 
 
@@ -148,6 +148,12 @@ class Interventions(unittest.TestCase):
     def test_a_ticket_under_way_counts_if_you_only_acted_on_it(self):
         events = [spent("1", "build"), spent("2", "build"), acted("1", 9, 10), acted("2", 9, 11), spent("3", "build")]
         self.assertIn("Interventions per ticket: 0.67 (2 in all)", stats(events))
+
+    def test_a_look_for_standing_decisions_is_no_ticket(self):
+        events = [spent("1", "build"), acted("1", 9, 10), back("1", "ai-review", "CHANGES_NEEDED"), spent("lead", "lead", repo="workshop")]
+        text = stats(events)
+        self.assertIn("Interventions per ticket: 1.00 (1 in all)", text)
+        self.assertIn("ai-review: 1 (1.00 per ticket)", text)
 
     def test_the_median_wait_is_in_working_time(self):
         events = [
@@ -290,11 +296,90 @@ class PrepareBySize(unittest.TestCase):
             "M, drafted: 2 tickets, $0.50 each, 0 with tasks BLOCKED",
         ])
 
+    def test_a_draft_that_became_a_talk_is_counted_on_its_own(self):
+        events = [sized("1", "M"), spent("prep-1", "draft-plan", usd=1.0), sized("2", "M"), spent("prep-2", "draft-plan", usd=1.0), spent("prep-2", "grill-plan", usd=3.0)]
+        self.assertEqual(self.block(events), [
+            "M, drafted: 1 tickets, $1.00 each, 0 with tasks BLOCKED",
+            "M, drafted then talked: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
+        ])
+
     def test_an_unpriced_round_is_said(self):
         self.assertIn("plus unpriced", self.block([sized("1", "L"), spent("prep-1", "design", usd=None)])[0])
 
     def test_a_log_with_no_preparing_says_nothing(self):
         self.assertNotIn("by size", stats([spent("1", "build")]))
+
+
+def rated(key, risk, by="you"):
+    return {"type": "rated", "repo": "a", "key": f"prep-{key}", "risk": risk, "by": by, "suggested": "high"}
+
+
+def reviewed(key, risk):
+    return {**shadow(key), "reviewer": risk and {"risk": risk, "safe": [], "confidence": 9}}
+
+
+class RatedRisk(unittest.TestCase):
+    LOG = [
+        spent("1", "build"),
+        rated("1", "medium"), reviewed("1", "medium"),
+        rated("2", "low", "label"), reviewed("2", "high"),
+        rated("3", "high"), reviewed("3", "low"),
+    ]
+
+    def block(self, events):
+        lines = stats(events).splitlines()
+        start = lines.index("Rated risk against what review found:") + 1
+        return lines[start : next((n for n, line in enumerate(lines) if n >= start and not line.startswith("  ")), len(lines))]
+
+    def test_each_rated_risk_says_whether_review_agreed(self):
+        self.assertEqual(self.block(self.LOG), [
+            "  low: 1 compared, 0 matched, 1 rated too low, 0 rated too high",
+            "  medium: 1 compared, 1 matched, 0 rated too low, 0 rated too high",
+            "  high: 1 compared, 0 matched, 0 rated too low, 1 rated too high",
+        ])
+
+    def test_the_data_has_the_same_figures(self):
+        self.assertEqual(stats_data(self.LOG)["risk_review"], {
+            "rated": {
+                "low": {"compared": 1, "matched": 0, "too_low": 1, "too_high": 0},
+                "medium": {"compared": 1, "matched": 1, "too_low": 0, "too_high": 0},
+                "high": {"compared": 1, "matched": 0, "too_low": 0, "too_high": 1},
+            },
+            "by_default": {},
+            "not_reviewed": 0,
+        })
+
+    def test_a_log_with_no_rating_shows_nothing(self):
+        for events in ([], [spent("1", "build"), reviewed("1", "low")]):
+            self.assertEqual(stats_data(events)["risk_review"], {"rated": {}, "by_default": {}, "not_reviewed": 0})
+        self.assertNotIn("Rated risk", stats([spent("1", "build"), reviewed("1", "low")]))
+
+    def test_a_ticket_is_compared_once_by_its_last_rating_and_review(self):
+        events = [
+            spent("1", "build"), rated("1", "high"), rated("1", "medium"),
+            then("claimed", "1"), reviewed("1", "low"), then("rework", "1"), reviewed("1", "high"),
+            then("claimed", "1"), reviewed("1", "medium"), reviewed("1", None),
+        ]
+        self.assertEqual(self.block(events), ["  medium: 1 compared, 1 matched, 0 rated too low, 0 rated too high"])
+
+    def test_a_rated_ticket_review_never_rated_is_counted_apart(self):
+        events = [
+            spent("1", "build"),
+            rated("1", "low"), reviewed("1", None),
+            rated("2", "low"), shadow("2"),  # from before the event had a reviewer
+            rated("3", "high"),
+            reviewed("4", "high"),  # never rated
+        ]
+        self.assertEqual(self.block(events), ["  Rated, not yet reviewed: 3"])
+        self.assertEqual(stats_data(events)["risk_review"], {"rated": {}, "by_default": {}, "not_reviewed": 3})
+
+    def test_a_default_rating_is_shown_apart(self):
+        events = [spent("1", "build"), rated("1", "low"), reviewed("1", "low"), rated("2", "low", "default"), reviewed("2", "medium")]
+        self.assertEqual(self.block(events), [
+            "  low: 1 compared, 1 matched, 0 rated too low, 0 rated too high",
+            "  low, by default: 1 compared, 0 matched, 1 rated too low, 0 rated too high",
+        ])
+        self.assertEqual(stats_data(events)["risk_review"]["by_default"], {"low": {"compared": 1, "matched": 0, "too_low": 1, "too_high": 0}})
 
 
 def on(kind, key, month, day, hour, minute=0, repo="a", **fields):
@@ -475,6 +560,15 @@ class Stats(unittest.TestCase):
         self.assertNotIn("Setup tokens", old)
         self.assertNotIn("Sent back", old)
 
+    def test_peak_context_by_step_covers_only_step_ends_that_record_it(self):
+        def ended(step, **extra):
+            return {"type": "step", "repo": "a", "key": "1", "step": step, "state": "done", **extra}
+
+        ends = [ended("build", peak_context=100_000), ended("build", peak_context=180_000), ended("build", peak_context=120_000), ended("build"), ended("qa")]
+        self.assertIn("Peak context by step, input tokens:\n  build: median 120,000, max 180,000 (3)", stats([spent("1", "build"), *ends]))
+        self.assertNotIn("qa: median", stats([spent("1", "build"), *ends]))
+        self.assertNotIn("Peak context", stats([spent("1", "build"), ended("build")]))
+
     def test_stops_are_grouped_by_kind(self):
         reasons = [
             "Agent ws-a has gone, so build didn't finish.",
@@ -525,6 +619,15 @@ class Stats(unittest.TestCase):
         events += [{"type": "parked", "repo": "a", "key": "1", "reason": r} for r in parked]
         self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  4 x question", "  3 x other"])
 
+
+
+class Analysis(unittest.TestCase):
+    def test_an_analysis_run_is_counted_apart_from_the_tickets(self):
+        log = [spent("1", "implement", 2.0), done("1"), spent("2", "write-up", 1.0), {**done("2"), "pipeline": "analysis", "pr": ""}]
+        found = stats_data(log)
+        self.assertEqual((found["tickets_finished"], found["cost_per_ticket"]["total"]), (1, 2.0))
+        self.assertEqual(found["analysis"], {"finished": 1, "cost_per_run": 1.0})
+        self.assertIn("Analysis runs finished: 1, $1.00 each", stats(log))
 
 if __name__ == "__main__":
     unittest.main()

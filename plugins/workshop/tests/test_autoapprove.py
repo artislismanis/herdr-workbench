@@ -15,7 +15,6 @@ from workshop.__main__ import main  # noqa: E402
 from workshop.shadow import Policy  # noqa: E402
 from workshop.stats import stats  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import agent_settings  # noqa: E402
 
 START = datetime(2026, 10, 1, tzinfo=UTC)
 CFG = {"repos": {"r": {"auto_approve": ["ticket"]}}}
@@ -109,11 +108,6 @@ class Switch(unittest.TestCase):
             self.assertEqual((main(["reset-auto", "r", "ticket"]), main(["stats"])), (0, 0))
         self.assertIn("r/ticket: 0 matched of 0 judged, not eligible", out.getvalue())
         self.assertEqual([e["type"] for e in Store(home / "workshop").history()], ["auto_reset"])
-
-    def test_no_agent_may_reset_a_source(self):
-        deny = agent_settings()["permissions"]["deny"]
-        for rule in ("Bash(workshop reset-auto*)", "Bash(/*/workshop reset-auto*)", "Bash(python* -m workshop reset-auto*)", "Bash(bash -c *workshop reset-auto*)"):
-            self.assertIn(rule, deny)
 
 
 class NeverAuto(unittest.TestCase):

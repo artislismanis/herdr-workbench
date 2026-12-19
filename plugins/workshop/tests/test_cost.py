@@ -70,6 +70,21 @@ class Spent(unittest.TestCase):
         s = self.spent()
         self.assertEqual((s["turns"], s["tokens_in"], s["tokens_out"]), (2, 1301, 100))
 
+    def test_peak_context_is_the_largest_turn_with_a_message_at_its_final_size(self):
+        self.assertEqual(self.spent()["peak_context"], 1300)  # m2; old is outside the window
+        (self.folder / "b.jsonl").write_text(entry("n1", 2, {"input_tokens": 9000}) + "\n" + entry("n1", 2, {"input_tokens": 2000}))
+        self.assertEqual(self.spent()["peak_context"], 2000)
+
+    def test_peak_context_leaves_out_a_synthetic_turn_a_subagent_and_a_turn_outside_the_window(self):
+        (self.folder / "b.jsonl").write_text(entry("n1", 2, {"input_tokens": 5000}, "<synthetic>") + "\n" + entry("n2", 59, {"input_tokens": 6000}))
+        (self.folder / "sub").mkdir()
+        (self.folder / "sub" / "agent.jsonl").write_text(entry("s1", 2, {"input_tokens": 7000}))
+        self.assertEqual(self.spent()["peak_context"], 1300)
+
+    def test_a_window_with_no_turns_has_no_peak_context(self):
+        (self.folder / "a.jsonl").write_text(entry("old", 59, {"input_tokens": 9}))
+        self.assertNotIn("peak_context", self.spent())
+
     def test_splits_cache_writes_by_how_long_they_last(self):
         s = self.spent()
         self.assertEqual((s["cache_write_5m"], s["cache_write_1h"]), (200, 100))
@@ -431,7 +446,8 @@ class Unread(unittest.TestCase):
         return [turn, ran, {"type": "queue-operation", "operation": "enqueue", "content": notice("b1")}]
 
     def unread(self, lines, since=0):
-        (self.folder / "s.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+        env = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"scratchpadDirectory": "/tmp/claude-1/s/a/scratchpad"}}}  # the note cleanup reads, which every launch writes
+        (self.folder / "s.jsonl").write_text("\n".join(map(json.dumps, [env, *lines])), encoding="utf-8")
         return cost.unread(self.folder, since)
 
     def renamed(self, old, new):
