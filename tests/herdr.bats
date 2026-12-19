@@ -217,6 +217,19 @@ STUB
   [ ! -e "$HOME/.config/systemd/user/workshop-tick.timer.d" ]
 }
 
+@test "a changed win-bridge restarts its running server, and an unchanged one doesn't" {
+  cat >"$BATS_TEST_TMPDIR/bin/systemctl" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$HOME/.systemctl-calls"
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
+  install
+  grep -qx -- '--user try-restart win-bridge.service' "$HOME/.systemctl-calls"
+  rm "$HOME/.systemctl-calls"
+  install
+  ! grep -q 'win-bridge' "$HOME/.systemctl-calls"
+}
+
 @test "--dry-run runs no integration install" {
   install --dry-run
   [ "$status" -eq 0 ]

@@ -3,6 +3,7 @@
 $Port = __PORT__
 $Token = '__TOKEN__'
 $Hosts = @(__HOSTS__)
+$Version = '__VERSION__'
 $App = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 
 try {
@@ -62,10 +63,21 @@ while ($true) {
         $wait = [Math]::Min($wait * 2, 30)
         continue
     }
-    if ($r.StatusCode -ne 200) { continue }
-    try {
-        $e = $r.Content | ConvertFrom-Json
-        if ($e.kind -eq 'open' -and (Allowed $e.url)) { Start-Process $e.url }
-        elseif ($e.kind -eq 'toast') { Toast $e }
-    } catch {}
+    if ($r.StatusCode -eq 200) {
+        try {
+            $e = $r.Content | ConvertFrom-Json
+            if ($e.kind -eq 'open' -and (Allowed $e.url)) { Start-Process $e.url }
+            elseif ($e.kind -eq 'toast') { Toast $e }
+        } catch {}
+    }
+    # win-bridge was updated in WSL: fetch this script again and hand over to the new copy. On a failed fetch, this one carries on.
+    $latest = [string]$r.Headers['X-Listener']
+    if ($latest -and $latest -ne $Version) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/listener.ps1" -Headers @{ 'X-Token' = $Token } -OutFile "$Dir\listener.ps1"
+            if ($one) { $one.ReleaseMutex() }
+            Start-Process conhost.exe -ArgumentList "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$Dir\listener.ps1`""
+            exit
+        } catch {}
+    }
 }

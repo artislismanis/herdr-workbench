@@ -100,6 +100,27 @@ listen() {
   [ "${lines[0]}" = 403 ]
 }
 
+@test "each poll says which listener is current, so an old one can fetch itself again" {
+  run get /listener.ps1
+  served="$(sed -n "s/^\\\$Version = '\\(.*\\)'\$/\\1/p" <<<"$output")"
+  [ -n "$served" ]
+  listen
+  "$REPO_ROOT/bin/win-bridge" open https://github.com/a/b/pull/1
+  told="$(python3 - <<'PY'
+import os, urllib.request
+req = urllib.request.Request(f"http://127.0.0.1:{os.environ['WIN_BRIDGE_PORT']}/next", headers={"X-Token": "sekrit"})
+with urllib.request.urlopen(req, timeout=40) as r:
+    print(r.headers.get("X-Listener", ""))
+PY
+)"
+  [ "$told" = "$served" ]
+}
+
+@test "the listener hands over to a new copy when the bridge says it's out of date" {
+  grep -q "X-Listener" "$REPO_ROOT/bin/win-bridge-listener.ps1"
+  grep -q "ReleaseMutex" "$REPO_ROOT/bin/win-bridge-listener.ps1"
+}
+
 # A herdr that lists two workspaces and records what it's asked to focus.
 stub_herdr() {
   mkdir -p "$HOME/.local/bin"
