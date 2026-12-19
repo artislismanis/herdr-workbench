@@ -1,0 +1,16 @@
+---
+type: Reference
+title: "Run files"
+description: "Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree."
+tags: ["runs", "files"]
+status: draft
+---
+## Run files
+
+Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree. Each round's report, notes and replies are kept as `<name>-<n>`. On the board a file sits under the step that wrote it, the latest round shows, and `+n older` opens the earlier rounds in place. Only what the run started from and what people added sit with the ticket. Agents reach the folder through `--add-dir`. Each agent step is typed one line pointing at `prompt-<step>-<n>.md`, the full prompt for that round, a new file each round so an agent that keeps its session never mistakes it for one it has done. They stay off the board.
+
+A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR description and `ticket` posts it as a ticket comment.
+
+## Temp files
+
+An agent's scratchpad, `<temp>/claude-<uid>/s/<id>/scratchpad`, can hold a build, a `node_modules` copy and downloaded browser libraries: up to 300,000 files, which on a `/tmp` held in memory run it out of inodes. When a run ends, whether it merged, closed or was dropped, workshop removes the scratchpads of its own agents, including those of its talks and of the agents that ran in its after-merge checkout. It finds them from the transcripts: a session counts when any of its environment notes lists the run's folder (from `--add-dir`), so a session you started yourself in the worktree, and the sessions of another run on the same checkout, keep theirs. It removes only a folder under a `claude-<uid>/s/<id>` of your own in the temp folder, once symlinks are resolved. The folder is moved aside at once and deleted in the background, so a tick isn't held up. A failure shows as a `check_failed` event and never stops the run ending. A dropped run still keeps its worktree, branch and workspace. Runs that ended before this are not cleaned: remove their scratchpads by hand. Set `CLAUDE_CODE_TMPDIR` in the `env` of `~/.claude/settings.json` to put them on disk. The tests clear `workshop-tests-*` folders more than a day old from their temp folder when they start, as a killed run leaves them.

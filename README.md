@@ -2,7 +2,7 @@
 
 Config and glue for a terminal workbench built on [herdr](https://github.com/herdrdev/herdr), [worktrunk](https://github.com/max-sixty/worktrunk) and [hunk](https://github.com/modem-dev/hunk). It installs into `$HOME` and expects the tools themselves to be installed already, as pinned binaries in `~/.local/bin` ([wsl-starter-script](https://github.com/artislismanis/wsl-starter-script) does that, then runs this repo's installer at a pinned commit).
 
-Its workshop plugin for herdr takes tickets from the backlog to draft PRs that agents have built, checked and reviewed, and stops for you at each decision. [docs/reference/workflow.md](docs/reference/workflow.md) shows the path a ticket takes and the gates on the way, and the [workshop README](plugins/workshop/README.md) is the reference. The rest of the docs start at [docs/index.md](docs/index.md).
+Its workshop plugin for herdr takes tickets from the backlog to draft PRs that agents have built, checked and reviewed, and stops for you at each decision. [docs/reference/workflow.md](docs/reference/workflow.md) shows the path a ticket takes and the gates on the way, and the [workshop README](plugins/workshop/README.md) is the way in to its how-to and reference pages. The rest of the docs start at [docs/index.md](docs/index.md).
 
 ## What it installs
 
@@ -21,7 +21,7 @@ Its workshop plugin for herdr takes tickets from the backlog to draft PRs that a
 | `~/.config/herdr/bin/win-bridge` | Opens links and shows toasts on Windows with interop off, with `~/.local/bin/notify-send` linked to its stand-in unless a real one exists. Off until you run its setup: see [below](#links-and-toasts-on-windows) | Refreshed if it drifts |
 | herdr's worktrunk plugin | [herdr-worktrunk](https://github.com/devashish2203/herdr-worktrunk) at the commit in `pins` | Installed if missing or at another commit |
 | herdr's workshop plugin | `plugins/workshop`, linked with `herdr plugin link`, so it moves with this checkout | Linked if missing or linked to another checkout |
-| `~/.local/bin/workshop` | Symlink to the plugin's command: `workshop doctor`, `workshop start` and so on. See [its README](plugins/workshop/README.md) | Repointed if it drifts |
+| `~/.local/bin/workshop` | Symlink to the plugin's command: `workshop doctor`, `workshop start` and so on. See [its commands](docs/reference/commands.md) | Repointed if it drifts |
 | `~/.config/systemd/user/workshop-tick.{service,timer}` | `workshop tick`, every 5 minutes unless `workshop schedule` changes it. Installed but off, because turning it on starts tickets unattended | Refreshed if it drifts; never enabled |
 | `~/.config/plannotator-tui/config.toml` | A marked block at the bottom: `S` sends from the annotate pane, as `E` does, so it matches `prefix+shift+s`. Send and close moves from `S` to `Z`, because the pane refuses one key for two actions | Block rewritten; everything above it is yours and stays |
 

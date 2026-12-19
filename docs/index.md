@@ -14,9 +14,29 @@ license: MIT
 * [Keeping big tool output out of context: a trial](explanation/tool-output.md) - Over 17 runs an arm, `implement` cost about 5% less a run with the hook, under the 10% bar set before the runs.
 * [Design: keeping a split design or stack aligned as its pieces land](explanation/workstreams.md) - A workstream is one design and the PR-sized tickets or stack layers that build it.
 
+# How-to guides
+
+* [Change a pipeline](how-to/change-a-pipeline.md) - Add your own pipelines and step files, change a pipeline, and change how a step works.
+* [Connect chat](how-to/connect-chat.md) - `[chat]` connects Slack, or any chat with an MCP server, through a `claude -p` call that may use only the tools you name.
+* [Deploy](how-to/deploy.md) - A branch is an environment: a merge to `main` or `master` is prod, and to `dev` or `preprod` is preprod.
+* [Review a PR](how-to/review-a-pr.md) - Review a PR with the reviewer's notes in hunk, answer comments on your PR, and fix its CI.
+* [Run on a schedule](how-to/run-on-a-schedule.md) - Run workshop on a timer, and what its maintenance sweeps do.
+* [Send work back](how-to/send-work-back.md) - Send a run back to an earlier step, conclude a stopped run, and deal with a ticket that keeps failing.
+* [Write a qa command](how-to/write-a-qa-command.md) - Write the command a repo's qa step runs.
+
 # Reference
 
+* [Board](reference/board.md) - `prefix+shift+b` opens the board in a `workshop` workspace at the top of the list, and opening it costs no tokens or API calls.
+* [Commands](reference/commands.md) - Every `workshop` command, and the JSON the status commands print.
+* [Cost and trust](reference/cost-and-trust.md) - What a run costs, the shadow verdict, auto-approve eligibility and the scorers.
 * [Events](reference/events.md) - Each event workshop logs to events.jsonl, with what it means, when it's logged and what it holds.
 * [Field stats](reference/field-stats.md) - `workshop stats --share` writes the file this page explains, so numbers from a work instance can come here, where the trials cite them.
+* [Glossary and ADRs](reference/glossary-and-adrs.md) - A repo can keep what its design talks settle in two reviewed files: `docs/GLOSSARY.md` for terms, and short architecture decision records (ADRs) in `docs/adr/`.
+* [The lead agent](reference/lead-agent.md) - The lead agent, what it keeps and proposes, reconcile on merge, and talking to it.
+* [Pipelines](reference/pipelines.md) - The pipelines, their steps and what each step hands on.
+* [Run files](reference/run-files.md) - Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree.
+* [Safety](reference/safety.md) - What workshop checks, what an agent is kept from, the token that can't act as you, and the limits.
 * [Skill evals](reference/skill-evals.md) - `.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, once each.
+* [Terms](reference/terms.md) - The terms workshop uses, and what each means.
+* [Tickets](reference/tickets.md) - Where tickets come from, the backlog, drafts and PRs.
 * [Workflow](reference/workflow.md) - How work is meant to move through workshop, from an idea to production and back to the next idea, and what you do at each point.
