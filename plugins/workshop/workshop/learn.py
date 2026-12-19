@@ -12,8 +12,8 @@ from typing import Any, NamedTuple
 
 from . import leaks
 from .pipeline import prompt_dirs, prompt_source, workflow_source
-from .review import finding_blocks, findings, load_notes
-from .store import Run, Store
+from .review import finding_blocks, findings, load_notes, verdicts
+from .store import Run, Store, stamp
 
 DECISIONS = "## Standing decisions"
 WINDOW = 90 * 86400  # how far back a finding still counts with a newer one
@@ -127,10 +127,6 @@ def remove_decision(workflow: Path, line: str) -> bool:
     return True
 
 
-def _seconds(at: str) -> float:
-    return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
-
-
 def _day(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%d")
 
@@ -146,7 +142,7 @@ def _since(history: list[dict[str, Any]], run: Run) -> float:
             claimed[event["key"]] = event["at"]
         elif event["type"] == "swept" and event["key"] in claimed:
             last = max(last, claimed[event["key"]])
-    return _seconds(last) if last else 0.0
+    return stamp(last) if last else 0.0
 
 
 def _read(path: Path) -> str:
@@ -183,7 +179,7 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[Ro
     reports = {path: _read(path) for path in sorted(folder.glob("*.md")) if not path.name.startswith("prompt-")}
     said: Counter[str] = Counter()
     for path, text in sorted(reports.items(), key=lambda one: one[0].stat().st_mtime):  # oldest first, and by name brief-10 would come before brief-2
-        found = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)
+        found = verdicts(text)
         comments = path.name.startswith("context") or (run.replying and path.name.startswith("brief"))
         mine = path.name.startswith(("feedback", "rework-plan"))
         # A review's COMMENT is a finding only once it's yours to have posted, which the caller sees to.
@@ -200,11 +196,11 @@ def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[Ro
     outputs = sorted(((path.stat().st_mtime, path) for path in folder.glob("qa*.md")), reverse=True)
     for event in events:
         if event["type"] == "step" and event.get("step") == "qa" and event.get("verdict") == "FAILED":
-            if found_at := next(((at, path) for at, path in outputs if at <= _seconds(event["at"]) + 1), None):
+            if found_at := next(((at, path) for at, path in outputs if at <= stamp(event["at"]) + 1), None):
                 yield Round(f"{found_at[1].name}, qa failed", found_at[0], _read(found_at[1])[-QA_TAIL:], True, found_at[1])
         elif event["type"] in ("rejected", "passed"):
             what = "you rejected it" if event["type"] == "rejected" else f"you passed the stopped {event['step']} step"
-            yield Round(what, _seconds(event["at"]), event["note"] or "No note.", True)
+            yield Round(what, stamp(event["at"]), event["note"] or "No note.", True)
 
 
 def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) -> list[Round]:
@@ -214,7 +210,7 @@ def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) 
         posted = _posted(events)
         found = [one for one in found if one.at <= posted]
     # A stop is nobody's draft. One that matches no pattern would pool unrelated stops under one key.
-    found += [Round(f"stopped, {kind}", _seconds(e["at"]), e["reason"], False) for e in events if e["type"] == "parked" and (kind := _kind(e["reason"])) != "other"]
+    found += [Round(f"stopped, {kind}", stamp(e["at"]), e["reason"], False) for e in events if e["type"] == "parked" and (kind := _kind(e["reason"])) != "other"]
     kept = {(one.name, one.at): one for one in found if one.at >= floor}  # two qa failures can name one output
     if any(one.failed for one in kept.values()):
         for path in folder.glob("implement*.md"):
@@ -225,7 +221,7 @@ def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) 
 
 def _posted(events: list[dict[str, Any]]) -> float:
     """When a review last went to its PR, or before anything. From the log, as a re-review starts the run's record afresh."""
-    return max((_seconds(e["at"]) + 1 for e in events if e["type"] == "posted"), default=float("-inf"))
+    return max((stamp(e["at"]) + 1 for e in events if e["type"] == "posted"), default=float("-inf"))
 
 
 def _key(*parts: str) -> str:
@@ -336,7 +332,7 @@ def held(correction: dict[str, Any], record: dict[str, Any] | None, index: dict[
         return f"it's approved as {record.get('ticket')}, which hasn't landed"
     if state == "landed":
         return "its guard has landed"
-    if state in ("rejected", "released") and sum(at > _seconds(record["at"]) for at in correction["prs"].values()) < 2:
+    if state in ("rejected", "released") and sum(at > stamp(record["at"]) for at in correction["prs"].values()) < 2:
         why = "you rejected it" if state == "rejected" else f"its ticket {record.get('ticket')} was closed or dropped"
         return f"{why}, and it hasn't come back on two PRs since"
     # Or one set of old rounds would be proposed every sweep for 90 days.
@@ -383,7 +379,7 @@ def _about(store: Store, run: Run, history: list[dict[str, Any]], floor: float) 
         if (where := prompt_source(name, repo, run.repo)) != "workshop":
             replaced.append(f"- `{name}`: {where}, `{dict(prompt_dirs(repo, run.repo))[where] / name}`")
     ours = [e for e in history if e["repo"] == run.repo]
-    rules = list(dict.fromkeys(f"- {e['rule']}" for e in ours if e["type"] == "lead_answered" and _seconds(e["at"]) >= floor))
+    rules = list(dict.fromkeys(f"- {e['rule']}" for e in ours if e["type"] == "lead_answered" and stamp(e["at"]) >= floor))
     filed = [f"- {e['ticket']}" + (f": {e['title']}" if e.get("title") else "") for e in ours if e["type"] == "created" and re.fullmatch(rf"sweep-{re.escape(run.sweeping)}-\d+", e["key"])]
     standing = decisions(workflow)
     return "\n\n".join(
@@ -409,7 +405,7 @@ def _entry(one: Round, copies: Path) -> str:
         note = f" (only what's new since the earlier briefs of this run; your own description and what was already said are left out; the whole brief: `{whole}`)"
     else:
         shutil.copyfile(one.source, copy)
-    found = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", _read(one.source), re.MULTILINE)
+    found = verdicts(_read(one.source))
     verdict = f", {found[-1]}" if found else ""
     return f"- {one.name}, {_day(one.at)}{verdict}, {copy.stat().st_size:,} bytes: `{copy}`{note}"
 
@@ -533,7 +529,7 @@ def unbacked(proposals: list[dict[str, Any]], store: Store, run: Run, now: float
     index, corrections = _saved(store, run)
     history = store.history()
     records = ledger(history, run.repo, run.key)
-    logged = any(e["repo"] == run.repo and _seconds(e["at"]) <= now - WINDOW for e in history)
+    logged = any(e["repo"] == run.repo and stamp(e["at"]) <= now - WINDOW for e in history)
     why: dict[int, str] = {}
     taken: set[str] = set()
     for place, found in enumerate(proposals):

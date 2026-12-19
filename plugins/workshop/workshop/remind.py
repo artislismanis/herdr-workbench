@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from .boardview import WORK, Waiting, Work, working
-from .store import FOCUS, Store
+from .store import FOCUS, Store, stamp
 from .throttle import in_hours
 
 REMINDED = "reminded.json"
@@ -19,7 +19,7 @@ def remind(store: Store, found: list[Waiting], now: float, notify: Callable[[str
     for item in found:
         key = "|".join(item.ref)
         day = seen.get(key, "")
-        if (not day and item.since and working(datetime.fromisoformat(item.since).timestamp(), now, work) >= AFTER) or (day and day != today):
+        if (not day and item.since and working(stamp(item.since), now, work) >= AFTER) or (day and day != today):
             due.append(item)
             day = today
         if day:

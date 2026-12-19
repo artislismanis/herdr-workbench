@@ -105,8 +105,7 @@ class Scoring(Case):
         run = self.delivered()
         before, age, budget = stats_data(self.engine.store.history()), moved_at(self.engine.store.history()), total(self.engine.store.events(run))
         self.tools.replies = ["good"]
-        with mock.patch("workshop.store.datetime") as later:
-            later.now.return_value.strftime.return_value = "2099-01-01T00:00:00Z"
+        with mock.patch("workshop.store.now", return_value="2099-01-01T00:00:00Z"):
             self.score()
         after = stats_data(self.engine.store.history())
         for key in ("tickets_finished", "first_pass", "first_pass_machine", "rounds_per_ticket"):

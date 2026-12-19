@@ -2,11 +2,11 @@
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 from .shadow import claims
 from .usage import spent_at
+from .store import stamp
 
 DAY = 86400
 WINDOW = 14 * DAY  # how long after its merge a revert, a fix or a reopened ticket counts against a PR
@@ -74,6 +74,6 @@ def fixes(timeline: list[dict[str, Any]], owner_repo: str, number: str, merge_co
         other = re.fullmatch(rf"https://[^/]+/{re.escape(owner_repo)}/pull/(\d+)", url, re.IGNORECASE)
         if item.get("event") != "cross-referenced" or not other or not at or other[1] == number or other[1] in reverting:
             continue
-        if merged_at < datetime.fromisoformat(at).timestamp() <= merged_at + WINDOW and FIX.search(title) and not _reverts_it(f"{title}\n\n{issue.get('body') or ''}", owner_repo, number, merge_commit):
+        if merged_at < stamp(at) <= merged_at + WINDOW and FIX.search(title) and not _reverts_it(f"{title}\n\n{issue.get('body') or ''}", owner_repo, number, merge_commit):
             found.append(url)
     return found

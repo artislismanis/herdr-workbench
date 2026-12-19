@@ -19,7 +19,13 @@ SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*
 # How a re-review says what became of a finding it closed.
 ADDRESSED = re.compile(rf"^[-*] +(F\d+) +(?:{WHERE} +)?(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
+VERDICT = re.compile(r"^VERDICT: ([A-Z_]+)\s*$", re.MULTILINE)
 BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Background|Bottom line|Ask):\*{0,2}\s*(.+)$")
+
+
+def verdicts(text: str) -> list[str]:
+    """Every VERDICT line's word, in order. Most callers go by the last."""
+    return VERDICT.findall(text)
 
 
 def section(text: str, heading: str) -> list[str]:
@@ -47,10 +53,10 @@ def proposed_places(text: str) -> list[str]:
 
 def risk_view(text: str) -> dict[str, Any] | None:
     """The reviewer's rating of a change it passed. It writes this by hand, so anything missing or odd means no rating. `safe` is empty when part of the change falls in no safe category."""
-    verdicts = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)
+    given = verdicts(text)
     found = [match for line in section(text, "risk") if (match := RISK_LINE.match(line.replace("`", "").strip()))]
     said = {match[1]: match[2].lower() for match in found}
-    if verdicts[-1:] != ["PASS"] or len(found) != 3 or len(said) != 3:
+    if given[-1:] != ["PASS"] or len(found) != 3 or len(said) != 3:
         return None
     safe = [] if said["Safe"] == "no" else [part.strip() for part in said["Safe"].split(",")]
     if said["Risk"] not in ("low", "medium", "high") or set(safe) - set(SAFE) or not re.fullmatch(r"10|[1-9]", said["Confidence"]):
@@ -179,8 +185,7 @@ def _into_section(text: str, title: str, added: list[str], before: str = "") -> 
 
 def review_report(text: str) -> dict[str, Any]:
     """A review's verdict, findings and risk, each empty where the report doesn't say."""
-    verdicts = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)
-    return {"verdict": verdicts[-1] if verdicts else "", "findings": findings(text), "risk": risk_view(text)}
+    return {"verdict": (verdicts(text) or [""])[-1], "findings": findings(text), "risk": risk_view(text)}
 
 
 def with_needs_you(text: str, added: list[str]) -> str:

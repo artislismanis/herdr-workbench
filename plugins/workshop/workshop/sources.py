@@ -11,7 +11,6 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -23,6 +22,7 @@ from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
 from .quarantine import label_for, refusal
 from .shell import ToolError, run, run_json
 from .tools import Tools
+from .store import stamp
 
 
 T = TypeVar("T")
@@ -218,10 +218,6 @@ query($owner: String!, $name: String!, $number: Int!) {
 """
 
 
-def _stamp(at: str) -> float:
-    return datetime.fromisoformat(at).timestamp()
-
-
 def _gh_change(at: str | None, who: dict[str, str] | None) -> list[Change]:
     if not at or not who:
         return []
@@ -320,7 +316,7 @@ class GitHubSource:
         for c in issue["comments"]["nodes"]:
             who = (c["author"] or {}).get("login", "")
             mine = who == me and (c["editor"] or {"login": me})["login"] == me
-            if (at := _stamp(c["createdAt"])) > since:
+            if (at := stamp(c["createdAt"])) > since:
                 found.append(Comment(at, mine, who, c["body"]))
         return found
 
@@ -339,7 +335,7 @@ class GitHubSource:
     def queued_at(self, key: str) -> float | None:
         """When the ticket last got your label, as labelling by hand is also a way into the queue."""
         issue, _ = self._history(key)
-        added = [_stamp(item["createdAt"]) for item in issue["timelineItems"]["nodes"] if item["__typename"] == "LabeledEvent" and item["label"]["name"] == self.label]
+        added = [stamp(item["createdAt"]) for item in issue["timelineItems"]["nodes"] if item["__typename"] == "LabeledEvent" and item["label"]["name"] == self.label]
         return max(added, default=None)
 
     def guard(self, key: str, below: str = "") -> str:
@@ -674,7 +670,7 @@ class JiraSource:
         found = []
         for c in self._call("GET", f"issue/{key}?fields=comment")["fields"]["comment"]["comments"]:
             mine = c["author"]["accountId"] == me and c["updateAuthor"]["accountId"] == me
-            if (at := _stamp(c["created"])) > since:
+            if (at := stamp(c["created"])) > since:
                 found.append(Comment(at, mine, c["author"]["displayName"], c["body"]))
         return found
 
@@ -690,7 +686,7 @@ class JiraSource:
     def queued_at(self, key: str) -> float | None:
         """When the ticket last got your label, as labelling by hand is also a way into the queue."""
         added = [
-            _stamp(entry["created"])
+            stamp(entry["created"])
             for entry in self._history(key)
             for item in entry["items"]
             if item["field"] == "labels" and self.label in (item.get("toString") or "").split() and self.label not in (item.get("fromString") or "").split()
@@ -1012,7 +1008,7 @@ class PullRequestSource:
         """What your own review said, if you've posted one since then."""
         pr = run_json("gh", "pr", "view", number_of(key), "--json", "reviews", cwd=self.repo)
         me = run("gh", "api", "user", "--jq", ".login").strip()
-        mine = [r for r in pr["reviews"] if _who(r) == me and r.get("submittedAt") and _stamp(r["submittedAt"]) >= since]
+        mine = [r for r in pr["reviews"] if _who(r) == me and r.get("submittedAt") and stamp(r["submittedAt"]) >= since]
         return mine[-1]["state"] if mine else ""
 
     def standing(self, key: str) -> dict[str, Any]:
@@ -1029,7 +1025,7 @@ class PullRequestSource:
         people = {run("gh", "api", "user", "--jq", ".login").strip(), _who(pr)}
         done = [(_who(r), r["submittedAt"], f"reviewed: {r['state'].lower().replace('_', ' ')}") for r in pr["reviews"]]
         done += [(_who(c), c["createdAt"], "commented") for c in pr["comments"]]
-        return sorted({f"{who} {what}" for who, at, what in done if who not in people and _stamp(at) > since})
+        return sorted({f"{who} {what}" for who, at, what in done if who not in people and stamp(at) > since})
 
     def report(self, key: str, text: str) -> None:
         pass
