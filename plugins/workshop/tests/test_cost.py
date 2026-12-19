@@ -133,6 +133,13 @@ class Spent(unittest.TestCase):
         self.assertIn("Total: 4 turns, 20 tokens in, 10 out, 2.0 min, $1.00", text)
         self.assertEqual(cost.summary([]), "")
 
+    def test_after_a_restart_it_shows_this_attempt_beside_the_total(self):
+        spent = lambda step: {"type": "spent", "step": step, "turns": 2, "tokens_in": 10, "tokens_out": 5, "minutes": 1.0, "usd": 0.5}  # noqa: E731
+        text = cost.summary([{"type": "claimed"}, spent("build"), {"type": "claimed"}, spent("build"), spent("review")])
+        self.assertIn("This attempt (what the budget counts): 4 turns, 20 tokens in, 10 out, 2.0 min, $1.00", text)
+        self.assertIn("Total: 6 turns", text)
+        self.assertNotIn("This attempt", cost.summary([{"type": "claimed"}, spent("build")]))
+
 
 class Synthetic(unittest.TestCase):
     """Claude Code's own messages, such as the usage-limit notice, name no model."""
