@@ -199,10 +199,12 @@ class Scratchpads(unittest.TestCase):
 
     def test_an_incomplete_record_of_an_ended_process_stops_no_cleanup(self):
         self.setUp_config()
-        pad = self.session("a", [self.files()])
-        self.record("1", "x", pid=2**22 + 7, began="5", cwd=None)  # past the highest pid, and lacking a field
-        self.land()
-        self.assertEqual((self.gone(pad), self.reasons()), ([True], []))
+        for field in ("procStart", "cwd"):
+            with self.subTest(field=field):
+                pad = self.session(field, [self.files()])
+                self.record("1", "x", pid=2**22 + 7, began="5", **{field: None})  # past the highest pid, and lacking a field
+                self.land()
+                self.assertEqual((self.gone(pad), self.reasons()), ([True], []))
 
     def test_a_record_without_a_pid_leaves_every_scratchpad(self):
         self.setUp_config()
