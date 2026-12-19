@@ -242,9 +242,13 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         cell, settings, pipeline = analysis(size, path, name)
         decided, budget = "workshop", settings.get("max_usd", 0.0)
         for step in pipeline["steps"]:
-            if step["id"] == "investigate" and repo.get("analysis_mcp"):
+            if step["id"] != "investigate":
+                continue
+            if repo.get("analysis_mcp"):
                 step["mcp"] = list(repo["analysis_mcp"])
-                step["deny"] = [tool for server in step["mcp"] for tool in repo.get("analysis_deny", {}).get(server, [])]
+            deny = [tool for server in step.get("mcp", []) for tool in repo.get("analysis_deny", {}).get(server, [])] + list(repo.get("analysis_deny_commands", []))
+            if deny:
+                step["deny"] = deny
     elif "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:

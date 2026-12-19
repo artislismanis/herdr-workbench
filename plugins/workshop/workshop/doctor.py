@@ -556,8 +556,8 @@ def analysis_connectors(name: str, repo: dict[str, Any]) -> list[Result]:
     blocked = repo.get("analysis_deny", {})
     found = []
     for server in repo.get("analysis_mcp", []):
-        tools = blocked.get(server, []) if isinstance(blocked, dict) else []
-        found.append(Result(f"{name} analysis connector {server}", True, note="" if tools else f"warning: analysis_deny names none of its write tools, so investigate can write through it. List them as analysis_deny = {{ \"{server}\" = [\"mcp__...\"] }}"))
+        listed = isinstance(blocked, dict) and server in blocked
+        found.append(Result(f"{name} analysis connector {server}", True, note="" if listed else f"warning: analysis_deny names none of its write tools, so investigate can write through it. List them as analysis_deny = {{ \"{server}\" = [\"mcp__...\"] }}"))
     return found
 
 
