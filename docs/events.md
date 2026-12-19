@@ -507,6 +507,16 @@ The proof step checked the builder's acceptance criteria, and for a bug ran its 
 | `head` | always | 2026-12-13 | its exit code with the change, or `timeout`, empty if it didn't run |
 | `hidden_failed` | sometimes | 2026-12-17 | how many hidden acceptance tests failed, 0 where none ran |
 
+## `published`
+
+A publisher posted an approved analysis report to a place you confirmed. Since 2026-12-19.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `place` | always |  | the place as confirmed, `<publisher>: <where>` |
+| `publisher` | always |  | the publisher's name |
+| `link` | always |  | the link it gave back |
+
 ## `pushed`
 
 Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields. Since 2026-10-31.
@@ -788,7 +798,7 @@ What a round of an agent step, a lead agent's or a reconcile look, a chat call, 
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `step` | always |  | the step's id, `lead`, `score`, or a chat call's name |
+| `step` | always |  | the step's id, `lead`, `score`, `publish` for an agent publisher, or a chat call's name |
 | `turns` | always |  | the agent's turns |
 | `model` | always | 2026-11-01 | the model most turns used, empty if there were none |
 | `tokens_in` | always |  | input tokens, cache writes and reads included |

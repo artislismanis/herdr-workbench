@@ -8,7 +8,7 @@ The plan is `{run}/tasks.md`, the notes `{run}/investigate.md`, and the ticket `
 
 Open the report with a heading that is exactly `### Summary`, then up to 10 lines a person can read alone: what was asked, what you found and what you recommend. Workshop posts that part as a comment on the ticket, with the whole report below it or attached.
 
-Close the report, before its verdict line, with a section headed exactly `## Where this goes`. List each place it belongs as a bullet, such as a wiki page or a doc, with the reason. The ticket always gets it, so leave the ticket out. A person confirms or changes the places before anything is posted.
+Close the report, before its verdict line, with a section headed exactly `## Where this goes`. List each place it belongs as a bullet that is exactly `- <publisher>: <where>`, such as `- wiki: Engineering/Caching`. The publishers are {publishers}. Give the reason on the next line, indented, never on the bullet. The ticket always gets it, so leave the ticket out. A person confirms or changes the places before anything is posted.
 
 Do not edit any file except your report. Write the report to `{out}`, in Markdown. End it with a last line that is exactly `VERDICT: READY`.
 

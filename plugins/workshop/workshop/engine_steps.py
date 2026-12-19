@@ -585,6 +585,8 @@ class Steps:
             fills["{standards}"] = str(self._standards(run))
         if "{rubric}" in text:
             fills["{rubric}"] = str(self._rubric(run))
+        if "{publishers}" in text:
+            fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
         if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before

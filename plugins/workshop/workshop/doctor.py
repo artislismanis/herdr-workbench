@@ -26,6 +26,7 @@ from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
 from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
 from .quarantine import label_for, standing
+from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, on_screen, run, unresolved
 from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
@@ -735,6 +736,12 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing)
     results += models(used, launch, token)
     results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
+    found, bad = publishers(cfg)
+    results += [Result(f"publisher {name}", False, why) for name, why in bad.items()]
+    for name, publisher in found.items():
+        said = publisher_warnings(publisher)
+        warned = said.startswith("warning:")
+        results.append(Result(f"publisher {name}", not said or warned, "" if warned else said, said if warned else ""))
     if probe:
         results.append(_probe(cfg, runs or Path("runs"), broken, token))
     # A command's output or an agent's screen can show the token, and a report mustn't.
