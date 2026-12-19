@@ -22,7 +22,16 @@ done
 repo="$(git -C "${path:-$PWD}" rev-parse --show-toplevel)"
 cd "$repo"
 
-pr="$(gh pr view --json number,url,title,headRefOid,author,autoMergeRequest)" || die "no PR has branch '$(git branch --show-current)' as its head. Open the PR's own branch with prefix+shift+g, typing pr:<number>."
+# Its warnings go to a file, so they never land in the JSON.
+said="$(mktemp)"
+if ! pr="$(gh pr view --json number,url,title,headRefOid,author,autoMergeRequest 2>"$said")"; then
+  pr="$(cat "$said")"
+  case "$pr" in
+    *"no pull requests found"*) die "no PR has branch '$(git branch --show-current)' as its head. Open the PR's own branch with prefix+shift+g, typing pr:<number>." ;;
+    *) die "couldn't read the PR: $pr" ;;
+  esac
+fi
+rm -f "$said"
 number="$(jq -r .number <<<"$pr")"
 head="$(jq -r .headRefOid <<<"$pr")"
 me="$(gh api user --jq .login)"
@@ -37,13 +46,16 @@ if gh api --paginate --slurp "repos/{owner}/{repo}/pulls/$number/reviews" \
   die "you already have a pending review on this PR; submit or delete it first."
 fi
 
-notes="$(hunk session comment list --repo "$repo" --type all --json)"
-review="$(hunk session review --repo "$repo" --json)"
+# Files, not arguments: a big review outgrows the kernel's limit on one argument.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+hunk session comment list --repo "$repo" --type all --json >"$tmp/notes"
+hunk session review --repo "$repo" --json >"$tmp/review"
 
 # Only the agent's notes: never yours, and never ones pulled from GitHub.
-draft="$(jq -n --argjson notes "$notes" --argjson review "$review" --arg extra "$extra" '
-  [$notes.comments[] | select(.source == "agent" and ((.author // "") | startswith("github:") | not))] as $mine
-  | $review.review.files as $files
+draft="$(jq -n --slurpfile notes "$tmp/notes" --slurpfile review "$tmp/review" --arg extra "$extra" '
+  [$notes[0].comments[] | select(.source == "agent" and ((.author // "") | startswith("github:") | not))] as $mine
+  | $review[0].review.files as $files
   | def inline: if .newRange then {side: "RIGHT", r: .newRange, key: "newRange"} else {side: "LEFT", r: .oldRange, key: "oldRange"} end;
     def in_diff: . as $n | inline as $i | any($files[] | select(.path == $n.filePath) | .hunks[][$i.key];
       .[0] <= $i.r[0] and $i.r[1] <= .[1]);

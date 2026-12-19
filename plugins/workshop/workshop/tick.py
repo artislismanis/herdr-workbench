@@ -272,7 +272,7 @@ def look_outcomes(engine: Engine, cfg: dict[str, Any]) -> list[Look]:
     found = []
     for merged in waiting:
         look, repo = Look(merged, now), cfg["repos"][merged.repo]
-        owner_repo, number = "/".join(merged.pr.split("/")[-4:-2]), merged.pr.rsplit("/", 1)[-1]
+        where, number = owner_repo(merged.pr), merged.pr.rstrip("/").rsplit("/", 1)[-1]
         commit, reverted = merged.event.get("commit", ""), []
         if merged.repo not in logs:
             try:
@@ -284,12 +284,12 @@ def look_outcomes(engine: Engine, cfg: dict[str, Any]) -> list[Look]:
         if isinstance(commits, Exception):
             look.failed.append(f"reverts of {merged.pr}: {commits}")
         else:
-            reverted = outcomes.reverts(commits, owner_repo, number, commit, merged.at)
+            reverted = outcomes.reverts(commits, where, number, commit, merged.at)
             look.reverted = reverted[0][0] if reverted else ""
         try:
             source = make_source(merged.repo, repo, cfg.get("jira", {}))
             timeline = engine.tools.timeline(merged.pr) + (source.timeline(merged.key) if hasattr(source, "timeline") else [])
-            look.fixes = list(dict.fromkeys(outcomes.fixes(timeline, owner_repo, number, commit, merged.at, reverted)))
+            look.fixes = list(dict.fromkeys(outcomes.fixes(timeline, where, number, commit, merged.at, reverted)))
         except STOPS as failed:
             look.failed.append(f"fixes after {merged.pr}: {failed}")
         try:

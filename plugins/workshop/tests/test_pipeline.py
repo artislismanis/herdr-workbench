@@ -206,6 +206,7 @@ class Validate(unittest.TestCase):
 
     def test_minutes_must_be_positive(self):
         self.rejects({"name": "x", "steps": [agent(minutes=0)]}, "minutes")
+        self.rejects({"name": "x", "steps": [agent(minutes=True)]}, "minutes")
 
     def test_a_pr_step_takes_no_model(self):
         self.rejects({"name": "x", "steps": [{"id": "a", "kind": "draft_pr", "model": "haiku"}]}, "takes no options")

@@ -38,6 +38,11 @@ HIGH_RISK = SHIPPED.parent / "rubric-high.md"  # beside STANDARDS, for the same 
 REVIEW = "REVIEW.md"  # its `## High risk` section is a repo's own high-risk rubric, only ever read from the base branch
 
 
+def whole(value: Any, least: int) -> bool:
+    """A whole number of at least that. TOML's true is an int to Python, so it's ruled out by name."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= least
+
+
 class PipelineError(ValueError):
     pass
 
@@ -162,7 +167,7 @@ def _check_rule(where: str, rule: Any, ids: set[str]) -> None:
     if "goto" in rule:
         if rule["goto"] not in ids:
             raise PipelineError(f"{where}: goto names an unknown step: {rule['goto']}")
-        if not isinstance(rule.get("max"), int) or rule["max"] < 1:
+        if not whole(rule.get("max"), 1):
             raise PipelineError(f"{where}: a goto needs a max of 1 or more, so it can't loop forever")
     if "prompt" in rule:
         _check_prompt(where, rule["prompt"])
@@ -197,7 +202,7 @@ def validate(raw: Any) -> dict[str, Any]:
             _check_prompt(where, step["prompt"])
             if "again" in step:
                 _check_prompt(where, step["again"])
-            if "minutes" in step and (not isinstance(step["minutes"], int) or step["minutes"] < 1):
+            if "minutes" in step and not whole(step["minutes"], 1):
                 raise PipelineError(f"{where}: minutes must be 1 or more")
             if not re.fullmatch(r"[a-z0-9-]+\.[a-z]+", step.get("output", "report.md")):
                 raise PipelineError(f"{where}: output is a plain file name, like spec.md")
@@ -238,12 +243,12 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: a command takes only {sorted(COMMAND_KEYS)}")
             if step.get("verdict") != COMMAND_VERDICTS:
                 raise PipelineError(f"{where}: a command's verdict is {COMMAND_VERDICTS}")
-            if "minutes" in step and (not isinstance(step["minutes"], int) or step["minutes"] < 1):
+            if "minutes" in step and not whole(step["minutes"], 1):
                 raise PipelineError(f"{where}: minutes must be 1 or more")
         elif step["kind"] in ("proof", "ci", "copilot"):
             if set(step) - CI_KEYS:
                 raise PipelineError(f"{where}: a {step['kind']} step takes only {sorted(CI_KEYS)}")
-            if "minutes" in step and (not isinstance(step["minutes"], int) or step["minutes"] < 1):
+            if "minutes" in step and not whole(step["minutes"], 1):
                 raise PipelineError(f"{where}: minutes must be 1 or more")
         elif set(step) - {"id", "stage", "kind"}:
             raise PipelineError(f"{where}: {step['kind']} takes no options")

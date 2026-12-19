@@ -169,11 +169,9 @@ class Proof:
             found = weakenings(self.tools.test_edits(work, ours))
         if not (problems := self._unwaved(run, found)):
             return False
-        report = self._report(run, step)
-        self._keep_earlier(report)
+        self._keep_earlier(self._report(run, step))
         listed = "\n".join(f"- {problem}" for problem in problems)
-        report.write_text(f"# Weakened tests\n\n{listed}\n\nTake each of these out and fix the cause instead. The `{step['id']}` command didn't run.\n\nVERDICT: FAILED\n", encoding="utf-8")
-        self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
+        report = self._fail_step(run, step, f"# Weakened tests\n\n{listed}\n\nTake each of these out and fix the cause instead. The `{step['id']}` command didn't run.")
         if rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, "FAILED", f"See {report}.")
             return True

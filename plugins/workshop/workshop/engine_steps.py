@@ -12,7 +12,7 @@ from . import adr, app_evidence, findings as ledger, hidden, learn, rules, works
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
 from .proof import bug_flag
-from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, with_needs_you
+from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import TRUST, ToolError, Unanswered, on_screen
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
@@ -91,7 +91,7 @@ class Steps:
         if step["id"] != hidden.STEP or not report.exists():
             return []
         said = report.read_text(encoding="utf-8", errors="replace")
-        if re.findall(r"^VERDICT: ([A-Z_]+)\s*$", said, re.MULTILINE)[-1:] == ["BLOCKED"]:
+        if verdicts(said)[-1:] == ["BLOCKED"]:
             return []
         files = self.store.files(run)
         tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
@@ -324,7 +324,7 @@ class Steps:
 
     def _agreed(self, run: Run, step: dict[str, Any]) -> bool:
         report = self._report(run, step)
-        return report.exists() and bool(set(re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE)) & set(step["verdict"]))
+        return report.exists() and bool(set(verdicts(report.read_text(encoding="utf-8"))) & set(step["verdict"]))
 
     def _held(self, run: Run) -> bool:
         held = self.throttle.hold_steps()
@@ -339,6 +339,13 @@ class Steps:
         # The new round writes over it, and a failed round is worth keeping.
         earlier = len(list(report.parent.glob(f"{report.stem}-*{report.suffix}")))
         return report.rename(report.with_stem(f"{report.stem}-{earlier + 1}"))
+
+    def _fail_step(self, run: Run, step: dict[str, Any], text: str) -> Path:
+        """Ends the step FAILED with this as its report, for the caller to route."""
+        report = self._report(run, step)
+        report.write_text(f"{text}\n\nVERDICT: FAILED\n", encoding="utf-8")
+        self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
+        return report
 
     def _numbered(self, report: Path) -> dict[int, Path]:
         """The earlier rounds' copies of a file, by round."""
@@ -603,8 +610,7 @@ class Steps:
         run.next_prompt, run.sent_back = "", ""
         # One short typed line: a long paste reaches the agent as pasted text, where a /skill is only words.
         # A new name each round: an agent that keeps its session reads the same line twice as nothing new to do.
-        told = sum(1 for path in self.store.files(run).glob("prompt-*.md") if re.fullmatch(rf"prompt-{re.escape(step['id'])}-\d+\.md", path.name))
-        sent = self.store.files(run) / f"prompt-{step['id']}-{told + 1}.md"
+        sent = self.store.files(run) / f"prompt-{step['id']}-{self._round(run, step) + 1}.md"
         first, _, rest = text.partition("\n")
         skill = first if SKILL_LINE.fullmatch(first) else ""
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
@@ -631,7 +637,7 @@ class Steps:
             raise Park(f"{step['id']} finished without writing {report.name}{why}")
         verdict = ""
         if allowed := step.get("verdict"):
-            found = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE)
+            found = verdicts(report.read_text(encoding="utf-8"))
             verdict = found[-1] if found else ""
             if verdict not in allowed:
                 raise Park(f"{step['id']} gave no valid verdict.")
@@ -651,7 +657,7 @@ class Steps:
             self._sign_off(run, step)
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
         # A step sent back for red CI has no verdicts of its own, so the report is read for it.
-        if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and re.findall(r"^VERDICT: ([A-Z_]+)\s*$", report.read_text(encoding="utf-8"), re.MULTILINE)[-1:] == ["RERUN"]:
+        if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and verdicts(report.read_text(encoding="utf-8"))[-1:] == ["RERUN"]:
             run.rerun_red = self.tools.head(Path(run.worktree))
         if step["id"] == "after-merge":
             self._open_fix_pr(run, report)
@@ -785,7 +791,7 @@ class Steps:
             self._hand_on_tests(run, step, verdict)
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
-            onto.rename(onto.with_name(f"onto-{len(list(onto.parent.glob('onto-*.md'))) + 1}.md"))  # done once: a rework round passes this step again
+            self._keep_earlier(onto)  # done once: a rework round passes this step again
         if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted
             if verdict == _kept_verdict(step):
                 run.passed[step["id"]] = [run.seen, run.read_head]
@@ -833,7 +839,7 @@ class Steps:
             return ""
         if step["id"] == app_evidence.STEP:
             text = report.read_text(encoding="utf-8", errors="replace")
-            said = re.findall(r"^VERDICT: ([A-Z_]+)\s*$", text, re.MULTILINE)[-1:]
+            said = verdicts(text)[-1:]
             wanted = app_evidence.route(text)
             # A report with problems is put right first, as its rows say nothing yet. One with no rows is a person's to settle, or passes.
             if not said or said[0] not in step["verdict"] or said[0] == wanted or app_evidence.nothing_shown(text) or self._evidence_problems(run, step):

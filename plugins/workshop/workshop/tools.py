@@ -1,6 +1,5 @@
 """The outside world: wt, herdr, git and gh. Tests swap this class for a fake."""
 
-import calendar
 import configparser
 import contextlib
 import fnmatch
@@ -28,6 +27,7 @@ from . import cost, hidden, leaks, prs, system, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
+from .store import stamp
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -1657,8 +1657,8 @@ class Tools:
         found = run_json("gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", f"number={pr.rstrip('/').rsplit('/', 1)[-1]}", "-f", f"query={COPILOT}", cwd=work)
         pull = found["data"]["repository"]["pullRequest"]
         bot = lambda node: (node.get("author") or {}).get("login", "").startswith("copilot")  # noqa: E731
-        reviewed = any(bot(r) and r["submittedAt"] and calendar.timegm(time.strptime(r["submittedAt"], "%Y-%m-%dT%H:%M:%SZ")) >= since for r in pull["reviews"]["nodes"])
-        threads = [{"id": t["id"], "comment": first["databaseId"], "path": t["path"], "line": t["line"], "body": first["body"]} for t in pull["reviewThreads"]["nodes"] if not t["isResolved"] and (first := t["comments"]["nodes"][0]) and bot(first)]
+        reviewed = any(bot(r) and r["submittedAt"] and stamp(r["submittedAt"]) >= since for r in pull["reviews"]["nodes"])
+        threads = [{"id": t["id"], "comment": first["databaseId"], "path": t["path"], "line": t["line"], "body": first["body"]} for t in pull["reviewThreads"]["nodes"] if not t["isResolved"] and t["comments"]["nodes"] and bot(first := t["comments"]["nodes"][0])]
         return reviewed, threads
 
     def answer_thread(self, work: Path, pr: str, comment: int, thread: str, body: str) -> None:

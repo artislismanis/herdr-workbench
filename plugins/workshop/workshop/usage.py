@@ -5,11 +5,12 @@ import os
 import time
 from collections import Counter
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .system import Meter
+from .store import stamp
 
 SAMPLES = "usage.jsonl"
 KEEP_DAYS = 30
@@ -67,7 +68,7 @@ def recent(root: Path, since: float) -> list[dict[str, Any]]:
 
 
 def spent_at(event: dict[str, Any]) -> float:
-    return datetime.strptime(event["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    return stamp(event["at"])
 
 
 def _peaks(rows: list[dict[str, Any]]) -> dict[str, float]:

@@ -137,7 +137,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if step is None:
                 try:
                     self._finish(run)
-                except Park as stop:
+                except (Park, *STOPS) as stop:
                     self._park(run, str(stop))
                     self.save(run)
                 break
@@ -149,6 +149,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._drop(run, "The ticket was closed.", person=False)
                 except STOPS as stop:
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
+                    self.save(run)
                 break
             if run.below and run.phase == "" and run.worktree and step["kind"] != "gate" and step["id"] != "restack":
                 self.restack(run)  # between steps nothing works in the checkout, so a stacked branch catches up
@@ -325,9 +326,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
             title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run))
             if problem:
-                step, report = run.current, self._report(run, run.current)
-                report.write_text(f"{problem}\n\nVERDICT: FAILED\n", encoding="utf-8")
-                self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
+                step = run.current
+                report = self._fail_step(run, step, problem)
                 self._follow(run, step, {"goto": "pr-text", "max": 1, "prompt": "fix-pr-text.md"}, "FAILED", f"See {report}.")
                 return
         try:
@@ -336,9 +336,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if "implement" not in [s["id"] for s in run.pipeline["steps"]]:
                 raise
             # A check in the repo's commit hooks is the builder's to fix, like a failed qa.
-            step, report = run.current, self._report(run, run.current)
-            report.write_text(f"{refused}\n\nVERDICT: FAILED\n", encoding="utf-8")
-            self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
+            step = run.current
+            report = self._fail_step(run, step, str(refused))
             self._follow(run, step, {"goto": "implement", "max": 2, "prompt": "fix-commit.md"}, "FAILED", f"See {report}.")
             return
         if run.below:  # the work is committed now, so the branch can move before its PR names a base
@@ -389,18 +388,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         return not run.on_a_pr or run.branch.startswith("workshop/")
 
     def _finish(self, run: Run) -> None:
-        if run.pr and run.pipeline["steps"][-1]["id"] == "restack":
+        if run.pr and run.pipeline["steps"][-1]["id"] == "restack" and not run.reworked:  # a rework round is handed over as any other
             run.status = "done"  # delivered before, so it goes back to waiting on its PR
             self.save(run)
             if not run.on_a_pr:
                 try:
                     self._keep_lead(run)  # the restack agent's settings are still in the file
-                    if run.reworked and self.tools.agent_status(run.agent) != "gone":
-                        self.tools.prompt(run.agent, self._reworked(run))
                 except STOPS as failed:
                     self.store.event(run, "check_failed", reason=str(failed))
-                run.reworked = False
-                self.save(run)
             return
         if run.merged_by and run.pipeline["steps"][-1]["id"].startswith("after-merge"):
             run.status = "done"  # the next tick follows the PR on to prod, as before the checks

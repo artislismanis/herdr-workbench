@@ -7,13 +7,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.review import addressed, decisions, drop_findings, finding_blocks, findings, load_notes, place, review_report, risk_view, with_needs_you  # noqa: E402
+from workshop.review import addressed, decisions, drop_findings, finding_blocks, findings, load_notes, place, review_report, risk_view, section, with_needs_you  # noqa: E402
 
 FILES = [{"path": "a.py", "hunks": [{"newRange": [3, 5]}, {"newRange": [10, 10]}]}]
 
 
 def note(file="a.py", line=4):
     return {"file": file, "line": line, "note": "Look"}
+
+
+class Section(unittest.TestCase):
+    def test_a_hash_line_in_a_code_block_is_not_a_heading(self):
+        report = "## Regression test\n\n```bash\n# run it\npytest -k x\n```\nTest: x\n\n## Next\n\nother\n"
+        self.assertEqual(section(report, "regression test"), ["```bash", "# run it", "pytest -k x", "```", "Test: x"])
+
+    def test_a_hash_without_a_space_is_not_a_heading(self):
+        self.assertEqual(section("## Notes\n\n#123 is the issue\n", "notes"), ["#123 is the issue"])
 
 
 class Place(unittest.TestCase):

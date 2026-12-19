@@ -3,14 +3,13 @@
 import json
 import os
 import re
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, ENVIRONMENTS, FIX_PR, NO_STEPS, PROD_CHECK, Park, STOPS
 from .review import section
 from .shell import ToolError
-from .store import Run
+from .store import Run, stamp
 
 
 class Landing:
@@ -98,7 +97,7 @@ class Landing:
             run.merged_by = (pr.get("mergedBy") or {}).get("login", "") or "someone"
             self.store.event(
                 run, "merged", by=run.merged_by, approved=pr.get("reviewDecision") == "APPROVED", head=pr.get("headRefOid", ""),
-                merged_at=datetime.fromisoformat(pr["mergedAt"]).timestamp() if pr.get("mergedAt") else None,
+                merged_at=stamp(pr["mergedAt"]) if pr.get("mergedAt") else None,
                 ready_at=self._ready_at(run), commit=(pr.get("mergeCommit") or {}).get("oid", ""), changed=self._changed(run, pr),
             )
             self.save(run)
@@ -133,7 +132,7 @@ class Landing:
     def _ready_at(self, run: Run) -> float | None:
         """From GitHub, as a PR marked ready there and merged straight away is never seen by a tick. A measurement never holds up a landing."""
         try:
-            return max((datetime.fromisoformat(e["created_at"]).timestamp() for e in self.tools.timeline(run.pr) if e.get("event") == "ready_for_review"), default=None)
+            return max((stamp(e["created_at"]) for e in self.tools.timeline(run.pr) if e.get("event") == "ready_for_review"), default=None)
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"ready time: {failed}")
             return None

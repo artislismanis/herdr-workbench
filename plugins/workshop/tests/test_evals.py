@@ -1927,3 +1927,27 @@ class Merging(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EvalTriggers(unittest.TestCase):
+    """Every eval prompt is built from these as well as its own, so a change to one must start every paid eval."""
+
+    SHARED = (
+        "plugins/workshop/workshop/prompts/contract.md",
+        "plugins/workshop/workshop/prompts/asking.md",
+        "plugins/workshop/workshop/prompts/decision.md",
+        "plugins/workshop/standards.md",
+        "plugins/workshop/steps.toml",
+        "plugins/workshop/pipelines/**",
+        "plugins/workshop/workshop/pipeline.py",
+        "plugins/workshop/workshop/engine_base.py",
+    )
+
+    def test_each_eval_workflow_starts_on_the_shared_inputs(self):
+        workflows = Path(__file__).resolve().parents[3] / ".github" / "workflows"
+        callers = sorted(workflows.glob("prompt-evals-*.yml"))
+        self.assertTrue(callers)
+        for caller in callers:
+            with self.subTest(caller.name):
+                listed = set(re.findall(r'^\s+- "([^"]+)"$', caller.read_text(encoding="utf-8"), re.MULTILINE))
+                self.assertEqual(sorted(set(self.SHARED) - listed), [])
