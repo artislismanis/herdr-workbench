@@ -1,7 +1,6 @@
 """Moves runs through their pipelines. It holds no state between calls: every decision
 reads the run's file and an outside fact, so any process can take over from any point."""
 
-import re
 import sys
 import time
 from collections.abc import Callable
