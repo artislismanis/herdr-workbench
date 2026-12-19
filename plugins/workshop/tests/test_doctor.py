@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import cost  # noqa: E402
 from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
@@ -992,6 +992,26 @@ class Quarantined(unittest.TestCase):
         cfg = {"repos": {"md": {"path": "/r", "source": "markdown", "intents": "/r/intents"}}}
         Store(self.runs.parent).note("md", "idea", "quarantined", runs=3, reasons=["a"])
         self.assertEqual(quarantined(cfg, self.runs).note, "md/idea after 3 failed runs: a")
+
+
+class HerdrSession(unittest.TestCase):
+    def test_a_shell_in_another_herdr_server_is_warned_and_one_in_ours_is_not(self):
+        ours = str(Path.home() / ".config/herdr/herdr.sock")
+        for here, warned in ((ours, False), ("", False), ("/run/named.sock", True)):
+            with self.subTest(here=here), mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": here}):
+                found = other_server()
+                self.assertTrue(found.ok)
+                self.assertEqual(found.note.startswith("warning:") and "herdr_socket" in found.note and here in found.note, warned)
+
+    def test_a_session_record_without_a_field_cleanup_reads_is_a_gap(self):
+        config = Path(tempfile.mkdtemp())
+        work = Path(tempfile.mkdtemp())
+        (config / "sessions").mkdir()
+        record = {"pid": os.getpid(), "procStart": cost.started(os.getpid()), "sessionId": "s", "cwd": str(work)}
+        for left_out in (None, "procStart", "sessionId", "pid"):
+            with self.subTest(left_out=left_out), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+                (config / "sessions" / "1.json").write_text(json.dumps({k: v for k, v in record.items() if k != left_out}), encoding="utf-8")
+                self.assertEqual(cost.unread_sessions(work, 0), [f"sessions/<pid>.json {left_out}"] if left_out else [])
 
 
 class TempSpace(unittest.TestCase):

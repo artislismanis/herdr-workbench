@@ -14,6 +14,7 @@ ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare, until it's used
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
+HERDR = "herdr.json"  # why herdr gave no answer in the last tick that asked, empty when it did
 NAMES = {"running": "working", "waiting": "decide", "parked": "fix"}  # what you do about it, which is what the screen says
 
 
