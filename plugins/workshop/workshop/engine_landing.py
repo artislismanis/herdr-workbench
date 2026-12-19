@@ -40,6 +40,19 @@ class Landing:
             self.store.event(run, "check_failed", reason=str(failed))
         return run
 
+    def follow_green(self, run: Run) -> Run:
+        """A fix that went green says so until its PR merges or closes, which may happen with no delivery run to see it."""
+        try:
+            state = self.tools.pr_state(run.pr)["state"]
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=str(failed))
+            return run
+        if state != "OPEN":
+            run.landed = state.lower()
+            self.store.event(run, "landed", state=run.landed)
+            self.save(run)
+        return run
+
     def _end_fixes(self, url: str, how: str) -> None:
         """The PR is over, so nothing is left for a fix to do: whatever one is in the middle of stops."""
         for run in self.store.all():

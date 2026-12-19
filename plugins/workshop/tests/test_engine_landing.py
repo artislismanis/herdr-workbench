@@ -415,6 +415,15 @@ class Deploy(unittest.TestCase):
         run = self.engine.land(self.delivered())
         self.assertIn("Run the backfill", (self.engine.store.files(run) / "release.md").read_text())
 
+    def test_a_green_fix_takes_its_prs_state_once_it_merges_or_closes(self):
+        for state in ("MERGED", "CLOSED"):
+            run = replace(self.delivered(), key="ci-7", fixing=True, landed="green")
+            self.tools.pr = {"state": "OPEN"}
+            self.assertEqual(self.engine.follow_green(run).label, "green")
+            self.tools.pr = {"state": state}
+            self.assertEqual(self.engine.follow_green(run).label, state.lower())
+            self.assertEqual(self.engine.store.load("r", "ci-7").landed, state.lower())
+
     def test_waiting_on_data_leaves_needs_you_and_keeps_the_ticket_open(self):
         self.merged("main", "## Release steps\n\n- Run the backfill\n")
         run = self.engine.land(self.delivered())

@@ -444,6 +444,15 @@ class CheckingTickets(unittest.TestCase):
         engine.unblock.assert_not_called()
         self.assertEqual(engine.land.call_count, 1)
 
+    def test_a_green_fix_is_followed_until_its_pr_ends(self):
+        store = Store(Path(tempfile.mkdtemp()))
+        for key, landed in (("ci-7", "green"), ("ci-8", "merged")):
+            store.save(cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status="done", fixing=True, landed=landed))
+        engine = mock.Mock(store=store)
+        cli.check_tickets(engine)
+        self.assertEqual([c.args[0].key for c in engine.follow_green.call_args_list], ["ci-7"])
+        engine.land.assert_not_called()
+
 class Watching(unittest.TestCase):
     URL = "https://github.com/o/r/pull/7"
     RED = [{"name": "test", "state": "FAILURE", "link": ""}]
