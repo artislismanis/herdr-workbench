@@ -20,6 +20,7 @@ from .board import show
 from .boardview import Work, full_pile, heading, waiting
 from .chat import CHAT, Chat
 from .doctor import doctor
+from .engine_base import DATA_WAIT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
@@ -309,14 +310,17 @@ def main(argv: list[str]) -> int:
                 waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), " ".join(argv[2:]) if to else argv[2], to))))
             case "answer":
                 run = engine.store.find(argv[1])
-                if run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
+                if run.status == "waiting" and run.current and run.current["kind"] == "gate" and argv[2].strip().lower() == DATA_WAIT.lower():  # its option's command is this one
+                    waited(root, lambda: print(engine.explain(engine.wait_on_data(engine.store.find(argv[1])))))
+                elif run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
                     # A stop that offers options: an option's label runs its command, and any other text is the typed answer.
                     options, _, typed = engine.choices(run)
                     chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
                     if chosen is None:
                         return main([typed, argv[1], argv[2]])
                     return main([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])])
-                waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
+                else:
+                    waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
             case "merge-listed":
                 waited(root, lambda: print(merge_listed(engine, cfg, engine.store.find(argv[1]))))
             case "merge-after":
