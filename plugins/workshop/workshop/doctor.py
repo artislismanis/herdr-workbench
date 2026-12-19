@@ -551,6 +551,16 @@ def token_file(path: Path) -> Result:
     return Result("agent token file", True, note=f"warning: others can read {path}. Run chmod 600 on it" if shared else "")
 
 
+def analysis_connectors(name: str, repo: dict[str, Any]) -> list[Result]:
+    """A warning for each connector of investigate that blocks none of its write tools."""
+    blocked = repo.get("analysis_deny", {})
+    found = []
+    for server in repo.get("analysis_mcp", []):
+        tools = blocked.get(server, []) if isinstance(blocked, dict) else []
+        found.append(Result(f"{name} analysis connector {server}", True, note="" if tools else f"warning: analysis_deny names none of its write tools, so investigate can write through it. List them as analysis_deny = {{ \"{server}\" = [\"mcp__...\"] }}"))
+    return found
+
+
 def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = ()) -> list[Result]:
     """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
@@ -564,6 +574,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     results.append(Result(f"{name} base branch", found.returncode == 0, f"no origin/{base}"))
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     named += [entry["pipeline"] for entry in repo.get("sources", []) if not bad_sources(name, repo) and "pipeline" in entry]
+    results += analysis_connectors(name, repo)
     found, loaded = pipelines(name, path, named)
     used += loaded
     shown, cells = profiles(name, repo, path)

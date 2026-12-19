@@ -244,6 +244,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         for step in pipeline["steps"]:
             if step["id"] == "investigate" and repo.get("analysis_mcp"):
                 step["mcp"] = list(repo["analysis_mcp"])
+                step["deny"] = [tool for server in step["mcp"] for tool in repo.get("analysis_deny", {}).get(server, [])]
     elif "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:
