@@ -123,7 +123,7 @@ def run_of(engine: Engine, repo: str, key: str) -> Run | None:
     return engine.store.load(repo, name) if name else None
 
 
-DESIGN_SECTION = re.compile(rf"^{HEADING}Design[ \t]*$.*?(?=^{HEADING}(?:{'|'.join(s for s in SECTIONS if s != 'Design')})[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)  # the heading to the next one sign-off writes, or the end of the text above the original ticket
+DESIGN_SECTION = re.compile(rf"^{HEADING}Design[ \t]*$.*", re.MULTILINE | re.DOTALL)  # the heading to the end of the text above the original ticket: sign-off writes Requirements above the design, so nothing of its own sits between
 
 
 def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: dict[str, Any], landed: str, original: bool = False) -> str:
@@ -137,9 +137,9 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
     text = text.replace("\r\n", "\n").split("\n## What the tickets before it agreed\n")[0]  # a web edit on GitHub hands the body back with CRLF
     if (design := record.get("design", "").strip()) and landed not in workstreams.below(record, f"{repo}/{key}"):
-        if original and (cut := ORIGINAL_LINE.search(text)):  # sign-off's design sits above the original ticket; a Design heading anyone else wrote stays whole
+        text = text.replace(design, "").replace(wiki(design), "")  # first, so a design that shows a Requirements or Original ticket line goes whole; on Jira the description holds the design in wiki markup
+        if original and (cut := ORIGINAL_LINE.search(text)):  # then what publish shortened or a person edited: sign-off's design sits above the original ticket, and a Design heading anyone else wrote stays whole
             text = DESIGN_SECTION.sub("", text[:cut.start()], count=1) + text[cut.start():]
-        text = text.replace(design, "").replace(wiki(design), "")  # on Jira the description holds the design in wiki markup
         if summary := summary_of(design):  # sign-off puts the design's summary on the ticket, after the full design is cut, as it is a part of it
             text = text.replace(summary, "").replace(wiki(summary), "")
     return text
