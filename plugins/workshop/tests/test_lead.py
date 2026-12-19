@@ -2,6 +2,7 @@ import isolation  # noqa: F401
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -104,6 +105,13 @@ class Lead(Case):
             keep(self.engine, run, f"Use {token}.")
         self.assertEqual(self.workflow.read_text(encoding="utf-8"), before)
         self.assertNotIn("decision_kept", [e["type"] for e in self.engine.store.history()])
+
+
+class LeadFile(unittest.TestCase):
+    def test_a_half_written_file_reads_as_nothing_seen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / lead.LEAD).write_text('{"question": "x', encoding="utf-8")
+            self.assertEqual(lead.seen_of(Path(folder)), {})
 
 
 class LeadOnTheLimit(Lead):

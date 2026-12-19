@@ -16,7 +16,7 @@ from .boardview import Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
-from .pipeline import PipelineError, config_path, load, state_root
+from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, EditableSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, bad_sources, failures, for_key, make_source
@@ -140,7 +140,7 @@ def bad_queue(cfg: dict[str, Any]) -> str:
     for name, repo in cfg.get("repos", {}).items():
         for key in ("quarantine_after", "max_open_prs"):
             count = repo.get(key, 0)
-            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            if not whole(count, 0):
                 return f"repos.{name}.{key} must be a whole number, 0 or more"
     return ""
 
@@ -152,7 +152,7 @@ def bad_liveness(cfg: dict[str, Any]) -> str:
     """Checked at startup, as bad_commands is."""
     for key in ("quiet_minutes", "prompt_minutes"):
         minutes = cfg.get(key, 1)
-        if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
+        if not whole(minutes, 1):
             return f"{key} must be a whole number, 1 or more"
     return ""
 
@@ -164,7 +164,7 @@ def bad_commands(cfg: dict[str, Any]) -> str:
     """What's wrong with a repo's commands, qa_minutes or flaky_checks, if anything. Checked at startup, as it would otherwise only fail once a run reaches it."""
     for name, repo in cfg.get("repos", {}).items():
         minutes = repo.get("qa_minutes", 1)
-        if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
+        if not whole(minutes, 1):
             return f"repos.{name}.qa_minutes must be a whole number, 1 or more"
         flaky = repo.get("flaky_checks", [])
         if not isinstance(flaky, list) or not all(isinstance(one, str) and one.strip() for one in flaky):
@@ -189,7 +189,7 @@ def bad_watch(cfg: dict[str, Any]) -> str:
         if not isinstance(repo.get("decisions", False), bool):
             return f"repos.{name}.decisions must be true or false"
         days = repo.get("watch_days", WATCH_DAYS)
-        if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        if not whole(days, 1):
             return f"repos.{name}.watch_days must be a whole number, 1 or more"
         bots = repo.get("bots", [])
         if not isinstance(bots, list) or not all(isinstance(bot, str) for bot in bots):
@@ -473,9 +473,7 @@ def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str, key: 
     below = engine.store.load(name, found)
     if not below.pr or below.landed or below.merged_by or below.on_a_pr:
         return None
-    depth, layer = 1, below
-    while layer.below and engine.store.exists(name, layer.below):
-        depth, layer = depth + 1, engine.store.load(name, layer.below)
+    depth = 1 + sum(1 for _ in engine.store.stacked_on(below))
     return below if depth < STACK_DEPTH else None
 
 def running(engine: Engine) -> list[Run]:

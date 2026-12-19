@@ -12,7 +12,7 @@ from .learn import add_decision, decisions
 from .pipeline import workflow_source
 from .engine_base import MOVED, RETRY_AFTER, UNMERGED
 from .shell import ToolError
-from .store import Run
+from .store import Run, write_json
 from .tools import UsageLimit
 
 LEAD = "lead.json"  # the question the lead agent looked at, and what it said
@@ -137,13 +137,16 @@ def parse(text: str) -> dict[str, str]:
 
 
 def seen_of(files: Path) -> dict[str, Any]:
-    return json.loads(read(files / LEAD) or "{}")
+    try:
+        return json.loads(read(files / LEAD) or "{}")
+    except ValueError:  # a tick killed mid-write before writes were atomic; what it held is only a record
+        return {}
 
 
 def write(files: Path, seen: dict[str, Any]) -> None:
     """The steps it has retried outlast each look, so it retries each one once a run."""
     retried = seen_of(files).get("retried", []) + seen.pop("also_retried", [])
-    (files / LEAD).write_text(json.dumps(seen | {"retried": retried}), encoding="utf-8")
+    write_json(files / LEAD, seen | {"retried": retried})
 
 
 def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
@@ -248,7 +251,7 @@ def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
 
 def suggestion(engine: Engine, run: Run) -> str:
     """What the lead agent would answer, for a question it left with you."""
-    seen = json.loads(read(engine.store.files(run) / LEAD) or "{}")
+    seen = seen_of(engine.store.files(run))
     return seen.get("suggest", "") if seen.get("question") == run.reason else ""
 
 
@@ -264,13 +267,13 @@ def remember(run: Run, asked: str, text: str) -> None:
 
 def unsettled(engine: Engine, run: Run) -> str:
     """The question the lead agent last left for you, still known once you've answered it."""
-    seen = json.loads(read(engine.store.files(run) / LEAD) or "{}")
+    seen = seen_of(engine.store.files(run))
     return "" if seen.get("answer") else seen.get("question", "")
 
 
 def left(engine: Engine, run: Run) -> bool:
     """The lead agent looked at this question and left it for you."""
-    seen = json.loads(read(engine.store.files(run) / LEAD) or "{}")
+    seen = seen_of(engine.store.files(run))
     return seen.get("question") == run.reason and not seen.get("answer")
 
 

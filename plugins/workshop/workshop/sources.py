@@ -235,7 +235,7 @@ class GitHubSource:
         self.repo, self.label = repo, label
 
     def ready(self) -> list[str]:
-        issues = run_json("gh", "issue", "list", "--label", self.label, "--json", "number", cwd=self.repo)
+        issues = run_json("gh", "issue", "list", "--label", self.label, "--limit", "200", "--json", "number", cwd=self.repo)
         return sorted((str(i["number"]) for i in issues), key=int)
 
     def closed(self, key: str) -> bool:
@@ -419,8 +419,8 @@ class JiraSource:
             raise ValueError("no Jira token: set token in [jira], or JIRA_TOKEN")
         try:
             return self._call("GET", "myself")["displayName"]
-        except urllib.error.HTTPError as refused:
-            if refused.code in (401, 403):
+        except ToolError as refused:
+            if isinstance(refused.__cause__, urllib.error.HTTPError) and refused.__cause__.code in (401, 403):
                 raise ValueError(f"Jira refused the token for {self.email}") from refused
             raise
 
@@ -430,7 +430,7 @@ class JiraSource:
         return sorted(wanted - {r["name"] for r in self._call("GET", "resolution")}) if wanted else []
 
     def ready(self) -> list[str]:
-        query = urllib.parse.urlencode({"jql": self.jql(), "fields": "key", "maxResults": 20})
+        query = urllib.parse.urlencode({"jql": self.jql(), "fields": "key", "maxResults": 100})
         return [i["key"] for i in self._call("GET", f"search/jql?{query}")["issues"]]
 
     def held(self) -> list[str]:
@@ -762,7 +762,7 @@ class MarkdownSource:
         return self.folder / "claimed" / f"{key}.md"
 
     def _file(self, key: str) -> Path:
-        for path in (self._claimed(key), self.folder / f"{key}.md", self.folder / "held" / f"{key}.md"):
+        for path in (self._claimed(key), self.folder / f"{key}.md", self.folder / "held" / f"{key}.md", self.folder / "done" / f"{key}.md"):
             if path.exists():
                 return path
         return self.folder / f"{key}.md"

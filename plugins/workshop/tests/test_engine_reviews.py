@@ -1606,6 +1606,15 @@ class SelfReview(Case):
         self.assertEqual((run.status, run.current["id"], run.opened), ("running", "implement", False))
         self.assertEqual(self.tools.drafted, run.pr)
 
+    def test_a_pr_github_wont_turn_back_leaves_the_tick_going(self):
+        run = self.to_draft()
+        run.opened = True
+        (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        with mock.patch.object(self.tools, "mark_draft", side_effect=ToolError("the PR is merged")):
+            run = self.engine.rework(run)
+        self.assertEqual((run.status, run.opened), ("done", True))
+        self.assertIn("the PR is merged", self.engine.store.events(run)[-1]["reason"])
+
     def test_no_plan_leaves_the_draft_with_you(self):
         run = self.to_draft()
         self.assertEqual(self.engine.rework(run).status, "done")

@@ -1629,7 +1629,7 @@ class Tools:
         pull = found["data"]["repository"]["pullRequest"]
         bot = lambda node: (node.get("author") or {}).get("login", "").startswith("copilot")  # noqa: E731
         reviewed = any(bot(r) and r["submittedAt"] and calendar.timegm(time.strptime(r["submittedAt"], "%Y-%m-%dT%H:%M:%SZ")) >= since for r in pull["reviews"]["nodes"])
-        threads = [{"id": t["id"], "comment": first["databaseId"], "path": t["path"], "line": t["line"], "body": first["body"]} for t in pull["reviewThreads"]["nodes"] if not t["isResolved"] and (first := t["comments"]["nodes"][0]) and bot(first)]
+        threads = [{"id": t["id"], "comment": first["databaseId"], "path": t["path"], "line": t["line"], "body": first["body"]} for t in pull["reviewThreads"]["nodes"] if not t["isResolved"] and t["comments"]["nodes"] and bot(first := t["comments"]["nodes"][0])]
         return reviewed, threads
 
     def answer_thread(self, work: Path, pr: str, comment: int, thread: str, body: str) -> None:

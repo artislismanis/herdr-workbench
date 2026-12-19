@@ -243,7 +243,11 @@ class Reviews:
         plan = self.store.files(run) / "rework.md"
         if not self.delivered(run) or not plan.exists() or "implement" not in [s["id"] for s in run.pipeline["steps"]]:
             return run
-        self._take_back(run, "Building the changes agreed in self-review.")
+        try:
+            self._take_back(run, "Building the changes agreed in self-review.")
+        except STOPS as failed:  # such as a PR merged or closed since: the tick goes on to check_tickets, which lands it
+            self.store.event(run, "check_failed", reason=f"rework: {failed}")
+            return run
         kept = self.store.files(run) / "rework-plan.md"
         self._keep_earlier(kept)
         plan.rename(kept)

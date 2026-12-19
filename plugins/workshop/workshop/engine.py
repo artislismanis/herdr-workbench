@@ -137,7 +137,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if step is None:
                 try:
                     self._finish(run)
-                except Park as stop:
+                except (Park, *STOPS) as stop:
                     self._park(run, str(stop))
                     self.save(run)
                 break
@@ -149,6 +149,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._drop(run, "The ticket was closed.", person=False)
                 except STOPS as stop:
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
+                    self.save(run)
                 break
             if run.below and run.phase == "" and run.worktree and step["kind"] != "gate" and step["id"] != "restack":
                 self.restack(run)  # between steps nothing works in the checkout, so a stacked branch catches up
