@@ -32,8 +32,7 @@ SYNTHETIC = "<synthetic>"  # the model on a message Claude Code writes itself, s
 
 
 def transcripts(work: Path) -> Path:
-    config = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
-    return config / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(work))
+    return claude_config() / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(work))
 
 
 def snapshots(path: Path) -> list[dict[str, Any]]:
@@ -81,7 +80,12 @@ def in_use(files: Path) -> set[str]:
             session = fields(json.loads(record.read_text(encoding="utf-8")))
         except FileNotFoundError:  # a session that just ended
             continue
-        if not all(isinstance(session.get(name), kind) for name, kind in SESSION.items()) or not session["procStart"] or started(session["pid"]) != session["procStart"]:
+        if not all(isinstance(session.get(name), kind) for name, kind in SESSION.items()):
+            pid = session.get("pid")
+            if not isinstance(pid, int) or Path(f"/proc/{pid}").exists():  # its process may be running, and its scratchpad can't be found
+                raise ValueError(f"{record.name} lacks a field ({', '.join(SESSION)}) that finding a running session's scratchpad needs")
+            continue
+        if not session["procStart"] or started(session["pid"]) != session["procStart"]:
             continue
         name, cwd = session["sessionId"], session["cwd"]
         transcript = transcripts(Path(cwd)) / f"{name}.jsonl"

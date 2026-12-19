@@ -501,6 +501,11 @@ def _herdr_code(done: subprocess.CompletedProcess[str]) -> str:
         return ""
 
 
+def about_one(code: str) -> bool:
+    """Whether herdr's error code is an answer about one agent or pane, as `agent_target_ambiguous` is, and not a sign that herdr as a whole can't answer."""
+    return code.startswith(("agent_", "pane_"))
+
+
 SCRATCHPAD = re.compile(r"claude-(\d+)/s/[^/]+")
 
 
@@ -522,6 +527,7 @@ def scratchpad_under(where: str) -> Path:
 class Tools:
     agent_token = ""  # what agents get in place of your gh login. Workshop's own calls never use it
     silent = ""  # why herdr gave no answer this tick, or nothing
+    asked = False  # whether herdr was called this tick
 
     def __init__(self, agent_token: str = "") -> None:
         self.agent_token = agent_token
@@ -1057,6 +1063,7 @@ class Tools:
     def begin_tick(self) -> None:
         """A tick asks herdr again in full. Called at the start of each, as the board's process lives on."""
         self.silent = ""
+        self.asked = False
 
     def _asked(self, what: str) -> None:
         """Raises, with no call made, once a lookup this tick got no answer from herdr: a hung one would otherwise cost every run's lookup the full wait."""
@@ -1067,25 +1074,27 @@ class Tools:
         """The agent's status, or "gone" when herdr says it knows no such agent. Any other failure raises Unanswered, as a run must not end on a lookup that failed. One that gets no answer from herdr at all stops the tick's other lookups, and one unreadable answer doesn't."""
         what = f"agent {name} is alive"
         self._asked(what)
-        failure, readable = "", True
+        failure, silences = "", True
         for tried in range(LOOKUP_TRIES):
             if tried:
                 time.sleep(tried)
+            self.asked = True
             try:
                 done = herdr_run(["herdr", "agent", "get", name], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
             except subprocess.TimeoutExpired:
-                failure, readable = f"herdr agent get ran past {LOOKUP_TIMEOUT} seconds", True
+                failure, silences = f"herdr agent get ran past {LOOKUP_TIMEOUT} seconds", True
                 continue
             if done.returncode == 0:
                 try:
                     return json.loads(done.stdout)["result"]["agent"]["agent_status"]
                 except (ValueError, KeyError, TypeError):
-                    failure, readable = f"herdr agent get gave an answer that can't be read: {done.stdout.strip()[:200]}", False
+                    failure, silences = f"herdr agent get gave an answer that can't be read: {done.stdout.strip()[:200]}", False
                     continue
-            if _herdr_code(done) == "agent_not_found":
+            code = _herdr_code(done)
+            if code == "agent_not_found":
                 return "gone"
-            failure, readable = f"herdr agent get failed: {(done.stderr or done.stdout).strip()[:200]}", True
-        if readable:
+            failure, silences = f"herdr agent get failed: {(done.stderr or done.stdout).strip()[:200]}", not about_one(code)
+        if silences:
             self.silent = failure
         raise Unanswered(f"Can't tell whether {what}. {failure}")
 
@@ -1093,6 +1102,7 @@ class Tools:
         """Whether a pane holds an agent that is working or waiting on a person. A finished one is let go of as usual."""
         what = f"pane {pane} holds a live agent"
         self._asked(what)
+        self.asked = True
         try:
             done = herdr_run(["herdr", "pane", "get", pane], capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
         except subprocess.TimeoutExpired:
@@ -1101,8 +1111,10 @@ class Tools:
         if done.returncode != 0:
             if _herdr_code(done) == "pane_not_found":
                 return False
-            self.silent = f"herdr pane get failed: {(done.stderr or done.stdout).strip()[:200]}"
-            raise Unanswered(f"Can't tell whether {what}. {self.silent}")
+            failure = f"herdr pane get failed: {(done.stderr or done.stdout).strip()[:200]}"
+            if not about_one(_herdr_code(done)):
+                self.silent = failure
+            raise Unanswered(f"Can't tell whether {what}. {failure}")
         try:
             pane_info = json.loads(done.stdout)["result"]["pane"]
             status = pane_info.get("agent_status") if pane_info.get("agent") else None

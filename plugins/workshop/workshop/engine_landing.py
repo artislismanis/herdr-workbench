@@ -228,7 +228,8 @@ class Landing:
             self.store.event(run, "check_failed", reason=f"scratchpads not looked for, so they stay: {failed}")
             return
         for where in found:
-            if os.path.realpath(where) in kept:  # a stray transcript can name any, and a live session's own is not this run's to take
+            real = os.path.realpath(where)
+            if any(real == k or real.startswith(k + os.sep) or k.startswith(real + os.sep) for k in kept):  # a stray transcript can name any, or a folder above or inside one, and a live session's own is not this run's to take
                 self.store.event(run, "check_failed", reason=f"scratchpad stays: {where} belongs to a session running now that wasn't given this run's folder")
                 continue
             try:

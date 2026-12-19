@@ -741,8 +741,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     if not broken:
         results.append(_skip("gh login", GITHUB_HOST) if GITHUB_HOST in missing else _try("gh login", "gh", "auth", "status"))
         results.append(_try("herdr server", "herdr", "workspace", "list"))
-        results.append(other_server())
         broken = [r.name for r in results[-1:] if not r.ok]
+        results.append(other_server())
     if missing:
         broken.append("name resolution")
     if runs:

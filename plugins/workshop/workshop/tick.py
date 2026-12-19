@@ -78,9 +78,11 @@ def check_chat(engine: Engine, cfg: dict[str, Any], root: Path | None = None) ->
 
     save(record)
 
-def note_herdr(engine: Engine) -> None:
-    """What the board says of herdr: that it gave no answer in this tick, until a tick where it isn't missed. Kept in a file, as the board is another process."""
+def note_herdr(engine: Engine, whole: bool = False) -> None:
+    """What the board says of herdr: that it gave no answer, until a tick where it is asked and answers. Kept in a file, as the board is another process. A part of a tick that asked nothing leaves it; a whole tick that asked nothing clears it."""
     reason = engine.tools.silent
+    if not reason and not whole and not engine.tools.asked:
+        return
     if reason != engine.store.read(HERDR).get("reason", ""):
         engine.store.write(HERDR, {"reason": reason})
 
@@ -517,6 +519,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
         check_chat(engine, cfg)
     start_ready(engine, cfg)
     start_sweeps(engine, cfg)
+    note_herdr(engine, whole=True)  # last, as watch_prs and the rest ask herdr too
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:
     """The error, after the pipeline's name where the fault is the pipeline's and its text doesn't name it or a profile cell."""

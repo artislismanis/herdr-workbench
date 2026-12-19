@@ -4,13 +4,15 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import shell, tools  # noqa: E402
+from workshop import shell, tick, tools  # noqa: E402
+from workshop.store import HERDR, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from fakes import Case, Unanswered  # noqa: E402
 
@@ -123,7 +125,9 @@ class Notice(unittest.TestCase):
         tick.note_herdr(engine)
         self.assertEqual(engine.store.read(HERDR), {"reason": "herdr agent get ran past 10 seconds"})
         engine.tools.begin_tick()
-        tick.note_herdr(engine)
+        tick.note_herdr(engine)  # a part of a tick that asked nothing leaves it
+        self.assertEqual(engine.store.read(HERDR), {"reason": "herdr agent get ran past 10 seconds"})
+        tick.note_herdr(engine, whole=True)
         self.assertEqual(engine.store.read(HERDR), {"reason": ""})
 
 
@@ -263,6 +267,34 @@ class Alive(Case):
         self.tools.unanswered = {run.agent}
         run = self.engine.resume(run)
         self.assertEqual((run.status, run.phase), ("running", "prompted"))
+
+
+
+
+class Ticks(unittest.TestCase):
+    """advance_all over several runs: a silent herdr costs one lookup's wait, the board is told, and the next tick asks again."""
+
+    def test_a_tick_over_several_runs_with_herdr_silent_is_told_and_the_next_one_asks_again(self):
+        store, tool = Store(Path(tempfile.mkdtemp())), Tools()
+        runs = [mock.Mock(status="running") for _ in range(3)]
+        engine = mock.Mock(store=mock.Mock(all=lambda: runs), tools=tool)
+        engine.rework.side_effect = engine.answered_in_pane.side_effect = engine.answered_prompt.side_effect = lambda run: run
+
+        def advance(run):
+            with self.assertRaises(Unanswered):
+                tool.agent_status("a")
+
+        engine.advance.side_effect = advance
+        engine.store = store
+        engine.store.all = lambda: runs
+        with mock.patch.object(tools, "herdr_run", side_effect=subprocess.TimeoutExpired("herdr", 10)) as herdr, mock.patch.object(tools.time, "sleep"):
+            tick.advance_all(engine)
+            self.assertEqual(herdr.call_count, tools.LOOKUP_TRIES)
+            self.assertIn("ran past", store.read(HERDR).get("reason", ""))
+        engine.advance.side_effect = lambda run: tool.agent_status("a")
+        with mock.patch.object(tools, "herdr_run", return_value=answer(0, LIVE)) as herdr:
+            tick.advance_all(engine)
+        self.assertEqual((herdr.call_count, store.read(HERDR).get("reason", "")), (3, ""))
 
 
 if __name__ == "__main__":
