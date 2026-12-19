@@ -28,7 +28,7 @@ from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prom
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
-from .shell import GITHUB_HOST, ToolError, dns_failure, hosts, jira_host, on_screen, run, unresolved
+from .shell import GITHUB_HOST, ToolError, dns_failure, herdr_run, herdr_socket, hosts, jira_host, on_screen, run, unresolved
 from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env
@@ -66,7 +66,7 @@ def _skip(name: str, host: str) -> Result:
 
 
 def _try(name: str, *argv: str) -> Result:
-    done = subprocess.run(argv, capture_output=True, text=True)
+    done = (herdr_run if argv[0] == "herdr" else subprocess.run)(argv, capture_output=True, text=True)
     lines = (done.stderr or done.stdout).strip().splitlines()
     return Result(name, done.returncode == 0, lines[-1] if lines and done.returncode else "")
 
@@ -638,6 +638,14 @@ def _tmpfs(folder: Path) -> bool:
     return max(held, default=("", ""), key=lambda found: len(found[0]))[1] == "tmpfs"
 
 
+def other_server() -> Result:
+    """Warns when doctor runs inside a herdr server other than the one workshop's calls go to, as that is the one named session whose runs workshop can't see."""
+    ours, here = herdr_socket(), os.environ.get("HERDR_SOCKET_PATH", "")
+    if not here or here == ours:
+        return Result("herdr session", True)
+    return Result("herdr session", True, note=f"warning: this shell is in a herdr server at {here}, but workshop uses {ours}. To run on this one, set herdr_socket = \"{here}\" in the config, with no run in progress. `herdr session list` shows each server's path.")
+
+
 def temp_space(folder: Path, statvfs: Callable[[Path], os.statvfs_result] = os.statvfs) -> Result:
     """Warns before temp files fill their filesystem, as they did on 2026-12-17, when /tmp ran out of inodes at 2% of its space and a run's qa failed with 'No space left on device'. A filesystem with no inode count, as some have, is judged by space alone."""
     name = f"{folder} space"
@@ -733,6 +741,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     if not broken:
         results.append(_skip("gh login", GITHUB_HOST) if GITHUB_HOST in missing else _try("gh login", "gh", "auth", "status"))
         results.append(_try("herdr server", "herdr", "workspace", "list"))
+        results.append(other_server())
         broken = [r.name for r in results[-1:] if not r.ok]
     if missing:
         broken.append("name resolution")

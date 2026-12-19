@@ -1,5 +1,6 @@
 """What each step spent, from Claude Code's transcripts: agents run in panes, so no result event reports it. On a subscription the dollars are the API equivalent, not a bill."""
 
+import contextlib
 import json
 import os
 import re
@@ -41,14 +42,53 @@ def snapshots(path: Path) -> list[dict[str, Any]]:
     return [fields(note.get("snapshot")) for note in found if note.get("type") == "environment"]
 
 
+def claude_config() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
+
+
+def listed(note: dict[str, Any], files: Path) -> bool:
+    """Whether the note's --add-dir folders hold this one, by where each really is: a link is no other folder."""
+    given = note.get("additionalWorkingDirectories")
+    return isinstance(given, list) and os.path.realpath(files) in {os.path.realpath(g) for g in given if isinstance(g, str)}
+
+
 def scratchpads(folder: Path, files: Path) -> list[str]:
     """Each scratchpad named by a session in these transcripts that was given this run's folder. Any snapshot counts, as a resume drops --add-dir, so a later one may lack the folder while the session is still the run's. Untrusted: a transcript is written while an agent can run Bash."""
     found: list[str] = []
     for path in sorted(folder.glob("*.jsonl")):
         notes = snapshots(path)
-        if any(str(files) in (given if isinstance(given := note.get("additionalWorkingDirectories"), list) else []) for note in notes):
+        if any(listed(note, files) for note in notes):
             found += [where for note in notes if isinstance(where := note.get("scratchpadDirectory"), str) and where and where not in found]
     return found
+
+
+def started(pid: int) -> str:
+    """When the process began, in /proc/<pid>/stat's own units, or nothing if there is none."""
+    try:
+        return (Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split())[19]  # the name in front of it can hold spaces
+    except (OSError, IndexError):
+        return ""
+
+
+SESSION = {"pid": int, "procStart": str, "sessionId": str, "cwd": str}  # what in_use reads of a session record
+
+
+def in_use(files: Path) -> set[str]:
+    """The scratchpads, by where they really are, of the sessions running now that were not given this run's folder. A record in Claude Code's sessions folder proves nothing alone: its process may have ended, or its pid gone to another, so its start time must match too. A session without a transcript or a note holds none that can be named."""
+    held: set[str] = set()
+    for record in (claude_config() / "sessions").glob("*.json"):
+        try:
+            session = fields(json.loads(record.read_text(encoding="utf-8")))
+        except FileNotFoundError:  # a session that just ended
+            continue
+        if not all(isinstance(session.get(name), kind) for name, kind in SESSION.items()) or not session["procStart"] or started(session["pid"]) != session["procStart"]:
+            continue
+        name, cwd = session["sessionId"], session["cwd"]
+        transcript = transcripts(Path(cwd)) / f"{name}.jsonl"
+        notes = snapshots(transcript) if transcript.is_file() else []
+        if not any(listed(note, files) for note in notes):
+            held |= {os.path.realpath(where) for note in notes if isinstance(where := note.get("scratchpadDirectory"), str) and where}
+    return held
 
 
 TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
@@ -433,3 +473,19 @@ def summary(events: Iterable[dict[str, Any]]) -> str:
     if not (found := figures(events))["rounds"]:
         return ""
     return "\n".join(["Cost (API-equivalent USD):", *(line(e["step"], e) for e in found["rounds"]), line("Total", found["total"])])
+
+
+def unread_sessions(work: Path, since: float) -> list[str]:
+    """What the records of sessions started in this checkout since then lack of what in_use reads, so a rename in Claude Code shows in doctor and not as a cleanup that quietly protects nothing."""
+    records = []
+    for path in (claude_config() / "sessions").glob("*.json"):
+        with contextlib.suppress(OSError, ValueError):
+            found = fields(json.loads(path.read_text(encoding="utf-8")))
+            if path.stat().st_mtime >= since and os.path.realpath(found["cwd"] if isinstance(found.get("cwd"), str) else work) == os.path.realpath(work):
+                records.append(found)
+    gaps = [f"sessions/<pid>.json {name}" for name, kind in SESSION.items() if not any(isinstance(r.get(name), kind) for r in records)]
+    if gaps:
+        return gaps
+    # A start time that isn't /proc's own would leave every pid looking reused.
+    odd = any(started(r["pid"]) not in ("", r["procStart"]) for r in records if isinstance(r.get("pid"), int) and isinstance(r.get("procStart"), str))
+    return ["sessions/<pid>.json procStart as /proc/<pid>/stat gives it"] if odd else []

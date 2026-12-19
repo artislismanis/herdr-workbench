@@ -1,6 +1,7 @@
 """After the PR: following it through merge and each environment to prod, checks after the merge, and tidying up."""
 
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -217,15 +218,19 @@ class Landing:
         return f"Tidied {run.key}: worktree removed and workspace closed."
 
     def _sweep_scratchpads(self, run: Run) -> None:
-        """The run's agents are done, so their scratchpads go: builds and downloaded libraries, up to 300,000 files each, which fill /tmp. Only sessions given this run's folder count, so a fix on the same checkout or a session of yours keeps its own. Never stops the run ending."""
+        """The run's agents are done, so their scratchpads go: builds and downloaded libraries, up to 300,000 files each, which fill /tmp. Only sessions given this run's folder count, so a fix on the same checkout or a session of yours keeps its own, and a scratchpad that another running session holds stays even when a stray transcript names it. The run's own agents may still be open. Never stops the run ending."""
         if not run.worktree:
             return
         try:
             found = self.tools.scratchpads(Path(run.worktree), self.store.files(run))
+            kept = self.tools.scratchpads_in_use(self.store.files(run)) if found else set()
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"scratchpads not looked for, so they stay: {failed}")
             return
         for where in found:
+            if os.path.realpath(where) in kept:  # a stray transcript can name any, and a live session's own is not this run's to take
+                self.store.event(run, "check_failed", reason=f"scratchpad stays: {where} belongs to a session running now that wasn't given this run's folder")
+                continue
             try:
                 self.tools.remove_scratchpad(where)
             except STOPS as failed:

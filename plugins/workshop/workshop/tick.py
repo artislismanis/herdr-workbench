@@ -20,7 +20,7 @@ from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
 from .sources import MultiSource, ReplySource, failures, for_key, make_source
-from .store import Run
+from .store import HERDR, Run
 from .tools import owner_repo
 
 
@@ -78,17 +78,27 @@ def check_chat(engine: Engine, cfg: dict[str, Any], root: Path | None = None) ->
 
     save(record)
 
+def note_herdr(engine: Engine) -> None:
+    """What the board says of herdr: that it gave no answer in this tick, until a tick where it isn't missed. Kept in a file, as the board is another process."""
+    reason = engine.tools.silent
+    if reason != engine.store.read(HERDR).get("reason", ""):
+        engine.store.write(HERDR, {"reason": reason})
+
 def advance_talks(engine: Engine) -> None:
     """Cheap enough for a refresh: one look at each talk's agent, so one you closed is noticed without the timer."""
+    engine.tools.begin_tick()
     for run in engine.store.all():
         if run.status == "running" and run.phase == "prompted" and run.current and run.current.get("interactive"):
             engine.advance(run)
+    note_herdr(engine)
 
 def advance_all(engine: Engine) -> None:
+    engine.tools.begin_tick()
     for run in engine.store.all():
         run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
         if run.status == "running":
             engine.advance(run)
+    note_herdr(engine)
 
 def warm_tickets(engine: Engine) -> None:
     """The GitHub reads check_tickets makes, done before the lock so a tick holds it briefly. One that differs by then is read again live."""

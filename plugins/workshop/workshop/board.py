@@ -25,7 +25,7 @@ from .where import WHERE
 from .prs import FAILING
 from .review import decisions
 from .shell import ToolError
-from .store import FOCUS, SIZING, Run
+from .store import FOCUS, HERDR, SIZING, Run
 from .system import Meter
 from .throttle import hours_of
 from .tools import HeadMoved
@@ -919,7 +919,7 @@ class Board:
         age = f"updated {ago(self.clock() - min(times))} ago" if times else "not updated yet"
         failed = [name for name, found in sources.items() if found.get("error")]
         held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), self.cfg.get("max_waiting", 0))
-        return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow")])
+        return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow")])
 
     def repo_chips(self) -> list[Line]:
         """Where your pile is, once it spans repos. A click narrows the list to one, and again to undo."""

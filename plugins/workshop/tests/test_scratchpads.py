@@ -146,6 +146,72 @@ class Scratchpads(unittest.TestCase):
         self.assertEqual(list(pad.parent.iterdir()), [])
         self.assertIsNone(Tools().remove_scratchpad(str(pad)))  # already gone is no error
 
+    def record(self, name, session, work=None, pid=None, began=None, **gone):
+        """Claude Code's record of a session: a running process, the transcript's name and where it ran. `began` gives the start time /proc has for the pid unless a test says otherwise."""
+        pid = os.getpid() if pid is None else pid
+        folder = self.root / "claude-config" / "sessions"
+        folder.mkdir(parents=True, exist_ok=True)
+        found = {"pid": pid, "procStart": cost.started(pid) if began is None else began, "sessionId": session, "cwd": str(work or self.tools.work)}
+        (folder / f"{name}.json").write_text(json.dumps({k: v for k, v in found.items() if k not in gone}), encoding="utf-8")
+
+    def setUp_config(self):
+        patch = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root / "claude-config")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def reasons(self):
+        return [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+
+    def test_a_folder_given_through_a_link_is_the_run_folder_in_either_direction(self):
+        real = self.files()
+        real.mkdir(parents=True)
+        link = self.root / "link"
+        link.symlink_to(real)
+        by_link, by_path = self.session("a", [link]), self.session("b", [real])
+        for files in (real, link):  # the run's folder spelled either way, whichever the transcripts hold
+            with self.subTest(files=files):
+                self.assertEqual(sorted(cost.scratchpads(cost.transcripts(self.tools.work), files)), sorted([str(by_link), str(by_path)]))
+
+    def test_another_live_sessions_scratchpad_stays_when_a_stray_transcript_names_it(self):
+        self.setUp_config()
+        theirs = self.session("theirs")  # its own transcript doesn't list this run's folder
+        stray = self.session("stray", [self.files()], later=lambda pad: {"additionalWorkingDirectories": [], "scratchpadDirectory": str(theirs)})
+        self.record("1", "theirs")
+        self.land()
+        self.assertEqual((self.gone(theirs, stray), self.reasons()), ([False, True], [f"scratchpad stays: {theirs} belongs to a session running now that wasn't given this run's folder"]))
+
+    def test_the_runs_own_open_session_loses_its_scratchpad(self):
+        self.setUp_config()
+        mine = self.session("mine", [self.files()])
+        self.record("1", "mine")
+        self.land()
+        self.assertEqual((self.gone(mine), self.reasons()), ([True], []))
+
+    def test_a_record_of_a_process_that_ended_or_whose_pid_was_reused_protects_nothing(self):
+        self.setUp_config()
+        ended, reused = self.session("ended"), self.session("reused")
+        stray = self.session("stray", [self.files()], later=lambda pad: {"additionalWorkingDirectories": [], "scratchpadDirectory": str(ended)})
+        self.session("stray2", [self.files()], later=lambda pad: {"additionalWorkingDirectories": [], "scratchpadDirectory": str(reused)})
+        self.record("1", "ended", pid=2**22 + 7, began="5")  # past the highest pid
+        self.record("2", "reused", began="1")  # a live pid, started at another time
+        self.land()
+        self.assertEqual((self.gone(stray, ended, reused), self.reasons()), ([True, True, True], []))
+
+    def test_a_record_that_cannot_be_read_leaves_every_scratchpad_and_the_run_still_ends(self):
+        self.setUp_config()
+        pad = self.session("a", [self.files()])
+        (self.root / "claude-config" / "sessions").mkdir(parents=True)
+        (self.root / "claude-config" / "sessions" / "1.json").write_text("{half", encoding="utf-8")
+        run = self.land()
+        self.assertEqual((self.gone(pad), run.landed, [r.split(":")[0] for r in self.reasons()]), ([False], "merged", ["scratchpads not looked for, so they stay"]))
+
+    def test_a_session_with_no_transcript_protects_nothing_and_stops_nothing(self):
+        self.setUp_config()
+        pad = self.session("a", [self.files()])
+        self.record("1", "nowhere")
+        self.land()
+        self.assertEqual(self.gone(pad), [True])
+
 
 if __name__ == "__main__":
     unittest.main()
