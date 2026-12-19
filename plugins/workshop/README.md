@@ -34,7 +34,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | `workshop sweep <repo> <name>` | Runs a sweep now: see Maintain |
 | `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
-| `workshop approve <key>`, `workshop reject <key> <note>` | Answers a gate |
+| `workshop approve <key> [places]`, `workshop reject <key> <note>` | Answers a gate. At the gate of an [analysis report](#analysis-tickets), places replace where it goes, split by `;` |
 | `workshop reject <key> <note> --to <step>` | [Sends the work back](#sending-work-back) to a step you choose, at a gate or in your self-review |
 | `workshop answers` | Every answer you've given a run, newest first: see [The lead agent](#the-lead-agent) |
 | `workshop reconcile [apply\|skip <number>]` | The notes proposed for the open parts of a workstream when another part merged or changed. `apply` adds the note to the ticket, `skip` leaves it: see [Reconcile on merge](#reconcile-on-merge) |
@@ -196,7 +196,7 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L, or a high-risk M |
 | `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M, or a high-risk S |
 | `prepare-draft` | `draft-plan`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
-| `analysis` | `tasks` plans the questions, `investigate` reads the sources in a fresh read-only agent, and `write-up` writes `report.md`. A ticket with the `analysis` label runs it, and gets no PR. See [Analysis tickets](#analysis-tickets) |
+| `analysis` | `tasks` plans the questions, `investigate` reads the sources in a fresh read-only agent, and `write-up` writes `report.md`. `report-review`, another fresh agent, checks each claim against its source. Then your go at `approve`. A ticket with the `analysis` label runs it, and gets no PR. See [Analysis tickets](#analysis-tickets) |
 
 A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size and risk pick, raised to its [floor](#a-floor-for-one-ticket) if it has one, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review`, `security` or a failing CI can send the work back to `implement` (`rounds`), and the run's budget (`max_usd`). The copilot round, CI reruns and the approve gate's revisions keep their own limits. Both are chosen when the ticket is [prepared](#backlog). Risk is how much could go wrong: changes to auth, data, migrations, rule files and public interfaces raise it. A ticket never rated is low:
 
@@ -222,6 +222,8 @@ A ticket with the `analysis` label ends in a report, not a PR. `[backlog] analys
 - The cell comes from `profiles-analysis.toml` by size alone, as a report changes no code. S plans and writes on `sonnet`, M and L on `opus`. The budgets are $4, $8 and $15.
 - `investigate` reads code, docs, logs and tickets. `analysis_mcp` in the repo's table names the connectors it gets, and no other step gets them. List only connectors whose tools read.
 - `write-up` opens `report.md` with `### Summary`. Workshop posts the summary as a comment. Jira gets the whole report attached. Elsewhere it sits folded under the summary.
+- `report-review` checks each claim against its source, and sends the report back to `write-up` up to twice. It passes again only on the same report.
+- At `approve`, the board lists the run under Needs you with the PRs to review, oldest first. It shows the path of `report.md`, the ticket, the summary and the places the report proposes under `## Where this goes`. Your go keeps those places. To name others, answer `places:` then the places, split by `;`, or run `workshop approve <key> "<places>"`. `places.md` in the run folder holds the ones that stand. A no sends the report back to `write-up`.
 - The ticket then moves to `done`, and the run ends with its checkout removed.
 - `stats` counts analysis runs on their own line, outside every ticket figure.
 

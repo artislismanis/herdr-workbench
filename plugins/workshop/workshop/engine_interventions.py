@@ -6,10 +6,11 @@ from typing import Any
 
 from . import answers
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
+from .review import proposed_places
 from .shell import Unanswered
 from .store import Run, run_fields
 
@@ -315,7 +316,8 @@ class Interventions:
         self.save(run)
         return run
 
-    def approve(self, run: Run) -> Run:
+    def approve(self, run: Run, places: str = "") -> Run:
+        """places, at an analysis report's gate, replaces where the report proposed it goes."""
         step = self._at_gate(run)
         run.on_data = False
         if step["kind"] == "ci":
@@ -338,6 +340,11 @@ class Interventions:
             if (found := self._proposals(run)[run.sent])["action"] == "decision":
                 run.agreed.append(_agreed_as(found))
             return self._decided(run, "do")
+        if run.analysing:
+            text = (self.store.files(run) / "report.md").read_text(encoding="utf-8") if (self.store.files(run) / "report.md").exists() else ""
+            chosen = [line.strip() for line in places.replace(";", "\n").splitlines() if line.strip()] if places.strip() else proposed_places(text)
+            (self.store.files(run) / PLACES).write_text("".join(f"{place}\n" for place in chosen), encoding="utf-8")
+            self.store.event(run, "placed", places=chosen, changed=bool(places.strip()))
         self._post(run, "Approved.")
         run.status, run.reason = "running", ""
         self.store.event(run, "step", step=step["id"], state="done", verdict="APPROVED", **self._peak_context(run, step))
@@ -354,6 +361,8 @@ class Interventions:
         return [s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"]
 
     def reject(self, run: Run, note: str, to: str = "") -> Run:
+        if run.analysing and not to and note.strip().lower().startswith(PLACES_ANSWER):  # the one typed answer at the report's gate that isn't a no
+            return self.approve(run, note.strip()[len(PLACES_ANSWER):])
         if to:
             return self._send_back(run, note, to)
         step = self._at_gate(run)
@@ -526,7 +535,8 @@ class Interventions:
                 go = {"create": "Create it", "close": "Close it", "comment": "Post the comment", "decision": "Remove it" if found.get("remove") else "Write it", "skip": "Fine"}[found["action"]]
                 return [(go, "approve", ""), ("Skip it", "reject", "n")], step.get("change", "Say what to change"), "reject"
             data = [(DATA_WAIT, "answer", DATA_WAIT)] if step["id"] in DATA_GATES and not run.on_data else []
-            return [(step.get("go", "Accept it"), "approve", ""), *data], step.get("change", "Say what to change"), "reject"
+            change = f"Say what to change, or `{PLACES_ANSWER}` then where it goes instead" if run.analysing else step.get("change", "Say what to change")
+            return [(step.get("go", "Accept it"), "approve", ""), *data], change, "reject"
         if run.status == "waiting" and step.get("kind") == "ci":
             return [("Push it", "approve", "")], "Say what to change", "reject"
         if run.status == "waiting":

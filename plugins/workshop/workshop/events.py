@@ -149,6 +149,7 @@ EVENTS = {
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
     "premise_checked": Event("2026-12-13", "A diagnostic run after two fixes failed on one premise was checked, before any third fix.", {"step": STEP, "supported": Field("whether the fix went ahead"), "reason": Field("why, from the judge or workshop's own check")}),
     "premise_compared": Event("2026-12-13", "The premises of a step's last two failed fixes were compared.", {"step": STEP, "same": Field("whether they match, so a diagnostic comes first")}),
+    "placed": Event("2026-12-19", "You approved an analysis report, which settled where it goes.", {"places": Field("the places, one text each, empty for the ticket alone"), "changed": Field("true where your go named other places than the report proposed")}),
     "prepared": Event("2026-11-01", "A talk to prepare a ticket ended."),
     "pushed": Event(
         "2026-10-31",

@@ -440,6 +440,15 @@ A stopped step was taken as good enough by hand. Since 2026-10-31.
 | `step` | always |  | the step's id |
 | `note` | always |  | what you wrote with it, which may be empty |
 
+## `placed`
+
+You approved an analysis report, which settled where it goes. Since 2026-12-19.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `places` | always |  | the places, one text each, empty for the ticket alone |
+| `changed` | always |  | true where your go named other places than the report proposed |
+
 ## `posted`
 
 A review was posted to its PR. Since 2026-11-01.

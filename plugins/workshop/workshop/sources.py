@@ -137,6 +137,17 @@ def summary_of(text: str) -> str:
     return found.group(1).strip() if found else ""
 
 
+def short_summary(text: str) -> str:
+    """A report's summary, up to the next heading of any level."""
+    return re.split(r"^#{1,6} ", summary_of(text), flags=re.MULTILINE)[0].strip() or "The report has no summary."
+
+
+def for_readers(text: str) -> str:
+    """An analysis report as people get it: without its verdict line, which is for workshop, or the places it proposed, which you settled at the gate."""
+    text = re.sub(r"^## Where this goes[ \t]*\n.*?(?=^#{1,2} |\Z)", "", text, flags=re.MULTILINE | re.DOTALL)
+    return re.sub(r"^VERDICT: \w+\s*$", "", text, flags=re.MULTILINE).strip() + "\n"
+
+
 def jira_open(req: urllib.request.Request, timeout: int) -> bytes:
     """Jira says why it refused, such as a field a move requires, so that goes into the error, not just the status."""
     try:

@@ -245,7 +245,7 @@ class Steps:
         if run.on_a_pr or run.preparing or run.sweeping or run.merged_by or run.next_prompt:
             return False
         work = Path(run.worktree)
-        run.seen = tree = self.tools.snapshot(work)
+        run.seen = tree = self.tools.snapshot(work) + (self._report_hash(run) if run.analysing else "")  # an analysis run's work is its report, not the checkout
         tree_then, head = run.passed.get(step["id"], ["", ""])
         if not head or tree != tree_then or not self.tools.contains(work, head):
             return False
@@ -253,6 +253,10 @@ class Steps:
         self.store.event(run, "review_skipped", step=step["id"], head=head)
         self._step_done(run, step, self._report(run, step), kept)
         return True
+
+    def _report_hash(self, run: Run) -> str:
+        report = self.store.files(run) / "report.md"
+        return ":" + hashlib.sha256(report.read_bytes()).hexdigest() if report.exists() else ""
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
@@ -814,7 +818,7 @@ class Steps:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do."""
         asked = f"{step['id']}!"
         report = self._report(run, step)
-        needed = any(s.get("report") == step["id"] and not s.get("proposals") for s in run.pipeline["steps"])
+        needed = not run.analysing and any(s.get("report") == step["id"] and not s.get("proposals") for s in run.pipeline["steps"])  # an analysis gate shows the report's summary instead
         if not needed or run.loops.get(asked) or not report.exists() or decisions(report.read_text(encoding="utf-8"))[1]:
             return False
         run.loops[asked] = 1

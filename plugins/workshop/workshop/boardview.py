@@ -367,6 +367,8 @@ def doing(run: Run) -> str:
         return "done" if run.deployed == "prod" else run.landed
     if run.landed or (run.status == "done" and not run.with_you and run.on_a_pr):
         return "done"
+    if run.analysing and run.status == "waiting" and run.current and run.current["kind"] == "gate":
+        return "review"  # a report to read, which waits its turn with the PRs to review
     if heading(run) == "Needs you":
         return "fix" if run.status == "parked" else "decide" if run.status == "waiting" or run.your_turn else "check"
     if run.deployed == "preprod" and run.status != "running":  # merged to the branch before prod, so it waits on a promotion, not on reviewers

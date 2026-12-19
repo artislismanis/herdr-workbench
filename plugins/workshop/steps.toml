@@ -231,6 +231,20 @@ model = "opus"
 effort = "high"
 verdict = ["READY"]
 
+# A fresh agent checks each claim in the report against its source. It reads report.md, not a diff, so it passes
+# again only on the same report.
+[step.report-review]
+stage = "Analyse"
+kind = "agent"
+prompt = "report-review.md"
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "opus"
+effort = "high"
+verdict = ["PASS", "CHANGES_NEEDED"]
+then.CHANGES_NEEDED = { goto = "write-up", max = 2, prompt = "revise-report.md" }
+
 # A scheduled look at a repo, which needs a prompt saying what to look at. Nothing changes until your go on what it proposes.
 [step.sweep]
 stage = "Maintain"
