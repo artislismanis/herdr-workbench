@@ -1,5 +1,10 @@
-# Peak context against findings, qa failures and rounds
-
+---
+type: Explanation
+title: "Peak context against findings, qa failures and rounds"
+description: "The data does not support handing over to a fresh agent past a set share, so file no follow-up ticket yet."
+tags: ["context", "review", "research"]
+status: draft
+---
 **The data does not support handing over to a fresh agent past a set share, so file no follow-up ticket yet.** Tickets whose `implement` step held more context were blocked in review far more often: 32 of 45 in the top third against 11 of 44 in the bottom third. But peak context moves almost in step with diff size (rank correlation 0.83), and with diff size held constant the link is near zero and could be either sign. This history can't tell a full context from a big ticket, shows no peak where quality drops, and says nothing about what a handover would change.
 
 ## How the numbers were made

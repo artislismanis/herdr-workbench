@@ -1,5 +1,10 @@
-# Design: building a large ticket's parts in parallel
-
+---
+type: Explanation
+title: "Design: building a large ticket's parts in parallel"
+description: "The aim is throughput: build a large ticket's independent, file-disjoint parts at once, each in its own worktree, and still land them as small PRs in dependency order."
+tags: ["splits", "parallel", "design"]
+status: draft
+---
 Status: signed off 2026-12-16. Steps 1 and 2 of [Next step](#next-step) are built, the rest is not. Ticket 550.
 
 The aim is throughput: build a large ticket's independent, file-disjoint parts at once, each in its own worktree, and still land them as small PRs in dependency order. The idea comes from [herdr-software-factory](https://github.com/esharif20/herdr-software-factory) (MIT), which calls them lanes. Its figures are single, self-reported runs, so they show that the idea can be run, not what it gains.
@@ -48,7 +53,7 @@ AFTER: 3 1 2
 - `OWNS:` lists files, or folders ending in `/`. No globs, so that overlap is a simple prefix test.
 - `AFTER:` lists the parts a part depends on. Without one, today's rule applies.
 - **Overlap is a planning failure.** At sign-off, before anything is written to the ticket, workshop compares every pair of parts where neither depends on the other, directly or through others. A shared path stops the sign-off and names the two parts and the path. The person fixes the split, or makes one part depend on the other.
-- **Shared files.** `README.md`, `docs/workflow.md`, `docs/events.md`, `config.example.toml` and lock files have one owner like any file. Parts that both need one aren't disjoint, so they run in sequence. A separate docs part isn't the way out, since standard S4 wants `docs/workflow.md` updated in the same diff as the behaviour. In this repo that will rule out many splits.
+- **Shared files.** `README.md`, `docs/reference/workflow.md`, `docs/reference/events.md`, `config.example.toml` and lock files have one owner like any file. Parts that both need one aren't disjoint, so they run in sequence. A separate docs part isn't the way out, since standard S4 wants `docs/reference/workflow.md` updated in the same diff as the behaviour. In this repo that will rule out many splits.
 
 A list of owned files is a guess, and builders touch files nobody planned. After `implement`, workshop compares the changed files with the part's `OWNS:` list:
 
@@ -166,7 +171,7 @@ So the gain does not yet justify building all of this. Smaller PRs are a reason 
 
 ## Next step
 
-The build, in order. Each is one PR of at most 300 lines, and each that changes what a ticket goes through updates `docs/workflow.md` (S4).
+The build, in order. Each is one PR of at most 300 lines, and each that changes what a ticket goes through updates `docs/reference/workflow.md` (S4).
 
 1. **A part gets its own size.** `_split` labels each part with the size agreed for it. Useful with today's splits, and depends on nothing.
 2. **Ownership and overlap.** `OWNS:` lines, the talk prompts that ask for them, the overlap check at sign-off, and each part's files in its ticket body.
