@@ -16,7 +16,7 @@ from workshop import lead, reconcile, workstreams  # noqa: E402
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import noted  # noqa: E402
+from workshop.sources import Ticket, noted  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from workshop.tick import consult_lead  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
@@ -51,6 +51,9 @@ class Reconcile(Case):
         patch = mock.patch.object(reconcile, "make_source", self.tracker)
         patch.start()
         self.addCleanup(patch.stop)
+        same = mock.patch.object(self.source, "get", lambda key: Ticket(key, "Title", self.tracker.bodies.get(key.removeprefix("prep-"), "Body")))  # a brief the engine writes holds the body the tracker holds
+        same.start()
+        self.addCleanup(same.stop)
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1"), ("DE-3", "")], "The design.")
         reconcile.write_state(self.engine, {"since": "2000-01-01T00:00:00Z"})
 
@@ -79,6 +82,29 @@ class Reconcile(Case):
 
     def cards(self):
         return reconcile.read_state(self.engine).get("cards", [])
+
+    def test_a_sibling_is_judged_by_its_brief_where_its_run_has_one(self):
+        self.tracker.bodies["DE-2"] = "See the design."  # what a split's pointer says
+        run = self.run_of("DE-2")
+        (self.store.files(run) / "brief.md").write_text(f"# DE-2\n\nSee the design.\n\n{OLD}\n", encoding="utf-8")
+        self.merge()
+        self.look(DEVIATION)
+        self.assertIn(OLD, self.tools.asked[0]["prompt"])
+        self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
+
+    def test_a_part_whose_run_is_keyed_prep_is_judged_by_that_brief(self):
+        self.tracker.bodies["DE-2"] = "See the design."
+        run = self.run_of("prep-DE-2")
+        (self.store.files(run) / "brief.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
+        self.merge()
+        self.look(DEVIATION)
+        self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
+
+    def test_a_sibling_with_a_run_but_no_brief_is_judged_by_its_tracker_body(self):
+        self.run_of("DE-2")
+        self.merge()
+        self.look(DEVIATION)
+        self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
 
     def test_a_deviation_is_logged_and_only_the_sibling_that_quotes_it_gets_a_card(self):
         self.merge()
@@ -311,6 +337,13 @@ class Restack(Reconcile):
         self.look(DEVIATION)
         self.assertEqual((len(self.tools.asked), self.moved_log(), [c["sibling"] for c in self.cards()]), (1, [("repo/DE-1", "interface")], ["repo/DE-2"]))
         self.assertEqual(self.cards()[0]["how"], "moved")
+
+    def test_a_restack_look_judges_a_layer_above_by_its_brief_too(self):
+        self.tracker.bodies["DE-2"] = "See the design."
+        self.move()
+        (self.store.files(self.store.load("repo", "DE-2")) / "brief.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
+        self.look(DEVIATION)
+        self.assertEqual([c["sibling"] for c in self.cards()], ["repo/DE-2"])
 
     def test_a_conflict_is_looked_at_at_once_and_the_restack_after_it_makes_no_second_call(self):
         self.move(kind="conflict")
