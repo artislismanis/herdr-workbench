@@ -1,5 +1,6 @@
 """tests/docs-lint.bats has to run where `uv` is a mise shim, which finds its tool through HOME."""
 
+import isolation  # noqa: F401
 import os
 import shutil
 import subprocess
