@@ -1,5 +1,10 @@
-# A code map for the agents
-
+---
+type: Explanation
+title: "A code map for the agents"
+description: "Research on whether agents should be handed a generated code map, from recorded runs and a paid trial."
+tags: ["code-map", "agents", "research"]
+status: draft
+---
 Research for ticket 549, on herdr-workbench's recorded runs from 2026-11-28 to 2026-12-16 and a paid trial on 2026-12-16. The idea is from [herdr-software-factory](https://github.com/esharif20/herdr-software-factory) (MIT), which gives its lead a generated code map and reports a start of about 11k tokens against 60k, from single self-reported runs. Nothing here is built or configured.
 
 ## Recommendation

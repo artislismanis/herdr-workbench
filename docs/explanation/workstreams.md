@@ -1,5 +1,10 @@
-# Design: keeping a split design or stack aligned as its pieces land
-
+---
+type: Explanation
+title: "Design: keeping a split design or stack aligned as its pieces land"
+description: "A workstream is one design and the PR-sized tickets or stack layers that build it."
+tags: ["workstreams", "stacks", "design"]
+status: draft
+---
 Status: signed off 2026-12-16, with the record in workshop's state folder, escalation as proposed and the workstream lead in the first build. Layers 1 to 3 are built: the record, reconcile on merge, and reconcile on restack, conflict and a closed layer, with the new brief for the layer above. Escalation and the hold on unstarted parts moved out of layer 2 to a layer of their own. Ticket 365.
 
 A workstream is one design and the PR-sized tickets or stack layers that build it. Today each build makes its own choices and nothing carries them to the others. #278's later parts (#302, #303) had to rediscover what part 1 decided, and their briefs were fixed by hand. In the Sales Tracker build (13 tickets, two repos, three stacks, known here only from the ticket's account), `DE-1988` changed matching rules, the two tickets above it weren't updated, and four runs deployed over one dev schema.
@@ -28,13 +33,13 @@ A workstream is one design and the PR-sized tickets or stack layers that build i
 |---|---|---|---|---|
 | Workshop's state folder, `workstreams/<repo>--<ticket>/` (recommended) | Yes, one folder for every repo on this machine | Yes | The engine, once the folder is on the deny list | Not reviewed. The engine checks each entry for secrets |
 | The parent ticket | Yes, by key | Yes, through the ticket source | Meant to be the engine only. The deny list refuses agents `gh issue comment`, `close` and `delete`, but not every way of writing to a ticket | What is published can be read by everyone on the tracker, so it needs your go and a secret check |
-| `docs/designs/<epic>.md` in a repo | No, one repo holds it | No, an entry is on one branch until it merges | Any agent in its worktree | Reviewed in a PR, which suits `docs/memory.md`'s rule |
+| `docs/designs/<epic>.md` in a repo | No, one repo holds it | No, an entry is on one branch until it merges | Any agent in its worktree | Reviewed in a PR, which suits `docs/explanation/memory.md`'s rule |
 | A Jira epic | Yes, across Jira projects, and GitHub has none | Yes | The engine | As the parent ticket |
 
 The recommendation is the state folder. It is the only home that both kinds of tracker share, that every run sees at once and that costs no write to anyone else's system.
 
 - **The deny list must change with it.** `own_folder_rules` in `tools.py` names what agents can't write, because the state folder is never denied whole. A new `workstreams/` folder is writable by agents until it is added there.
-- **Approval.** `docs/memory.md` keeps what is remembered in reviewed files, on your go. The log is a working record of one piece of work, not memory: it changes no rule, and it reaches a ticket only on your go. When the workstream closes, workshop offers to post the log on the parent ticket. Anything worth keeping as a rule goes through the usual learn proposal.
+- **Approval.** `docs/explanation/memory.md` keeps what is remembered in reviewed files, on your go. The log is a working record of one piece of work, not memory: it changes no rule, and it reaches a ticket only on your go. When the workstream closes, workshop offers to post the log on the parent ticket. Anything worth keeping as a rule goes through the usual learn proposal.
 - **Secrets.** Every entry comes from agent prose, so it passes `leaks.kind_of` first, as `add_decision` in `learn.py` does.
 - **What it gives up.** Teammates can't see the log until it is posted, and it is lost with this machine's state. If others run workshop on the same workstream, choose the parent ticket.
 
@@ -133,7 +138,7 @@ A case in `plugins/workshop/evals/free/` runs the real engine with stand-in agen
 
 ## Next step
 
-The build, as a stack of four, each at most 300 lines. PRs 2 and 3 change what a ticket goes through (a hold, cards and flags that reach you), so they update `docs/workflow.md` (S4). PR 1 adds no step, stop or status, so S4 doesn't ask it to.
+The build, as a stack of four, each at most 300 lines. PRs 2 and 3 change what a ticket goes through (a hold, cards and flags that reach you), so they update `docs/reference/workflow.md` (S4). PR 1 adds no step, stop or status, so S4 doesn't ask it to.
 
 1. **The record.** The `workstreams/` folder, its deny rule and secret check, written by `_split` and by a stacked start, and read by `_write_brief`. Briefs change on both trackers.
 2. **Reconcile on merge.** The `## Others rely on` prompt, the tick pass, the cards with apply or skip, the note on GitHub and Jira, the escalation and the hold on unstarted parts. This is the biggest, and if it passes 300 lines, escalation moves to the next layer.

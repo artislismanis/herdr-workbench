@@ -1,4 +1,4 @@
-"""Every event workshop logs and the fields each holds. The store checks what it writes against this, and docs/events.md is generated from it, so neither drifts from the other."""
+"""Every event workshop logs and the fields each holds. The store checks what it writes against this, and docs/reference/events.md is generated from it, so neither drifts from the other."""
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -322,8 +322,14 @@ def _table(rows: list[tuple[str, Field, str]]) -> list[str]:
 
 def render() -> str:
     lines = [
-        "<!-- Generated from plugins/workshop/workshop/events.py, so don't edit it. Run: cd plugins/workshop && python3 -m workshop.events > ../../docs/events.md -->",
-        "# Events",
+        "---",
+        "type: Reference",
+        "title: Events",
+        "description: Each event workshop logs to events.jsonl, with what it means, when it's logged and what it holds.",
+        "tags: [events, log, fields]",
+        "status: draft",
+        "---",
+        "<!-- Generated from plugins/workshop/workshop/events.py, so don't edit it. Run: cd plugins/workshop && python3 -m workshop.events > ../../docs/reference/events.md -->",
         "",
         "Workshop appends one JSON object a line to `~/.local/state/workshop/events.jsonl`. This lists each type: what it means, when it's logged and what it holds.",
         "",

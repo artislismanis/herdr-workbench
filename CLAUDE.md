@@ -1,6 +1,6 @@
 # herdr-workbench
 
-Config and glue for a terminal workbench, installed into `$HOME` by `install.sh`, plus the workshop plugin that takes tickets to reviewed draft PRs. Start with `README.md`. This file holds repo conventions only: how work moves is set elsewhere (`docs/workflow.md`, "Whose rules apply").
+Config and glue for a terminal workbench, installed into `$HOME` by `install.sh`, plus the workshop plugin that takes tickets to reviewed draft PRs. Start with `README.md`, and for the docs, with `docs/index.md`: `docs/reference/` holds what to look up and `docs/explanation/` the design and research notes. A new page goes in one of those folders with its frontmatter and a line in that folder's `index.md`, and `./lint.sh` fails without them. This file holds repo conventions only: how work moves is set elsewhere (`docs/reference/workflow.md`, "Whose rules apply").
 
 ## Checks
 
@@ -8,12 +8,14 @@ Run from the repo root. CI (`.github/workflows/ci.yml`) runs all of these, and n
 
 ```bash
 ./lint.sh
+uv run --script lib/docs_tool.py lint --root docs
 bats --print-output-on-failure tests/
 (cd plugins/workshop && PYTHONPATH=. python3 -m unittest discover -s tests)
 (cd plugins/workshop && PYTHONPATH=. python3 evals/free/replay.py)
-pipx run --spec ruff==0.17.6 ruff check --select F821 plugins/workshop
+uvx ruff@0.17.6 check --select F821 plugins/workshop
 ```
 
+- `./lint.sh` runs the docs lint too, so it needs `uv`. Given file names it checks only those shell scripts. The line after it runs the docs lint alone.
 - Bats tests use a throwaway `HOME` and temp git repos. A real install is tried on a throwaway distro, not the person's daily one (`README.md`, "Develop").
 - The replay is the free eval lane: the real engine, with stand-in agents and recorded `gh` answers. `--case pr-closed` runs one case.
 
@@ -35,7 +37,7 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 ## Conventions
 
 - A change in behaviour has a test that fails without it. That and the other standards, S1 to S4, are in `.workshop/standards.md`.
-- `docs/workflow.md` is updated when what a ticket goes through changes (S4). `plugins/workshop/README.md` is the reference for commands and settings.
+- `docs/reference/workflow.md` is updated when what a ticket goes through changes (S4). `plugins/workshop/README.md` is the reference for commands and settings.
 - Write Markdown with no em-dashes, and each paragraph or bullet on one line, not hard-wrapped.
 
 ## Gotchas
@@ -44,7 +46,7 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 - A hand-written `gh` read in `plugins/workshop/evals/free/` must have only keys and types that a real answer had. `Recorded` in `plugins/workshop/tests/test_free_lane.py` holds it to `plugins/workshop/evals/free/recorded/gh.json`, so a new kind of read needs a real recording there. A hand-written `null` passes that check whatever the real value was.
 - A PR's own `gh` record doesn't say which stack it's in. The repo's `stacks` list does, and `stacks/{number}` gives each layer's own base (`stale_below` in `plugins/workshop/workshop/tools.py`).
 - Workshop comments as the person, so it marks its own comments, with `[ai]` by default (`PREFIX` in `plugins/workshop/workshop/engine_base.py`), to tell them from theirs. In the PR watch, the person's own comments start nothing (`plugins/workshop/README.md`, "Comments").
-- A skill eval's `llm` grader with `focus: trace` sees only a run's first and last 12 messages. Grade a written file by its path, and use a `regex` over the trace for what must never happen (`docs/skill-evals.md`, "Writing a grader").
+- A skill eval's `llm` grader with `focus: trace` sees only a run's first and last 12 messages. Grade a written file by its path, and use a `regex` over the trace for what must never happen (`docs/reference/skill-evals.md`, "Writing a grader").
 
 ## Where things are
 

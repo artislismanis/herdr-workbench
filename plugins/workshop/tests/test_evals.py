@@ -719,7 +719,7 @@ class Walk(unittest.TestCase):
                 for name in ("stands", "failed", "next"):
                     self.assertIn("\ntype: llm\nfocus: {source: file, path: answer.md}\n", self.grader(case, name))
                 self.assertEqual(score.tags(folder), {"planted", "walk"})
-                for path in ("/x/plugins/workshop/steps.toml", "/x/plugins/workshop/pipelines/ticket.toml", "/x/plugins/workshop/README.md", "/x/docs/workflow.md"):
+                for path in ("/x/plugins/workshop/steps.toml", "/x/plugins/workshop/pipelines/ticket.toml", "/x/plugins/workshop/README.md", "/x/docs/reference/workflow.md"):
                     self.assertRegex(path, self.pattern(case, "no-docs"))
                 self.assertNotRegex("/x/.cache/workshop-evals.Ab/walk/home/cwd/run/tasks.md", self.pattern(case, "no-docs"))
 

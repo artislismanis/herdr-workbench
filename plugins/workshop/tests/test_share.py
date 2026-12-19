@@ -23,7 +23,7 @@ from workshop.share import FIELDS, SPREAD, build, versions  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 
-DOC = Path(__file__).resolve().parents[3] / "docs" / "field-stats.md"
+DOC = Path(__file__).resolve().parents[3] / "docs" / "reference" / "field-stats.md"
 NONE = {"n": 0, "median": None, "p90": None, "max": None}
 
 
