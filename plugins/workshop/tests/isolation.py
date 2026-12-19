@@ -43,7 +43,7 @@ def sweep(folder, now=None):
             unseal_and_remove(str(old))
         except FileNotFoundError:
             continue
-        except OSError as exc:
+        except (OSError, RecursionError) as exc:  # A deep chain of sealed folders nests the retries until Python's limit.
             print(f"workshop tests: could not remove {old}: {exc}", file=sys.stderr)
 
 

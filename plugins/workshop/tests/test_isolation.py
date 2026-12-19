@@ -131,25 +131,36 @@ class Isolation(unittest.TestCase):
         self.assertEqual((oct(outside.stat().st_mode & 0o777), (outside / "keep").exists()), ("0o500", True))
 
     def test_a_root_that_cannot_be_removed_is_named_and_the_others_still_go(self):
-        self.enforce_modes()
         folder = Path(tempfile.mkdtemp())
         stuck, other = self.old_root(folder, "workshop-tests-a"), self.old_root(folder, "workshop-tests-b")
-        self.seal(folder, 0o500)  # Its children can't be removed, though the sweep may still open them.
+        (stuck / "a" / "stuck").write_text("x")
+        real_unlink = os.unlink
+
+        def unlink(path, *args, **kw):
+            if os.path.basename(path) == "stuck":  # Fails the retry by full path too.
+                raise PermissionError(13, "Permission denied", path)
+            return real_unlink(path, *args, **kw)
+
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        with mock.patch.object(os, "unlink", unlink), contextlib.redirect_stderr(err):
             sweep(folder)
         self.assertIn(str(stuck), err.getvalue())
-        self.assertIn(str(other), err.getvalue())
-        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o500)
+        self.assertNotIn(str(other), err.getvalue())
+        self.assertEqual((stuck.exists(), other.exists()), (True, False))
 
-    def test_a_root_that_is_already_gone_is_not_reported(self):
+    def test_a_file_that_vanishes_during_the_removal_is_not_reported(self):
         folder = Path(tempfile.mkdtemp())
         root = self.old_root(folder)
+        real_unlink = os.unlink
+
+        def unlink(path, *args, **kw):
+            real_unlink(path, *args, **kw)  # Another worktree's sweep got there first.
+            raise FileNotFoundError(2, "No such file or directory", path)
+
         err = io.StringIO()
-        with mock.patch.object(Path, "glob", return_value=[root]), contextlib.redirect_stderr(err):
-            shutil.rmtree(root)
+        with mock.patch.object(os, "unlink", unlink), contextlib.redirect_stderr(err):
             sweep(folder)
-        self.assertEqual(err.getvalue(), "")
+        self.assertEqual((root.exists(), err.getvalue()), (False, ""))
 
     def test_importing_isolation_sweeps_the_old_roots_in_the_temp_folder(self):
         folder = Path(tempfile.mkdtemp())
