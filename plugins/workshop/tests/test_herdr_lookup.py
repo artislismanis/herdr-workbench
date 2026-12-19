@@ -83,6 +83,12 @@ class PaneAgent(unittest.TestCase):
         with mock.patch.object(tools, "herdr_run", side_effect=subprocess.TimeoutExpired("herdr", 10)), self.assertRaises(Unanswered):
             Tools().pane_agent_active("wFV:p4")
 
+    def test_a_pane_error_about_one_pane_is_an_answer_and_silences_nothing(self):
+        tool = Tools()
+        with mock.patch.object(tools, "herdr_run", return_value=answer(1, "", '{"error":{"code":"pane_busy","message":"x"},"id":"cli:pane:get"}')), self.assertRaises(Unanswered):
+            tool.pane_agent_active("p")
+        self.assertEqual(tool.silent, "")
+
 
 class Silent(unittest.TestCase):
     """A herdr that gives no answer costs a tick one lookup's wait, and the next tick asks in full."""

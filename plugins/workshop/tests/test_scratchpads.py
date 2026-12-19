@@ -197,6 +197,22 @@ class Scratchpads(unittest.TestCase):
         self.land()
         self.assertEqual((self.gone(stray, ended, reused), self.reasons()), ([True, True, True], []))
 
+    def test_an_incomplete_record_of_an_ended_process_stops_no_cleanup(self):
+        self.setUp_config()
+        pad = self.session("a", [self.files()])
+        self.record("1", "x", pid=2**22 + 7, began="5", cwd=None)  # past the highest pid, and lacking a field
+        self.land()
+        self.assertEqual((self.gone(pad), self.reasons()), ([True], []))
+
+    def test_a_record_without_a_pid_leaves_every_scratchpad(self):
+        self.setUp_config()
+        pad = self.session("a", [self.files()])
+        self.record("1", "x")
+        path = self.root / "claude-config" / "sessions" / "1.json"
+        path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != "pid"}), encoding="utf-8")
+        self.land()
+        self.assertEqual((self.gone(pad), [r.split(":")[0] for r in self.reasons()]), ([False], ["scratchpads not looked for, so they stay"]))
+
     def test_a_record_that_cannot_be_read_leaves_every_scratchpad_and_the_run_still_ends(self):
         self.setUp_config()
         pad = self.session("a", [self.files()])
