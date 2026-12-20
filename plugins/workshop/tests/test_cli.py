@@ -1049,6 +1049,21 @@ class Cli(unittest.TestCase):
                     self.assertIn(why, err)
                     self.assertNotIn("agent-token-for-tests", err)
 
+    def test_a_read_only_token_file_that_cant_give_one_token_stops_every_command(self):
+        found = self.config.parent / "read"
+        for text, why in ((None, "can't read"), ("", "must hold one token"), ("read-token-for-tests more", "must hold one token")):
+            with self.subTest(text=text):
+                if text is not None:
+                    found.write_text(text, encoding="utf-8")
+                self.config.write_text(f'[repos]\n[github]\nread_only_token_file = "{found}"\n', encoding="utf-8")
+                for command in ("status", "tick", "advance", "doctor"):
+                    code, err = self.run_main(command)
+                    self.assertEqual(code, 1)
+                    self.assertIn("github.read_only_token_file", err)
+                    self.assertIn(str(found), err)
+                    self.assertIn(why, err)
+                    self.assertNotIn("read-token-for-tests", err)
+
     def test_a_token_file_must_be_a_full_path(self):
         for text in ('agent_token_file = "token"', 'agent_token_file = ""', "agent_token_file = 3"):
             self.config.write_text(f"[repos]\n[github]\n{text}\n", encoding="utf-8")

@@ -489,6 +489,10 @@ class Interventions:
                 run.phase = ""  # the step starts again, and its prompt points at the answers
             else:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
+                if run.talk_pane:  # the talk wrote its token over the agent's own settings
+                    self.tools.close_pane(run.talk_pane)
+                    run.talk_pane = ""
+                    self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
                 self.tools.prompt(agent, f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step.")
                 run.started_at = self.clock()
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
@@ -529,6 +533,11 @@ class Interventions:
         work = Path(run.worktree) if run.worktree and Path(run.worktree).exists() and not self._hooks_in_doubt(run) else Path(run.repo_path)
         pane = self.tools.split(run.pane, work) if run.pane and self.tools.pane_alive(run.pane) else self.tools.workspace(work, f"talk-{run.key}")
         files = self.store.files(run)
+        if self.tools.read_token and work == Path(run.worktree):  # a resume after a herdr restart reads the token from the local settings
+            if run.agent_kind != "read":
+                self._keep(run, run.current if run.current["kind"] == "agent" else self._lead_step(run), True)
+            run.talk_pane = pane
+            self.save(run)
         step = run.current
         report = step.get("output", f"{step['id']}.md") if step["kind"] != "gate" else run.pipeline["steps"][run.index_of(step["report"])].get("output", f"{step['report']}.md")
         self.tools.talk(pane, files, f"The workshop run {run.repo}/{run.key} stopped at its {step['id']} step: {run.reason.splitlines()[0] if run.reason else 'no reason given'}. The ticket is in {files / 'brief.md'} and the step's report in {files / report}, with the other reports beside them. Read them, then talk it through with me: what went wrong or what's being asked, and the options, with your recommendation. Don't commit, push or post anything. When we've decided, I'll answer the run from the board.")

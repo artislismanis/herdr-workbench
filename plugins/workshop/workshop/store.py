@@ -36,6 +36,8 @@ class Run:
     branch: str = ""
     pane: str = ""
     agent: str = ""
+    agent_kind: str = ""  # the token the run's agent started with, "read" or "build", or "stale" once the local settings hold another's. "" with no read-only key
+    talk_pane: str = ""  # a talk in the worktree, which a resume would give the local settings' token
     step_pane: str = ""
     step_agent: str = ""
     command_pid: int = 0
