@@ -46,7 +46,7 @@ TOKEN_SECONDS = 60  # a call that takes longer is waiting for someone to sign in
 EXPIRY_DAYS = 14
 PROBE_BRANCH = "workshop-doctor-probe"  # only ever named in a dry run, which writes nothing
 SSH_ORIGIN = "origin pushes over SSH"
-OTHER_WRITES = ("issues", "pulls", "keys")  # each needs a permission the agent token mustn't have
+OTHER_WRITES = {"issues": "labels", "pulls": "pulls", "keys": "keys"}  # name: path posted to. Anyone may open an issue on a public repo, so issues asks for a label, which needs Issues write
 
 
 @dataclass
@@ -502,8 +502,8 @@ def push_refused(name: str, path: Path, found: str, token: str, uses: Result) ->
 def token_writes(name: str, found: str, token: str, kind: str = "") -> Result:
     """That GitHub refuses what the token mustn't do. The empty body is invalid, so nothing is made where it's allowed."""
     allowed, unsure = [], []
-    for what in OTHER_WRITES:
-        done = _call(["gh", "api", "-i", "-X", "POST", f"repos/{found}/{what}", "--input", "-"], token=token, stdin="{}")
+    for what, path in OTHER_WRITES.items():
+        done = _call(["gh", "api", "-i", "-X", "POST", f"repos/{found}/{path}", "--input", "-"], token=token, stdin="{}")
         status = _status(done)
         if status == 422 or 200 <= status < 300:  # past the permission check, to the body's
             allowed.append(what)
