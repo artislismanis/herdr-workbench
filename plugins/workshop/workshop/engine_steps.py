@@ -77,7 +77,6 @@ class Steps:
                     self.save(other)
 
     def _replace_agent(self, run: Run, agent: str, step: dict[str, Any], handover: bool = False) -> None:
-        self._guard_pane(run, run.pane)
         self._pane_kept(run)
         old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
         self.tools.close_pane(old)
@@ -572,6 +571,8 @@ class Steps:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
             elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
+                if run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
+                    self._guard_pane(run, run.pane)  # a blocked pane at the trust prompt is replaced as it is
                 self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):
                 self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
@@ -1100,6 +1101,7 @@ class Steps:
             if status == "gone":
                 self._start_agent(run, run.agent, run.pane, lead, handover=True)
             else:
+                self._guard_pane(run, run.pane)
                 self._replace_agent(run, run.agent, lead, handover=True)
             self.tools.point_review(Path(run.worktree), run.pane)
         else:

@@ -1703,6 +1703,13 @@ class BlockedAtTrust(RetryRules):
         self.assertEqual((starts, run.status, run.step, self.tools.closed), ([["p1"]], "running", 0, ["p1"]))
         self.assertEqual((self.tools.started, run.phase, run.pane), ([run.agent], "prompted", "p2"))
 
+    def test_a_retry_replaces_a_pane_herdr_reports_at_work_while_blocked_at_the_trust_prompt(self):
+        run = self.blocked()
+        self.fixed()
+        self.tools.at_work.add(run.pane)
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, run.pane, self.tools.closed), ("running", "p2", ["p1"]))
+
     def test_a_retry_with_a_note_and_a_resume_close_it_too(self):
         for how in (lambda run: self.engine.retry(run, "go"), lambda run: self.engine.resume(run, person=True)):
             with self.subTest(how=how):

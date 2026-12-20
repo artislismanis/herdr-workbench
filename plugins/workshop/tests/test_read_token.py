@@ -192,10 +192,11 @@ class InTheEngine(Case):
 
     def test_an_agent_still_at_work_is_never_replaced(self):
         run = self.start()
+        run.agent_kind = "stale"  # holds the other kind, so the next step replaces it
         self.tools.at_work.add(run.pane)
         self.tools.closed.clear()
         with self.assertRaises(Unanswered):
-            self.engine._replace_agent(run, run.agent, run.current)
+            self.engine._prompt_agent(run, run.current)
         self.assertEqual(self.tools.closed, [])
 
     def test_with_the_key_unset_a_talk_and_the_agents_stay_as_they_were(self):
