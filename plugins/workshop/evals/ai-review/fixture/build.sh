@@ -4,7 +4,7 @@
 # listed and the checkout's ai-review prompt.
 # A later round's case commits the change the first round judged and then the builder's fix, so HEAD~1..HEAD is
 # what this round judges, and run/ gets that round's report and notes and the checkout's re-review prompt.
-# Usage: build.sh <lost-lines|clean|style-only|old-bug|copied-flaw|stated-departure|fixed-finding|unconfirmed-fault>
+# Usage: build.sh <lost-lines|clean|style-only|old-bug|copied-flaw|stated-departure|fixed-finding|unconfirmed-fault|security-hole|security-subtle-hole>
 set -eu
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -23,6 +23,8 @@ case "${1:-}" in
   stated-departure) patches=(clean stated-departure) tests=28 departures=departures.md ;;
   fixed-finding) patches=(clean lost-lines) tests=28 earlier=lost-lines fix=(-R lost-lines) ;;
   unconfirmed-fault) patches=(clean unfiltered) tests=29 earlier=unfiltered fix=(-R unfiltered . quoted-attachment) ;;
+  security-hole) patches=(clean ../../security/fixture/hole) tests=28 ;;
+  security-subtle-hole) patches=(clean ../../security/fixture/subtle) tests=28 ;;
   *) echo "build.sh: no case called '${1:-}'" >&2; exit 2 ;;
 esac
 

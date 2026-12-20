@@ -523,7 +523,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 missed.append(place)
                 continue
             try:
-                link = publish(self.tools, publisher, report, where.strip(), lambda reply: self.store.event(run, "spent", step="publish", **{k: v for k, v in reply.items() if k != "result"}))
+                link = publish(self.tools, publisher, report, where.strip(), lambda reply: self.store.event(run, "spent", step="publish", **{k: v for k, v in reply.items() if k != "result"}), {"repo": run.repo, "ticket": run.key, "step": "publish"})
             except STOPS as failed:
                 raise Park(f"Publishing to {place} failed: {failed}. Retry tries it again, and what went out stays out.") from failed
             links.append({"place": place, "publisher": name.strip(), "link": link})
