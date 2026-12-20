@@ -20,6 +20,14 @@ The frequency takes a number and `s`, `m`, `min` or `h`. A tick costs no tokens,
 
 It only runs while the distro is up.
 
+## Keep checkouts level
+
+After a tick finishes its work, it brings the main checkout of each repo in the config level with GitHub, so new worktrees start from the current default branch. It fetches a repo once an hour, and at the next tick after a PR of it merges. The default branch is the one `origin/HEAD` names, or `base` where there is none.
+
+It moves a checkout only by `git merge --ff-only`, and only when the checkout is on the default branch, has no edits or untracked files, and holds no commit GitHub lacks. Then it logs `checkout_moved`. Any other checkout stays as it was. If GitHub has new commits, you get one notice and one `checkout_left` event for each reason. A failed fetch or fast-forward logs `check_failed` once, until it works again.
+
+Fetches run together and end within two minutes, with the lock free. `update_checkouts = false` keeps the fetch and stops the moves. The installed clone of workshop is never touched.
+
 ## Maintain
 
 Sweeps are scheduled looks at a repo that keep the backlog full and tidy. Set them per repo with `sweeps = { deps = "weekly", docs = "monthly" }`. A tick starts one when it's due, behind the same limits and `max_active` as tickets, so they need the timer on. `manual` instead of a cadence makes one you only run yourself. Enter on a sweep on Operate, or `workshop sweep <repo> <name>`, runs one now.

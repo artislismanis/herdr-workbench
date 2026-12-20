@@ -27,7 +27,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
-    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, or `checkout` for a repo's main checkout"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -62,6 +62,8 @@ EVENTS = {
         {"repeats": Field("the ids dropped as settled in an earlier round, with the code under them unchanged", "2026-12-13")},
     ),
     "check_failed": Event("2026-10-31", "Something workshop tried between steps failed, such as reading a PR or asking the lead agent. The run carries on.", {"reason": REASON}, {"scorer": Field("the scorer that failed, where one did", "2026-12-14")}),
+    "checkout_left": Event("2026-12-20", "GitHub has commits that a repo's main checkout lacks, and workshop left it alone. Logged once for each reason.", {"reason": REASON}),
+    "checkout_moved": Event("2026-12-20", "A repo's main checkout was fast-forwarded to GitHub.", {"branch": Field("the default branch"), "was": Field("the commit it was at"), "now": Field("the commit it is at")}),
     "ci_started": Event("2026-11-22", "The repo's `ci` command was run to start checks on a draft PR."),
     "claimed": Event(
         "2026-10-31",

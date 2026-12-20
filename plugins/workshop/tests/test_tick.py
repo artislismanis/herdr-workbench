@@ -905,7 +905,7 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual(self.reopened_between(14.5, 14.9), 0)
 
     def tick(self):
-        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
         with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
             cli.timed_tick(self.engine, self.cfg, self.root)
 
@@ -1090,7 +1090,7 @@ class FailedStarts(unittest.TestCase):
     def test_the_other_repos_the_sweeps_and_the_work_after_the_lock_still_happen(self):
         self.ready = {"r": ["1"], "s": ["2"]}
         self.errors = {"r/1": Park("first")}
-        quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score")
+        quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score", "sync_checkouts")
         with (
             self.patched(),
             mock.patch("workshop.tick.ticket_pipeline"),

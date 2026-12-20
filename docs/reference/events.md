@@ -18,7 +18,7 @@ Every line has:
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
 | `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
-| `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, or `merge` for a merge of a PR with no run |
+| `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, or `checkout` for a repo's main checkout |
 
 ## `adrs_written`
 
@@ -92,6 +92,24 @@ A review's new blocking findings were checked against the code, or findings an e
 | `kept` | always |  | the ids that still send work back |
 | `dropped` | always |  | the ids moved to the report's Checked and dropped |
 | `repeats` | sometimes | 2026-12-13 | the ids dropped as settled in an earlier round, with the code under them unchanged |
+
+## `checkout_left`
+
+GitHub has commits that a repo's main checkout lacks, and workshop left it alone. Logged once for each reason. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
+## `checkout_moved`
+
+A repo's main checkout was fast-forwarded to GitHub. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `branch` | always |  | the default branch |
+| `was` | always |  | the commit it was at |
+| `now` | always |  | the commit it is at |
 
 ## `ci_started`
 

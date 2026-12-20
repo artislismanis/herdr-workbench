@@ -71,6 +71,13 @@ class Merge(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, "2 open threads"):
             self.merge({"merge": "admin"}, "")
 
+    def test_a_merge_makes_its_repo_due_and_a_refused_one_does_not(self):
+        engine, _ = self.merge({"merge": "admin"}, "")
+        engine.store.write.assert_called_once_with("checkouts-merged.json", {"r": 1000.0})
+        with mock.patch("workshop.merging.mark_merged") as marked, self.assertRaises(ToolError):
+            self.merge({}, "")
+        marked.assert_not_called()
+
     def test_an_approved_pr_merges_with_no_override(self):
         engine, _ = self.merge({}, "APPROVED")
         engine.tools.merge.assert_called_once_with(self.URL, False, "head")
@@ -244,7 +251,7 @@ class DraftMerge(unittest.TestCase):
         self.merge()
         self.assertTrue(0 < self.waited() <= CI_SETTLE)
         self.engine.tools.merge.assert_called_once_with(self.URL, True, "head1234")
-        self.engine.store.write.assert_not_called()
+        self.engine.store.write.assert_called_once_with("checkouts-merged.json", {"r": 1000.0})
 
     def test_a_push_during_the_wait_is_refused(self):
         heads = iter(["head1234"])

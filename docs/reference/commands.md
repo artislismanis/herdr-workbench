@@ -9,7 +9,7 @@ status: draft
 
 | Command | Does |
 |---|---|
-| `workshop tick` | Moves every run on, then starts one ready ticket if there's room |
+| `workshop tick` | Moves every run on, then starts one ready ticket if there's room. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level) |
 | `workshop start <repo> <key> [--override] [--restart]` | Starts one ticket now. `--override` skips the last-editor check. `--restart` redoes a ticket that already has a run, in the same worktree and workspace |
 | `workshop status [--json]` | Every run, plus what's skipped or held. `--json` for scripts |
 | `workshop needs-you [--json]` | The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish, and what to do |
