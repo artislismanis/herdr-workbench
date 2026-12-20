@@ -196,6 +196,14 @@ def bad_watch(cfg: dict[str, Any]) -> str:
             return f"repos.{name}.bots must be a list of logins"
     return ""
 
+def bad_lead(cfg: dict[str, Any]) -> str:
+    """Checked at startup, as bad_commands is."""
+    lead = cfg.get("lead", {})
+    if not isinstance(lead, dict):
+        return "lead must be a table"
+    name = lead.get("name", "Lead")
+    return "" if isinstance(name, str) and name.strip() else "lead.name must be text, and not blank"
+
 def bad_repo_sources(cfg: dict[str, Any]) -> str:
     """Checked at startup, as bad_commands is."""
     return next((wrong for name, repo in cfg.get("repos", {}).items() if (wrong := bad_sources(name, repo))), "")

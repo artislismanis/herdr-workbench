@@ -706,7 +706,7 @@ class Tools:
             run("herdr", "tab", "focus", tab)
         run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
-    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None) -> None:
+    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None, name: str = LEAD_TAB) -> None:
         """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it."""
         self.open_board()
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
@@ -714,15 +714,15 @@ class Tools:
             if tab["label"] == LEAD_TAB:
                 run("herdr", "tab", "focus", tab["tab_id"])
                 return
-        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, resume=True)
+        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, name, resume=True)
 
     def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
         """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start."""
         self.open_board()
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
-        return self._lead_tab(space, home, brief, servers, allow, label, resume=False)
+        return self._lead_tab(space, home, brief, servers, allow, label, label, resume=False)
 
-    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, resume: bool) -> str:
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
@@ -740,7 +740,7 @@ class Tools:
         talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
         pane = made["result"]["root_pane"]["pane_id"]
-        run("herdr", "pane", "run", pane, f"claude --settings {flag}" + (" --continue" if talked else ""))
+        run("herdr", "pane", "run", pane, f"claude --settings {flag} --name {shlex.quote(name)}" + (" --continue" if talked else ""))
         return pane
 
     def _to_top(self, workspace: str) -> None:

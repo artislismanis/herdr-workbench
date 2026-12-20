@@ -229,6 +229,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # enabled = true
 # model = "claude-opus-5-5"
 # daily_usd = 5.0             # no more looks today once its spend reaches this
+# name = "Lead"               # the name of the session in the Lead tab, which your other Claude sessions message it by
 # mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
 # allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
 
