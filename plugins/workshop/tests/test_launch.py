@@ -691,7 +691,7 @@ class Lock(unittest.TestCase):
         said = io.StringIO()
         with cli_patch("PATIENCE", 0.3), contextlib.redirect_stderr(said), self.assertRaisesRegex(ToolError, "stayed busy"):
             waited(self.root, lambda: None)
-        self.assertIn("runs as soon as it's free", said.getvalue())
+        self.assertIn("runs in its turn", said.getvalue())
 
     def test_a_persons_command_waits_its_turn(self):
         lock = (self.root / "lock").open("w")
