@@ -31,7 +31,7 @@ From the same page, a vague phrase:
 From the same page, a table row with a banned word:
 
 - Before: `A unit test for each row of the escalation table, including just under it`
-- After: `A unit test for each row of the escalation table, with a case below the limit`
+- After: `One unit test for each row of the table. Add one below the limit.`
 
 From `docs/how-to/deploy.md`, a long sentence with a possessive on a thing:
 
