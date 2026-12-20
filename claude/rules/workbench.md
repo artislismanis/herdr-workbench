@@ -37,7 +37,7 @@ Only when `HERDR_ENV=1`. Every code review reaches me through hunk, whichever sk
 
 - On GitHub, reply to and resolve threads from people and bots without asking. Reply to each one you fix, then resolve it.
 - Email, Slack, chat and forums always need my OK on the text first.
-- Start anything you post with the AI tag, unless I read and approved that exact text. No tag means I checked the words. A general go, such as "reply to them all", never takes it off.
+- Start each reply or message with the AI tag, unless I read and approved that exact text. No tag means I checked the words. A general go, such as "reply to them all", never takes it off.
 - The tag is `comment_prefix` in `~/.config/workshop/config.toml`, or `[ai]` where that isn't set. Workshop starts its own comments with the same one.
 - Reviews keep their own rule, above: post one only when I name the outcome.
 
