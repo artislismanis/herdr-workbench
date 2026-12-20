@@ -11,7 +11,7 @@ Commands that act on a run take the lock in the order they asked, `workshop adva
 
 | Command | Does |
 |---|---|
-| `workshop tick` | Moves every run on, then starts one ready ticket if there's room |
+| `workshop tick` | Moves every run on, then starts one ready ticket if there's room. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level) |
 | `workshop start <repo> <key>... [--override] [--restart]` | Starts the tickets you list now, in the order given. `--override` skips the last-editor check, and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1 |
 | `workshop status [--json]` | Every run, plus what's skipped or held. `--json` for scripts |
 | `workshop needs-you [--json]` | The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish, and what to do. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again |

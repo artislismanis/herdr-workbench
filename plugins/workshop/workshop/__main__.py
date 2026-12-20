@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | workstream on|off|open <[repo/]key> [<usd>]"""
+"""Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | workstream on|off|open <[repo/]key> [<usd>]"""
 
 import fcntl
 import json
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, lead, outcomes, reconcile, risk, shell, sizing, tools, updates, workstream_lead
+from . import answers, autoapprove, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import Work, full_pile, heading, waiting
@@ -25,6 +25,7 @@ from .engine_base import DATA_WAIT, DROPPED
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
+from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
 from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
 from .launch import waited as take_turn
 from .merging import cancel, merge, merge_listed
@@ -50,7 +51,7 @@ JSON_COMMANDS = {"status", "needs-you", "explain", "list", "stats"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "workstream": 2}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "workstream": 2}
 
 
 def merge_asks(words: list[str]) -> list[tuple[str, str]]:
@@ -108,7 +109,7 @@ def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> 
                 entry |= {step: held, labelled: True}
                 continue
             try:
-                answer = engine.tools.claude(reader.prompt(source.get(prep)), sizing.MODEL, [])
+                answer = engine.tools.claude(reader.prompt(source.get(prep)), sizing.MODEL, [], tags={"repo": name, "ticket": key, "step": step})
                 engine.store.note(name, prep, "spent", step=step, **{k: v for k, v in answer.items() if k != "result"})
                 entry[step], entry[why] = reader.parse(answer["result"])
             except STOPS as failed:  # you can still choose without a suggestion
@@ -268,6 +269,9 @@ def main(argv: list[str]) -> int:
     if bad_budget_stop(cfg):
         print(f"workshop: budget_stop in {config_path()} must be true or false", file=sys.stderr)
         return 1
+    if bad_setting(cfg):
+        print(f"workshop: update_checkouts in {config_path()} must be true or false", file=sys.stderr)
+        return 1
     if bad := bad_commands(cfg) or bad_watch(cfg) or bad_liveness(cfg) or bad_queue(cfg) or bad_lead(cfg) or bad_repo_sources(cfg):
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
@@ -279,6 +283,8 @@ def main(argv: list[str]) -> int:
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
+    if command == "session-token":
+        return session_token.main(root, token, read)
     waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     engine = Engine(Tools(token, read), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0])

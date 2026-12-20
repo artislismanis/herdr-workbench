@@ -71,6 +71,13 @@ class Merge(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, "2 open threads"):
             self.merge({"merge": "admin"}, "")
 
+    def test_a_merge_makes_its_repo_due_and_a_refused_one_does_not(self):
+        engine, _ = self.merge({"merge": "admin"}, "")
+        engine.store.write.assert_called_once_with("checkouts-merged.json", {"r": 1000.0})
+        with mock.patch("workshop.merging.mark_merged") as marked, self.assertRaises(ToolError):
+            self.merge({}, "")
+        marked.assert_not_called()
+
     def test_an_approved_pr_merges_with_no_override(self):
         engine, _ = self.merge({}, "APPROVED")
         engine.tools.merge.assert_called_once_with(self.URL, False, "head")
@@ -244,7 +251,7 @@ class DraftMerge(unittest.TestCase):
         self.merge()
         self.assertTrue(0 < self.waited() <= CI_SETTLE)
         self.engine.tools.merge.assert_called_once_with(self.URL, True, "head1234")
-        self.engine.store.write.assert_not_called()
+        self.engine.store.write.assert_called_once_with("checkouts-merged.json", {"r": 1000.0})
 
     def test_a_push_during_the_wait_is_refused(self):
         heads = iter(["head1234"])
@@ -371,7 +378,7 @@ class MergeListed(unittest.TestCase):
         self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         self.engine.tools.checks.side_effect = lambda url: (self.heads[url], [])
         self.engine.tools.open_threads.return_value = 0
-        self.run_ = mock.Mock(key="DE-1")
+        self.run_ = mock.Mock(key="DE-1", independent=False)
 
     def asked(self, heads, *urls):
         (self.folder / "merges.md").write_text("".join(f"{url}\n" for url in urls or (self.ONE, self.TWO)), encoding="utf-8")
@@ -1013,6 +1020,14 @@ class Cli(unittest.TestCase):
                 code, err = self.run_main("status")
                 self.assertEqual(code, 1)
                 self.assertIn("budget_stop", err)
+
+    def test_an_update_checkouts_that_isnt_true_or_false_is_refused_and_named(self):
+        for text in ('update_checkouts = "yes"\n[repos]\n', "update_checkouts = 1\n[repos]\n"):
+            with self.subTest(text=text):
+                self.config.write_text(text, encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 1)
+                self.assertIn("update_checkouts", err)
 
     def test_a_quarantine_after_or_max_open_prs_that_isnt_a_whole_number_of_0_or_more_is_refused(self):
         for line, name in (("quarantine_after = -1", "quarantine_after"), ('max_open_prs = "2"', "max_open_prs"), ("max_open_prs = true", "max_open_prs")):
