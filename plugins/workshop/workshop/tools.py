@@ -451,9 +451,17 @@ def token_env(token: str) -> dict[str, str]:
     return {"GH_TOKEN": token, "GITHUB_TOKEN": token} if token else {}
 
 
-def with_token(settings: dict[str, Any], token: str) -> dict[str, Any]:
-    """Claude settings whose env carries the agent token, beside any env already there."""
-    return settings | {"env": settings.get("env", {}) | token_env(token)} if token else settings
+TOKEN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN")
+
+
+def token_vars(agent: str, read: str, read_only: bool) -> dict[str, str]:
+    """The token variables for an agent that only reads, or one that builds. Without a read-only token, both get the agent token. A builder with none of its own gets none."""
+    return token_env(read if read and read_only else agent)
+
+
+def with_token(settings: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
+    """Claude settings whose env carries these token variables, beside any env already there."""
+    return settings | {"env": settings.get("env", {}) | env} if env else settings
 
 
 def settings_file(path: Path, settings: dict[str, Any]) -> str:
@@ -462,14 +470,14 @@ def settings_file(path: Path, settings: dict[str, Any]) -> str:
     return shlex.quote(str(path))
 
 
-def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", token: str = "", launch: Launch | None = None) -> str:
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None) -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
     """
     path = work / LOCAL_SETTINGS
     # An exclude does nothing for a file the repo tracks, so a fix's git add -A would commit the token.
-    if token and (path.parent.is_symlink() or subprocess.run(["git", "ls-files", "--error-unmatch", LOCAL_SETTINGS], cwd=work, capture_output=True).returncode == 0):
+    if env is not None and (path.parent.is_symlink() or subprocess.run(["git", "ls-files", "--error-unmatch", LOCAL_SETTINGS], cwd=work, capture_output=True).returncode == 0):
         raise ToolError(f"{path} is tracked by the repo, or sits behind a link, so the agent token would be committed with it. Take it out of git, then retry.")
     found = json.loads(before) if before else {}
     found |= {k: v for k, v in (("model", model), ("effortLevel", effort), ("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
@@ -483,7 +491,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
-    found = with_token(with_launch(found, launch), token)
+    found = with_token(with_launch(found, launch), env or {})
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the token is never in a file git would pick up.
@@ -494,7 +502,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
         with exclude.open("a", encoding="utf-8") as out:
             out.write("/.claude/settings.local.json\n")
         # A .gitignore that lets the file back in beats the exclude.
-        if token and subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
+        if env is not None and subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
             raise ToolError(f"git doesn't ignore {path}, so the agent token could be committed. Look for a ! rule in the repo's .gitignore, then retry.")
     Tools().restore_settings(work, written)
     return written
@@ -542,12 +550,26 @@ def scratchpad_under(where: str) -> Path:
 
 
 class Tools:
-    agent_token = ""  # what agents get in place of your gh login. Workshop's own calls never use it
+    agent_token = ""  # what builders get in place of your gh login. Workshop's own calls never use it
+    read_token = ""  # what steps that only read get, and talks and single calls, where it's set
     silent = ""  # why herdr gave no answer this tick, or nothing
     asked = False  # whether herdr was called this tick
 
-    def __init__(self, agent_token: str = "") -> None:
+    def __init__(self, agent_token: str = "", read_token: str = "") -> None:
         self.agent_token = agent_token
+        self.read_token = read_token
+
+    def env_for(self, read_only: bool) -> dict[str, str]:
+        return token_vars(self.agent_token, self.read_token, read_only)
+
+    def kind(self, read_only: bool) -> str:
+        """Which token a start holds: "read" or "build", or "" where there's no read-only key, so a run that never had one never has to start again."""
+        return ("read" if read_only else "build") if self.read_token else ""
+
+    def redacted(self, text: str) -> str:
+        for token in filter(None, (self.agent_token, self.read_token)):
+            text = text.replace(token, "<token>")
+        return text
 
     def warm(self, read: str, *args: Any) -> Any:
         """A read made before the lock, for the next same call to use once."""
@@ -1178,7 +1200,7 @@ class Tools:
             raise Unanswered(f"Can't tell whether {what}. herdr pane get gave an answer that can't be read: {bad}") from bad
         return status in ("working", "blocked")
 
-    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path) -> None:
+    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path, read_only: bool = False) -> None:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
@@ -1186,16 +1208,25 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_token(settings, self.agent_token)))
+        write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
         if work is not None:
-            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch)
+            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only)
             if wrote:
                 wrote(written)
         run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []))
 
-    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None) -> str:
+    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
-        return keep_on_resume(work, model, advisor, before, servers, base, effort, ttl, self.agent_token, launch)
+        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, self.env_for(read_only) if self.agent_token or self.read_token else None, launch)
+
+    def _unleashed(self, before: str | None) -> str | None:
+        """What the local settings held, less any token of workshop's. One a person put there stays."""
+        if not before:
+            return before
+        found = json.loads(before)
+        mine = {self.agent_token, self.read_token} - {""}
+        env = {k: v for k, v in found.get("env", {}).items() if not (k in TOKEN_KEYS and v in mine)}
+        return json.dumps(found | {"env": env} if "env" in found else found)
 
     def local_settings(self, work: Path) -> str | None:
         path = work / LOCAL_SETTINGS
@@ -1276,7 +1307,7 @@ class Tools:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.agent_token))}")
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.env_for(True)))}")
 
     def prompt(self, name: str, text: str) -> None:
         # Waits only until the agent has started, so "idle" afterwards means it finished.
@@ -1411,14 +1442,15 @@ class Tools:
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
-    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0) -> dict[str, Any]:
+    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0, writes: bool = False) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = agent_settings()
         if any(t.startswith("mcp__") for t in tools):
             settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}}
         # Through the environment, as settings given here go on the command line, where ps shows them.
-        env = os.environ | token_env(self.agent_token) if self.agent_token else None
+        env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
+        env = os.environ | env if env else None
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
         reach = [*(["--add-dir", *map(str, add_dirs)] if add_dirs else []), *(["--setting-sources", "user"] if user_settings_only else [])]
         cap = ["--max-budget-usd", str(max_usd)] if max_usd else []
@@ -1513,7 +1545,7 @@ class Tools:
 
     def _secret(self, path: str) -> bool:
         """A file that looks like a secret, or the local settings while they hold the agent token, should an agent's .gitignore let them in."""
-        return looks_secret(path) or (bool(self.agent_token) and path == LOCAL_SETTINGS)
+        return looks_secret(path) or (bool(self.agent_token or self.read_token) and path == LOCAL_SETTINGS)
 
     def merging(self, work: Path) -> bool:
         return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0

@@ -151,6 +151,10 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # README: A token that can't act as you
 # [github]
 # agent_token_file = "~/.config/workshop/agent-token"   # a path, never the token itself
+# Steps that only read (read_only = true), talks and single calls can hold a second token that can't write: the
+# same permissions, all read-only. Without agent_token_file, builders use your gh login and the doctor warns.
+# README: A token that can't act as you
+# read_only_token_file = "~/.config/workshop/read-only-token"   # a path, never the token itself
 
 # ── Chat ─────────────────────────────────────────────────────────────────────────────────────────
 # Slack, or any chat with an MCP server set up in Claude Code. Leave it out for no chat at all.
