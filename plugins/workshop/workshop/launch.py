@@ -573,4 +573,7 @@ def waited(root: Path, work: Callable[[], None], saving: bool = False) -> None:
         raise ToolError(MOVED)
     print("Workshop is busy. This runs as soon as it's free.", file=sys.stderr, flush=True)
     if not locked(root, work, PATIENCE, saving):
-        raise ToolError(MOVED if not saving and code_commit() != STARTED else f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")
+        busy = f"Workshop stayed busy for {PATIENCE // 60} minutes"
+        if saving:
+            raise ToolError(f"{busy}. The act is done and only its record is missing. Check the run on the board and on GitHub before you do it again.")
+        raise ToolError(MOVED if code_commit() != STARTED else f"{busy}, so nothing happened.")

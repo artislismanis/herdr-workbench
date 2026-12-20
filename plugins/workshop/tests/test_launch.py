@@ -697,6 +697,11 @@ class Lock(unittest.TestCase):
             waited(self.root, lambda: None)
         self.assertIn("runs as soon as it's free", said.getvalue())
 
+    def test_a_save_that_gave_up_says_the_act_is_done(self):
+        self.held()
+        with cli_patch("PATIENCE", 0.3), contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(ToolError, "act is done and only its record is missing"):
+            waited(self.root, lambda: None, saving=True)
+
     def test_a_persons_command_waits_its_turn(self):
         lock = (self.root / "lock").open("w")
         fcntl.flock(lock, fcntl.LOCK_EX)
