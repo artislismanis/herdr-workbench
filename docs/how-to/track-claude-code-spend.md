@@ -58,7 +58,7 @@ To check a machine, run `claude -p --model haiku "Reply with ok"`. Within a minu
 
 ## Tags
 
-`OTEL_RESOURCE_ATTRIBUTES` tags every request of a session. The `host` label above is one. Workshop adds `repo`, `ticket` and `step` to each agent it starts, after any tags you set. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`. The dashboard groups spend by `model`, `repo`, `ticket` and `step`, and a session without those tags shows them empty.
+`OTEL_RESOURCE_ATTRIBUTES` tags every request of a session. The `host` label above is one. Workshop adds `repo`, `ticket` and `step` to each agent it starts and to each one-shot call it makes, after any tags you set. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`. The dashboard groups spend by `model`, `repo`, `ticket` and `step`, and a session without those tags shows them empty.
 
 ## Behind HTTPS with a private CA
 

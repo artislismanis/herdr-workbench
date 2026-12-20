@@ -79,7 +79,7 @@ class Premise:
         """A call of its own, so no agent judges its own premise. Gives its word and reason, or an empty word."""
         try:
             # Not prompt_text: a prompt folder in the repo mustn't decide how its premises are judged.
-            reply = self.tools.claude(contract_text(name).format(**fills), CHECK_MODEL, [], user_settings_only=True, timeout=CHECK_TIMEOUT)
+            reply = self.tools.claude(contract_text(name).format(**fills), CHECK_MODEL, [], user_settings_only=True, timeout=CHECK_TIMEOUT, tags={"repo": run.repo, "ticket": run.key, "step": step["id"]})
             self.store.event(run, "spent", step=step["id"], check=True, **{k: v for k, v in reply.items() if k != "result"})
             found = [match for line in reply["result"].splitlines() if (match := JUDGE_LINE.fullmatch(line.strip()))]
         except (*STOPS, TypeError, AttributeError) as failed:
