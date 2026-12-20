@@ -24,7 +24,7 @@ It only runs while the distro is up.
 
 After a tick finishes its work, it brings the main checkout of each repo in the config level with GitHub, so new worktrees start from the current default branch. It fetches a repo once an hour, and at the next tick after a PR of it merges. The default branch is the one `origin/HEAD` names, or `base` where there is none.
 
-It moves a checkout only by `git merge --ff-only`, and only when the checkout is on the default branch, has no edits or untracked files, holds no commit GitHub lacks, and has no ignored file at a path an incoming commit adds, such as a local `.env`. Then it logs `checkout_moved`. Any other checkout stays as it was. If GitHub has new commits, you get one notice and one `checkout_left` event for each reason. A failed fetch or fast-forward logs `check_failed` once, until it works again.
+It moves a checkout only by `git merge --ff-only`, and only when the checkout is on the default branch, has no edits or untracked files, holds no commit GitHub lacks, and has no ignored file that an incoming commit would overwrite or delete, such as a local `.env`. That covers a commit that adds the same path, a file inside an ignored file, or a file in place of an ignored folder. The notice names the files. Then it logs `checkout_moved`. Any other checkout stays as it was. If GitHub has new commits, you get one notice and one `checkout_left` event for each reason. A failed fetch or fast-forward logs `check_failed` once, until it works again.
 
 Fetches run together and end within two minutes, with the lock free. `update_checkouts = false` keeps the fetch and stops the moves. The installed clone of workshop is never touched.
 

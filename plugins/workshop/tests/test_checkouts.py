@@ -158,6 +158,35 @@ class Checkouts(unittest.TestCase):
         self.assertEqual((self.head(), (path / ".env").read_text()), (before, "secret"))
         self.assertEqual([e["reason"] for e in self.logged("checkout_left")], ["has ignored files that new commits add"])
 
+    def ignored_then_incoming(self, pattern, local, incoming):
+        path = self.repos["r"]
+        (path / ".gitignore").write_text(pattern + "\n")
+        git(path, "add", ".gitignore")
+        git(path, "commit", "-q", "-m", "ignore")
+        git(path, "push", "-q", "origin", "HEAD:main")
+        git(self.other, "pull", "-q", "origin", "main")
+        (path / local).parent.mkdir(parents=True, exist_ok=True)
+        (path / local).write_text("mine")
+        (self.other / incoming).parent.mkdir(parents=True, exist_ok=True)
+        (self.other / incoming).write_text("theirs")
+        git(self.other, "add", "-f", incoming)
+        git(self.other, "commit", "-q", "-m", "incoming")
+        git(self.other, "push", "-q", "origin", "HEAD:main")
+        before = self.head()
+        self.sync()
+        self.assertEqual((self.head(), (path / local).read_text()), (before, "mine"))
+        self.assertEqual([e["reason"] for e in self.logged("checkout_left")], ["has ignored files that new commits add"])
+
+    def test_an_ignored_file_is_kept_when_a_new_commit_adds_a_path_inside_it(self):
+        self.ignored_then_incoming("config", "config", "config/a")
+
+    def test_an_ignored_folder_is_kept_when_a_new_commit_adds_a_file_in_its_place(self):
+        self.ignored_then_incoming("logs/", "logs/a.log", "logs")
+
+    def test_a_name_with_a_non_english_letter_is_said_as_itself(self):
+        self.ignored_then_incoming("*.env", "žļ.env", "žļ.env")
+        self.assertIn("žļ.env", self.engine.tools.notify.call_args.args[1])
+
     def test_commits_that_are_not_on_github_leave_it_alone_with_or_without_new_ones_there(self):
         path = self.repos["r"]
         git(path, "commit", "-q", "--allow-empty", "-m", "local")

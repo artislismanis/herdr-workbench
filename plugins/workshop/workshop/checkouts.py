@@ -68,9 +68,13 @@ def left_alone(engine: "Engine", path: Path, branch: str, remote: str) -> str:
 
 
 def clobbered(path: Path, remote: str) -> list[str]:
-    """Ignored files in the checkout that an incoming commit adds, which the merge would overwrite."""
-    ignored = set(git(path, "ls-files", "-o", "-i", "--exclude-standard").splitlines())
-    return sorted(ignored & set(git(path, "diff", "--name-only", "--no-renames", "--diff-filter=A", "HEAD", remote).splitlines()))
+    """Ignored paths in the checkout that an incoming commit would overwrite or delete: the same path, one inside a path that arrives as a file, or one that arrives as a folder over an ignored file."""
+    def listed(*argv: str) -> list[str]:
+        return [name for name in run("git", "-C", str(path), *argv, "-z").split("\0") if name]
+
+    ignored = listed("ls-files", "-o", "-i", "--exclude-standard")
+    added = listed("diff", "--name-only", "--no-renames", "--diff-filter=A", "HEAD", remote)
+    return sorted(p for p in ignored if any(a == p or a.startswith(p + "/") or p.startswith(a + "/") for a in added))
 
 
 def settle(engine: "Engine", name: str, path: Path, branch: str, said: str) -> str:
