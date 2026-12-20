@@ -13,6 +13,7 @@ license: MIT
 * [Peak context against findings, qa failures and rounds](explanation/peak-context.md) - The data does not support handing over to a fresh agent past a set share, so file no follow-up ticket yet.
 * [Keeping big tool output out of context: a trial](explanation/tool-output.md) - Over 17 runs an arm, `implement` cost about 5% less a run with the hook, under the 10% bar set before the runs.
 * [Design: keeping a split design or stack aligned as its pieces land](explanation/workstreams.md) - A workstream is one design and the PR-sized tickets or stack layers that build it.
+* [Voice: how the docs of this repo read](explanation/voice.md) - What is particular to the docs of this repo, with before and after pairs from its own pages, and how to check a page.
 
 # How-to guides
 
