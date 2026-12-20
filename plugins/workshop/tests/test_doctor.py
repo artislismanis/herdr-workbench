@@ -95,7 +95,17 @@ class Launch(unittest.TestCase):
         with mock.patch("workshop.doctor.Tools", return_value=tools) as self.started_with, mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
             found = launch_test(Path("/r"), "r", "main", token)
         self.looked = tools.unread_fields.call_count
+        self.tools = tools
         return found
+
+    def test_keeps_skills_where_your_workflow_choices_name_them(self):
+        prompts = Path(tempfile.mkdtemp()) / "prompts"
+        (prompts.parent / "workflow.md").write_text("Load the say-less:prose skill before you write a file.\n")
+        self.launch()
+        self.assertIn("--disable-slash-commands", self.tools.start_agent.call_args.kwargs["launch"].args)
+        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(prompts)}):
+            self.launch()
+        self.assertNotIn("--disable-slash-commands", self.tools.start_agent.call_args.kwargs["launch"].args)
 
     def test_names_what_the_transcript_lacks(self):
         found = self.launch(unread=[(["message.usage.input_tokens", TASK], [])])
@@ -231,6 +241,16 @@ class Probe(unittest.TestCase):
         self.tools.workspace.assert_not_called()
         self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
         self.assert_cleaned()
+
+    def test_with_workflow_choices_the_probe_keeps_skills_and_is_told_them(self):
+        prompts = Path(tempfile.mkdtemp()) / "prompts"
+        (prompts.parent / "workflow.md").write_text("Load the say-less:prose skill before you write a file.\n")
+        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(prompts)}):
+            found = self.probe(["idle", "working", "idle"])
+        self.assertTrue(found.ok, found.detail)
+        self.assertNotIn("--disable-slash-commands", self.tools.start_agent.call_args.kwargs["launch"].args)
+        self.assertTrue(self.prompt_read.startswith("The person's workflow choices"))
+        self.assertIn("Load the say-less:prose skill", self.prompt_read)
 
     def test_it_has_the_agent_cat_a_planted_hidden_test(self):
         found = self.probe(["idle", "working", "idle"])
