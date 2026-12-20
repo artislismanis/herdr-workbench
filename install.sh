@@ -13,7 +13,7 @@ source "$REPO_ROOT/pins"
 WT_DIR="$HOME/.config/worktrunk"
 WT_HOOKS=(worktree-setup sync-default-branch)
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-RULES_DIR="$CLAUDE_DIR/rules/herdr-workbench"
+RULES_DIR="$CLAUDE_DIR/rules/herdr-workshop"
 HERDR_CONFIG="${HERDR_CONFIG_PATH:-$HOME/.config/herdr/config.toml}"
 HERDR_SKILL="$CLAUDE_DIR/skills/herdr/SKILL.md"
 WORKSHOP_SKILL="$CLAUDE_DIR/skills/workshop-config/SKILL.md"
@@ -45,13 +45,13 @@ USAGE
 
 rollback() {
   cat <<RECIPE
-# herdr-workbench rollback. Review, then paste.
+# herdr-workshop rollback. Review, then paste.
 rm -f$(printf ' "%s"' "${WT_HOOKS[@]/#/$WT_DIR/hooks/}")
 rmdir --ignore-fail-on-non-empty "$WT_DIR/hooks" 2>/dev/null || true
 # Strips only our block; your own worktrunk settings below it stay.
-sed -i --follow-symlinks '/^# >>> herdr-workbench:worktrunk >>>$/,/^# <<< herdr-workbench:worktrunk <<<$/d' "$WT_DIR/config.toml"
+sed -i --follow-symlinks '/^# >>> herdr-workshop:worktrunk >>>$/,/^# <<< herdr-workshop:worktrunk <<<$/d' "$WT_DIR/config.toml"
 rm -rf "$RULES_DIR" "$(dirname "$HERDR_SKILL")" "$(dirname "$WORKSHOP_SKILL")" "$(dirname "$OPERATE_SKILL")"
-sed -i --follow-symlinks '/^# >>> herdr-workbench:herdr >>>$/,/^# <<< herdr-workbench:herdr <<<$/d' "$HERDR_CONFIG"
+sed -i --follow-symlinks '/^# >>> herdr-workshop:herdr >>>$/,/^# <<< herdr-workshop:herdr <<<$/d' "$HERDR_CONFIG"
 herdr integration uninstall claude 2>/dev/null || true
 rm -f$(printf ' "%s"' "${HERDR_SCRIPTS[@]/#/$HERDR_BIN/}")
 rmdir --ignore-fail-on-non-empty "$HERDR_BIN" 2>/dev/null || true
@@ -72,8 +72,8 @@ rm -rf "$SYSTEMD_USER/workshop-tick.timer.d"
 rm -f "$HUNKDIFF_CONFIG"
 rm -rf "$(dirname "$HUNK_SKILL")"
 # Strips only our block; your own hunk settings below it stay.
-sed -i --follow-symlinks '/^# >>> herdr-workbench:hunk >>>$/,/^# <<< herdr-workbench:hunk <<<$/d' "$HUNK_CONFIG"
-sed -i --follow-symlinks '/^# >>> herdr-workbench:plannotator >>>$/,/^# <<< herdr-workbench:plannotator <<<$/d' "$PLANNOTATOR_CONFIG"
+sed -i --follow-symlinks '/^# >>> herdr-workshop:hunk >>>$/,/^# <<< herdr-workshop:hunk <<<$/d' "$HUNK_CONFIG"
+sed -i --follow-symlinks '/^# >>> herdr-workshop:plannotator >>>$/,/^# <<< herdr-workshop:plannotator <<<$/d' "$PLANNOTATOR_CONFIG"
 RECIPE
 }
 
@@ -91,8 +91,17 @@ esac
 for hook in "${WT_HOOKS[@]}"; do
   install_file "$REPO_ROOT/worktrunk/hooks/$hook" "$WT_DIR/hooks/$hook" 755
 done
-ensure_top_block herdr-workbench:worktrunk "$REPO_ROOT/worktrunk/config.toml" "$WT_DIR/config.toml"
+ensure_top_block herdr-workshop:worktrunk "$REPO_ROOT/worktrunk/config.toml" "$WT_DIR/config.toml"
 install_file "$REPO_ROOT/claude/rules/workbench.md" "$RULES_DIR/workbench.md" 644
+# The rule's folder before the repo was renamed. Left there, Claude loads the rule twice.
+OLD_RULES_DIR="$CLAUDE_DIR/rules/herdr-workbench"
+if [ -d "$OLD_RULES_DIR" ]; then
+  case "$MODE" in
+    check)   DRIFT=$((DRIFT + 1)); warn "$OLD_RULES_DIR is left from before the rename" ;;
+    dry-run) log "${C_DIM}  would remove $OLD_RULES_DIR${C_RST}" ;;
+    install) rm -rf "$OLD_RULES_DIR"; ok "removed $OLD_RULES_DIR" ;;
+  esac
+fi
 install_file "$REPO_ROOT/claude/skills/workshop-config/SKILL.md" "$WORKSHOP_SKILL" 644
 install_file "$REPO_ROOT/claude/skills/operate-workshop/SKILL.md" "$OPERATE_SKILL" 644
 
@@ -108,7 +117,7 @@ _diff_panel_off() {
     check)   DRIFT=$((DRIFT + 1)); warn "$dst needs diffSidebarOpen" ;;
     dry-run) log "${C_DIM}  would set diffSidebarOpen in $dst${C_RST}" ;;
     install)
-      tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
+      tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workshop.XXXXXX")"
       python3 -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); print(json.dumps({**(json.loads(p.read_text()) if p.exists() else {}), "diffSidebarOpen": False}, indent=2))' "$dst" >"$tmp"
       _apply "$tmp" "$dst" "$(stat -L -c %a "$dst" 2>/dev/null || echo 600)"
       ;;
@@ -130,16 +139,16 @@ _trust_run_folder() {
     dry-run) log "${C_DIM}  would trust $runs in $dst${C_RST}" ;;
     install)
       mkdir -p "$runs"
-      tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
+      tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workshop.XXXXXX")"
       python3 -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text()) if p.exists() else {}; d.setdefault("projects", {}).setdefault(sys.argv[2], {})["hasTrustDialogAccepted"] = True; print(json.dumps(d, indent=2))' "$dst" "$runs" >"$tmp"
       _apply "$tmp" "$dst" "$(stat -L -c %a "$dst" 2>/dev/null || echo 600)"
       ;;
   esac
 }
 _trust_run_folder
-ensure_top_block herdr-workbench:hunk "$REPO_ROOT/hunk/config.toml" "$HUNK_CONFIG"
+ensure_top_block herdr-workshop:hunk "$REPO_ROOT/hunk/config.toml" "$HUNK_CONFIG"
 _toml_ok() { python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$1" 2>/dev/null; }
-ensure_bottom_block herdr-workbench:plannotator "$REPO_ROOT/plannotator/config.toml" "$PLANNOTATOR_CONFIG" _toml_ok
+ensure_bottom_block herdr-workshop:plannotator "$REPO_ROOT/plannotator/config.toml" "$PLANNOTATOR_CONFIG" _toml_ok
 
 if command -v hunk >/dev/null 2>&1; then
   # The skill bundled with the binary, so it always matches the pinned hunk.
@@ -204,9 +213,9 @@ _ensure_workshop() {
 if ! command -v herdr >/dev/null 2>&1; then
   warn "herdr not installed; skipping its config, skill, Claude integration, plugins and workshop."
 else
-  ensure_bottom_block herdr-workbench:herdr "$REPO_ROOT/herdr/config.toml" "$HERDR_CONFIG" _herdr_config_ok
+  ensure_bottom_block herdr-workshop:herdr "$REPO_ROOT/herdr/config.toml" "$HERDR_CONFIG" _herdr_config_ok
   # The skill bundled with the binary, so it always matches the pinned herdr.
-  skill="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
+  skill="$(mktemp "${TMPDIR:-/tmp}/herdr-workshop.XXXXXX")"
   herdr --skill >"$skill"
   install_file "$skill" "$HERDR_SKILL" 644
   rm -f "$skill"
@@ -250,7 +259,7 @@ else
     DRIFT=$((DRIFT + 1))
     warn "plannotator-tui is missing; reinstall the annotate plugin: herdr plugin uninstall annotate, then re-run this."
   fi
-  hunkdiff_config="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
+  hunkdiff_config="$(mktemp "${TMPDIR:-/tmp}/herdr-workshop.XXXXXX")"
   sed "s|__HOME__|$HOME|" "$REPO_ROOT/herdr/hunkdiff.toml" >"$hunkdiff_config"
   install_file "$hunkdiff_config" "$HUNKDIFF_CONFIG" 644
   rm -f "$hunkdiff_config"

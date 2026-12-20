@@ -1,4 +1,4 @@
-# herdr-workbench
+# herdr-workshop
 
 Config and glue for a terminal workbench, installed into `$HOME` by `install.sh`, plus the workshop plugin that takes tickets to reviewed draft PRs. Start with `README.md`, and for the docs, with `docs/index.md`: `docs/how-to/` holds the tasks, `docs/reference/` what to look up and `docs/explanation/` the design and research notes. A new page goes in one of those folders with its frontmatter and a line in that folder's `index.md`, and `./lint.sh` fails without them. This file holds repo conventions only: how work moves is set elsewhere (`docs/reference/workflow.md`, "Whose rules apply").
 

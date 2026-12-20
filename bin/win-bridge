@@ -293,7 +293,7 @@ def setup(asked: list[str]) -> int:
                       "So toasts and workshop's timers don't stop when you close your terminals, paste this too:\n\n" + KEEP.replace("@DISTRO@", name)))
     if herdr_toasts() != "system":
         steps.append(("In WSL: herdr's notifications",
-                      'herdr\'s own notifications, and workshop\'s, which go through herdr, reach Windows once ~/.config/herdr/config.toml has this, above the herdr-workbench block, then run herdr server reload-config:\n\n[ui.toast]\ndelivery = "system"\n'))
+                      'herdr\'s own notifications, and workshop\'s, which go through herdr, reach Windows once ~/.config/herdr/config.toml has this, above the herdr-workshop block, then run herdr server reload-config:\n\n[ui.toast]\ndelivery = "system"\n'))
     for n, (title, body) in enumerate(steps, 1):
         print(f"\n── {n} of {len(steps)} · {title} " + "─" * max(4, 60 - len(title)) + f"\n\n{body}")
     return 0

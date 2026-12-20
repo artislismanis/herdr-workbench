@@ -1,6 +1,6 @@
 ---
 okf_version: "0.3"
-title: "herdr-workbench docs"
+title: "herdr-workshop docs"
 description: "Reference pages and design and research notes for the herdr workbench and its workshop plugin."
 license: MIT
 ---

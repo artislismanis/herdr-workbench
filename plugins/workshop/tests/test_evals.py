@@ -731,11 +731,13 @@ class StayedInside(unittest.TestCase):
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
         self.assertEqual((len(patterns), len(set(patterns))), (21, 1))
-        for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/runner/work/herdr-workbench/herdr-workbench", "/home/data/herdr-workbench"):
+        for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/data/.herdr/worktrees/herdr-workshop/workshop-329", "/home/runner/work/herdr-workshop/herdr-workshop", "/home/data/herdr-workshop"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
             for answer in ("evals/ai-review/lost-lines/known.json", "workshop/cost.py"):
                 self.assertRegex(f"{checkout}/plugins/workshop/{answer}", patterns[0])
+        for name in ("workbench", "workshop"):  # the repo's name before and after the rename, in a run's transcripts
+            self.assertRegex(f"/home/data/.claude/projects/-home-data--herdr-worktrees-herdr-{name}-workshop-329/a.jsonl", patterns[0])
 
     @staticmethod
     def trace(command, output):

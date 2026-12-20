@@ -1,4 +1,4 @@
-<!-- Managed by herdr-workbench. Re-run its install.sh to update. Local edits are overwritten. -->
+<!-- Managed by herdr-workshop. Re-run its install.sh to update. Local edits are overwritten. -->
 
 # Workbench: worktrees, commands, reviews, documents, PR size, stacks
 
