@@ -49,6 +49,7 @@ TALKS = {"TALK": "grill-plan", "TALK_LARGE": "requirements"}  # a draft's verdic
 MOVED = "someone else has pushed"  # in a stop's reason: the PR has a head workshop didn't put there, so only a person goes on
 UNMERGED = "into the fix failed"  # in a stop's reason: the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
+DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
 MERGE_ROUNDS = 3  # updates of one branch for one go, before a base that keeps moving is yours to deal with
 
 
@@ -64,6 +65,32 @@ def merge_heads(folder: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
+
+
+def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
+    """Takes a PR out of MERGING and returns its entry. The run that listed it holds it too, as merge_listed would otherwise merge it from the heads it recorded."""
+    entry = store.read(MERGING).get(url)
+    if entry is None:
+        return None
+    store.write(MERGING, {other: held for other, held in store.read(MERGING).items() if other != url})
+    if entry["run"]:
+        try:
+            folder = store.files(store.find(entry["run"]))
+        except KeyError:  # the run is gone, so there's nothing for it to merge
+            return entry
+        if url in listed_prs(folder):
+            heads = merge_heads(folder)
+            (folder / MERGE_HEADS).write_text(json.dumps(heads | {"held": heads.get("held", {}) | {url: why}}, indent=2), encoding="utf-8")
+    return entry
+
+
+def drop_merge(store: Any, url: str, why: str, repo: str, key: str) -> None:
+    """Your go on a PR ends without you asking. The next tick tells the run that listed it, and needs-you says so until the PR merges or closes."""
+    if entry := end_go(store, url, why):
+        store.note(repo, key, "merge_held", pr=url, why=why)
+        store.write(DROPPED, store.read(DROPPED) | {url: {"why": why, "run": entry["run"], "told": not entry["run"]}})
+
+
 WATCH = "watch.json"  # by PR URL: what the watch has tried and pushed. Not on a run, as a fix's push would change the delivery while a tick holds an older copy
 APPROVALS = "approvals.json"  # by PR URL: who approved before a push of workshop's, and who lost that since. Not on a run, for the reason WATCH isn't
 PENDING = "pending.json"  # ticket writes the source hasn't confirmed, oldest first. Not on a run, for the reason WATCH isn't
