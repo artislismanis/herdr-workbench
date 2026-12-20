@@ -1738,6 +1738,16 @@ class AutoApprove(unittest.TestCase):
         self.assertEqual((self.logged("auto_approved"), len(self.tools.reviews), run.handed_at), ([], 1, 1000.0))
         self.assertIn("auto-approve: gh pr ready failed", self.logged("check_failed")[0]["reason"])
 
+    def test_a_secret_in_the_branch_stops_for_you(self):
+        self.tools.in_branch = ["app/config.py:3"]
+        self.deliver()
+        self.assert_stops_for_you()
+
+    def test_a_file_held_back_as_a_secret_stops_for_you(self):
+        self.tools.held = [".env.prod"]
+        self.deliver()
+        self.assert_stops_for_you()
+
     def test_a_handover_after_rework_stops_for_you(self):
         self.deliver(before=["rework"])
         self.assert_stops_for_you()
