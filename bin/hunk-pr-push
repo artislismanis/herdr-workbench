@@ -6,10 +6,12 @@
 # --no-approve takes approving off the table, and says why.
 # Exits 2 on a cancel, so a caller never counts it as posted.
 set -euo pipefail
+# shellcheck source=bin/herdr-lib.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/herdr-lib.sh"
 
 die() { printf 'hunk-pr-push: %s\n' "$*" >&2; exit 1; }
 
-as="" extra="" before="" blocked="" path="${HERDR_ACTIVE_PANE_ID:+$(herdr pane get "$HERDR_ACTIVE_PANE_ID" | jq -r .result.pane.cwd)}"
+as="" extra="" before="" blocked="" path=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --as) as="$2"; shift 2 ;;
@@ -19,20 +21,20 @@ while [ "$#" -gt 0 ]; do
     *) path="$1"; shift ;;
   esac
 done
-repo="$(git -C "${path:-$PWD}" rev-parse --show-toplevel)"
+if [ -z "$path" ] && [ -n "${HERDR_ACTIVE_PANE_ID:-}" ]; then
+  repo="$(pane_repo "$HERDR_ACTIVE_PANE_ID")"
+else
+  repo="$(git -C "${path:-$PWD}" rev-parse --show-toplevel)"
+fi
 cd "$repo"
 
-# Its warnings go to a file, so they never land in the JSON.
-said="$(mktemp)"
-if ! pr="$(gh pr view --json number,url,title,headRefOid,author,autoMergeRequest 2>"$said")"; then
-  pr="$(cat "$said")"
-  case "$pr" in
-    *"no pull requests found"*) die "no PR has branch '$(git branch --show-current)' as its head. Open the PR's own branch with prefix+shift+g, typing pr:<number>." ;;
-    *) die "couldn't read the PR: $pr" ;;
-  esac
-fi
-rm -f "$said"
-number="$(jq -r .number <<<"$pr")"
+rc=0
+pr_number url,title,headRefOid,author,autoMergeRequest || rc=$?
+case "$rc" in
+  0) ;;
+  2) die "no PR has branch '$(git branch --show-current)' as its head. Open the PR's own branch with prefix+shift+g, typing pr:<number>." ;;
+  *) die "couldn't read the PR: $pr_err" ;;
+esac
 head="$(jq -r .headRefOid <<<"$pr")"
 me="$(gh api user --jq .login)"
 

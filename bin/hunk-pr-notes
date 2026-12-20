@@ -3,6 +3,8 @@
 # Read-only towards GitHub. Re-running refreshes: earlier notes are replaced.
 # Usage: hunk-pr-notes [--quiet] [worktree]
 set -euo pipefail
+# shellcheck source=bin/herdr-lib.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/herdr-lib.sh"
 
 quiet=0
 if [ "${1:-}" = --quiet ]; then quiet=1; shift; fi
@@ -11,12 +13,13 @@ cd "$repo"
 
 # A branch with no PR is normal. Anything else (network, auth) must show, or
 # the review silently opens without its threads.
-if ! number="$(gh pr view --json number --jq .number 2>&1)"; then
-  case "$number" in
-    *"no pull requests found"*) [ "$quiet" = 1 ] || echo "No PR for this branch."; exit 0 ;;
-    *) printf "Couldn't read the PR's threads: %s\n" "$number"; exit 1 ;;
-  esac
-fi
+rc=0
+pr_number || rc=$?
+case "$rc" in
+  0) ;;
+  2) [ "$quiet" = 1 ] || echo "No PR for this branch."; exit 0 ;;
+  *) printf "Couldn't read the PR's threads: %s\n" "$pr_err"; exit 1 ;;
+esac
 
 # Files, not arguments: a PR's threads outgrow the kernel's limit on one argument.
 tmp="$(mktemp -d)"

@@ -4,6 +4,8 @@
 #   pane-at-end <pane>         moves <pane> to the right end of its row
 #   pane-at-end --last <pane>  prints the last pane in <pane>'s row, to split
 set -euo pipefail
+# shellcheck source=bin/herdr-lib.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/herdr-lib.sh"
 
 last=0
 [ "${1:-}" != --last ] || { last=1; shift; }
