@@ -21,7 +21,7 @@ from urllib.parse import quote
 from .engine_base import PENDING, STOPS
 from . import autoapprove, hidden, updates
 from .backlog import github_repo
-from .cost import NOTICE
+from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
 from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
