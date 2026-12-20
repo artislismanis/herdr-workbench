@@ -493,6 +493,13 @@ class StopOnMerge(OnAPr):
                 self.assertEqual(self.engine.advance(fix).landed, state.lower())
                 self.assertEqual(self.tools.pushes, 0)
 
+    def test_the_end_of_a_fix_puts_the_deliverys_own_token_back_in_the_shared_settings(self):
+        self.tools.read_token = "t"
+        self.start()
+        self.tools.kinds.clear()
+        self.ends("MERGED")
+        self.assertEqual((self.tools.kinds, json.loads(self.tools.local)["env"]), ([("keep", True)], {"GH_TOKEN": "read"}))
+
     def test_a_command_in_flight_is_stopped(self):
         run = self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True, commands={"qa": "make test"})
         (self.engine.store.files(run) / "fix-ci.md").write_text("VERDICT: FIXED\n")
@@ -1695,6 +1702,13 @@ class BlockedAtTrust(RetryRules):
         run = self.engine.retry(run)
         self.assertEqual((starts, run.status, run.step, self.tools.closed), ([["p1"]], "running", 0, ["p1"]))
         self.assertEqual((self.tools.started, run.phase, run.pane), ([run.agent], "prompted", "p2"))
+
+    def test_a_retry_replaces_a_pane_herdr_reports_at_work_while_blocked_at_the_trust_prompt(self):
+        run = self.blocked()
+        self.fixed()
+        self.tools.at_work.add(run.pane)
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, run.pane, self.tools.closed), ("running", "p2", ["p1"]))
 
     def test_a_retry_with_a_note_and_a_resume_close_it_too(self):
         for how in (lambda run: self.engine.retry(run, "go"), lambda run: self.engine.resume(run, person=True)):
