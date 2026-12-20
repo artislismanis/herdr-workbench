@@ -69,13 +69,20 @@ def outliers(data: dict[str, Any], _: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"source": "outliers", "weight": 1 - middle / cost[top], "finding": f"`{top}` cost ${cost[top]:.2f}, over {OUTLIER} times the median of ${middle:.2f}.", "action": f"Run `workshop explain {top}` and find the round that spent most. Decide if the ticket needed a split."}]
 
 
+SHADOW_KEYS = ("source", "judged", "agreement", "false_approvals", "missed_savings")
+
+
 def latest_export(root: Path) -> dict[str, Any]:
-    """The newest export, or nothing where there is none or it can't be read."""
+    """The newest export, or nothing where there is none, it can't be read or it has the wrong shape."""
     files = sorted((root / "shares").glob("stats-share-*.json"))
     try:
-        return json.loads(files[-1].read_text(encoding="utf-8")) if files else {}
+        export = json.loads(files[-1].read_text(encoding="utf-8")) if files else {}
     except (OSError, ValueError):
         return {}
+    rows = export.get("shadow", []) if isinstance(export, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) and all(key in row for key in SHADOW_KEYS) for row in rows):
+        return {}
+    return export
 
 
 def build(data: dict[str, Any], export: dict[str, Any]) -> list[dict[str, Any]]:
