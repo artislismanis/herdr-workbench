@@ -32,7 +32,7 @@ A workstream is one design and the PR-sized tickets or stack layers that build i
 | Home | Spans repos | Runs see entries at once | Who may write | Approval and secrets |
 |---|---|---|---|---|
 | Workshop's state folder, `workstreams/<repo>--<ticket>/` (recommended) | Yes, one folder for every repo on this machine | Yes | The engine, once the folder is on the deny list | Not reviewed. The engine checks each entry for secrets |
-| The parent ticket | Yes, by key | Yes, through the ticket source | Meant to be the engine only. The deny list refuses agents `gh issue comment`, `close` and `delete`, but not every way of writing to a ticket | What is published can be read by everyone on the tracker, so it needs your go and a secret check |
+| The parent ticket | Yes, by key | Yes, through the ticket source | Meant to be the engine only. The deny list refuses agents `gh issue comment`, `close`, `delete`, `create`, `new` and `edit`, but not every way of writing to a ticket | What is published can be read by everyone on the tracker, so it needs your go and a secret check |
 | `docs/designs/<epic>.md` in a repo | No, one repo holds it | No, an entry is on one branch until it merges | Any agent in its worktree | Reviewed in a PR, which suits `docs/explanation/memory.md`'s rule |
 | A Jira epic | Yes, across Jira projects, and GitHub has none | Yes | The engine | As the parent ticket |
 
