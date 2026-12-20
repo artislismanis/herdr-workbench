@@ -47,6 +47,18 @@ STOPPED = (
     ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying|The AI review needs your call"),
     ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
     ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
+    ("setup", r"Set git user|no prompt called|\S+ has gone, and \S+ with it|\S+ is checked out in|The worktree (may|still) hold|Putting the change's files back|\S+ is blocked at Claude Code's trust prompt|\S+ has changed since the last review"),
+    ("stack", r"The PR for \S+ below it|\S+ has commits of its own on|Moving onto"),
+    ("safety", r"\S+ committed what looks like a secret|\S+ adds or changes hooks|The hooks in|\S+ changed (lockfiles|tracked files)|\S+ left processes running|\S+ is read-only but changed|The agreed glossary and ADRs look like"),
+    ("commit refused", r"origin/\S+ isn't merged into|Merging the PR's head|Couldn't move|The agreed glossary and ADRs weren't written|The ticket's design has a glossary"),
+    ("push refused", r"Someone else pushed|The PR's head is|The PR is \S+, so workshop won't push|The worktree is on"),
+    ("report", r"\S+ finished without writing|\S+ gave no valid verdict|\S+ left (hidden tests|a report)|\S+ showed nothing:|\S+ has nothing to check|\S+ needs (branch|a title)|The line `OWNS:|PR \d+ and PR \d+ both own|A HANDOFF line|PR \d+'s size wasn't set|The report's glossary|\S+ is missing, so there is nothing to post|You approved proposal"),
+    ("proof", r"The proof's|A hidden test's run|The hidden tests go where|A finding's test run would write"),
+    ("step failed", r"\S+ failed\. |The fix after qa failed changed no files|\S+'s fixes failed twice"),
+    ("tool error", r"\S+ failed: |Attaching \S+ to \S+ failed|Publishing to .* failed|The failed checks couldn't be rerun"),
+    ("blocked", r"No tests could be written|The app couldn't be run"),
+    ("rejected", r"Rejected at "),
+    ("nothing to do", r"The agents changed nothing|\S+ has no new commits|This run works on a PR that exists|\S+ hasn't stopped"),
 )
 
 
