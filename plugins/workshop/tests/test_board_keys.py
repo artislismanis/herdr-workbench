@@ -324,6 +324,13 @@ class Keys(unittest.TestCase):
         self.assertTrue(self.press_u())
         self.tools.workshop.assert_called_once_with("update")
 
+    def test_q_waits_while_an_update_runs(self):
+        self.board.pending.append(("update",))
+        self.assertTrue(self.board.press(ord("q")))
+        self.assertIn("update is running", self.board.message)
+        self.board.pending.clear()
+        self.assertFalse(self.board.press(ord("q")))
+
     def test_the_footer_offers_u_only_when_behind(self):
         self.store.write("workshop-update.json", {"missing": ["Fix"]})
         self.assertIn("u update", self.board.footer().text)

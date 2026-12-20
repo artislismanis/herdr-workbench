@@ -91,11 +91,14 @@ class Updates(unittest.TestCase):
 
 
 INSTALL = """#!/bin/sh
+[ "$1" = "--check" ] && { [ -e "$LOG.drift" ] && exit 1; exit 0; }
+[ -e "$LOG.silent-install-$(git rev-parse --short HEAD)" ] && exit 1
 echo "install $(git rev-parse --short HEAD) $(git branch --show-current)" >> "$LOG"
 [ -e "$LOG.fail-install-$(git rev-parse --short HEAD)" ] && echo "boom" >&2 && exit 1
 exit 0
 """
 DOCTOR = """#!/bin/sh
+[ -e "$LOG.silent-doctor-$(git rev-parse --short HEAD)" ] && exit 1
 echo "doctor $(git rev-parse --short HEAD) $*" >> "$LOG"
 [ -e "$LOG.fail-doctor-$(git rev-parse --short HEAD)" ] && echo "FAIL thing: bad" && echo "ok   fine" && exit 1
 exit 0
@@ -303,10 +306,92 @@ class Update(unittest.TestCase):
         for command in commands:
             self.assertEqual([rule for rule in rules if fnmatch.fnmatchcase(command, rule)], [], command)
 
+    def interrupted(self, new):
+        real = updates.attempt
+
+        def attempt(argv, *rest):
+            if argv[-1].endswith("install.sh") and self.head(self.clone) == new:
+                raise KeyboardInterrupt
+            return real(argv, *rest)
+
+        with mock.patch("workshop.updates.attempt", attempt), self.assertRaises(KeyboardInterrupt):
+            self.update()
+
+    def test_an_update_cut_off_mid_install_is_picked_up_by_the_next_run(self):
+        self.merge("Second")
+        self.update()
+        new = self.merge("Third")
+        self.interrupted(new)
+        self.assertEqual(self.head(self.clone), new)
+        self.assertTrue(self.update().startswith(updates.INSTALLED))
+        self.assertEqual(self.lines()[-2:], [f"install {new[:7]} main", f"doctor {new[:7]} doctor --no-launch"])
+        self.assertIn("Nothing to update", self.update())
+
+    def test_a_going_back_that_fails_leaves_the_next_run_to_install_again(self):
+        self.merge("Second")
+        self.update()
+        new = self.merge("Third")
+        (self.root / f"log.fail-install-{new[:7]}").write_text("")
+        real = updates.git
+
+        def git(checkout, *argv):
+            if argv[0] == "reset":
+                raise ToolError("reset refused")
+            return real(checkout, *argv)
+
+        with mock.patch("workshop.updates.git", git), self.assertRaisesRegex(ToolError, "Going back .* failed too"):
+            self.update()
+        (self.root / f"log.fail-install-{new[:7]}").unlink()
+        self.assertTrue(self.update().startswith(updates.INSTALLED))
+
+    def test_a_copy_with_no_record_counts_as_installed_only_where_install_check_passes(self):
+        new = self.merge()
+        self.git(self.clone, "pull", "-q", "--ff-only")
+        (self.root / "log.drift").write_text("")
+        self.assertEqual(self.head(self.clone), new)
+        self.assertTrue(self.update().startswith(updates.INSTALLED))
+        (self.root / "log.drift").unlink()
+        self.store.write(updates.INSTALLED_STATE, {})
+        self.assertIn("Nothing to update", self.update())
+
+    def test_a_silent_failure_of_the_install_the_doctor_or_the_reinstall_is_a_failure(self):
+        new = self.merge()
+        (self.root / f"log.silent-install-{new[:7]}").write_text("")
+        with self.assertRaisesRegex(ToolError, f"install of {new[:7]} failed: install.sh exited 1.*Went back"):
+            self.update()
+        (self.root / f"log.silent-install-{new[:7]}").unlink()
+        (self.root / f"log.silent-doctor-{new[:7]}").write_text("")
+        with self.assertRaisesRegex(ToolError, f"doctor failed on {new[:7]}: workshop exited 1.*Went back"):
+            self.update()
+        (self.root / f"log.silent-install-{self.first[:7]}").write_text("")
+        with self.assertRaisesRegex(ToolError, f"{self.first[:7]} installed nothing either: install.sh exited 1"):
+            self.update()
+
     def test_tick_sample_and_advance_never_run_an_update(self):
         source = Path(cli.__file__).read_text()
         self.assertEqual(source.count("updates.update("), 1)
         self.assertEqual(source.count("run_update("), 2)
+
+
+class CodeMoved(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_a_command_that_waited_for_the_lock_stops_once_the_code_changed(self):
+        done = []
+        with mock.patch("workshop.launch.STARTED", "old"), mock.patch("workshop.launch.code_commit", return_value="new"):
+            self.assertFalse(cli.locked(self.root, lambda: done.append(1)))
+            with self.assertRaisesRegex(ToolError, "updated while this waited"):
+                cli.waited(self.root, lambda: done.append(1))
+        self.assertEqual(done, [])
+
+    def test_an_update_that_went_back_leaves_the_code_as_it_was_so_the_command_runs(self):
+        done = []
+        with mock.patch("workshop.launch.STARTED", "old"), mock.patch("workshop.launch.code_commit", return_value="old"):
+            self.assertTrue(cli.locked(self.root, lambda: done.append(1)))
+        self.assertEqual(done, [1])
 
 
 if __name__ == "__main__":

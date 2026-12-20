@@ -460,6 +460,10 @@ class Board:
             self.filter = ""
         elif key == ord("q"):
             if not self.open and not self.viewing:
+                with self.sending:
+                    if ("update",) in self.pending:
+                        self.say("An update is running. Quit once it has finished.")
+                        return True
                 return False
             self.back()
         elif key == ord("e"):

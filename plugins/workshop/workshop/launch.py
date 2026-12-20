@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import tomllib
@@ -518,7 +519,19 @@ def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
 def save_skipped(skipped: dict[str, str]) -> None:
     (state_root() / "skipped.json").write_text(json.dumps(skipped, indent=2), encoding="utf-8")
 
+CODE = Path(__file__).resolve().parents[3]
+MOVED = "Workshop was updated while this waited, so it did nothing. Run it again."
+
+
+def code_commit() -> str:
+    return subprocess.run(["git", "-C", str(CODE), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+STARTED = code_commit()
+
+
 def locked(root: Path, work: Callable[[], None], patience: float = 0) -> bool:
+    """False where the lock stayed busy, and where the code on disk changed since this started: a tick or an update ran meanwhile, and the next run picks the work up with the new code."""
     deadline = time.monotonic() + patience
     with (root / "lock").open("w") as lock:
         while True:
@@ -529,6 +542,8 @@ def locked(root: Path, work: Callable[[], None], patience: float = 0) -> bool:
                 if time.monotonic() >= deadline:
                     return False  # another tick has this; the next one catches up
                 time.sleep(0.2)
+        if code_commit() != STARTED:
+            return False
         work()
         return True
 
@@ -536,6 +551,8 @@ def waited(root: Path, work: Callable[[], None]) -> None:
     """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up."""
     if locked(root, work):
         return
+    if code_commit() != STARTED:
+        raise ToolError(MOVED)
     print("Workshop is busy. This runs as soon as it's free.", file=sys.stderr, flush=True)
     if not locked(root, work, PATIENCE):
-        raise ToolError(f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")
+        raise ToolError(MOVED if code_commit() != STARTED else f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")
