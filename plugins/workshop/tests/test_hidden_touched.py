@@ -198,7 +198,7 @@ class Flagged(Written):
     def test_a_pipeline_without_the_step_is_never_scanned(self):
         self.tools.hidden_calls = ["Bash: x"]
         run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["tasks", "implement"]}, "x")), self.source)
-        self.finish_agent(run, "ws-de-1", "tasks", TASKS + "VERDICT: READY\n")
+        self.finish_agent(run, "ws-fd420d-de-1", "tasks", TASKS + "VERDICT: READY\n")
         self.assertEqual(self.events(), [])
 
     def test_the_handover_and_the_card_say_so_from_the_event_alone(self):

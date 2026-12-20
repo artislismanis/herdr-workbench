@@ -1347,7 +1347,7 @@ class Review(Case):
     def finished(self):
         run = self.to_verify()
         (self.kept() / "notes.json").write_text('[{"file": "a.py", "line": 2, "note": "Look"}, {"file": "b.py", "line": 9, "note": "Elsewhere"}]', encoding="utf-8")
-        return self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        return self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
 
     def test_notes_land_in_hunk_and_the_rest_are_listed(self):
         text = self.engine.review(self.finished())
@@ -1424,17 +1424,17 @@ class Review(Case):
 class Rework(Case):
     def test_changes_needed_goes_back_with_the_fix_prompt_and_a_new_verifier(self):
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual(run.current["id"], "implement")
         self.assertIn("asked for changes", self.tools.prompts[-1][1])
         run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertIn("ws-de-1-ai-review-2", self.tools.started)
+        self.assertIn("ws-fd420d-de-1-ai-review-2", self.tools.started)
         self.assertEqual(run.current["id"], "ai-review")
         self.assertIn("CHANGES_NEEDED", (self.kept() / "ai-review-1.md").read_text(encoding="utf-8"))
 
     def test_each_round_is_costed_and_the_ticket_gets_the_summary(self):
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertIn("Cost (API-equivalent USD)", self.engine.explain(run))
         spent = [e["step"] for e in self.engine.store.events(run) if e["type"] == "spent"]
         self.assertEqual(spent, ["tasks", "implement", "ai-review"])
@@ -1450,14 +1450,14 @@ class Rework(Case):
         pipeline = {"name": "x", "steps": [{"id": "spec", "kind": "agent", "prompt": "tasks.md", "output": "spec.md", "publish": "ticket"}, {"id": "open-pr", "kind": "draft_pr"}]}
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         (self.kept() / "spec.md").write_text("The design.", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         self.engine.advance(run)
         self.assertIn("[ai] The design.", self.source.reports)
 
     def asked(self):
         run = self.start()
         (self.kept() / "ask.md").write_text("Which API?", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
     def test_a_question_blocks_the_ticket_and_my_comment_answers_it(self):
@@ -1506,12 +1506,12 @@ class Rework(Case):
         run = self.to_verify()
         self.assertEqual(self.source.moves, ["working"])
         self.source.move = mock.Mock(side_effect=ToolError("no such label"))
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
 
     def test_the_ticket_follows_the_prs_review(self):
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         cases = (("OPEN", True, "", "working"), ("OPEN", False, "", "review"), ("OPEN", False, "CHANGES_REQUESTED", "review"), ("OPEN", False, "APPROVED", "approved"), ("MERGED", False, "APPROVED", "merged"))
         for state, draft, decision, stage in cases:
             self.tools.pr = {"state": state, "isDraft": draft, "reviewDecision": decision, "headRefOid": "one"}
@@ -1521,7 +1521,7 @@ class Rework(Case):
 
     def test_a_stage_moves_the_ticket_once_and_a_closed_pr_leaves_it(self):
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         moved = len(self.source.moves)
         self.tools.pr = {"state": "OPEN", "isDraft": True, "reviewDecision": "", "headRefOid": "one"}
         self.engine.land(run)
@@ -1533,20 +1533,20 @@ class Rework(Case):
     def test_rework_stops_at_the_limit(self):
         run = self.to_verify()
         for attempt in (1, 2):
-            run = self.finish_agent(run, f"ws-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+            run = self.finish_agent(run, f"ws-fd420d-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
             run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-3", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-3", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual(run.status, "parked")
         self.assertIn("after 2 rounds", run.reason)
 
 class SelfReview(Case):
     def to_draft(self):
         run = self.to_verify()
-        return self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        return self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
 
     def test_the_run_agent_is_briefed_to_answer_your_self_review(self):
         run = self.to_draft()
-        self.assertEqual(self.tools.prompts[-1][0], "ws-de-1")
+        self.assertEqual(self.tools.prompts[-1][0], "ws-fd420d-de-1")
         self.assertIn("rework.md", self.tools.prompts[-1][1])
         self.assertEqual(self.tools.pointed[-1], run.pane)
         self.assertEqual(self.tools.titles[run.pane], "self-review: talk here")
@@ -1555,11 +1555,11 @@ class SelfReview(Case):
         pipeline = to_draft()
         pipeline["steps"][0]["model"] = "opus"
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
-        self.tools.statuses["ws-de-1"] = "gone"
-        self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(self.tools.models["ws-de-1"], "opus")
+        self.tools.statuses["ws-fd420d-de-1"] = "gone"
+        self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(self.tools.models["ws-fd420d-de-1"], "opus")
 
     def test_the_agreed_plan_is_built_checked_and_reviewed_again(self):
         run = self.to_draft()
@@ -1571,7 +1571,7 @@ class SelfReview(Case):
         self.assertIn("rework-plan.md", self.tools.prompts[-1][1])
         self.assertFalse((self.kept() / "rework.md").exists())
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
         self.assertTrue(self.tools.reloads[-1])
 
@@ -1604,9 +1604,9 @@ class SelfReview(Case):
         (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
         run = self.engine.rework(run)
         run = self.finish_agent(run, run.step_agent, "implement")
-        self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         told = self.tools.prompts[-1]
-        self.assertEqual(told[0], "ws-de-1")
+        self.assertEqual(told[0], "ws-fd420d-de-1")
         self.assertIn("Rework round 1 has landed: implement done, qa SKIPPED, ai-review PASS, open-pr done.", told[1])
         self.assertIn(f"`{self.kept() / 'implement.md'}`", told[1])
         self.assertIn(run.pr, told[1])
@@ -1616,9 +1616,9 @@ class SelfReview(Case):
         (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
         run = self.engine.rework(run)
         run = self.finish_agent(run, run.step_agent, "implement")
-        self.tools.statuses["ws-de-1"] = "gone"
-        self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(self.tools.prompts[-1][0], "ws-de-1")
+        self.tools.statuses["ws-fd420d-de-1"] = "gone"
+        self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual(self.tools.prompts[-1][0], "ws-fd420d-de-1")
         self.assertNotIn("Rework round", self.tools.prompts[-1][1])
 
     def test_a_plan_on_an_open_pr_turns_it_back_to_a_draft_and_builds(self):
@@ -1646,14 +1646,14 @@ class Hunk(Case):
     def test_a_closed_step_pane_hands_hunk_back_to_the_run_agent(self):
         self.tools.split = lambda pane, work: "w1:p9"
         run = self.to_verify()
-        self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertIn("w1:p9", self.tools.closed)
         self.assertEqual(self.tools.pointed[0], run.pane)
 
     def test_a_stopped_run_says_where_to_answer(self):
         run = self.start()
         (self.kept() / "ask.md").write_text("Which profile?", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")
         self.assertEqual(self.tools.titles[run.pane], "answer on the board: a on Now")

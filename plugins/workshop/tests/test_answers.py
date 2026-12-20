@@ -32,7 +32,7 @@ class Recording(Case):
     def asked(self):
         run = self.start()
         (self.kept() / "ask.md").write_text("Ask: Which API?", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
     def parked(self):
@@ -40,7 +40,7 @@ class Recording(Case):
 
     def gate(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
-        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def said(self):
         return [(e["act"], e["answer"]) for e in answers.entries(self.engine.store)]

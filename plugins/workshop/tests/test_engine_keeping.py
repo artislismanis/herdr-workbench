@@ -955,9 +955,9 @@ class TicketCi(Case):
 
     def at_ci(self, commands=None):
         run = self.start(commands)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
         return run
 
@@ -975,7 +975,7 @@ class TicketCi(Case):
         self.tools.ci = self.RED
         run = self.later(run)
         self.assertEqual(run.current["id"], "implement")
-        return self.finish_agent(run, run.step_agent or "ws-de-1", "implement", says)
+        return self.finish_agent(run, run.step_agent or "ws-fd420d-de-1", "implement", says)
 
     def at_ci_on_one_tree(self):
         self.tools.tree = "same"
@@ -986,7 +986,7 @@ class TicketCi(Case):
 
     def test_a_ci_rerun_with_no_change_skips_the_second_review(self):
         run = self.red_then_fixed(self.at_ci_on_one_tree())
-        self.assertEqual(self.reviews_started(), ["ws-de-1-ai-review-1"])
+        self.assertEqual(self.reviews_started(), ["ws-fd420d-de-1-ai-review-1"])
         self.assertEqual(run.current["id"], "ci")
         skipped = [e for e in self.engine.store.events(run) if e["type"] == "review_skipped"]
         self.assertEqual([(e["step"], e["head"]) for e in skipped], [("ai-review", "one")])
@@ -996,13 +996,13 @@ class TicketCi(Case):
         run = self.at_ci_on_one_tree()
         self.tools.tree = "other"
         run = self.red_then_fixed(run, "VERDICT: FIXED\n")
-        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-2"))
+        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-fd420d-de-1-ai-review-2"))
 
     def test_a_head_that_left_the_branch_runs_the_review_again(self):
         run = self.at_ci_on_one_tree()
         self.tools.ancestor = False
         run = self.red_then_fixed(run)
-        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-2"))
+        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-fd420d-de-1-ai-review-2"))
 
     def at_ci_with_pr_text(self):
         env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")})  # the shipped pipeline, not yours
@@ -1010,11 +1010,11 @@ class TicketCi(Case):
         self.addCleanup(env.stop)
         self.tools.tree = "same"
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("ci", "pr-text"), self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\nWhy.\n\n## How to revert\n\nRevert the squash commit.", encoding="utf-8")
-        run = self.finish_agent(run, "ws-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
         return run
 
@@ -1022,7 +1022,7 @@ class TicketCi(Case):
         run = self.at_ci_with_pr_text()
         text = (self.kept() / "pr.md").read_bytes()
         run = self.red_then_fixed(run)
-        self.assertEqual([a for a, _ in self.tools.prompts if "ai-review" in a or "pr-text" in a], ["ws-de-1-ai-review-1", "ws-de-1-pr-text-1"])
+        self.assertEqual([a for a, _ in self.tools.prompts if "ai-review" in a or "pr-text" in a], ["ws-fd420d-de-1-ai-review-1", "ws-fd420d-de-1-pr-text-1"])
         events = self.engine.store.events(run)
         self.assertEqual([(e["step"], e["head"]) for e in events if e["type"] == "review_skipped"], [("ai-review", "one"), ("pr-text", "one")])
         done = [e for e in events if e["type"] == "step" and e["step"] == "pr-text" and e["state"] == "done"]
@@ -1035,9 +1035,9 @@ class TicketCi(Case):
         run = self.at_ci_with_pr_text()
         self.tools.tree = "other"
         run = self.red_then_fixed(run, "VERDICT: FIXED\n")
-        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-2"))
+        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-fd420d-de-1-ai-review-2"))
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
-        self.assertEqual((run.current["id"], run.step_agent), ("pr-text", "ws-de-1-pr-text-2"))
+        self.assertEqual((run.current["id"], run.step_agent), ("pr-text", "ws-fd420d-de-1-pr-text-2"))
 
     def test_a_later_verdict_that_is_not_a_pass_forgets_the_pass(self):
         for verdict in ("CHANGES_NEEDED", "NEEDS_YOU"):
@@ -1046,21 +1046,21 @@ class TicketCi(Case):
                 run = self.at_ci_on_one_tree()
                 self.tools.tree = "other"
                 run = self.red_then_fixed(run, "VERDICT: FIXED\n")
-                self.assertEqual(run.step_agent, "ws-de-1-ai-review-2")
+                self.assertEqual(run.step_agent, "ws-fd420d-de-1-ai-review-2")
                 run = self.finish_agent(run, run.step_agent, "ai-review", f"VERDICT: {verdict}\n")
                 self.assertNotIn("ai-review", run.passed)
                 if verdict == "CHANGES_NEEDED":
                     self.assertEqual(run.current["id"], "implement")
                     self.tools.tree = "same"  # the very files the first PASS was on
-                    run = self.finish_agent(run, run.step_agent or "ws-de-1", "implement")
-                    self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-3"))
+                    run = self.finish_agent(run, run.step_agent or "ws-fd420d-de-1", "implement")
+                    self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-fd420d-de-1-ai-review-3"))
 
     def test_a_retry_runs_the_review_again(self):
         run = self.at_ci_on_one_tree()
         run.step, run.phase = run.index_of("ai-review"), ""
         run.status, run.reason = "parked", "stopped"
         run = self.engine.retry(run)
-        self.assertEqual((run.passed, run.current["id"], run.step_agent), ({}, "ai-review", "ws-de-1-ai-review-2"))
+        self.assertEqual((run.passed, run.current["id"], run.step_agent), ({}, "ai-review", "ws-fd420d-de-1-ai-review-2"))
 
     def test_a_run_on_a_pr_never_skips_a_review(self):
         run = self.at_ci_on_one_tree()
@@ -1132,7 +1132,7 @@ class TicketCi(Case):
             self.assertEqual(run.current["id"], "implement")
             self.assertIn("CI is failing on", self.tools.prompts[-1][1])
             run = self.finish_agent(run, run.step_agent, "implement")
-            run = self.finish_agent(run, f"ws-de-1-ai-review-{attempt}", "ai-review", "VERDICT: PASS\n")
+            run = self.finish_agent(run, f"ws-fd420d-de-1-ai-review-{attempt}", "ai-review", "VERDICT: PASS\n")
         run = self.later(run)
         self.assertEqual(run.status, "parked")
         self.assertIn("ci still says FAILED after 2 rounds", run.reason)
@@ -1145,9 +1145,9 @@ class TicketCopilot(Case):
 
     def at_copilot(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("copilot"), self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.current["id"], run.phase, self.tools.copilot_asked), ("copilot", "asked", 1))
         return run
 
@@ -1168,7 +1168,7 @@ class TicketCopilot(Case):
         self.assertIn("This drops the last row.", (self.kept() / "copilot.md").read_text(encoding="utf-8"))
         (self.kept() / "copilot-replies.json").write_text(json.dumps([{"thread": "T1", "reply": "Fixed: the loop keeps the last row."}]))
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
         self.assertEqual(self.tools.answered_threads, {"T1": (11, "[ai] Fixed: the loop keeps the last row.")})
         self.assertEqual(self.tools.copilot_asked, 1)
@@ -1177,7 +1177,7 @@ class TicketCopilot(Case):
         run = self.reviewed(self.at_copilot(), self.THREAD)
         (self.kept() / "copilot-replies.json").write_text("[]")
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "parked")
         self.assertIn("`a.py:3`", run.reason)
         self.assertTrue((self.kept() / "copilot-replies-posted.json").exists())
@@ -1185,9 +1185,9 @@ class TicketCopilot(Case):
     def test_a_repo_without_copilot_stops_at_once(self):
         self.tools.copilot_on = False
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("copilot"), self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "parked")
         self.assertIn("Copilot isn't on for this repo", run.reason)
 
@@ -1206,8 +1206,8 @@ class RulePatterns(unittest.TestCase):
     def test_each_rule_takes_its_own_stop_and_no_other(self):
         gh = "ci failed: gh pr failed: "
         taken = {
-            "Agent ws-de-1 has gone, so tasks didn't finish.": rules.GONE,
-            "ai-review ran past its time limit. Look at agent ws-de-1-ai-review-1.": rules.TIME,
+            "Agent ws-fd420d-de-1 has gone, so tasks didn't finish.": rules.GONE,
+            "ai-review ran past its time limit. Look at agent ws-fd420d-de-1-ai-review-1.": rules.TIME,
             "qa ran past its time limit. See /runs/qa.md.": rules.TIME,
             "Copilot hasn't reviewed the draft after 20 minutes. Retry asks it again.": rules.COPILOT,
             "CI hasn't finished after 60 minutes.": rules.CI,
@@ -1218,7 +1218,7 @@ class RulePatterns(unittest.TestCase):
             gh + "read: connection reset by peer": rules.GITHUB,
             gh + "dial tcp: i/o timeout": rules.GITHUB,
             gh + "net/http: TLS handshake timeout": rules.GITHUB,
-            "Agent ws-de-1 showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: x": rules.QUIET,
+            "Agent ws-fd420d-de-1 showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: x": rules.QUIET,
             "tasks finished without writing tasks.md, as its last turn ended on a passing API error: Request timed out.": rules.API,
         }
         for reason, rule in taken.items():
@@ -1226,8 +1226,8 @@ class RulePatterns(unittest.TestCase):
         left = (
             "qa ran past its time limit and changed files, which would land in the PR. See qa.md.",
             "qa ran past its time limit, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
-            "Agent ws-de-1 is waiting for an answer in its pane: qa ran past its time limit. Agent x has gone, so",
-            "Agent ws-de-1 is waiting for an answer in its pane: Agent x showed nothing new for 20 minutes",
+            "Agent ws-fd420d-de-1 is waiting for an answer in its pane: qa ran past its time limit. Agent x has gone, so",
+            "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Agent x showed nothing new for 20 minutes",
             "ai-review passed its deadline of 90 minutes, twice its time limit. It had said working for 90 minutes.",
             "No checks ran on the fix.",
             "Copilot left 2 threads. See copilot.md.",
@@ -1280,7 +1280,7 @@ class RetryRules(Case):
     def test_a_busy_pane_is_tried_again(self):
         waited = self.waits(1)
         run = self.start()
-        self.assertEqual((run.status, run.phase, self.tools.started, waited), ("running", "prompted", ["ws-de-1"], [5]))
+        self.assertEqual((run.status, run.phase, self.tools.started, waited), ("running", "prompted", ["ws-fd420d-de-1"], [5]))
         self.assertEqual((self.tools.notes, self.source.moves.count("blocked")), ([], 0))
         [retried] = self.ruled()
         self.assertEqual((retried["rule"], retried["step"], retried["until"]), (rules.BUSY, "tasks", self.now + 5))
@@ -1301,7 +1301,7 @@ class RetryRules(Case):
         self.tools.lost = {run.pane}
         run = self.gone(run)
         self.taken(run, rules.GONE, before)
-        self.assertEqual((run.phase, self.tools.started, run.pane), ("prompted", ["ws-de-1", "ws-de-1"], "p1"))
+        self.assertEqual((run.phase, self.tools.started, run.pane), ("prompted", ["ws-fd420d-de-1", "ws-fd420d-de-1"], "p1"))
         self.parks(self.gone(run), "has gone")
         self.assertEqual(len(self.ruled()), 1)
 
@@ -1317,7 +1317,7 @@ class RetryRules(Case):
                 self.parks(self.gone(run), "has gone")
 
     def test_each_step_gets_its_own_go(self):
-        run = self.finish_agent(self.gone(self.start()), "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(self.gone(self.start()), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(self.gone(run).status, "running")
 
     LOST = "API Error: Connection lost mid-response. The response above may be incomplete."
@@ -1336,7 +1336,7 @@ class RetryRules(Case):
         run = self.later(run, 60)
         self.assertEqual((run.phase, len(self.tools.prompts)), ("prompted", 2))
         self.tools.api_failed = ("", False)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(run.current["id"], "implement")
         self.assertEqual([e["step"] for e in self.engine.store.history() if e["type"] == "spent"], ["tasks", "tasks"])
 
@@ -1351,7 +1351,7 @@ class RetryRules(Case):
         closed = len(self.tools.closed)
         self.tools.api_failed = (self.LOST, True)
         run = self.later(self.ends_turn(run), 60)
-        self.assertEqual((run.status, run.phase, run.step_agent, len(self.tools.closed)), ("running", "prompted", "ws-de-1-ai-review-2", closed + 1))
+        self.assertEqual((run.status, run.phase, run.step_agent, len(self.tools.closed)), ("running", "prompted", "ws-fd420d-de-1-ai-review-2", closed + 1))
         self.assertEqual([e["rule"] for e in self.ruled()], ["API error"])
 
     def test_a_usage_limit_is_not_retried(self):
@@ -1381,8 +1381,8 @@ class RetryRules(Case):
         self.assertEqual((run.ruled, self.ruled()), ({}, []))
 
     def reviewing(self):
-        run = self.finish_agent(self.to_verify(), "ws-de-1", "unused")
-        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-de-1-ai-review-1"))
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1", "unused")
+        self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-fd420d-de-1-ai-review-1"))
         return run
 
     def test_a_fresh_agent_past_its_time_is_replaced_once(self):
@@ -1390,7 +1390,7 @@ class RetryRules(Case):
         before, closed = self.heard(), len(self.tools.closed)
         run = self.later(run, STEP_TIMEOUT + 1)
         self.taken(run, rules.TIME, before)
-        self.assertEqual((run.phase, run.step_agent, len(self.tools.closed)), ("prompted", "ws-de-1-ai-review-2", closed + 1))
+        self.assertEqual((run.phase, run.step_agent, len(self.tools.closed)), ("prompted", "ws-fd420d-de-1-ai-review-2", closed + 1))
         self.parks(self.later(run, STEP_TIMEOUT + 1), "time limit")
 
     def test_an_agent_past_its_time_that_may_have_work_to_lose_parks_first_time(self):
@@ -1405,7 +1405,7 @@ class RetryRules(Case):
         for how in ("gone", "past its time limit", "cut off by an API error"):
             with self.subTest(how):
                 self.setUp()
-                run = self.finish_agent(self.reviewing(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+                run = self.finish_agent(self.reviewing(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
                 first = self.tools.prompts[-1][1]
                 if how == "cut off by an API error":
                     self.tools.api_failed = (self.LOST, True)
@@ -1413,22 +1413,22 @@ class RetryRules(Case):
                 else:
                     run = self.gone(run) if how == "gone" else self.later(run, STEP_TIMEOUT + 1)
                 agent, again = self.tools.prompts[-1]
-                self.assertEqual((run.status, agent, len(self.ruled())), ("running", "ws-de-1-implement-3", 1))
+                self.assertEqual((run.status, agent, len(self.ruled())), ("running", "ws-fd420d-de-1-implement-3", 1))
                 self.assertEqual(again.replace("implement-3.md`", "implement-2.md`"), first)  # only the prompt's own name moves on
                 for words in (str(self.kept() / "ai-review.md"), str(self.kept() / "implement-1.md")):
                     self.assertIn(words, again)
 
     def test_a_restarted_step_starts_from_what_its_gone_agent_wrote(self):
-        run = self.finish_agent(self.reviewing(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(self.reviewing(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         (self.kept() / "implement.md").write_text("Half done.", encoding="utf-8")
         self.gone(run)
         self.assertIn(str(self.kept() / "implement-2.md"), self.tools.prompts[-1][1])
         self.assertEqual((self.kept() / "implement-2.md").read_text(encoding="utf-8"), "Half done.")
 
     def test_a_rule_that_fails_partway_leaves_the_earlier_report_aside(self):
-        run = self.finish_agent(self.reviewing(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(self.reviewing(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual(run.step_agent, "ws-de-1-ai-review-2")
+        self.assertEqual(run.step_agent, "ws-fd420d-de-1-ai-review-2")
         self.tools.lost = {run.pane}
         self.tools.linked = mock.Mock(side_effect=ToolError("herdr worktree failed"))
         self.parks(self.gone(run), "has gone")
@@ -1461,24 +1461,24 @@ class RetryRules(Case):
         pending, red = [{"name": "test", "state": "QUEUED", "link": ""}], [{"name": "test", "state": "FAILURE", "link": ""}]
         self.tools.ci = pending
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         run = self.later(run, 11 * 60)
         self.tools.ci = red
         run = self.later(run, 60)
         self.assertEqual(run.current["id"], "implement")
         self.tools.ci = pending
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.current["id"], run.phase), ("ci", "pushed"))
         self.parks(self.later(run, 11 * 60), "CI hasn't finished after 10 minutes")
 
     def at(self, step):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(step), self.source, commands={"ci": "start"})
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
-        return self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        return self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
 
     def test_copilot_is_asked_again_after_ten_minutes_once(self):
         run, before = self.at("copilot"), self.heard()
@@ -1512,7 +1512,7 @@ class RetryRules(Case):
         self.tools.find_pr = mock.Mock(side_effect=[down, down])
         run = self.to_verify()
         before = self.heard()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.taken(run, rules.GITHUB, before)
         run = self.later(run, 299)
         self.assertEqual(self.tools.find_pr.call_count, 1)
@@ -1535,11 +1535,11 @@ class RetryRules(Case):
         (self.kept() / "copilot-replies.json").write_text(json.dumps([{"thread": "T1", "reply": "Fixed."}]))
         self.tools.answer_thread = mock.Mock(side_effect=down)
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.parks(run, "copilot failed: gh api failed")
         self.setUp()
         self.tools.spent = mock.Mock(side_effect=ToolError("gh api failed: HTTP 502"))  # any call from an agent step
-        self.parks(self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n"), "tasks failed: gh api")
+        self.parks(self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n"), "tasks failed: gh api")
 
     QUIET = 20 * 60 + 1
 
@@ -1552,9 +1552,9 @@ class RetryRules(Case):
         run, before = self.frozen(self.start()), self.heard()
         run = self.later(run, self.QUIET)
         self.taken(run, rules.QUIET, before)
-        self.assertEqual((run.phase, self.tools.started, [n[:2] for n in self.tools.nudges]), ("prompted", ["ws-de-1"], [("ws-de-1", run.pane)]))
+        self.assertEqual((run.phase, self.tools.started, [n[:2] for n in self.tools.nudges]), ("prompted", ["ws-fd420d-de-1"], [("ws-fd420d-de-1", run.pane)]))
         run = self.later(run, self.QUIET)
-        self.parks(run, "Agent ws-de-1 showed nothing new for 20 minutes")
+        self.parks(run, "Agent ws-fd420d-de-1 showed nothing new for 20 minutes")
         self.assertIn("Its pane: ✻ Thinking… (32m 10s)", run.reason)
         self.assertEqual(len(self.tools.nudges), 1)
 
@@ -1577,7 +1577,7 @@ class RetryRules(Case):
 
     def test_an_agent_waiting_on_its_own_background_work_isnt_quiet(self):
         run = self.frozen(self.start())
-        self.tools.statuses["ws-de-1"], self.tools.pending = "idle", {"task"}
+        self.tools.statuses["ws-fd420d-de-1"], self.tools.pending = "idle", {"task"}
         run = self.later(run, self.QUIET)
         self.assertEqual((run.status, self.tools.nudges), ("running", []))
 
@@ -1585,7 +1585,7 @@ class RetryRules(Case):
         talk = {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}
         run = self.frozen(self.engine.start("repo", "DE-1", self.root, "main", talk, self.source))
         run = self.later(run, self.QUIET)
-        self.assertEqual((run.status, [n[0] for n in self.tools.nudges]), ("running", ["ws-de-1"]))
+        self.assertEqual((run.status, [n[0] for n in self.tools.nudges]), ("running", ["ws-fd420d-de-1"]))
         self.assertNotIn("report", self.tools.nudges[0][2])  # in a talk, the report ends it, which needs your yes
 
     def test_quiet_minutes_comes_from_the_config(self):
@@ -1597,14 +1597,14 @@ class RetryRules(Case):
 
     def test_a_pane_at_a_prompt_stops_after_prompt_minutes(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
+        self.tools.statuses["ws-fd420d-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
         self.assertEqual(self.later(run, 0).status, "running")
         run = self.later(run, self.PROMPT)
-        self.assertEqual((run.status, run.reason), ("parked", "Agent ws-de-1 is waiting for an answer in its pane: Allow edit? | 1. Yes 2. No. It had said blocked for 10 minutes."))
+        self.assertEqual((run.status, run.reason), ("parked", "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Allow edit? | 1. Yes 2. No. It had said blocked for 10 minutes."))
 
     def test_a_blocked_pane_that_still_moves_isnt_at_a_prompt(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"] = "blocked"
+        self.tools.statuses["ws-fd420d-de-1"] = "blocked"
         for second in range(4):
             self.tools.panes[run.pane] = f"({second}s)"
             run = self.later(run, 5 * 60)
@@ -1613,25 +1613,25 @@ class RetryRules(Case):
     def test_prompt_minutes_comes_from_the_config(self):
         self.engine.prompt_minutes = 2
         run = self.start()
-        self.tools.statuses["ws-de-1"] = "blocked"
+        self.tools.statuses["ws-fd420d-de-1"] = "blocked"
         self.assertEqual(self.later(self.later(run, 0), 2 * 60 + 1).status, "parked")
 
     def test_unknown_is_never_done(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"] = "unknown"
+        self.tools.statuses["ws-fd420d-de-1"] = "unknown"
         self.assertEqual((self.later(run, 60).status, run.current["id"]), ("running", "tasks"))
         (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n", encoding="utf-8")
         self.assertEqual(self.later(run, 60).current["id"], "implement")
 
     def test_unknown_with_a_question_asks_it(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"] = "unknown"
+        self.tools.statuses["ws-fd420d-de-1"] = "unknown"
         (self.kept() / "ask.md").write_text("Which one?", encoding="utf-8")
         self.assertEqual(self.later(run, 60).status, "waiting")
 
     def test_a_wedged_step_stops_at_its_deadline_with_the_pane_tail(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"], self.tools.panes[run.pane] = "unknown", "line one\n\n⎿  Running tests…"
+        self.tools.statuses["ws-fd420d-de-1"], self.tools.panes[run.pane] = "unknown", "line one\n\n⎿  Running tests…"
         run = self.later(run, 60)
         run = self.later(run, 2 * STEP_TIMEOUT)
         self.parks(run, "tasks passed its deadline of 90 minutes, twice its time limit.")
@@ -1650,11 +1650,11 @@ class RetryRules(Case):
 
     def test_a_usage_limit_wait_doesnt_count_towards_the_deadline(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"], self.tools.resets = "idle", self.now + 3 * STEP_TIMEOUT
+        self.tools.statuses["ws-fd420d-de-1"], self.tools.resets = "idle", self.now + 3 * STEP_TIMEOUT
         run = self.later(run, 60)
         self.assertTrue(run.resumes_at)
         run = self.later(run, run.resumes_at - self.now + 1)
-        self.tools.statuses["ws-de-1"] = "unknown"
+        self.tools.statuses["ws-fd420d-de-1"] = "unknown"
         self.assertEqual(self.later(run, STEP_TIMEOUT).status, "running")
 
 class BlockedAtTrust(RetryRules):
@@ -1714,10 +1714,10 @@ class BlockedAtTrust(RetryRules):
 
     def test_a_retry_keeps_the_pane_of_an_agent_at_a_permission_prompt(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
+        self.tools.statuses["ws-fd420d-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
         run = self.later(self.later(run, 0), 10 * 60 + 1)  # the first call starts the prompt timer
         self.assertEqual(run.status, "parked")
-        self.assertTrue(run.reason.startswith("Agent ws-de-1 is waiting for an answer in its pane"))
+        self.assertTrue(run.reason.startswith("Agent ws-fd420d-de-1 is waiting for an answer in its pane"))
         self.tools.closed.clear()
         started = len(self.tools.started)
         run = self.engine.retry(run)
@@ -2055,7 +2055,7 @@ class Stacked(Case):
         self.assertIn("git rebase --onto origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
         run = self.engine.advance(run)
         reports, kept = len(self.source.reports), len(self.tools.kept)
-        run = self.finish_agent(run, "ws-de-1-restack-1", "restack", "VERDICT: DONE\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
         self.assertEqual(run.status, "done")
         self.assertEqual(len(self.tools.kept), kept + 1)  # self-review's agent resumes on its own settings, not the restack's
         lead = run.pipeline["steps"][0]
@@ -2070,11 +2070,11 @@ class Stacked(Case):
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.advance(self.engine.restack(run))
         self.tools.statuses[run.agent] = "idle"
-        return self.finish_agent(run, "ws-de-1-restack-1", "restack", "VERDICT: DONE\n")
+        return self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
 
     def test_a_plain_restack_tells_the_self_review_agent_nothing(self):
         self.restacked()
-        self.assertFalse(any(name == "ws-de-1" and "Rework round" in text for name, text in self.tools.prompts))
+        self.assertFalse(any(name == "ws-fd420d-de-1" and "Rework round" in text for name, text in self.tools.prompts))
 
     def test_a_rework_that_ends_in_a_restack_tells_the_self_review_agent(self):
         run = self.restacked()
@@ -2085,7 +2085,7 @@ class Stacked(Case):
         while run.status == "running" and run.current and run.current["kind"] == "agent":
             run = self.finish_agent(run, run.step_agent or run.agent, run.current["id"], verdicts.get(run.current["id"], "done"))
         self.assertEqual((run.status, run.reason, run.current and run.current["id"]), ("done", "", None))
-        self.assertEqual(self.tools.prompts[-1][0], "ws-de-1")
+        self.assertEqual(self.tools.prompts[-1][0], "ws-fd420d-de-1")
         self.assertIn("Rework round 1 has landed: implement done", self.tools.prompts[-1][1])
         self.assertFalse(self.engine.store.load("repo", "DE-1").reworked)
 
@@ -2124,12 +2124,12 @@ class Stacked(Case):
         self.tools.tips = {"workshop/de-0": "new"}
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.advance(self.engine.restack(run))
-        run = self.finish_agent(run, "ws-de-1-restack-1", "restack", "VERDICT: DONE\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
         self.assertEqual(sorted(p.name for p in self.kept().glob("onto*.md")), ["onto-1.md"])
         run.status, run.step = "running", len(run.pipeline["steps"]) - 1
         run = self.engine.advance(run)
         self.assertEqual(run.status, "done")
-        self.assertNotIn("ws-de-1-restack-2", str(self.tools.__dict__))
+        self.assertNotIn("ws-fd420d-de-1-restack-2", str(self.tools.__dict__))
 
     def test_repeated_conflicts_wait_on_you(self):
         run = self.stacked()

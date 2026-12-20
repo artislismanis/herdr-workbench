@@ -26,7 +26,7 @@ class AppEvidence(Case):
     def to_evidence(self, *extra, tasks=TASKS, report="done", pipeline=None):
         pipeline = pipeline or validate(expand({"steps": ["tasks", "implement", *extra, "evidence", "open-pr"]}, "x"))
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", tasks)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", tasks)
         return self.finish_agent(run, run.step_agent, "implement", report)
 
     def mark(self, run):
@@ -192,7 +192,7 @@ class AppEvidence(Case):
         pipeline = validate(expand({"steps": ["tasks", "open-pr"]}, "x"))
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline | {"steps": [pipeline["steps"][0] | {"read_only": True}, *pipeline["steps"][1:]]}, self.source)
         self.tools.changed = [" M uv.lock"]
-        run = self.finish_agent(run, "ws-de-1", "tasks", TASKS)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", TASKS)
         self.assertEqual(self.tools.discarded, ["uv.lock"])
         self.assertTrue(run.pr)
         self.assertEqual(self.tools.marks, [])
