@@ -52,4 +52,5 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 
 - `plugins/workshop/`: the plugin. `workshop/` is the Python, `workshop/prompts/` the step prompts, `steps.toml` the step definitions, `pipelines/*.toml` the pipelines, `tests/` the unit tests.
 - `plugins/workshop/evals/`: `free/` is the replay lane; `ai-review/`, `security/`, `tasks/`, `implement/`, `solo/` and `walk/` hold paid cases.
+- `telemetry/`: a Docker Compose collector and Grafana dashboard for Claude Code's telemetry (`docs/how-to/track-claude-code-spend.md`).
 - `claude/`: the rule and skills the installer copies. `bin/`, `lib/`, `herdr/`, `hunk/`, `worktrunk/`, `plannotator/` and `pins` are the workbench itself, and `tests/*.bats` tests it.

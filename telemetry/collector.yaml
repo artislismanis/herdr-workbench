@@ -1,0 +1,45 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  batch: {}
+
+exporters:
+  # The record to keep: one JSON object per line, rotated at 50 MB, nothing ever deleted.
+  file/events:
+    path: /data/claude-code-events.jsonl
+    format: json
+    rotation:
+      max_megabytes: 50
+      max_days: 36500
+      max_backups: 100000
+      localtime: true
+  file/metrics:
+    path: /data/claude-code-metrics.jsonl
+    format: json
+    rotation:
+      max_megabytes: 50
+      max_days: 36500
+      max_backups: 100000
+      localtime: true
+  # Grafana's stack. If it's down, the files still get everything.
+  otlphttp/lgtm:
+    endpoint: http://lgtm:4318
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/events, otlphttp/lgtm]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/metrics, otlphttp/lgtm]
