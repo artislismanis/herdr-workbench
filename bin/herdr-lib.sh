@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Lookups the herdr scripts share. Sourced, never run: it sets no shell option
 # and runs nothing at source time.
 
@@ -31,6 +32,7 @@ pr_number() {
   local err
   err="$(mktemp)"
   if pr="$(gh pr view --json "number${1:+,$1}" 2>"$err")"; then
+    # shellcheck disable=SC2034 # read by the scripts that source this file
     number="$(jq -r .number <<<"$pr")"
     rm -f "$err"
     return 0
