@@ -10,7 +10,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, rules, workstreams
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
+from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import TRUST, ToolError, Unanswered, on_screen
@@ -148,7 +148,7 @@ class Steps:
             except PipelineError:  # the run parks on it when it's sent
                 return False
 
-        return any(s.get("skills") for s in ours) or any((work / ".claude" / folder).is_dir() for folder in ("skills", "commands")) or workflow_source(repo, run.repo) is not None or any(map(opens_with_skill, dict.fromkeys(names)))
+        return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names)))
 
     def _write_brief(self, run: Run) -> None:
         source = self.source_for(run)
@@ -778,7 +778,7 @@ class Steps:
         run.phase = ""
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
-        if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
+        if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
 
     def _record_heads(self, run: Run) -> None:

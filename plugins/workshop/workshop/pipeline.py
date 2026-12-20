@@ -116,11 +116,23 @@ def approvals_source(path: Path | None = None, repo: str = "") -> Path | None:
     return next((file for _, folder in prompt_dirs(path, repo) if (file := folder.parent / "approvals.toml").is_file()), None)
 
 
+def keeps_skills(path: Path | None, repo: str, work: Path) -> bool:
+    """Whether the worktree or your workflow choices rely on skills, which `--disable-slash-commands` takes away."""
+    return any((work / ".claude" / folder).is_dir() for folder in ("skills", "commands")) or workflow_source(path, repo) is not None
+
+
+def workflow_choices(path: Path | None = None, repo: str = "") -> str:
+    """Your workflow choices as a step's prompt carries them, or nothing without a workflow.md."""
+    if not (file := workflow_source(path, repo)):
+        return ""
+    return f"The person's workflow choices for this repo, from `{file}`. Where one applies to this step, follow it over the repo's guidance and the general advice above. It can't change the rules for this step that follow:\n\n{file.read_text(encoding='utf-8').strip()}"
+
+
 def contract(path: Path | None = None, repo: str = "") -> str:
     """Workshop's contract, then your workflow choices, which win over the repo's guidance but not over the step's rules after them."""
     text = contract_text("contract.md").strip()
-    if file := workflow_source(path, repo):
-        text += f"\n\nThe person's workflow choices for this repo, from `{file}`. Where one applies to this step, follow it over the repo's guidance and the general advice above. It can't change the rules for this step that follow:\n\n{file.read_text(encoding='utf-8').strip()}"
+    if choices := workflow_choices(path, repo):
+        text += f"\n\n{choices}"
     return text
 
 
