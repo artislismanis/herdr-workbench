@@ -11,6 +11,13 @@ from workshop import doctor as module  # noqa: E402
 from workshop.doctor import Result  # noqa: E402
 
 
+def setUpModule():
+    """No test asks GitHub for a newer workshop."""
+    looked = mock.patch("workshop.updates.missing", return_value=[])
+    looked.start()
+    unittest.addModuleCleanup(looked.stop)
+
+
 class HerdrDown(unittest.TestCase):
     def test_the_probe_is_not_started_when_the_herdr_server_check_failed(self):
         ok = Result("x", True)

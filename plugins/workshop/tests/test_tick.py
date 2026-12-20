@@ -25,6 +25,13 @@ from workshop.store import Store  # noqa: E402
 from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
 
 
+def setUpModule():
+    """No test asks GitHub for a newer workshop."""
+    looked = mock.patch("workshop.updates.missing", return_value=[])
+    looked.start()
+    unittest.addModuleCleanup(looked.stop)
+
+
 class FinishMerges(unittest.TestCase):
     """A merge that waits for the checks on a branch brought up to date."""
 
@@ -1097,6 +1104,7 @@ class FailedStarts(unittest.TestCase):
             mock.patch.multiple("workshop.tick", name_check=mock.Mock(return_value=False), warm_watched=mock.Mock(return_value={}), look_outcomes=mock.Mock(return_value=[]), queue_held=mock.Mock(return_value={}), **{name: mock.DEFAULT for name in quiet}),
             mock.patch("workshop.tick.start_sweeps") as sweeps,
             mock.patch("workshop.tick.poll") as polled,
+            mock.patch("workshop.tick.updates.look") as looked,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             cli.timed_tick(self.engine, self.cfg(), self.root)
@@ -1104,6 +1112,7 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(self.skipped, {"r/1": "first"})
         sweeps.assert_called_once()
         polled.assert_called_once()
+        looked.assert_called_once_with(self.engine.store)
 
 class NameCheck(unittest.TestCase):
     CFG = {"repos": {}, "jira": {"base_url": "https://x.test"}}

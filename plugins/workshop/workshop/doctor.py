@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .engine_base import PENDING, STOPS
-from . import autoapprove, hidden
+from . import autoapprove, hidden, updates
 from .backlog import github_repo
 from .cost import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
@@ -646,6 +646,15 @@ def other_server() -> Result:
     return Result("herdr session", True, note=f"warning: this shell is in a herdr server at {here}, but workshop uses {ours}. To run on this one, set herdr_socket = \"{here}\" in the config, with no run in progress. `herdr session list` shows each server's path.")
 
 
+def up_to_date(checkout: Path = updates.CHECKOUT) -> Result:
+    """Warns when `main` has commits this install lacks. A look that fails stops no run."""
+    try:
+        missing = updates.missing(checkout)
+    except STOPS as failed:
+        return Result("workshop version", True, note=f"skipped: {failed}", skipped=True)
+    return Result("workshop version", True, note=f"warning: {len(missing)} behind main: {'; '.join(missing)}. To install: {updates.how(checkout)}" if missing else "")
+
+
 def temp_space(folder: Path, statvfs: Callable[[Path], os.statvfs_result] = os.statvfs) -> Result:
     """Warns before temp files fill their filesystem, as they did on 2026-12-17, when /tmp ran out of inodes at 2% of its space and a run's qa failed with 'No space left on device'. A filesystem with no inode count, as some have, is judged by space alone."""
     name = f"{folder} space"
@@ -743,6 +752,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(_try("herdr server", "herdr", "workspace", "list"))
         broken = [r.name for r in results[-1:] if not r.ok]
         results.append(other_server())
+    results.append(_skip("workshop version", GITHUB_HOST) if GITHUB_HOST in missing else up_to_date())
     if missing:
         broken.append("name resolution")
     if runs:

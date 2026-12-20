@@ -24,6 +24,13 @@ from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
 
 
+def setUpModule():
+    """No test asks GitHub for a newer workshop."""
+    looked = mock.patch("workshop.updates.missing", return_value=[])
+    looked.start()
+    unittest.addModuleCleanup(looked.stop)
+
+
 def flag_file():
     return Path(tempfile.mkdtemp()) / "agent-settings" / "a.json"
 

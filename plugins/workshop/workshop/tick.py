@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import lead, outcomes, reconcile, workstream_lead
+from . import lead, outcomes, reconcile, updates, workstream_lead
 from .backlog import SNAPSHOT, poll
 from .boardview import waiting as runs_waiting
 from .chat import CHAT
@@ -499,6 +499,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     else:
         look_again(engine, looked_before, looked)
     poll(cfg, engine.store)
+    updates.look(engine.store)
     score(engine, cfg, root)  # last, as its model calls hold nothing else up
 
 def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None, batch: Batch | None = None) -> None:
