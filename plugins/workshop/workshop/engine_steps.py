@@ -45,7 +45,7 @@ class Steps:
         waits = iter(rules.BUSY_WAITS)
         while True:
             try:
-                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self.store.root / "agent-settings" / f"{name}.json")
+                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self._flag(name), read_only=bool(step.get("read_only")))
                 return
             except ToolError as refused:
                 # A pane just made may not be a free shell yet, and is a few seconds later.
@@ -56,6 +56,14 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _flag(self, agent: str) -> Path:
+        return self.store.root / "agent-settings" / f"{agent}.json"
+
+    def _retoken(self, run: Run, agent: str, step: dict[str, Any]) -> None:
+        """A live agent's next step may be of the other kind. Its own settings file wins over the checkout's, so both are swapped."""
+        if self.tools.read_token and (text := self.tools.retoken(self._flag(agent), Path(run.worktree), bool(step.get("read_only")))):
+            self._keeping(run)[1](text)
 
     def _guard_pane(self, run: Run, pane: str) -> None:
         """A replacement never starts on top of an agent still at work. The run is left as it was, as that agent may yet write its report."""
@@ -542,6 +550,8 @@ class Steps:
             agent = run.step_agent
         else:
             agent = run.agent
+            if not gone and not (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST):
+                self._retoken(run, agent, step)  # before the hooks' resume file below: that's written for this step too
             if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
@@ -1046,9 +1056,12 @@ class Steps:
         step = self._lead_step(run)
         self._restore_settings(run)
         before, wrote = self._keeping(run)
+        kind = bool((step if handover else run.pipeline["steps"][run.step]).get("read_only"))
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch))
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, kind))
+        if run.agent:
+            self._retoken(run, run.agent, {"read_only": kind})
 
     def _reworked(self, run: Run) -> str:
         """The agent still holds the talk from before the rework, so it hears what landed and what to read again."""

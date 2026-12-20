@@ -1,0 +1,252 @@
+import isolation  # noqa: F401
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fakes import Case  # noqa: E402
+from test_doctor import answer, done, flag_file  # noqa: E402
+from workshop import launch  # noqa: E402
+from workshop.doctor import Result, doctor, push_refused, read_token_checks, token_file, token_gap  # noqa: E402
+from workshop.tools import Tools, token_env, token_vars  # noqa: E402
+
+BUILD, READ = "build-token-for-tests", "read-token-for-tests"
+BUILDS, READS = token_env(BUILD), token_env(READ)
+BLANK = {"GH_TOKEN": "", "GITHUB_TOKEN": ""}
+
+
+def repo():
+    work = Path(tempfile.mkdtemp())
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    return work
+
+
+def started(tools, work, read_only, before=None):
+    flag = flag_file()
+    real = subprocess.run
+
+    def run(*args, **options):
+        return "" if args[0] == "herdr" else real(args, capture_output=True, text=True, check=True, **options).stdout
+
+    with mock.patch("workshop.tools.run", side_effect=run), mock.patch("workshop.tools.permission_mode", return_value="auto"):
+        tools.start_agent("a", "p1", Path("/runs/x"), work=work, flag=flag, read_only=read_only, before=before)
+    return flag, json.loads(flag.read_text()).get("env"), json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
+
+
+class Config(unittest.TestCase):
+    def test_the_read_only_file_gives_one_token_and_is_checked_like_the_builders(self):
+        folder = Path(tempfile.mkdtemp())
+        found = folder / "read"
+        found.write_text(f"{READ}\n")
+        self.assertEqual(launch.read_only_token({"github": {"read_only_token_file": str(found)}}), READ)
+        self.assertEqual((launch.read_only_token({"github": {}}), launch.read_only_token({})), ("", ""))
+        for text, why in ((None, "can't read"), ("", "must hold one token"), (f"{READ} more", "must hold one token")):
+            if text is None:
+                found.unlink()
+            else:
+                found.write_text(text)
+            with self.assertRaisesRegex(ValueError, f"github.read_only_token_file: .*{why}") as bad:
+                launch.read_only_token({"github": {"read_only_token_file": str(found)}})
+            self.assertIn(str(found), str(bad.exception))
+            self.assertNotIn(READ, str(bad.exception))
+        for value in ("read", "", 3):
+            with self.assertRaisesRegex(ValueError, "github.read_only_token_file must be a full path"):
+                launch.read_only_token({"github": {"read_only_token_file": value}})
+
+
+class Who(unittest.TestCase):
+    def test_who_gets_which_token(self):
+        for agent, read, read_only, wanted in ((BUILD, READ, True, READS), (BUILD, READ, False, BUILDS), ("", READ, True, READS), ("", READ, False, {}), (BUILD, "", True, BUILDS), (BUILD, "", False, BUILDS), ("", "", True, {})):
+            self.assertEqual(token_vars(agent, read, read_only), wanted, (agent, read, read_only))
+            self.assertEqual(Tools(agent, read).env_for(read_only), wanted)
+
+    def test_each_kind_of_start_holds_its_own_token_in_both_files(self):
+        for read_only, wanted in ((True, READS), (False, BUILDS)):
+            _, flag, local = started(Tools(BUILD, READ), repo(), read_only)
+            self.assertEqual((flag, local), (wanted, wanted))
+
+    def test_with_only_the_read_key_a_builder_never_holds_it_even_where_an_earlier_run_left_it(self):
+        _, flag, local = started(Tools("", READ), repo(), True)
+        self.assertEqual((flag, local), (READS, READS))
+        left = json.dumps({"env": {**READS, "MINE": "1"}})
+        _, flag, local = started(Tools("", READ), repo(), False, before=left)
+        self.assertEqual((flag, local), (None, {"MINE": "1"}))
+
+    def test_a_token_you_put_in_the_settings_survives_for_an_agent_that_gets_none(self):
+        _, flag, local = started(Tools("", READ), repo(), False, before=json.dumps({"env": {"GH_TOKEN": "yours"}}))
+        self.assertEqual((flag, local), (None, {"GH_TOKEN": "yours"}))
+
+    def test_the_guards_hold_with_only_the_read_key(self):
+        work = repo()
+        (work / ".gitignore").write_text("!.claude/settings.local.json\n")
+        (work / ".claude").mkdir()
+        with self.assertRaisesRegex(Exception, "doesn't ignore") as refused:
+            started(Tools("", READ), work, True)
+        self.assertNotIn(READ, str(refused.exception))
+        self.assertTrue(Tools("", READ)._secret(".claude/settings.local.json"))
+
+    def test_a_live_agent_swaps_its_token_in_both_files_and_a_builder_without_one_is_blanked(self):
+        for tools, first, second, after in ((Tools(BUILD, READ), True, False, BUILDS), (Tools("", READ), True, False, BLANK)):
+            work = repo()
+            flag, _, _ = started(tools, work, first)
+            text = tools.retoken(flag, work, second)
+            for held in (json.loads(flag.read_text())["env"], json.loads((work / ".claude" / "settings.local.json").read_text())["env"], json.loads(text)["env"]):
+                self.assertEqual(held, after)
+            tools.retoken(flag, work, True)
+            self.assertEqual(json.loads(flag.read_text())["env"], READS)
+
+    def test_a_talk_is_read_only_and_a_single_call_too_but_a_publisher_keeps_the_builders(self):
+        with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
+            Tools(BUILD, READ).talk("p1", Path(files), "hello")
+            typed = called.call_args.args[-1]
+            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS)
+        self.assertNotIn(READ, typed)
+        reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):
+            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
+                tools.claude("hi", "haiku", ["Read"], writes=writes)
+            env = called.call_args.kwargs["env"]
+            self.assertEqual({k: env[k] for k in BUILDS} if wanted else env, wanted or None)
+            self.assertNotIn(READ, " ".join(called.call_args.args[0]))
+
+    def test_the_copy_of_changed_settings_holds_no_token(self):
+        self.assertEqual(Tools(BUILD, READ).redacted(f"a {BUILD} b {READ}"), "a <token> b <token>")
+
+
+class InTheEngine(Case):
+    def setUp(self):
+        super().setUp()
+        self.tools.read_token = READ
+
+    def test_a_read_only_step_and_a_builder_each_start_with_their_own_kind(self):
+        run = self.start()
+        self.assertEqual(self.tools.kinds, [("start", True)])
+        self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "read"})
+        self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(self.tools.kinds[-1], ("start", False))
+        self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "build"})
+
+    def test_with_the_key_unset_no_token_is_written(self):
+        self.tools.read_token = ""
+        run = self.start()
+        self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.assertNotIn("env", json.loads(self.tools.local))
+
+    def test_a_live_agent_takes_its_next_steps_token(self):
+        run = self.start()
+        self.tools.statuses[run.agent] = "idle"
+        self.engine._retoken(run, run.agent, {"read_only": False})
+        self.assertEqual(self.tools.kinds[-1], ("retoken", False))
+        self.assertEqual(json.loads(self.engine.store.read("local-settings.json")[run.worktree]["wrote"])["env"], {"GH_TOKEN": "build"})
+        self.tools.read_token = ""
+        self.engine._retoken(run, run.agent, {"read_only": True})
+        self.assertEqual(self.tools.kinds[-1], ("retoken", False))
+
+    def test_at_handover_the_local_settings_hold_the_lead_steps_token_and_in_a_step_that_steps_own(self):
+        run = self.start()
+        self.engine._keep_lead(run)
+        self.assertEqual(self.tools.kinds[-2:], [("keep", True), ("retoken", True)])
+        run.step = 1  # the builder's step, where the file is put back for a resume
+        self.engine._keep_lead(run, handover=False)
+        self.assertEqual(self.tools.kinds[-2:], [("keep", False), ("retoken", False)])
+        self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "build"})
+
+    def test_a_copy_of_settings_an_agent_changed_has_no_token(self):
+        run = self.start()
+        self.tools.local = json.dumps({"hooks": {}, "env": {"GH_TOKEN": "read"}})
+        self.engine._restore_settings(run)
+        self.assertNotIn("read", (self.engine.store.files(run) / "settings.local.changed.json").read_text())
+
+
+class Doctor(unittest.TestCase):
+    def asked(self, check, *answers):
+        with mock.patch("workshop.doctor.subprocess.run", side_effect=list(answers)) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
+            return check(), called.call_args_list
+
+    https = done(out="https://github.com/o/r.git\n")
+    filled = done(out=f"password={READ}\n")
+
+    def test_the_read_only_token_is_checked_for_reading_and_refused_a_push_an_issue_and_a_pull_request(self):
+        refused = done(128, err="remote: Permission to o/r.git denied to x.\nfatal: unable to access: The requested URL returned error: 403")
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
+            found, calls = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200), refused, answer(403), answer(403), answer(403))
+        self.assertEqual([(r.name, r.ok) for r in found], [("r read-only token reads", True), ("r git uses the read-only token", True), ("r read-only token push refused", True), ("r read-only token writes", True)])
+        self.assertEqual({c.kwargs["env"]["GH_TOKEN"] for c in calls if "env" in c.kwargs and c.kwargs["env"].get("GH_TOKEN") != "yours"}, {READ})
+
+    def test_each_thing_github_allows_fails_by_name(self):
+        ok = Result("u", True)
+        found, _ = self.asked(lambda: push_refused("r", Path("/r"), "o/r", READ, ok), done())
+        self.assertEqual((found.ok, "can push to o/r" in found.detail), (False, True))
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
+            found, _ = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200), done(), answer(422), answer(201), answer(403))
+        self.assertEqual([r.ok for r in found], [True, True, False, False])
+        self.assertIn("can write issues, pulls", found[3].detail)
+
+    def test_only_a_refusal_from_github_proves_it(self):
+        ok = Result("u", True)
+        for err in ("fatal: unable to access: Could not resolve host", "fatal: Authentication failed", "exit 1"):
+            found, _ = self.asked(lambda: push_refused("r", Path("/r"), "o/r", READ, ok), done(128, err=err))
+            self.assertFalse(found.ok, err)
+            self.assertIn("can't tell", found.detail)
+        found, calls = self.asked(lambda: push_refused("r", Path("/r"), "o/r", READ, Result("u", False, "another login")), done())
+        self.assertEqual((found.ok, calls), (False, []))
+        for answers in ((answer(500), answer(500), answer(500)), (answer(404), answer(0, code=1), answer(403))):
+            with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
+                found, _ = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200), done(128, err="fatal: 500"), *answers)
+            self.assertTrue(found[3].ok)
+            self.assertIn("warning: can't tell", found[3].note)
+            self.assertFalse(found[2].ok)
+
+    def test_an_ssh_origin_proves_nothing_and_warns_the_agent_uses_your_key(self):
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
+            found, calls = self.asked(lambda: read_token_checks("r", Path("/r"), READ), done(out="git@github.com:o/r.git"), answer(200), answer(403), answer(403), answer(403))
+        self.assertIn("read-only agent's push uses your key", found[1].note)
+        self.assertEqual((found[2].ok, "proved nothing" in found[2].note), (True, True))
+        self.assertFalse(any(c.args[0][:2] == ["git", "push"] for c in calls))
+
+    def test_the_token_expiry_and_file_mode_warn_for_the_read_only_file_too(self):
+        path = Path(tempfile.mkdtemp()) / "read"
+        path.write_text(READ)
+        path.chmod(0o644)
+        found = token_file(path, "read-only token file")
+        self.assertEqual((found.name, found.note.startswith("warning:")), ("read-only token file", True))
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
+            reads, _ = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200, "Github-Authentication-Token-Expiration: 2999-01-01 00:00:00 UTC\n"), done(128, err="403"), answer(403), answer(403), answer(403))
+        self.assertIn("the token expires 2999-01-01", reads[0].note)
+
+    def run_doctor(self, agent, read):
+        files = Path(tempfile.mkdtemp())
+        github = {}
+        for key, token in (("agent_token_file", agent), ("read_only_token_file", read)):
+            if token:
+                (files / key).write_text(token)
+                github[key] = str(files / key)
+        shown = [Result("r launch", False, f"saw {agent} and {read}", f"saw {read}")]
+        with mock.patch("workshop.doctor._repo", return_value=shown), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
+            return doctor({"github": github, "repos": {"r": {}}}, token=agent, read=read)
+
+    def test_builders_using_your_login_is_warned_of_only_with_just_the_read_key(self):
+        for agent, read, warns in (("", READ, True), (BUILD, READ, False), (BUILD, "", False), ("", "", False)):
+            found = self.run_doctor(agent, read)
+            self.assertEqual(any(r.name == "builder token" and "full gh login" in r.note for r in found), warns, (agent, read))
+
+    def test_no_result_holds_either_token(self):
+        found = self.run_doctor(BUILD, READ)
+        self.assertIn("read-only token file", [r.name for r in found])
+        self.assertNotIn(READ, repr(found))
+        self.assertNotIn(BUILD, repr(found))
+
+    def test_a_launched_agent_that_holds_the_other_kinds_token_fails(self):
+        for settings in (READS, BUILDS):
+            with mock.patch("workshop.doctor.Tools") as tools:
+                tools.return_value.launched_settings.return_value = {"env": settings}
+                tools.return_value.local_settings.return_value = json.dumps({"env": settings})
+                held = token_gap(Path("/w"), "p", {}, READ) if settings is READS else token_gap(Path("/w"), "p", {}, BUILD)
+                self.assertIn("other kind", held)
+                self.assertEqual(token_gap(Path("/w"), "p", settings), "")

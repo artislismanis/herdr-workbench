@@ -21,7 +21,7 @@ from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, with_launch  # noqa: E402
+from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
 
 
 def setUpModule():
@@ -125,7 +125,7 @@ class Launch(unittest.TestCase):
         full = trimmed()
         holding = full | {"env": {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}}
         self.assertTrue(self.launch(process=holding, local=holding, token=TOKEN).ok)
-        self.assertEqual(self.started_with.call_args_list.count(mock.call(TOKEN)), 1)
+        self.assertEqual(self.started_with.call_args_list.count(mock.call(TOKEN, "")), 1)
         for process, local, where in ((full, holding, "its process"), (holding, full | {"env": {"GH_TOKEN": "yours"}}, "settings.local.json")):
             found = self.launch(process=process, local=local, token=TOKEN)
             self.assertFalse(found.ok)
@@ -728,7 +728,7 @@ class AgentToken(unittest.TestCase):
     def test_git_ignores_the_file_before_the_token_goes_in(self):
         work = self.repo()
         with mock.patch.object(Tools, "restore_settings", side_effect=lambda *_: self.assertEqual(subprocess.run(["git", "check-ignore", "-q", ".claude/settings.local.json"], cwd=work).returncode, 0)) as wrote:
-            keep_on_resume(work, "", "", token=TOKEN)
+            keep_on_resume(work, "", "", env=token_env(TOKEN))
         wrote.assert_called_once()
 
     def test_a_settings_file_the_repo_tracks_or_unignores_is_refused_and_left_alone(self):
@@ -743,7 +743,7 @@ class AgentToken(unittest.TestCase):
                     local.write_text("{}")
                     subprocess.run(["git", "add", "-f", str(local)], cwd=work, check=True)
                 with self.assertRaisesRegex(ToolError, "settings.local.json") as refused:
-                    keep_on_resume(work, "", "", token=TOKEN)
+                    keep_on_resume(work, "", "", env=token_env(TOKEN))
                 self.assertNotIn(TOKEN, str(refused.exception))
                 self.assertEqual(local.read_text() if local.exists() else "{}", "{}")
                 keep_on_resume(work, "", "")  # nothing to leak without one
@@ -753,7 +753,7 @@ class AgentToken(unittest.TestCase):
         (work / "shared").mkdir()
         (work / ".claude").symlink_to("shared")
         with self.assertRaises(ToolError):
-            keep_on_resume(work, "", "", token=TOKEN)
+            keep_on_resume(work, "", "", env=token_env(TOKEN))
         self.assertEqual(list((work / "shared").iterdir()), [])
 
     def test_a_commit_holds_the_file_back_should_an_ignore_rule_change(self):
