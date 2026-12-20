@@ -58,13 +58,13 @@ Strong guidelines, not hard limits. When you go over, say so and why.
 - Bigger than that: split it into a stack.
 - Open PRs as drafts. Mark one ready for review, or merge it, when I ask you to; not on your own judgement.
 
-## Stacks (gh stack)
+## Stacks (git-spice)
 
-GitHub's native stacked PRs, through `gh stack`, unless my workflow choices name another stack tool; then follow that tool's own guidance instead of this section. Its `gh-stack` skill has the commands and the non-interactive flags; follow it. On top of it:
+Stacked PRs go through `git-spice`, unless my workflow choices name another stack tool; then follow that tool's own guidance instead of this section. Type `git-spice` in full, as `gs` is an alias only my own shell has, and pass `--no-prompt` so it never waits for input.
 
 - A stack is dependent PRs, each on the one below. Aim for 3, never deeper than 5. Needing more means the work needs re-planning, not another layer.
-- Plan the layers before writing code, and start the stack at the beginning: `wt switch -c <first-branch>`, then `gh stack init <first-branch>` to adopt it. Add each next layer with `gh stack add <branch>`.
-- Everything that shapes the stack goes through `gh stack`: creating, moving between, rebasing, reordering, pushing and syncing stack branches, and opening or updating their PRs. Plain git or gh leaves GitHub's record of the stack wrong. If `gh stack` has no command for what you need, stop and ask.
-- Work inside one layer is ordinary: `git add`, `git commit`, `git diff`, `git status`, and `gh` for viewing PRs, checks and review comments. After committing to a layer with others above it, run `gh stack rebase --upstack`.
-- Drafts and merges follow the PR rule above: `gh stack submit --auto` opens drafts, `gh stack submit --auto --open` marks them ready when I ask, and `gh stack merge <target> --yes` merges when I ask. `gh pr merge` can't merge a stack.
-- Layers may sit in different worktrees; `gh stack` rebases each in the worktree that holds it. Keep those worktrees clean before rebasing or syncing, or it stops.
+- Plan the layers before writing code, and start the stack at the beginning: `wt switch -c <first-branch>`, then `git-spice repo init --trunk <default-branch> --remote origin`, then `git-spice branch track --base <default-branch>` to adopt it. For each next layer, stage its first change, then `git-spice branch create <branch> -m "<message>"`.
+- Everything that shapes the stack goes through `git-spice`: creating, moving between (`up`, `down`, `top`, `bottom`), restacking, reordering, pushing and syncing stack branches, and opening or updating their PRs. Plain git or gh leaves its record of the stack wrong. If it has no command for what you need, stop and ask.
+- Work inside one layer is ordinary: `git add`, `git commit`, `git diff`, `git status`, and `gh` for viewing PRs, checks and review comments. After committing to a layer with others above it, run `git-spice upstack restack`.
+- Drafts and merges follow the PR rule above: `git-spice stack submit --fill --draft` opens drafts, `git-spice stack submit --no-draft` marks them ready when I ask, and `git-spice downstack merge --branch <target>` merges that layer and those below it when I ask. After a merge, run `git-spice repo sync --restack=upstack`.
+- Keep a whole stack in one worktree. A restack skips a branch checked out in another worktree, and those above it, with only a warning. `git-spice log short` shows any left as `needs restack`.
