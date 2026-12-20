@@ -53,7 +53,7 @@ A run is checked before it starts, while it works and as it merges, so you needn
 | [A ticket that can't start](commands.md#json-output) | Its repo's pipeline, prompts and git identity | Nothing: the other tickets go on, and it's tried again each tick | The reason, in `workshop status` and on the board's Backlog |
 | [A herdr that doesn't answer](lead-agent.md#what-it-keeps-and-what-it-proposes) | An agent's or pane's lookup, asked a few times in a tick, then not again until the next | Nothing: no answer isn't a death, so every run stays as it was | A tick waits no longer than one lookup's worst case, and the board's status line says herdr isn't answering until it does |
 | [Open-PR cap](commands.md#json-output) | Unmerged delivery PRs against `max_open_prs`, when set | Nothing: the timer starts no more | The reason, in `workshop status` |
-| [Merge at the approved commit](../how-to/deploy.md#deploy) | The PR's head is still the one you confirmed | Nothing: the merge is refused | The question again, at the new head |
+| [Merge at the approved commit](../how-to/deploy.md#deploy) | The PR's head is still the one you confirmed, or that commit with the base merged in and nothing else. The PR is not a draft again, and no run is at work on it | Nothing: the merge is refused, and a go saved while it waited for checks ends | The question again, at the new head, or a line in `workshop needs-you` that says why the go ended |
 | [Merge on a current base](../how-to/deploy.md#deploy) | The PR, and each one below it in a GitHub stack, has its base's head in its branch | Nothing: your PR is brought up to date first, and a stale one below stops the merge | Which PR below to merge first |
 | [Learn keys](../how-to/run-on-a-schedule.md#maintain) | What recurred on two PRs or more | A proposal its runs don't back is dropped | One proposed guard each, for your go |
 
@@ -94,7 +94,7 @@ Anything that needs you says what you do next.
 
 | Word | Means | What you do |
 |---|---|---|
-| `fix` | Something went wrong: a failure, a time limit, an agent that's gone, or your PR's CI | Read why, then choose |
+| `fix` | Something went wrong: a failure, a time limit, a command whose process died, an agent that's gone, or your PR's CI | Read why, then choose |
 | `decide` | It stopped as planned, at a gate or with a question, or a Prepare talk waits for your answer | Read what's shown and decide, or `g` to answer in the talk |
 | `check` | An agent's work waits for your check: your draft's self-review, AI review notes, or replies | `g`, then `prefix+shift+u` when you're happy |
 | `merge` | Your PR is approved | Merge it on GitHub |

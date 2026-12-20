@@ -80,11 +80,17 @@ class Landing:
         """A finished run on a PR loses its checkout, unless another run shares it, such as a delivery: that keeps it, with its workspace and agent, and only this run's panes close."""
         if run.worktree and self._shares_checkout(run):
             self._sweep_scratchpads(run)
+            delivery = self._sharing(run)
             panes = [pane for pane in (run.step_pane, run.pane) if pane]
             run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
             self.save(run)
             for pane in panes:  # last, as one can be the pane this is running in
                 self.tools.close_pane(pane)
+            if delivery and self.tools.read_token:
+                try:
+                    self._keep_lead(delivery)  # this run's builder token is in the file, and the delivery's own agent may be read-only
+                except STOPS as failed:
+                    self.store.event(run, "check_failed", reason=str(failed))
         else:
             self._tidy(run, landed_head)
 

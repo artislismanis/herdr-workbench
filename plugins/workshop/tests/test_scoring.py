@@ -166,6 +166,13 @@ class Scoring(Case):
         self.score()
         self.assertEqual((len(self.tools.asked), len(self.logged("scored"))), (2, 1))
 
+    def test_a_put_off_is_kept_where_the_code_changed_during_the_refused_call(self):
+        self.delivered()
+        self.tools.replies = [UsageLimit("claude failed: limit", self.now + 100), "good"]
+        with mock.patch("workshop.launch.STARTED", "old"), mock.patch("workshop.launch.code_commit", side_effect=["old", "new", "new"]):
+            self.score()
+        self.assertEqual(list(self.engine.store.read(scoring.SCORES)["seen"].values()), [self.now + 100 + RETRY_AFTER])
+
     def test_a_hold_leaves_the_run_to_be_graded_once_it_lifts(self):
         self.delivered()
         self.throttle.held, self.tools.replies = "The 5h limit is 95% used.", ["good"]

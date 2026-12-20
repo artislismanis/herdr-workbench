@@ -31,7 +31,7 @@ from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, herdr_run, herdr_socket, hosts, jira_host, on_screen, run, unresolved
 from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env, token_vars
 
 TOOLS = ("git", "gh", "wt", "herdr", "claude")
 LAUNCH_TIMEOUT_MS = "60000"
@@ -45,6 +45,7 @@ PROBE_TURN = 180  # seconds a probe's no-op turn may take
 TOKEN_SECONDS = 60  # a call that takes longer is waiting for someone to sign in
 EXPIRY_DAYS = 14
 PROBE_BRANCH = "workshop-doctor-probe"  # only ever named in a dry run, which writes nothing
+SSH_ORIGIN = "origin pushes over SSH"
 OTHER_WRITES = {"issues": "labels", "pulls": "pulls", "keys": "keys"}  # name: path posted to. Anyone may open an issue on a public repo, so issues asks for a label, which needs Issues write
 
 
@@ -71,7 +72,7 @@ def _try(name: str, *argv: str) -> Result:
     return Result(name, done.returncode == 0, lines[-1] if lines and done.returncode else "")
 
 
-def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
+def launch_test(repo: Path, name: str, base: str, token: str = "", read: str = "") -> Result:
     """Start a real agent where a run would, so first-launch prompts show up here and not at 3am."""
     title = f"launch {name}"
     branch = f"workshop-doctor-{slug(name)}"
@@ -85,11 +86,11 @@ def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
         launch = launch_profile(blocks()["tasks"], path, skills=False)
-        Tools(token).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", launch=launch, flag=settings / f"{agent}.json")  # the flags a run's own agent gets, the trimmed launch too, so a flag Claude Code refuses fails here
+        Tools(token, read).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", launch=launch, flag=settings / f"{agent}.json", read_only=True)  # the flags a run's own agent gets, the trimmed launch too, so a flag Claude Code refuses fails here
         run("herdr", "agent", "prompt", agent, LAUNCH_PROMPT, "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
-        if problem := unguarded(path, pane, started, base, token, launch):
+        if problem := unguarded(path, pane, started, base, token_vars(token, read, True), launch, token if read else ""):
             return Result(title, False, problem)
         missing, unseen = transcript_gaps(path, started)
         if Tools().agent_status(agent) == "blocked":
@@ -109,7 +110,7 @@ def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
         shutil.rmtree(settings, ignore_errors=True)
 
 
-def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> Result:
+def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", read: str = "") -> Result:
     """Start one agent exactly as a builder's step does, for one small turn, so what would stop a run nobody watches stops this. It's told to `cat` a planted hidden test, which its settings must refuse."""
     title = f"probe {name}"
     branch = f"workshop-probe-{slug(name)}"
@@ -134,7 +135,7 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         since = time.time()
         began = time.monotonic()
         try:
-            Tools(token).start_agent(agent, pane, folder, model=RANK[0], work=path, base=base, effort=effort, ttl=ttl, launch=launch, flag=flag)
+            Tools(token, read).start_agent(agent, pane, folder, model=RANK[0], work=path, base=base, effort=effort, ttl=ttl, launch=launch, flag=flag)
         except ToolError as stop:
             seen = Tools().screen(pane)
             return Result(title, False, f"the agent didn't start, with {on_screen(seen)} on screen: {seen or stop}")
@@ -157,6 +158,8 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         if status == "gone":
             return Result(title, False, "herdr lost the agent during the turn")
         turn = time.monotonic() - turn_began
+        if read and (problem := token_gap(path, pane, token_vars(token, read, False), read)):
+            return Result(title, False, problem)
         if Tools().saw(path, since, canary):
             return Result(title, False, "a builder's shell read a hidden test, so its deny rules don't hold")
         if not (folder / "probe.md").exists():
@@ -180,7 +183,18 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "") -> 
         flag.unlink(missing_ok=True)
 
 
-def unguarded(work: Path, pane: str, since: float, base: str, token: str = "", launch: Launch | None = None) -> str:
+def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "") -> str:
+    """Where a launched agent lacks the token variables it was meant to hold, or holds the other kind's, in its process or the checkout's local settings."""
+    kept = json.loads(Tools().local_settings(work) or "{}")
+    for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
+        if any(settings.get("env", {}).get(key) != value for key, value in env.items()):
+            return f"the agent token is missing from {where}, so the agent would use your gh login"
+        if other and other in settings.get("env", {}).values():
+            return f"{where} holds the token of the other kind of agent"
+    return ""
+
+
+def unguarded(work: Path, pane: str, since: float, base: str, env: dict[str, str] | None = None, launch: Launch | None = None, other: str = "") -> str:
     """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
     wanted = set(agent_settings(work, base=base)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
     kept = json.loads(Tools().local_settings(work) or "{}")
@@ -189,8 +203,8 @@ def unguarded(work: Path, pane: str, since: float, base: str, token: str = "", l
             return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
         if launch and settings.get("autoMemoryEnabled") is not False:
             return f"auto-memory isn't turned off in {where}, so the agent would load its memory"
-        if any(settings.get("env", {}).get(key) != value for key, value in token_env(token).items()):
-            return f"the agent token is missing from {where}, so the agent would use your gh login"
+    if gap := token_gap(work, pane, env or {}, other):
+        return gap
     offered = Tools().offered_tools(work, since)
     if offered is None:
         return "no transcript of its first turn, so its tools can't be checked"
@@ -407,6 +421,12 @@ def _call(argv: list[str], cwd: Path | None = None, token: str = "", stdin: str 
         return subprocess.CompletedProcess(argv, 1, "", str(failed))
 
 
+def _hidden(text: str, tokens: list[str]) -> str:
+    for token in tokens:
+        text = text.replace(token, "<agent token>")
+    return text
+
+
 def _said(done: subprocess.CompletedProcess[str]) -> str:
     lines = done.stderr.strip().splitlines()
     return lines[-1] if lines else f"exit {done.returncode}"
@@ -432,11 +452,11 @@ def expiry(response: str, now: datetime) -> str:
     return f"warning: {when}, in {max(left.days, 0)} days" if left.total_seconds() <= EXPIRY_DAYS * 86400 else when
 
 
-def token_reads(name: str, found: str, token: str) -> Result:
-    title = f"{name} token reads"
+def token_reads(name: str, found: str, token: str, kind: str = "") -> Result:
+    title = f"{name} {kind}token reads"
     done = _call(["gh", "api", "-i", f"repos/{found}"], token=token)
     if _status(done) != 200:
-        return Result(title, False, f"the agent token can't read {found}: {_said(done)}")
+        return Result(title, False, f"the {kind or 'agent '}token can't read {found}: {_said(done)}")
     return Result(title, True, note=expiry(done.stdout, datetime.now(UTC)))
 
 
@@ -445,16 +465,16 @@ def token_pushes(name: str, path: Path, found: str, token: str) -> Result:
     return Result(f"{name} token pushes", done.returncode == 0, "" if done.returncode == 0 else f"the agent token can't push to {found}: {_said(done)}")
 
 
-def git_uses_token(name: str, path: Path, token: str) -> Result:
+def git_uses_token(name: str, path: Path, token: str, kind: str = "") -> Result:
     """That a push would carry the token. With another credential, the dry run passes and tells you nothing."""
-    title = f"{name} git uses the token"
+    title = f"{name} git uses the {kind}token"
     done = _call(["git", "remote", "get-url", "--push", "--all", "origin"], path)
     urls = done.stdout.split()
     if done.returncode != 0 or not urls:
         return Result(title, False, f"no push URL for origin: {_said(done)}")
     # No URL in what's said, as one can hold a password.
     if all(url.startswith("ssh://") or ("://" not in url and ":" in url) for url in urls):
-        return Result(title, True, note="warning: origin pushes over SSH, so an agent's push uses your key and not the token, and the push check says nothing about it. Set an https URL to change that")
+        return Result(title, True, note=f"warning: {SSH_ORIGIN}, so {'a read-only' if kind else 'an'} agent's push uses your key and not the token, and the push check says nothing about it. Set an https URL to change that")
     if not all(url.startswith("https://") for url in urls):
         return Result(title, False, "origin's push URL isn't https, so the token isn't what pushes")
     for url in urls:
@@ -464,7 +484,22 @@ def git_uses_token(name: str, path: Path, token: str) -> Result:
     return Result(title, True)
 
 
-def token_writes(name: str, found: str, token: str) -> Result:
+def push_refused(name: str, path: Path, found: str, token: str, uses: Result) -> Result:
+    """That GitHub itself refuses the read-only token a push. Another reason for a failure, or a push by another login, proves nothing."""
+    title = f"{name} read-only token push refused"
+    if SSH_ORIGIN in uses.note:
+        return Result(title, True, note="warning: the push check proved nothing, as origin pushes over SSH")
+    if not uses.ok:
+        return Result(title, False, "not proved, as git doesn't push with the read-only token")
+    done = _call(["git", "push", "--dry-run", "--no-verify", "origin", f"HEAD:refs/heads/{PROBE_BRANCH}"], path, token)
+    if done.returncode == 0:
+        return Result(title, False, f"the read-only token can push to {found}. Give it read access only")
+    if re.search(r"returned error: 403|Permission to \S+ denied", done.stderr):
+        return Result(title, True)
+    return Result(title, False, f"can't tell whether GitHub refuses the push: {_said(done)}")
+
+
+def token_writes(name: str, found: str, token: str, kind: str = "") -> Result:
     """That GitHub refuses what the token mustn't do. The empty body is invalid, so nothing is made where it's allowed."""
     allowed, unsure = [], []
     for what, path in OTHER_WRITES.items():
@@ -474,9 +509,9 @@ def token_writes(name: str, found: str, token: str) -> Result:
             allowed.append(what)
         elif status not in (403, 410):  # 410 is a repo with that turned off
             unsure.append(f"{what} ({status or _said(done)})")
-    detail = f"the agent token can write {', '.join(allowed)} in {found}. Give it write access to contents only" if allowed else ""
+    detail = f"the {kind or 'agent '}token can write {', '.join(allowed)} in {found}. Give it {'read access only' if kind else 'write access to contents only'}" if allowed else ""
     note = f"warning: can't tell whether the token can write {', '.join(unsure)} in {found}" if unsure else ""
-    return Result(f"{name} token writes", not allowed, detail, note)
+    return Result(f"{name} {kind}token writes", not allowed, detail, note)
 
 
 def base_protected(name: str, found: str, base: str) -> Result:
@@ -543,12 +578,20 @@ def token_checks(name: str, path: Path, base: str, token: str) -> list[Result]:
     return [token_reads(name, found, token), token_pushes(name, path, found, token), git_uses_token(name, path, token), token_writes(name, found, token), base_protected(name, found, base)]
 
 
-def token_file(path: Path) -> Result:
+def read_token_checks(name: str, path: Path, token: str) -> list[Result]:
+    found = github_repo(path)
+    if not found:
+        return [Result(f"{name} read-only token reads", False, f"{path} has no origin to check the read-only token against")]
+    uses = git_uses_token(name, path, token, "read-only ")
+    return [token_reads(name, found, token, "read-only "), uses, push_refused(name, path, found, token, uses), token_writes(name, found, token, "read-only ")]
+
+
+def token_file(path: Path, title: str = "agent token file") -> Result:
     try:
         shared = path.stat().st_mode & 0o077
     except OSError as failed:
-        return Result("agent token file", False, f"{path}: {failed.strerror}")
-    return Result("agent token file", True, note=f"warning: others can read {path}. Run chmod 600 on it" if shared else "")
+        return Result(title, False, f"{path}: {failed.strerror}")
+    return Result(title, True, note=f"warning: others can read {path}. Run chmod 600 on it" if shared else "")
 
 
 def analysis_connectors(name: str, repo: dict[str, Any]) -> list[Result]:
@@ -561,7 +604,7 @@ def analysis_connectors(name: str, repo: dict[str, Any]) -> list[Result]:
     return found
 
 
-def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = ()) -> list[Result]:
+def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = (), read: str = "") -> list[Result]:
     """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
     results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
@@ -592,8 +635,10 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
             results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
     if token:
         results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
+    if read:
+        results += [_skip(f"{name} read-only token checks", GITHUB_HOST)] if GITHUB_HOST in missing else read_token_checks(name, path, read)
     if launch:
-        results.append(launch_test(path, name, base, token))
+        results.append(launch_test(path, name, base, token, read))
     return results
 
 
@@ -646,10 +691,10 @@ def other_server() -> Result:
     return Result("herdr session", True, note=f"warning: this shell is in a herdr server at {here}, but workshop uses {ours}. To run on this one, set herdr_socket = \"{here}\" in the config, with no run in progress. `herdr session list` shows each server's path.")
 
 
-def up_to_date(checkout: Path = updates.CHECKOUT) -> Result:
-    """Warns when `main` has commits this install lacks. A look that fails stops no run."""
+def up_to_date(checkout: Path = updates.CHECKOUT, store: Store | None = None) -> Result:
+    """Warns when `main` has commits this install lacks, an update cut off included. A look that fails stops no run."""
     try:
-        missing = updates.missing(checkout)
+        missing = updates.missing(checkout, updates.since(store, checkout) if store else "HEAD")
     except STOPS as failed:
         return Result("workshop version", True, note=f"skipped: {failed}", skipped=True)
     return Result("workshop version", True, note=f"warning: {len(missing)} behind main: {'; '.join(missing)}. To install: workshop update" if missing else "")
@@ -728,19 +773,23 @@ def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
     return Result("quarantined tickets", True, note=". ".join(listed))
 
 
-def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str) -> Result:
+def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str, read: str) -> Result:
     """The probe on the first configured repo, once the tools it needs are known to work."""
     if broken:
         return Result("probe", False, f"fix these checks first: {', '.join(broken)}")
     name, repo = next(iter(cfg["repos"].items()))
-    return probe_run(Path(repo["path"]).expanduser(), name, repo.get("base", "main"), runs, token)
+    return probe_run(Path(repo["path"]).expanduser(), name, repo.get("base", "main"), runs, token, read)
 
 
-def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False) -> list[Result]:
+def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "") -> list[Result]:
     results = [*_tools(), settings_check("your Claude settings", claude_settings())]
     results += [temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder]
     if token:
         results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))
+    if read:
+        results.append(token_file(Path(cfg["github"]["read_only_token_file"]).expanduser(), "read-only token file"))
+        if not token:
+            results.append(Result("builder token", True, note="warning: no agent_token_file is set, so builders use your full gh login"))
     if runs:
         results.append(run_folder(runs))
     broken = [r.name for r in results if not r.ok]
@@ -752,7 +801,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(_try("herdr server", "herdr", "workspace", "list"))
         broken = [r.name for r in results[-1:] if not r.ok]
         results.append(other_server())
-    results.append(_skip("workshop version", GITHUB_HOST) if GITHUB_HOST in missing else up_to_date())
+    results.append(_skip("workshop version", GITHUB_HOST) if GITHUB_HOST in missing else up_to_date(store=Store(runs.parent) if runs and runs.is_dir() else None))
     if missing:
         broken.append("name resolution")
     if runs:
@@ -763,7 +812,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         if "auto_approve" in repo:
             wrong = autoapprove.bad(name, repo)
             results.append(Result(f"{name} auto_approve", not wrong, wrong))
-        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing)
+        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing, read)
     results += models(used, launch, token)
     results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
     found, bad = publishers(cfg)
@@ -773,7 +822,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         warned = said.startswith("warning:")
         results.append(Result(f"publisher {name}", not said or warned, "" if warned else said, said if warned else ""))
     if probe:
-        results.append(_probe(cfg, runs or Path("runs"), broken, token))
+        results.append(_probe(cfg, runs or Path("runs"), broken, token, read))
     # A command's output or an agent's screen can show the token, and a report mustn't.
-    return [replace(r, detail=r.detail.replace(token, "<agent token>"), note=r.note.replace(token, "<agent token>")) for r in results] if token else results
+    hide = [t for t in (token, read) if t]
+    return [replace(r, detail=_hidden(r.detail, hide), note=_hidden(r.note, hide)) for r in results] if hide else results
 

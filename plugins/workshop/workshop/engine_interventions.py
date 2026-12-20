@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -93,6 +93,11 @@ class Interventions:
         if word == "pass" and kind not in ("agent", "command", "proof") and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
+    def _lose_go(self, run: Run, why: str) -> None:
+        """A run that goes back to work ends your go on its PR, which covered the code you saw. A review of another person's PR holds no go."""
+        if run.pr and not run.reviewing:
+            drop_merge(self.store, run.pr, f"{run.key} {why}", run.repo, run.key)
+
     def _watching_stopped(self, run: Run) -> bool:
         """A ci step that stopped while watching its checks, after any push, or before a fix's push because someone else had pushed."""
         return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and MOVED in run.reason)
@@ -140,6 +145,7 @@ class Interventions:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry") -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't."""
         self._check(run, "retry")
+        self._lose_go(run, "was retried")
         question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
         self._rearm(run)
@@ -290,6 +296,7 @@ class Interventions:
         """Try the stopped step again. Finished steps never run twice."""
         if run.status != "parked":
             raise KeyError(f"{run.key} isn't parked")
+        self._lose_go(run, "was resumed")
         if person:
             self._intervened(run, "resume")
         # A live agent may already have finished its step, so check it before prompting again.
@@ -377,6 +384,7 @@ class Interventions:
         self._post(run, f"Rejected. {note}")
         self._note(run, "feedback.md", note)
         self.store.event(run, "rejected", note=note)
+        self._lose_go(run, "was rejected and is back at work")
         run.ended(step["id"], "REJECTED")
         self._fresh_rounds(run)  # limits stop agents going round in circles, not a person giving feedback
         self._new_guidance(run)
@@ -403,6 +411,7 @@ class Interventions:
             self._intervened(run, "reject", said=note)
             self._post(run, f"Rejected. {note}")
             self.store.event(run, "rejected", note=note)
+            self._lose_go(run, f"was rejected back to {to}")
             self._fresh_rounds(run)
             self._new_guidance(run)
         else:
@@ -480,6 +489,10 @@ class Interventions:
                 run.phase = ""  # the step starts again, and its prompt points at the answers
             else:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
+                if run.talk_pane:  # the talk wrote its token over the agent's own settings
+                    self.tools.close_pane(run.talk_pane)
+                    run.talk_pane = ""
+                    self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
                 self.tools.prompt(agent, f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step.")
                 run.started_at = self.clock()
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
@@ -520,6 +533,11 @@ class Interventions:
         work = Path(run.worktree) if run.worktree and Path(run.worktree).exists() and not self._hooks_in_doubt(run) else Path(run.repo_path)
         pane = self.tools.split(run.pane, work) if run.pane and self.tools.pane_alive(run.pane) else self.tools.workspace(work, f"talk-{run.key}")
         files = self.store.files(run)
+        if self.tools.read_token and work == Path(run.worktree):  # a resume after a herdr restart reads the token from the local settings
+            if run.agent_kind != "read":
+                self._keep(run, run.current if run.current["kind"] == "agent" else self._lead_step(run), True)
+            run.talk_pane = pane
+            self.save(run)
         step = run.current
         report = step.get("output", f"{step['id']}.md") if step["kind"] != "gate" else run.pipeline["steps"][run.index_of(step["report"])].get("output", f"{step['report']}.md")
         self.tools.talk(pane, files, f"The workshop run {run.repo}/{run.key} stopped at its {step['id']} step: {run.reason.splitlines()[0] if run.reason else 'no reason given'}. The ticket is in {files / 'brief.md'} and the step's report in {files / report}, with the other reports beside them. Read them, then talk it through with me: what went wrong or what's being asked, and the options, with your recommendation. Don't commit, push or post anything. When we've decided, I'll answer the run from the board.")

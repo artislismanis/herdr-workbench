@@ -271,6 +271,7 @@ class Reviews:
     def _take_back(self, run: Run, said: str) -> None:
         """A delivery goes back into the pipeline on your word in self-review."""
         self._cost_self_review(run)
+        self._lose_go(run, "went back to work after self-review")
         if run.opened:  # back to a draft, so reviewers wait and the result comes back to you before it reopens
             self.tools.mark_draft(Path(run.worktree), run.pr)
             run.opened = False

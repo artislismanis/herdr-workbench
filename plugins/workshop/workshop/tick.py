@@ -13,7 +13,7 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, BadFloor, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
+from .launch import PATIENCE, TICK_WAIT, BadFloor, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import remind
@@ -58,7 +58,7 @@ def check_chat(engine: Engine, cfg: dict[str, Any], root: Path | None = None) ->
     if engine.clock() - saved.get("checked", 0) < cfg["chat"].get("check_minutes", 30) * 60:
         return
     checked = engine.clock()
-    save = (lambda work: locked(root, work, PATIENCE)) if root else (lambda work: work())
+    save = (lambda work, saving=False: locked(root, work, PATIENCE, saving=saving)) if root else (lambda work, saving=False: work())
     save(lambda: engine.store.write(CHAT, engine.store.read(CHAT) | {"checked": checked}))
 
     def wanted(url: str) -> bool:
@@ -77,7 +77,7 @@ def check_chat(engine: Engine, cfg: dict[str, Any], root: Path | None = None) ->
         now = engine.store.read(CHAT)  # read again, as a reply sent meanwhile marks what it answered
         engine.store.write(CHAT, now | {"found": chat.seen(found, now.get("found", {}))})
 
-    save(record)
+    save(record, saving=True)  # the first save runs before the model call, so a busy or moved lock costs one more cheap call
 
 def note_herdr(engine: Engine, whole: bool = False) -> None:
     """What the board says of herdr: that it gave no answer, until a tick where it is asked and answers. Kept in a file, as the board is another process. A part of a tick that asked nothing leaves it; a whole tick that asked nothing clears it."""
@@ -494,8 +494,15 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     looked = look_outcomes(engine, cfg)
     consulted = consult_lead(engine, cfg)
     check_chat(engine, cfg, root)
-    started = time.monotonic()
-    if locked(root, lambda: (tick(engine, cfg, consulted, looked, batch), workstream_lead.collect(engine))):
+    started, waited = time.monotonic(), []
+
+    def turn() -> None:
+        if waited:
+            engine.tools.cool()  # what was read before the wait is old, so each PR is read as it is now
+        tick(engine, cfg, consulted, looked, batch)
+        workstream_lead.collect(engine)
+
+    if locked(root, turn, TICK_WAIT, "tick", lambda _: waited.append(1)):
         print(f"Held the lock for {time.monotonic() - started:.1f}s")
     else:
         look_again(engine, looked_before, looked)

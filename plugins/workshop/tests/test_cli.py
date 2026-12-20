@@ -202,7 +202,7 @@ class DraftMerge(unittest.TestCase):
 
     def setUp(self):
         self.engine = merging_engine()
-        self.engine.tools.pr_state.return_value = {"isDraft": True, "reviewDecision": ""}
+        self.engine.tools.pr_state.return_value = {"isDraft": True, "reviewDecision": "", "state": "OPEN"}
         self.engine.tools.checks.return_value = ("head1234", [{"name": "ci", "state": "SUCCESS", "link": ""}])
         self.engine.tools.open_threads.return_value = 0
         self.engine.store.all.return_value = []
@@ -414,6 +414,12 @@ class MergeListed(unittest.TestCase):
         self.assertIn(f"Waiting on checks: {self.ONE}.", self.go())
         self.engine.tools.merge.assert_not_called()
         self.engine.answer.assert_not_called()
+
+    def test_a_pr_held_after_its_go_ended_is_not_merged_when_another_finishes(self):
+        self.asked(dict(self.heads) | {"held": {self.ONE: "DE-9 was rejected and is back at work"}})
+        said = self.go()
+        self.assertEqual([c.args[0] for c in self.engine.tools.merge.call_args_list], [self.TWO])
+        self.assertIn(f"Not merged: {self.ONE}: DE-9 was rejected and is back at work", said)
 
     def test_one_already_merged_is_left_alone(self):
         self.asked(None, self.ONE)
@@ -791,20 +797,24 @@ class JsonOutput(unittest.TestCase):
         engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
         engine.next_action.return_value = "a on the board"
         engine.choices_data.return_value = {"options": [], "typed": {"label": "Your answer", "command": "retry"}}
+        engine.store.read.return_value = {"https://github.com/o/r/pull/9": {"why": "DE-1 was rejected and is back at work", "run": "", "told": True}}
         code, out, _ = self.run_main("needs-you", "--json", engine=engine)
         shown = json.loads(out)
-        self.assertEqual((code, set(shown)), (0, {"runs"}))
+        self.assertEqual((code, set(shown)), (0, {"runs", "dropped_merges"}))
+        self.assertEqual(shown["dropped_merges"], [{"pr": "https://github.com/o/r/pull/9", "why": "DE-1 was rejected and is back at work"}])
         self.assertEqual([r["key"] for r in shown["runs"]], ["1", "2", "3"])
         self.assertTrue(all(set(r) == RUN_KEYS | {"next", "choices"} for r in shown["runs"]))
         self.assertTrue(shown["runs"][2]["your_turn"])
         code, text, _ = self.run_main("needs-you", engine=engine)
         self.assertEqual(re.findall(r"^\S+(?: turn)? +(r/\d)", text, re.M), ["r/1", "r/2", "r/3"])
+        self.assertIn("dropped   https://github.com/o/r/pull/9 DE-1 was rejected and is back at work", text)
 
     def test_needs_you_says_a_draft_waits_for_self_review(self):
         engine = mock.Mock()
         url = "https://github.com/o/r/pull/7"
         engine.store.all.return_value = [a_run("1", status="done", pr=url), a_run("2", status="done", pr=url, reviewing=True)]
         engine.reviewable.side_effect = lambda run: not run.on_a_pr
+        engine.store.read.return_value = {}
         engine.next_action.return_value = "Finish with prefix+shift+u in the workspace"
         _, text, _ = self.run_main("needs-you", engine=engine)
         self.assertRegex(text, rf"(?m)^drafted +r/1 A draft PR waits for your self-review: {re.escape(url)}$")
@@ -1053,6 +1063,21 @@ class Cli(unittest.TestCase):
                     self.assertIn(str(found), err)
                     self.assertIn(why, err)
                     self.assertNotIn("agent-token-for-tests", err)
+
+    def test_a_read_only_token_file_that_cant_give_one_token_stops_every_command(self):
+        found = self.config.parent / "read"
+        for text, why in ((None, "can't read"), ("", "must hold one token"), ("read-token-for-tests more", "must hold one token")):
+            with self.subTest(text=text):
+                if text is not None:
+                    found.write_text(text, encoding="utf-8")
+                self.config.write_text(f'[repos]\n[github]\nread_only_token_file = "{found}"\n', encoding="utf-8")
+                for command in ("status", "tick", "advance", "doctor"):
+                    code, err = self.run_main(command)
+                    self.assertEqual(code, 1)
+                    self.assertIn("github.read_only_token_file", err)
+                    self.assertIn(str(found), err)
+                    self.assertIn(why, err)
+                    self.assertNotIn("read-token-for-tests", err)
 
     def test_a_token_file_must_be_a_full_path(self):
         for text in ('agent_token_file = "token"', 'agent_token_file = ""', "agent_token_file = 3"):

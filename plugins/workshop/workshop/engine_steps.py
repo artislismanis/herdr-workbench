@@ -42,10 +42,11 @@ class Steps:
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark, tags=_tags(run, step))
         self._guard_pane(run, pane)
         run.launched_at = self.clock()
+        self._wrote_kind(run, self.tools.kind(bool(step.get("read_only"))), name == run.agent)
         waits = iter(rules.BUSY_WAITS)
         while True:
             try:
-                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self.store.root / "agent-settings" / f"{name}.json")
+                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self._flag(name), read_only=bool(step.get("read_only")))
                 return
             except ToolError as refused:
                 # A pane just made may not be a free shell yet, and is a few seconds later.
@@ -56,6 +57,30 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _flag(self, agent: str) -> Path:
+        return self.store.root / "agent-settings" / f"{agent}.json"
+
+    def _wrote_kind(self, run: Run, kind: str, own: bool = False) -> None:
+        """The local settings now hold this kind's token, which a resume after a herdr restart gives whoever it brings back. The run's agent holding another kind starts again at its next step, and a talk beside it is closed."""
+        if own:
+            run.agent_kind = kind
+        elif run.agent_kind not in (kind, ""):
+            run.agent_kind = "stale"
+        if kind == "read":
+            return
+        for other in (run, *(r for r in self.store.all() if r.worktree == run.worktree and (r.repo, r.key) != (run.repo, run.key) and r.talk_pane)):
+            if other.talk_pane:
+                self.tools.close_pane(other.talk_pane)
+                other.talk_pane = ""
+                if other is not run:
+                    self.save(other)
+
+    def _replace_agent(self, run: Run, agent: str, step: dict[str, Any], handover: bool = False) -> None:
+        self._pane_kept(run)
+        old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
+        self.tools.close_pane(old)
+        self._start_agent(run, agent, run.pane, step, handover)
 
     def _guard_pane(self, run: Run, pane: str) -> None:
         """A replacement never starts on top of an agent still at work. The run is left as it was, as that agent may yet write its report."""
@@ -389,19 +414,18 @@ class Steps:
                 return
             self._start_step_command(run, step, report, finished)
             return
+        # Asked before the file is read, as the command can end in between.
+        gone = self._gone(run)
         if run.preflighting:
-            self._preflight(run, step, report, finished, checked)
+            self._preflight(run, step, report, finished, checked, gone)
             return
         if not finished.exists():
-            if self.clock() - run.started_at > self._time_limit(run, step):
+            died = gone or self.clock() - run.started_at > self._time_limit(run, step)
+            if died:
                 self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
-                # Listed now, as a retry takes the files as they then are for qa's starting point.
-                try:
-                    also = f" and {CHANGED}" if self._changed_by_qa(run, step, report) else ""
-                except STOPS:  # it may still be cleaning up under the check
-                    also = f", and workshop couldn't check whether it {CHANGED}"
-                raise Park(f"{step['id']} ran past its time limit{also}. See {report}.")
+                what = "process died without an exit code" if gone else "ran past its time limit"
+                raise Park(f"{step['id']} {what}{self._also_changed(run, step, report)}. See {report}.")
             return
         run.phase, run.command_pid = "", 0
         if run.reviewing and self.tools.tracked_changes(Path(run.worktree)):
@@ -423,6 +447,17 @@ class Steps:
             self._follow(run, step, rule, verdict, where)
         else:
             raise Park(f"{step['id']} failed. {where}")
+
+    def _gone(self, run: Run) -> bool:
+        """A pid of 0 reads as alive to `running`, so it never counts as gone."""
+        return bool(run.command_pid) and not self.tools.running(run.command_pid)
+
+    def _also_changed(self, run: Run, step: dict[str, Any], report: Path) -> str:
+        """Listed at the stop, as a retry takes the files as they then are for qa's starting point."""
+        try:
+            return f" and {CHANGED}" if self._changed_by_qa(run, step, report) else ""
+        except STOPS:  # it may still be cleaning up under the check
+            return f", and workshop couldn't check whether it {CHANGED}"
 
     def _changed_by_qa(self, run: Run, step: dict[str, Any], report: Path) -> bool:
         """Whether the files differ from before qa. The report then names them and says how to put them back, whichever prompt reads it."""
@@ -453,10 +488,10 @@ class Steps:
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running")
 
-    def _preflight(self, run: Run, step: dict[str, Any], report: Path, finished: Path, checked: Path) -> None:
+    def _preflight(self, run: Run, step: dict[str, Any], report: Path, finished: Path, checked: Path, gone: bool) -> None:
         """A failure is a login to renew, not the code's fault, so it never follows the step's FAILED rule."""
         done = checked.exists()
-        if not done and self.clock() - run.started_at <= PREFLIGHT_SECONDS:
+        if not done and not gone and self.clock() - run.started_at <= PREFLIGHT_SECONDS:
             return
         if not done:
             self.tools.stop_command(run.command_pid)
@@ -466,6 +501,8 @@ class Steps:
             self._start_step_command(run, step, report, finished)
             return
         # The report is named, never quoted: the reason goes on the ticket, and a login's output can hold a code or an account.
+        if not done and gone:
+            raise Park(f"preflight process died without an exit code, so {step['id']} never ran. See {report}.")
         what = "failed" if done else f"didn't finish in {PREFLIGHT_SECONDS // 60} minutes"
         raise Park(f"login: preflight {what}, so {step['id']} didn't run. See {report}.")
 
@@ -545,11 +582,10 @@ class Steps:
             if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
-            elif status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST:  # a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
-                self._pane_kept(run)
-                old, run.pane = run.pane, self.tools.split(run.pane, work)  # the new pane first, as the last pane closing takes the workspace
-                self.tools.close_pane(old)
-                self._start_agent(run, agent, run.pane, step)
+            elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
+                if run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
+                    self._guard_pane(run, run.pane)  # a blocked pane at the trust prompt is replaced as it is
+                self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):
                 self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
         if step.get("again"):
@@ -1044,11 +1080,17 @@ class Steps:
     def _keep_lead(self, run: Run, handover: bool = True) -> None:
         """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. At handover only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
         step = self._lead_step(run)
+        self._keep(run, step, bool((step if handover else run.pipeline["steps"][run.step]).get("read_only")), handover)
+
+    def _keep(self, run: Run, step: dict[str, Any], read_only: bool, handover: bool = False, own: bool = False) -> None:
+        """Puts this step's model, base, launch profile and the token of this kind in the local settings, as a resume of its agent would need them."""
         self._restore_settings(run)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch))
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, read_only))
+        self._wrote_kind(run, self.tools.kind(read_only), own)
+        self.save(run)
 
     def _reworked(self, run: Run) -> str:
         """The agent still holds the talk from before the rework, so it hears what landed and what to read again."""
@@ -1065,9 +1107,14 @@ class Steps:
 
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
-        if gone := self.tools.agent_status(run.agent) == "gone":
+        lead, status = self._lead_step(run), self.tools.agent_status(run.agent)
+        if gone := status == "gone" or run.agent_kind != self.tools.kind(bool(lead.get("read_only"))):  # a live agent with another kind's token starts again
             self._restore_settings(run)
-            self._start_agent(run, run.agent, run.pane, self._lead_step(run), handover=True)
+            if status == "gone":
+                self._start_agent(run, run.agent, run.pane, lead, handover=True)
+            else:
+                self._guard_pane(run, run.pane)
+                self._replace_agent(run, run.agent, lead, handover=True)
             self.tools.point_review(Path(run.worktree), run.pane)
         else:
             self._keep_lead(run)
