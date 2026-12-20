@@ -56,6 +56,38 @@ class Lead(Case):
         self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
         self.assertFalse([r for r in self.source.reports if "No longer needed" in r])
 
+    def test_a_rule_in_agents_md_settles_a_question(self):
+        rule = "- Use the `dev` profile."
+        run = self.asking()
+        repo = Path(run.repo_path)
+        (repo / "AGENTS.md").write_text(rule, encoding="utf-8")
+        (repo / "CLAUDE.md").write_text("@AGENTS.md", encoding="utf-8")
+        self.reply["rule"] = rule
+        self.assertEqual(lead.look(self.engine, run, {}).status, "running")
+        self.assertIn(rule, self.calls[0])
+
+    def test_guidance_that_links_to_itself_is_read_once(self):
+        (self.root / "AGENTS.md").write_text("- Use tabs.", encoding="utf-8")
+        (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
+        self.assertEqual(lead.repo_guidance(self.root), "- Use tabs.")
+
+    def test_a_long_agents_md_leaves_room_for_claude_md(self):
+        (self.root / "AGENTS.md").write_text("a" * (lead.GUIDANCE + 1), encoding="utf-8")
+        (self.root / "CLAUDE.md").write_text("- Use tabs.", encoding="utf-8")
+        said = lead.repo_guidance(self.root)
+        self.assertIn("- Use tabs.", said)
+        self.assertIn("AGENTS.md is cut here", said)
+        self.assertNotIn("CLAUDE.md is cut here", said)
+
+    def test_files_that_link_to_each_other_read_as_empty(self):
+        (self.root / "AGENTS.md").symlink_to("CLAUDE.md")
+        (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
+        self.assertEqual(lead.repo_guidance(self.root), "")
+
+    def test_an_import_line_is_no_rule(self):
+        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n- Mail ops@example.com first.\n  @docs/rules.md\n", encoding="utf-8")
+        self.assertEqual(lead.repo_guidance(self.root), "- Mail ops@example.com first.")
+
     def test_a_spent_budget_is_never_offered_to_it(self):
         run = self.asking()
         run.over_budget = True
