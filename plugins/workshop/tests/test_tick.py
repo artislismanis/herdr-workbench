@@ -921,6 +921,19 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual(free, [True])  # once, so what was read isn't read again under the lock
         self.assertEqual([kind for kind, *_ in self.logged("reverted")], ["reverted"])
 
+    def test_the_sync_of_checkouts_runs_after_the_poll_and_with_the_lock_free(self):
+        calls, free = [], []
+
+        def synced(*args):
+            calls.append("sync")
+            free.append(cli.locked(self.root, lambda: None))
+
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("poll", side_effect=lambda *a: calls.append("poll")), cli_patch("sync_checkouts", side_effect=synced), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
+            cli.timed_tick(self.engine, self.cfg, self.root)
+        self.assertEqual(calls, ["poll", "sync"])
+        self.assertEqual(free, [True])
+
     def test_a_tick_logs_the_workstream_leads_turns(self):
         with mock.patch("workshop.workstream_lead.collect") as collected:
             self.tick()

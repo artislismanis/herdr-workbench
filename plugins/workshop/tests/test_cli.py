@@ -1011,6 +1011,14 @@ class Cli(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("budget_stop", err)
 
+    def test_an_update_checkouts_that_isnt_true_or_false_is_refused_and_named(self):
+        for text in ('update_checkouts = "yes"\n[repos]\n', "update_checkouts = 1\n[repos]\n"):
+            with self.subTest(text=text):
+                self.config.write_text(text, encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 1)
+                self.assertIn("update_checkouts", err)
+
     def test_a_quarantine_after_or_max_open_prs_that_isnt_a_whole_number_of_0_or_more_is_refused(self):
         for line, name in (("quarantine_after = -1", "quarantine_after"), ('max_open_prs = "2"', "max_open_prs"), ("max_open_prs = true", "max_open_prs")):
             with self.subTest(line=line):
