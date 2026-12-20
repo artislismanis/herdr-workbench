@@ -27,6 +27,11 @@ def _kept_verdict(step: dict[str, Any]) -> str:
     return "PASS" if "PASS" in verdicts else "READY" if list(verdicts) == ["READY"] else ""
 
 
+def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
+    """Step last: a handed-over worktree's local settings swap it for self-review."""
+    return {"repo": run.repo, "ticket": run.key, "step": step.get("id", "")}
+
+
 class Steps:
     """The part of the engine that runs one step of a run."""
 
@@ -34,7 +39,7 @@ class Steps:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark)
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark, tags=_tags(run, step))
         self._guard_pane(run, pane)
         run.launched_at = self.clock()
         waits = iter(rules.BUSY_WAITS)
@@ -1042,7 +1047,7 @@ class Steps:
         self._restore_settings(run)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step))
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))
         wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch))
 
     def _reworked(self, run: Run) -> str:

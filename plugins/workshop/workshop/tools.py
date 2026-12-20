@@ -396,11 +396,24 @@ class Launch(NamedTuple):
     settings: dict[str, Any]
 
     def handed_over(self) -> "Launch":
-        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch."""
-        return Launch(self.args, {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")})
+        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch, and its telemetry counts as self-review."""
+        kept = {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")}
+        if tags := kept.get("env", {}).get(OTEL_TAGS):
+            kept["env"] = kept["env"] | {OTEL_TAGS: re.sub(r"(^|,)step=[^,]*$", r"\1step=self-review", tags)}
+        return Launch(self.args, kept)
 
 
-def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "") -> Launch:
+OTEL_TAGS = "OTEL_RESOURCE_ATTRIBUTES"
+
+
+def otel_tags(tags: dict[str, str]) -> str:
+    """Claude Code's telemetry tags for an agent, after any you set yourself, so a collector can tell repo, ticket and step apart."""
+    yours = claude_settings().get("env", {}).get(OTEL_TAGS) or os.environ.get(OTEL_TAGS, "")
+    ours = ",".join(f"{k}={quote(v, safe='')}" for k, v in tags.items())
+    return f"{yours},{ours}" if yours else ours
+
+
+def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None) -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
@@ -413,6 +426,8 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
         settings["permissions"] = {"deny": deny}
     if mark:
         settings["env"][system.MARK] = mark
+    if tags:
+        settings["env"][OTEL_TAGS] = otel_tags(tags)
     return Launch(args, settings)
 
 
