@@ -10,6 +10,7 @@ on:
       - "plugins/workshop/workshop/prompts/ai-re-review.md"
       - "plugins/workshop/standards.md"
       - "plugins/workshop/evals/ai-review/**"
+      - "plugins/workshop/evals/security/fixture/**"
       - "plugins/workshop/evals/run.sh"
       - "plugins/workshop/evals/score.py"
       - "plugins/workshop/evals/merge.py"
