@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -93,6 +93,11 @@ class Interventions:
         if word == "pass" and kind not in ("agent", "command", "proof") and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
+    def _lose_go(self, run: Run, why: str) -> None:
+        """A run that goes back to work ends your go on its PR, which covered the code you saw. A review of another person's PR holds no go."""
+        if run.pr and not run.reviewing:
+            drop_merge(self.store, run.pr, f"{run.key} {why}", run.repo, run.key)
+
     def _watching_stopped(self, run: Run) -> bool:
         """A ci step that stopped while watching its checks, after any push, or before a fix's push because someone else had pushed."""
         return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and MOVED in run.reason)
@@ -140,6 +145,7 @@ class Interventions:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry") -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't."""
         self._check(run, "retry")
+        self._lose_go(run, "was retried")
         question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
         self._rearm(run)
@@ -290,6 +296,7 @@ class Interventions:
         """Try the stopped step again. Finished steps never run twice."""
         if run.status != "parked":
             raise KeyError(f"{run.key} isn't parked")
+        self._lose_go(run, "was resumed")
         if person:
             self._intervened(run, "resume")
         # A live agent may already have finished its step, so check it before prompting again.
@@ -377,6 +384,7 @@ class Interventions:
         self._post(run, f"Rejected. {note}")
         self._note(run, "feedback.md", note)
         self.store.event(run, "rejected", note=note)
+        self._lose_go(run, "was rejected and is back at work")
         run.ended(step["id"], "REJECTED")
         self._fresh_rounds(run)  # limits stop agents going round in circles, not a person giving feedback
         self._new_guidance(run)
@@ -403,6 +411,7 @@ class Interventions:
             self._intervened(run, "reject", said=note)
             self._post(run, f"Rejected. {note}")
             self.store.event(run, "rejected", note=note)
+            self._lose_go(run, f"was rejected back to {to}")
             self._fresh_rounds(run)
             self._new_guidance(run)
         else:

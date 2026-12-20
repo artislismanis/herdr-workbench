@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -16,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
-from workshop.engine_base import CI_MINUTES, CI_SETTLE, MERGING  # noqa: E402
-from workshop.merging import finish_merges  # noqa: E402
+from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
+from workshop.merging import cancel, finish_merges, forget_updates, merge  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
@@ -42,6 +43,7 @@ class FinishMerges(unittest.TestCase):
         self.tools.open_threads.return_value = 0
         self.tools.stale_below.return_value = None
         self.tools.parents.return_value = ["approved1", "base1"]
+        self.tools.took_base.return_value = False
         self.tools.required_checks.return_value = []
         self.behind = 0
         self.tools.against_base.side_effect = lambda url, head: {"behind": self.behind, "base": "base2", "branch": "main", "mergeable": "MERGEABLE"}
@@ -51,7 +53,7 @@ class FinishMerges(unittest.TestCase):
 
     def finish(self, table=None):
         with cli_patch("repo_of", return_value=("r", "9")):
-            finish_merges(self.engine, {"repos": {"r": {"merge": "admin"} if table is None else table}})
+            finish_merges(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone"} if table is None else table}})
         return self.engine.store.read(MERGING)
 
     def logged(self):
@@ -294,6 +296,140 @@ class FinishMerges(unittest.TestCase):
         self.assertEqual(self.finish(), {})
         self.tools.notify.assert_called_once()
         self.tools.merge.assert_not_called()
+
+    def listed(self):
+        """The entry was started for a run that lists the PR."""
+        run = mock.Mock(key="DE-1", repo="r", landed="")
+        self.engine.store.find = mock.Mock(return_value=run)
+        folder = Path(tempfile.mkdtemp())
+        self.engine.store.files = mock.Mock(return_value=folder)
+        (folder / "merges.md").write_text(f"{self.URL}\n", encoding="utf-8")
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"run": "r/DE-1"}})
+        return folder
+
+    def working(self, status="running", reviewing=False, key="DE-9"):
+        self.engine.store.all = mock.Mock(return_value=[mock.Mock(key=key, repo="r", pr=self.URL, status=status, reviewing=reviewing)])
+
+    def assert_untouched(self):
+        for name in ("mark_ready", "update_branch", "merge", "approve"):
+            getattr(self.tools, name).assert_not_called()
+
+    def notices(self):
+        return self.engine.store.read(DROPPED)
+
+    def test_a_pr_turned_back_into_a_draft_loses_its_go_without_a_call_on_it(self):
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True}
+        self.assertEqual(self.finish(), {})
+        self.assert_untouched()
+        self.assertEqual(self.notices(), {self.URL: {"why": "Your go ended, as the PR is a draft again.", "run": "", "told": True}})
+        self.assertEqual(self.logged(), ["merge_held"])
+
+    def test_a_draft_again_behind_its_base_is_not_updated_either(self):
+        self.behind = 1
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True}
+        self.assertEqual(self.finish(), {})
+        self.assert_untouched()
+
+    def test_a_listed_draft_again_tells_its_run_and_merges_nothing(self):
+        folder = self.listed()
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.finish(), {})
+        self.assert_untouched()
+        self.assertIn(f"Not merged: {self.URL}: Your go ended, as the PR is a draft again.", self.engine.answer.call_args.args[1])
+        self.assertFalse((folder / "merges.md").exists())
+
+    def test_a_run_working_on_the_pr_loses_it_its_go(self):
+        self.working()
+        self.assertEqual(self.finish(), {})
+        self.assert_untouched()
+        self.assertEqual(self.notices()[self.URL]["why"], "Your go ended, as DE-9 is working on the PR.")
+
+    def test_a_listed_pr_whose_run_is_working_tells_the_run_that_listed_it(self):
+        self.listed()
+        self.working()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.finish(), {})
+        self.assert_untouched()
+        self.assertIn("DE-9 is working on the PR", self.engine.answer.call_args.args[1])
+
+    def test_only_a_run_at_running_on_its_own_pr_counts(self):
+        for status, reviewing, key in (("done", False, "DE-9"), ("waiting", False, "DE-9"), ("parked", False, "DE-9"), ("running", True, "DE-9"), ("running", False, "DE-1")):
+            with self.subTest(status=status, reviewing=reviewing, key=key):
+                self.setUp()
+                self.listed()
+                self.working(status, reviewing, key)  # the last is the run that listed it
+                self.finish()
+                self.tools.merge.assert_not_called()  # a listed PR goes on to its run, which merges it
+                self.assertEqual(self.notices(), {})
+
+    def test_a_pr_with_no_run_and_green_checks_still_merges(self):
+        self.engine.store.all = mock.Mock(return_value=[])
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+        self.assertEqual(self.notices(), {})
+
+    def test_the_base_merged_in_by_someone_else_keeps_your_go(self):
+        self.tools.parents.return_value = ["approved1", "main-2"]
+        self.tools.took_base.return_value = True
+        self.assertEqual(self.finish(), {})
+        self.tools.took_base.assert_called_with(Path("/clone"), self.URL, "approved1", "main-2", "update1", "main")
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_any_other_new_commit_ends_your_go(self):
+        for parents in (["approved1", "main-2"], ["someone-elses", "base1"], ["approved1"]):
+            with self.subTest(parents=parents):
+                self.setUp()
+                self.tools.parents.return_value = parents  # took_base says no for the first
+                self.assertEqual(self.finish(), {})
+                self.tools.merge.assert_not_called()
+                self.assertEqual(self.logged(), ["merge_refused"])
+
+    def test_a_notice_is_told_to_its_run_once_by_the_next_tick(self):
+        folder = self.listed()
+        end_go(self.engine.store, self.URL, "DE-9 was rejected and is back at work")  # as the engine does
+        self.engine.store.write(DROPPED, {self.URL: {"why": "DE-9 was rejected and is back at work", "run": "r/DE-1", "told": False}})
+        self.assertEqual(json.loads((folder / "merge-heads.json").read_text(encoding="utf-8"))["held"], {self.URL: "DE-9 was rejected and is back at work"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.finish()
+            self.finish()
+        self.engine.answer.assert_called_once()
+        self.assertIn(f"Not merged: {self.URL}: DE-9 was rejected", self.engine.answer.call_args.args[1])
+        self.assertTrue(self.notices()[self.URL]["told"])
+
+    def test_a_notice_stays_until_the_pr_merges_or_closes(self):
+        self.engine.store.write(DROPPED, {self.URL: {"why": "x", "run": "", "told": True}})
+        self.engine.store.write(MERGING, {})
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True}
+        forget_updates(self.engine)
+        self.assertIn(self.URL, self.notices())
+        self.now += 3600
+        self.tools.pr_state.return_value = {"state": "MERGED"}
+        forget_updates(self.engine)
+        self.assertEqual(self.notices(), {})
+
+    def test_a_new_go_clears_the_notice(self):
+        self.engine.store.write(MERGING, {})
+        self.engine.store.write(DROPPED, {self.URL: {"why": "x", "run": "", "told": True}})
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
+        self.engine.store.all = mock.Mock(return_value=[])
+        with cli_patch("repo_of", return_value=("r", "9")):
+            merge(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone"}}}, self.URL)
+        self.assertEqual(self.notices(), {})
+
+    def test_cancelling_ends_the_go_and_answers_the_run_without_a_notice(self):
+        folder = self.listed()
+        with cli_patch("repo_of", return_value=("r", "9")), contextlib.redirect_stdout(io.StringIO()):
+            said = cancel(self.engine, {"repos": {"r": {}}}, self.URL)
+        self.assertEqual((said, self.engine.store.read(MERGING), self.notices()), (f"Cancelled the merge of {self.URL}.", {}, {}))
+        self.assertIn(f"Not merged: {self.URL}: you cancelled the merge", self.engine.answer.call_args.args[1])
+        self.assertFalse((folder / "merges.md").exists())
+
+    def test_cancelling_a_pr_with_no_go_says_so(self):
+        self.engine.store.write(MERGING, {})
+        with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "has no merge waiting"):
+            cancel(self.engine, {"repos": {"r": {}}}, self.URL)
 
 
 class Filling(unittest.TestCase):

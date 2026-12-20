@@ -342,7 +342,7 @@ A sweep's proposal named a ticket that has a run or isn't open to it, or was a s
 
 ## `merge_held`
 
-A merge that waited for checks was given up, and you were told. Since 2026-12-14.
+A go on a merge ended without a merge: it was given up, so you were told, or its run went back to work, or you cancelled it. Since 2026-12-14.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
