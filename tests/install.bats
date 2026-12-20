@@ -25,8 +25,8 @@ toml() {
   [ "$status" -eq 0 ]
   [ -x "$HOME/.config/worktrunk/hooks/worktree-setup" ]
   [ -x "$HOME/.config/worktrunk/hooks/sync-default-branch" ]
-  [ "$(head -1 "$CONFIG")" = "# >>> herdr-workbench:worktrunk >>>" ]
-  cmp "$REPO_ROOT/claude/rules/workbench.md" "$HOME/.claude/rules/herdr-workbench/workbench.md"
+  [ "$(head -1 "$CONFIG")" = "# >>> herdr-workshop:worktrunk >>>" ]
+  cmp "$REPO_ROOT/claude/rules/workbench.md" "$HOME/.claude/rules/herdr-workshop/workbench.md"
   cmp "$REPO_ROOT/claude/skills/workshop-config/SKILL.md" "$HOME/.claude/skills/workshop-config/SKILL.md"
   cmp "$REPO_ROOT/claude/skills/operate-workshop/SKILL.md" "$HOME/.claude/skills/operate-workshop/SKILL.md"
 }
@@ -34,7 +34,7 @@ toml() {
 @test "the Claude rule follows CLAUDE_CONFIG_DIR" {
   CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR/claude" install
   [ "$status" -eq 0 ]
-  [ -f "$BATS_TEST_TMPDIR/claude/rules/herdr-workbench/workbench.md" ]
+  [ -f "$BATS_TEST_TMPDIR/claude/rules/herdr-workshop/workbench.md" ]
   [ ! -e "$HOME/.claude" ]
 }
 
@@ -79,12 +79,29 @@ toml() {
   [ "$status" -eq 0 ]
   grep -qF '[projects."github.com/acme/app"]' "$CONFIG"
   ! grep -q stale "$CONFIG"
-  [ "$(grep -c '^# >>> herdr-workbench:worktrunk >>>$' "$CONFIG")" -eq 1 ]
+  [ "$(grep -c '^# >>> herdr-workshop:worktrunk >>>$' "$CONFIG")" -eq 1 ]
+}
+
+@test "an install from before the rename gives way to the new one" {
+  mkdir -p "$(dirname "$CONFIG")" "$HOME/.claude/rules/herdr-workbench"
+  printf '# >>> herdr-workbench:worktrunk >>>\nold = 1\n# <<< herdr-workbench:worktrunk <<<\n[merge]\nsquash = false\n' >"$CONFIG"
+  echo old >"$HOME/.claude/rules/herdr-workbench/workbench.md"
+  install --check
+  [ "$status" -ne 0 ]
+  echo "$stderr" | grep -q "rules/herdr-workbench is left from before the rename"
+  install
+  [ "$status" -eq 0 ]
+  ! grep -q herdr-workbench "$CONFIG"
+  [ "$(grep -c '^# >>> herdr-workshop:worktrunk >>>$' "$CONFIG")" -eq 1 ]
+  grep -qx 'squash = false' "$CONFIG"
+  [ ! -e "$HOME/.claude/rules/herdr-workbench" ]
+  install --check
+  [ "$status" -eq 0 ]
 }
 
 @test "a config with our begin marker but no end is left alone" {
   mkdir -p "$(dirname "$CONFIG")"
-  printf '# >>> herdr-workbench:worktrunk >>>\nold = 1\n[merge]\nsquash = false\n' >"$CONFIG"
+  printf '# >>> herdr-workshop:worktrunk >>>\nold = 1\n[merge]\nsquash = false\n' >"$CONFIG"
   before="$(cat "$CONFIG")"
   install
   [ "$status" -ne 0 ]
@@ -100,7 +117,7 @@ toml() {
   install
   [ "$status" -eq 0 ]
   [ -L "$CONFIG" ]
-  [ "$(head -1 "$HOME/dotfiles/worktrunk.toml")" = "# >>> herdr-workbench:worktrunk >>>" ]
+  [ "$(head -1 "$HOME/dotfiles/worktrunk.toml")" = "# >>> herdr-workshop:worktrunk >>>" ]
   [ "$(stat -c %a "$HOME/dotfiles/worktrunk.toml")" = 640 ]
   install --check
   [ "$status" -eq 0 ]
@@ -110,7 +127,7 @@ toml() {
   mkdir -p "$(dirname "$CONFIG")"
   printf '[merge]\nsquash = false\n' >"$CONFIG"
   install
-  [ "$(head -1 "$CONFIG")" = "# >>> herdr-workbench:worktrunk >>>" ]
+  [ "$(head -1 "$CONFIG")" = "# >>> herdr-workshop:worktrunk >>>" ]
   json="$(toml)"
   echo "$json" | python3 -c 'import sys, json; c = json.load(sys.stdin); assert c["merge"] == {"squash": False}, c'
 }
@@ -144,7 +161,7 @@ assert set(c["projects"]["github.com/acme/app"]) == {"merge"}, c
   [ ! -e "$HOME/.config/worktrunk/hooks" ]
   [ ! -e "$HOME/.claude/skills/workshop-config" ]
   [ ! -e "$HOME/.claude/skills/operate-workshop" ]
-  ! grep -q herdr-workbench "$CONFIG"
+  ! grep -q herdr-workshop "$CONFIG"
   grep -qx 'squash = false' "$CONFIG"
 }
 
@@ -169,5 +186,5 @@ assert c["keys"] == {"send": ["E", "S"], "send-and-close": ["Z"]}, c
   install
   [ "$status" -ne 0 ]
   grep -qx 'reload = \["R"\]' "$cfg"
-  ! grep -q herdr-workbench "$cfg"
+  ! grep -q herdr-workshop "$cfg"
 }

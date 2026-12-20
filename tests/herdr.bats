@@ -51,7 +51,7 @@ install() { run --separate-stderr "$REPO_ROOT/install.sh" "$@"; }
 @test "fresh install writes the config block, the skill and the integration" {
   install
   [ "$status" -eq 0 ]
-  [ "$(tail -1 "$HCONFIG")" = "# <<< herdr-workbench:herdr <<<" ]
+  [ "$(tail -1 "$HCONFIG")" = "# <<< herdr-workshop:herdr <<<" ]
   grep -qx 'version_check = false' "$HCONFIG"
   grep -qx 'stub skill' "$HOME/.claude/skills/herdr/SKILL.md"
   [ -f "$HOME/.claude-integration" ]
@@ -64,7 +64,7 @@ install() { run --separate-stderr "$REPO_ROOT/install.sh" "$@"; }
   [ "$status" -eq 0 ]
   [ "$(head -1 "$HCONFIG")" = "[keys]" ]
   install
-  [ "$(grep -c '^# >>> herdr-workbench:herdr >>>$' "$HCONFIG")" -eq 1 ]
+  [ "$(grep -c '^# >>> herdr-workshop:herdr >>>$' "$HCONFIG")" -eq 1 ]
   ! echo "$output" | grep -q wrote
 }
 
@@ -257,7 +257,7 @@ STUB
   PATH="$(echo "$PATH" | sed "s|$BATS_TEST_TMPDIR/bin:||")" install
   [ "$status" -eq 0 ]
   echo "$stderr" | grep -q "herdr not installed"
-  [ -f "$HOME/.claude/rules/herdr-workbench/workbench.md" ]
+  [ -f "$HOME/.claude/rules/herdr-workshop/workbench.md" ]
   [ ! -e "$HCONFIG" ]
 }
 
@@ -266,7 +266,7 @@ STUB
   printf '[keys]\nprefix = "ctrl+a"\n' >"$HCONFIG"
   install
   "$REPO_ROOT/install.sh" --rollback | bash
-  ! grep -q herdr-workbench "$HCONFIG"
+  ! grep -q herdr-workshop "$HCONFIG"
   grep -qx 'prefix = "ctrl+a"' "$HCONFIG"
   [ ! -e "$HOME/.claude/skills/herdr" ]
   [ ! -e "$HOME/.claude-integration" ]
@@ -276,7 +276,7 @@ STUB
   [ ! -L "$HOME/.local/bin/win-bridge" ]
   [ ! -e "$HOME/.claude/skills/hunk-review" ]
   [ ! -e "$HOME/.config/herdr/plugins/config/jhochenbaum.hunkdiff/config.toml" ]
-  ! grep -q herdr-workbench "$HOME/.config/hunk/config.toml"
+  ! grep -q herdr-workshop "$HOME/.config/hunk/config.toml"
 }
 
 @test "win-bridge is on PATH as typed" {

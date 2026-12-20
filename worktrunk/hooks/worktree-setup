@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# worktrunk pre-start hook from herdr-workbench. Sets up a new worktree for
+# worktrunk pre-start hook from herdr-workshop. Sets up a new worktree for
 # whatever stack it holds. Runs in the new worktree; $1 is the primary one.
 # A failed step warns and moves on: a pre-start failure would abort the switch,
 # and a half-set-up worktree the agent can fix beats no worktree.

@@ -43,7 +43,7 @@ _apply() {
 # install_file <src> <dst> <mode>: dst is ours; refresh it whenever it drifts.
 install_file() {
   local src="$1" dst="$2" mode="$3" tmp
-  tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workshop.XXXXXX")"
   cp "$src" "$tmp"
   _apply "$tmp" "$dst" "$mode"
 }
@@ -80,10 +80,13 @@ _block_closed() {
     die "$3 has the line '$1' but no end marker '$2' after it; put that line back below our block"
 }
 
-# _outside_block <begin> <end> <dst>: dst without our block.
+# _outside_block <begin> <end> <dst>: dst without our block. Before the repo
+# was renamed, the block was marked herdr-workbench, so a block under that
+# name goes too.
 _outside_block() {
   [ -f "$3" ] || return 0
-  awk -v b="$1" -v e="$2" '$0 == b { skip = 1; next } $0 == e { skip = 0; next } !skip' "$3"
+  awk -v b="$1" -v e="$2" -v ob="${1/herdr-workshop:/herdr-workbench:}" -v oe="${2/herdr-workshop:/herdr-workbench:}" \
+    '$0 == b || $0 == ob { skip = 1; next } $0 == e || $0 == oe { skip = 0; next } !skip' "$3"
 }
 
 # ensure_top_block <marker> <src> <dst>: dst is shared with its owner. Keep our
@@ -95,7 +98,7 @@ ensure_top_block() {
   dst="$(through_link "$3")"
   local begin="# >>> $marker >>>" end="# <<< $marker <<<"
   _block_closed "$begin" "$end" "$dst"
-  tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workshop.XXXXXX")"
   {
     printf '%s\n' "$begin"
     cat "$src"
@@ -115,7 +118,7 @@ ensure_bottom_block() {
   dst="$(through_link "$3")"
   local begin="# >>> $marker >>>" end="# <<< $marker <<<"
   _block_closed "$begin" "$end" "$dst"
-  tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workbench.XXXXXX")"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/herdr-workshop.XXXXXX")"
   {
     _outside_block "$begin" "$end" "$dst"
     printf '%s\n' "$begin"
