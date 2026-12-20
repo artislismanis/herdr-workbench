@@ -67,11 +67,17 @@ class Steps:
             run.agent_kind = kind
         elif run.agent_kind not in (kind, ""):
             run.agent_kind = "stale"
-        if kind != "read" and run.talk_pane:
-            self.tools.close_pane(run.talk_pane)
-            run.talk_pane = ""
+        if kind == "read":
+            return
+        for other in (run, *(r for r in self.store.all() if r.worktree == run.worktree and (r.repo, r.key) != (run.repo, run.key) and r.talk_pane)):
+            if other.talk_pane:
+                self.tools.close_pane(other.talk_pane)
+                other.talk_pane = ""
+                if other is not run:
+                    self.save(other)
 
     def _replace_agent(self, run: Run, agent: str, step: dict[str, Any], handover: bool = False) -> None:
+        self._guard_pane(run, run.pane)
         self._pane_kept(run)
         old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
         self.tools.close_pane(old)
@@ -1061,13 +1067,16 @@ class Steps:
     def _keep_lead(self, run: Run, handover: bool = True) -> None:
         """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. At handover only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
         step = self._lead_step(run)
+        self._keep(run, step, bool((step if handover else run.pipeline["steps"][run.step]).get("read_only")), handover)
+
+    def _keep(self, run: Run, step: dict[str, Any], read_only: bool, handover: bool = False, own: bool = False) -> None:
+        """Puts this step's model, base, launch profile and the token of this kind in the local settings, as a resume of its agent would need them."""
         self._restore_settings(run)
         before, wrote = self._keeping(run)
-        kind = bool((step if handover else run.pipeline["steps"][run.step]).get("read_only"))
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, kind))
-        self._wrote_kind(run, self.tools.kind(kind))
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, read_only))
+        self._wrote_kind(run, self.tools.kind(read_only), own)
         self.save(run)
 
     def _reworked(self, run: Run) -> str:

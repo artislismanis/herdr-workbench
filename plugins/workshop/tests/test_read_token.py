@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import dataclasses
 import json
 import os
 import subprocess
@@ -10,10 +11,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fakes import Case  # noqa: E402
+from fakes import Case, to_draft  # noqa: E402
 from test_doctor import answer, done, flag_file  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.doctor import Result, doctor, push_refused, read_token_checks, token_file, token_gap  # noqa: E402
+from workshop.shell import Unanswered  # noqa: E402
 from workshop.tools import Tools, token_env, token_vars  # noqa: E402
 
 BUILD, READ = "build-token-for-tests", "read-token-for-tests"
@@ -156,6 +158,46 @@ class InTheEngine(Case):
         self.engine.talk(run)
         self.assertEqual((self.tools.kinds, run.talk_pane, run.agent_kind), ([], "p2", "read"))
 
+    def builder_stopped_with_a_talk(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.engine._park(run, "A question")
+        self.engine.talk(run)
+        return run
+
+    def test_a_talk_keeps_the_model_and_launch_profile_of_the_builder_beside_it(self):
+        run = self.builder_stopped_with_a_talk()
+        self.assertEqual((json.loads(self.tools.local)["env"], self.tools.kept_launches[-1]), ({"GH_TOKEN": "read"}, self.tools.launches[run.step_agent or run.agent]))
+        self.assertEqual(self.tools.kept[-1][1:], (run.current.get("model", ""), run.current.get("advisor", ""), *self.tools.kept[-1][3:]))
+
+    def test_answering_a_live_builder_closes_the_talk_and_puts_its_settings_back(self):
+        run = self.builder_stopped_with_a_talk()
+        agent = run.step_agent or run.agent
+        self.tools.statuses[agent], run.phase = "idle", "prompted"
+        run = self.engine.answer(run, "Go on")
+        self.assertEqual((json.loads(self.tools.local)["env"], run.talk_pane, "p2" in self.tools.closed), ({"GH_TOKEN": "build"}, "", True))
+        self.assertEqual((self.tools.kept_launches[-1], "Go on" in self.tools.prompts[-1][1]), (self.tools.launches[agent], True))
+
+    def test_a_fix_run_in_the_worktree_closes_the_talk_of_the_delivery(self):
+        run = self.builder_stopped_with_a_talk()
+        fix = dataclasses.replace(run, key="DE-2", talk_pane="")
+        self.engine._wrote_kind(fix, "build")
+        self.assertEqual((self.engine.store.load(run.repo, run.key).talk_pane, "p2" in self.tools.closed), ("", True))
+
+    def test_a_restart_keeps_the_talk_so_the_next_builder_can_close_it(self):
+        self.builder_stopped_with_a_talk()
+        again = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
+        self.assertEqual((again.talk_pane, "p2" in self.tools.closed), ("p2", False))
+        self.engine._wrote_kind(again, "build")
+        self.assertEqual((again.talk_pane, "p2" in self.tools.closed), ("", True))
+
+    def test_an_agent_still_at_work_is_never_replaced(self):
+        run = self.start()
+        self.tools.at_work.add(run.pane)
+        self.tools.closed.clear()
+        with self.assertRaises(Unanswered):
+            self.engine._replace_agent(run, run.agent, run.current)
+        self.assertEqual(self.tools.closed, [])
+
     def test_with_the_key_unset_a_talk_and_the_agents_stay_as_they_were(self):
         self.tools.read_token = ""
         run = self.start()
@@ -198,7 +240,7 @@ class Doctor(unittest.TestCase):
     https = done(out="https://github.com/o/r.git\n")
     filled = done(out=f"password={READ}\n")
 
-    def test_the_read_only_token_is_checked_for_reading_and_refused_a_push_an_issue_and_a_pull_request(self):
+    def test_the_read_only_token_is_checked_for_reading_and_refused_a_push_a_label_and_a_pull_request(self):
         refused = done(128, err="remote: Permission to o/r.git denied to x.\nfatal: unable to access: The requested URL returned error: 403")
         with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
             found, calls = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200), refused, answer(403), answer(403), answer(403))

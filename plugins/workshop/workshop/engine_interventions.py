@@ -480,6 +480,10 @@ class Interventions:
                 run.phase = ""  # the step starts again, and its prompt points at the answers
             else:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
+                if run.talk_pane:  # the talk wrote its token over the agent's own settings
+                    self.tools.close_pane(run.talk_pane)
+                    run.talk_pane = ""
+                    self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
                 self.tools.prompt(agent, f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step.")
                 run.started_at = self.clock()
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
@@ -522,10 +526,7 @@ class Interventions:
         files = self.store.files(run)
         if self.tools.read_token and work == Path(run.worktree):  # a resume after a herdr restart reads the token from the local settings
             if run.agent_kind != "read":
-                self._restore_settings(run)
-                before, wrote = self._keeping(run)
-                wrote(self.tools.keep_settings(work, before=before, read_only=True))
-                self._wrote_kind(run, "read")
+                self._keep(run, run.current if run.current["kind"] == "agent" else self._lead_step(run), True)
             run.talk_pane = pane
             self.save(run)
         step = run.current
