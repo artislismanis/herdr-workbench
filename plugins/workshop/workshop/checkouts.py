@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 from .engine_base import STOPS
 from .shell import ToolError, run
 from .store import Store
-from .updates import CHECKOUT
 
 if TYPE_CHECKING:
     from .engine import Engine
@@ -100,6 +99,8 @@ def settle(engine: "Engine", name: str, path: Path, branch: str, said: str) -> s
 
 def sync_checkouts(engine: "Engine", cfg: dict[str, Any], clock: Callable[[], float] | None = None) -> None:
     """Fetches each repo that is due, together and within ALL_FETCHES, then moves the checkouts that can be. Runs outside the lock."""
+    from .updates import CHECKOUT  # updates pulls in the engine, which imports this module
+
     now = (clock or engine.clock)()
     state, merged = engine.store.read(STATE), engine.store.read(MERGED)
     due: dict[str, Path] = {}

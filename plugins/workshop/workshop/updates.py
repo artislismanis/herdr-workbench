@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from .backlog import github_repo
 from .engine_base import FAILED_CHECKS, PASSED_CHECKS, STOPS, ci_state
 from .shell import ToolError, Unanswered, run
 from .store import Store
@@ -84,8 +85,6 @@ def guard_agents(store: Store, tools: Tools) -> None:
 
 def guard_checks(tools: Tools, checkout: Path, sha: str) -> None:
     """Refuses unless the commit's checks have run and all passed."""
-    from .backlog import github_repo  # backlog imports the engine, which imports this module through checkouts
-
     if not (repo := github_repo(checkout)):
         raise ToolError(f"Not updating: can't tell the GitHub repo of {checkout} from its origin.")
     checks = tools.commit_checks(repo, sha)

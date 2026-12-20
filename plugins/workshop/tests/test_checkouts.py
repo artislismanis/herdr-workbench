@@ -311,7 +311,7 @@ class Checkouts(unittest.TestCase):
         link.symlink_to(self.repos["r"])
         self.cfg["repos"] = {"link": {"path": str(link)}}
         self.push("Second")
-        with mock.patch.object(checkouts, "CHECKOUT", self.repos["r"].resolve()), mock.patch("workshop.checkouts.fetch") as fetched:
+        with mock.patch("workshop.updates.CHECKOUT", self.repos["r"].resolve()), mock.patch("workshop.checkouts.fetch") as fetched:
             self.sync()
         fetched.assert_not_called()
         self.assertEqual(self.logged("checkout_left"), [])
