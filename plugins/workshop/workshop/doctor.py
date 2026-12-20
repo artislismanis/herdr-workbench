@@ -158,7 +158,7 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         if status == "gone":
             return Result(title, False, "herdr lost the agent during the turn")
         turn = time.monotonic() - turn_began
-        if read and (problem := token_gap(path, pane, token_vars(token, read, False), read, token_vars(token, read, True))):
+        if read and (problem := token_gap(path, pane, token_vars(token, read, False), read, token_vars(token, read, True) if token else None)):
             return Result(title, False, problem)
         if Tools().saw(path, since, canary):
             return Result(title, False, "a builder's shell read a hidden test, so its deny rules don't hold")
