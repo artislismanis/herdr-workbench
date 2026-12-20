@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, lead, outcomes, reconcile, risk, shell, sizing, tools, workstream_lead
+from . import answers, autoapprove, lead, outcomes, reconcile, risk, shell, sizing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import Work, full_pile, heading, waiting
@@ -290,6 +290,7 @@ def main(argv: list[str]) -> int:
                 read_limits(engine)
                 sample(root, engine.throttle.snapshot(), agents_open(), Meter())
                 look_after(engine, cfg)
+                updates.look(engine.store)
             case "sweep":
                 if no_room(engine, cfg):
                     raise Park("Not now: every slot is busy, or the limits are holding new work.")

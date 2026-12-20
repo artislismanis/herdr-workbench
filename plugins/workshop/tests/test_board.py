@@ -508,11 +508,12 @@ class WatchNote(unittest.TestCase):
         self.assertFalse(any("Watch" in line for line in self.board(("7", {}))))
 
 class HerdrNotice(unittest.TestCase):
-    def status(self, reason):
+    def status(self, reason, missing=()):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = Store(Path(tmp.name))
         store.write(HERDR, {"reason": reason})
+        store.write("workshop-update.json", {"missing": list(missing)})
         engine = mock.Mock(store=store)
         engine.throttle.hold_new.return_value = ""
         engine.throttle.pace.return_value = {}
@@ -524,6 +525,10 @@ class HerdrNotice(unittest.TestCase):
     def test_the_status_line_says_herdr_is_silent_until_it_answers(self):
         self.assertIn("herdr isn't answering", self.status("herdr agent get ran past 10 seconds"))
         self.assertNotIn("herdr isn't answering", self.status(""))
+
+    def test_the_status_line_says_how_far_behind_workshop_is(self):
+        self.assertIn("workshop is 2 behind", self.status("", ["Fix b", "Fix a"]))
+        self.assertNotIn("behind", self.status(""))
 
 
 class Operate(unittest.TestCase):
