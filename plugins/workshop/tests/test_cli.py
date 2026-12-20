@@ -962,6 +962,22 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("herdr_socket", err)
 
+    def test_the_lead_session_takes_its_name_from_the_config(self):
+        for text, name in (("[repos]\n", "Lead"), ('[lead]\nname = "Team lead"\n[repos]\n', "Team lead")):
+            with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
+                self.config.write_text(text, encoding="utf-8")
+                self.assertEqual(self.run_main("lead"), (0, ""))
+                opened.assert_called_once_with(cli.state_root() / "lead", [], [], name)
+
+    def test_a_lead_name_that_is_blank_or_not_text_is_refused(self):
+        for text in ('[lead]\nname = ""\n', '[lead]\nname = "  "\n', "[lead]\nname = 3\n", "[lead]\nname = true\n", '[lead]\nname = ["Lead"]\n', 'lead = "Lead"\n'):
+            with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
+                self.config.write_text(text, encoding="utf-8")
+                code, err = self.run_main("lead")
+                self.assertEqual(code, 1)
+                self.assertIn(f"workshop: {self.config}: lead", err)
+                opened.assert_not_called()
+
     def test_a_max_usd_that_isnt_a_number_of_0_or_more_is_refused(self):
         for text in ('max_usd = "20"\n[repos]\n', "max_usd = true\n[repos]\n", "max_usd = -1\n[repos]\n", "max_usd = nan\n[repos]\n", '[repos.r]\npath = "/"\nmax_usd = "20"\n'):
             with self.subTest(text=text):

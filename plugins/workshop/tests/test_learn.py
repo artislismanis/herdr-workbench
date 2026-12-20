@@ -411,6 +411,12 @@ class Gathering(unittest.TestCase):
         self.assertTrue(learn._in_place(run, "`T1` No catch-all except."))
         self.assertFalse(learn._in_place(run, "`T2` Something else."))
 
+    def test_a_rule_in_agents_md_counts_as_in_place(self):
+        repo = Path(tempfile.mkdtemp())
+        (repo / "AGENTS.md").write_text("- Use tabs.\n")
+        run = Run(repo="r", key="sweep-learn-1", repo_path=str(repo), base="main", pipeline={}, branch="b")
+        self.assertTrue(learn._in_place(run, "Use tabs."))
+
     def test_it_says_whats_already_in_place(self):
         workflow = self.mine / "workflow.md"
         (self.mine / "prompts").mkdir(parents=True)

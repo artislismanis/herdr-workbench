@@ -24,7 +24,7 @@ from .engine_base import DATA_WAIT
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import FOLLOW_UP_FIELDS, MOVED, code_commit, STARTED, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
+from .launch import FOLLOW_UP_FIELDS, MOVED, code_commit, STARTED, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
 from .merging import merge, merge_listed
 from .pipeline import RISKS, PipelineError, load
 from .publishers import publishers
@@ -239,7 +239,7 @@ def main(argv: list[str]) -> int:
     if bad_budget_stop(cfg):
         print(f"workshop: budget_stop in {config_path()} must be true or false", file=sys.stderr)
         return 1
-    if bad := bad_commands(cfg) or bad_watch(cfg) or bad_liveness(cfg) or bad_queue(cfg) or bad_repo_sources(cfg):
+    if bad := bad_commands(cfg) or bad_watch(cfg) or bad_liveness(cfg) or bad_queue(cfg) or bad_lead(cfg) or bad_repo_sources(cfg):
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     try:
@@ -396,7 +396,7 @@ def main(argv: list[str]) -> int:
                     raise ToolError(f"The cap must be a number over 0, not {argv[3]}.") from None
                 waited(root, lambda: print(workstream_lead.open_session(engine, cfg, argv[2]) if argv[1] == "open" else workstream_lead.switch(engine, cfg, argv[2], argv[1] == "on", cap)))
             case "lead":
-                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []))
+                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []), cfg.get("lead", {}).get("name", tools.LEAD_TAB))
         return 0
     except (Park, PipelineError, ToolError, KeyError) as stop:
         print(f"workshop: {stop.args[0] if isinstance(stop, KeyError) and stop.args else stop}", file=sys.stderr)  # a KeyError quotes its message
