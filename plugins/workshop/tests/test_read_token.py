@@ -16,7 +16,7 @@ from test_doctor import answer, done, flag_file  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.doctor import Result, doctor, push_refused, read_token_checks, token_file, token_gap  # noqa: E402
 from workshop.shell import Unanswered  # noqa: E402
-from workshop.tools import Tools, token_env, token_vars  # noqa: E402
+from workshop.tools import KIND_VAR, Tools, token_env, token_vars  # noqa: E402
 
 BUILD, READ = "build-token-for-tests", "read-token-for-tests"
 BUILDS, READS = token_env(BUILD), token_env(READ)
@@ -68,20 +68,20 @@ class Who(unittest.TestCase):
             self.assertEqual(Tools(agent, read).env_for(read_only), wanted)
 
     def test_each_kind_of_start_holds_its_own_token_in_both_files(self):
-        for read_only, wanted in ((True, READS), (False, BUILDS)):
+        for read_only, wanted, kind in ((True, READS, "read"), (False, BUILDS, "build")):
             _, flag, local = started(Tools(BUILD, READ), repo(), read_only)
-            self.assertEqual((flag, local), (wanted, wanted))
+            self.assertEqual((flag, local), (wanted | {KIND_VAR: kind}, READS))  # a resume has no flag, so the hook gives the builder its own
 
     def test_with_only_the_read_key_a_builder_never_holds_it_even_where_an_earlier_run_left_it(self):
         _, flag, local = started(Tools("", READ), repo(), True)
-        self.assertEqual((flag, local), (READS, READS))
+        self.assertEqual((flag, local), (READS | {KIND_VAR: "read"}, READS))
         left = json.dumps({"env": {**READS, "MINE": "1"}})
         _, flag, local = started(Tools("", READ), repo(), False, before=left)
-        self.assertEqual((flag, local), (None, {"MINE": "1"}))
+        self.assertEqual((flag, local), ({KIND_VAR: "build"}, {"MINE": "1"}))
 
     def test_a_token_you_put_in_the_settings_survives_for_an_agent_that_gets_none(self):
         _, flag, local = started(Tools("", READ), repo(), False, before=json.dumps({"env": {"GH_TOKEN": "yours"}}))
-        self.assertEqual((flag, local), (None, {"GH_TOKEN": "yours"}))
+        self.assertEqual((flag, local), ({KIND_VAR: "build"}, {"GH_TOKEN": "yours"}))
 
     def test_the_guards_hold_with_only_the_read_key(self):
         work = repo()
@@ -97,7 +97,7 @@ class Who(unittest.TestCase):
         with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
             Tools(BUILD, READ).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
-            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS)
+            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS | {KIND_VAR: "read"})
         self.assertNotIn(READ, typed)
         reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):
@@ -106,6 +106,21 @@ class Who(unittest.TestCase):
             env = called.call_args.kwargs["env"]
             self.assertEqual({k: env[k] for k in BUILDS} if wanted else env, wanted or None)
             self.assertNotIn(READ, " ".join(called.call_args.args[0]))
+
+    def test_a_one_shot_call_carries_its_tags_in_its_settings_after_yours_and_none_without(self):
+        reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        tags = {"repo": "r", "ticket": "T-1", "step": "pr text"}
+        for yours, given, wanted in (({}, tags, "repo=r,ticket=T-1,step=pr%20text"), ({"env": {"OTEL_RESOURCE_ATTRIBUTES": "host=dev"}}, tags, "host=dev,repo=r,ticket=T-1,step=pr%20text"), ({}, None, None)):
+            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch("workshop.tools.claude_settings", return_value=yours), mock.patch.dict(os.environ, {}, clear=True):
+                Tools("", "").claude("hi", "haiku", [], tags=given)
+            args = called.call_args.args[0]
+            self.assertEqual(json.loads(args[args.index("--settings") + 1]).get("env", {}).get("OTEL_RESOURCE_ATTRIBUTES"), wanted)
+            self.assertNotIn("OTEL_RESOURCE_ATTRIBUTES", called.call_args.kwargs["env"] or {})
+        with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch("workshop.tools.claude_settings", return_value={}), mock.patch.dict(os.environ, {"OTEL_RESOURCE_ATTRIBUTES": "mine=1"}, clear=True):
+            Tools(BUILD, READ).claude("hi", "haiku", [], writes=True, tags=tags)
+        args = called.call_args.args[0]
+        self.assertEqual(json.loads(args[args.index("--settings") + 1])["env"]["OTEL_RESOURCE_ATTRIBUTES"], "mine=1,repo=r,ticket=T-1,step=pr%20text")
+        self.assertEqual(called.call_args.kwargs["env"]["GH_TOKEN"], BUILD)
 
     def test_the_copy_of_changed_settings_holds_no_token(self):
         self.assertEqual(Tools(BUILD, READ).redacted(f"a {BUILD} b {READ}"), "a <token> b <token>")

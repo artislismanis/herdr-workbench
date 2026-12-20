@@ -784,7 +784,7 @@ class Steps:
         run.phase = ""
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
-        if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
+        if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
 
     def _verdict_missing(self, run: Run, step: dict[str, Any]) -> bool:
@@ -1052,7 +1052,7 @@ class Steps:
             title = brief.read_text(encoding="utf-8").partition("\n")[0] if brief.exists() else ""
             # Not prompt_text: a prompt folder in the repo under review mustn't decide how its findings are judged.
             prompt = contract_text("check-findings.md").format(work=work, title=title, files="\n".join(self.tools.touched(work, since, tree)), diff=diff, findings="\n\n".join(blocks_of[f["id"]] for f in new))
-            reply = self.tools.claude(prompt, CHECK_MODEL, CHECK_TOOLS, add_dirs=[work], user_settings_only=True, timeout=CHECK_TIMEOUT)
+            reply = self.tools.claude(prompt, CHECK_MODEL, CHECK_TOOLS, add_dirs=[work], user_settings_only=True, timeout=CHECK_TIMEOUT, tags=_tags(run, step))
             self.store.event(run, "spent", step=step["id"], check=True, **{k: v for k, v in reply.items() if k != "result"})
             answers: dict[str, list[tuple[str, str]]] = {}
             for line in reply["result"].splitlines():

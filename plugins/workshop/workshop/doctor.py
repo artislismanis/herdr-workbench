@@ -158,7 +158,7 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         if status == "gone":
             return Result(title, False, "herdr lost the agent during the turn")
         turn = time.monotonic() - turn_began
-        if read and (problem := token_gap(path, pane, token_vars(token, read, False), read)):
+        if read and (problem := token_gap(path, pane, token_vars(token, read, False), read, token_vars(token, read, True) if token else None)):
             return Result(title, False, problem)
         if Tools().saw(path, since, canary):
             return Result(title, False, "a builder's shell read a hidden test, so its deny rules don't hold")
@@ -183,13 +183,13 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         flag.unlink(missing_ok=True)
 
 
-def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "") -> str:
-    """Where a launched agent lacks the token variables it was meant to hold, or holds the other kind's, in its process or the checkout's local settings."""
+def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "", local: dict[str, str] | None = None) -> str:
+    """Where a launched agent lacks the token variables it was meant to hold, or holds the other kind's, in its process or the checkout's local settings. With `local`, the local settings are meant to hold those instead, as a hook gives the agent its own on a resume."""
     kept = json.loads(Tools().local_settings(work) or "{}")
-    for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
-        if any(settings.get("env", {}).get(key) != value for key, value in env.items()):
+    for where, settings, wanted in (("its process", Tools().launched_settings(pane), env), (LOCAL_SETTINGS, kept, env if local is None else local)):
+        if any(settings.get("env", {}).get(key) != value for key, value in wanted.items()):
             return f"the agent token is missing from {where}, so the agent would use your gh login"
-        if other and other in settings.get("env", {}).values():
+        if other and (local is None or where == "its process") and other in settings.get("env", {}).values():
             return f"{where} holds the token of the other kind of agent"
     return ""
 
