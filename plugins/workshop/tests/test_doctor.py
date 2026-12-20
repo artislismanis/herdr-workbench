@@ -315,6 +315,17 @@ class ProbeWiring(unittest.TestCase):
         self.assertFalse(found[-1].ok)
         self.assertIn("tool x", found[-1].detail)
 
+    def test_the_version_check_reads_the_record_in_a_runs_folder_that_exists_and_makes_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "state" / "runs"
+            with mock.patch("workshop.doctor.up_to_date", return_value=Result("workshop version", True)) as looked:
+                self.run_doctor(runs=runs)
+                self.assertIsNone(looked.call_args.kwargs["store"])
+                self.assertFalse(runs.exists())
+                runs.mkdir(parents=True)
+                self.run_doctor(runs=runs)
+                self.assertEqual(looked.call_args.kwargs["store"].root, runs.parent)
+
     def test_it_names_another_early_check_that_failed(self):
         with mock.patch("workshop.doctor.run_folder", return_value=Result("run folder trusted", False)):
             found, probed = self.run_doctor(probe=True, runs=Path("/runs"))

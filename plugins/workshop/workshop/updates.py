@@ -20,24 +20,34 @@ INSTALLED = "Installed"
 INSTALL_SECONDS, DOCTOR_SECONDS = 900, 300
 
 
-def missing(checkout: Path) -> list[str]:
-    """The title of each commit on `main` that isn't installed, newest first."""
+def since(store: Store, checkout: Path) -> str:
+    """Where the commits not installed start: the commit last installed in full where the clone is past it, else the clone's own commit. A clone updated by hand and installed then counts as behind until the next `workshop update` records it."""
+    head = run("git", "-C", str(checkout), "rev-parse", "HEAD").strip()
+    recorded = store.read(INSTALLED_STATE).get("commit", "")
+    if recorded and recorded != head and not subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", recorded, head], capture_output=True).returncode:
+        return recorded
+    return head
+
+
+def missing(checkout: Path, base: str = "HEAD") -> list[str]:
+    """The title of each commit on `main` after `base` that isn't installed, newest first."""
     run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=60)
-    return run("git", "-C", str(checkout), "log", "--format=%s", "HEAD..origin/main").splitlines()
+    return run("git", "-C", str(checkout), "log", "--format=%s", f"{base}..origin/main").splitlines()
 
 
 def look(store: Store, checkout: Path = CHECKOUT, clock: Callable[[], float] = time.time) -> None:
     """Once a day, and again after an install. A failed look keeps the last answer and waits a day too, as the timer comes every few minutes."""
     last = store.read(STATE)
     try:
-        head = run("git", "-C", str(checkout), "rev-parse", "HEAD").strip()
-        if head == last.get("head") and clock() - last["looked"] < EVERY:
+        head, clone = since(store, checkout), run("git", "-C", str(checkout), "rev-parse", "HEAD").strip()
+        same = (head, clone) == (last.get("head"), last.get("clone", clone))
+        if same and clock() - last["looked"] < EVERY:
             return
-        found = last.get("missing", []) if head == last.get("head") else []
+        found = last.get("missing", []) if same else []
         try:
-            found = missing(checkout)
+            found = missing(checkout, head)
         finally:
-            store.write(STATE, {"looked": clock(), "head": head, "missing": found})
+            store.write(STATE, {"looked": clock(), "head": head, "clone": clone, "missing": found})
     except STOPS as failed:
         print(f"Couldn't look for a newer workshop: {failed}")
 
@@ -120,13 +130,11 @@ def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = L
     run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=60)
     head, new = git(checkout, "rev-parse", "HEAD"), git(checkout, "rev-parse", "origin/main")
     installed = installed_commit(store, checkout, head)
-    old = installed or head
-    if installed == new:
+    if installed == new and head == new:
         return f"Nothing to update: the installed workshop is at main, {new[:7]}."
     if subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", head, new]).returncode:
         raise ToolError(f"{checkout} has commits of its own on main, so nothing was updated.")
-    if subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", old, head]).returncode:
-        old = head
+    old = installed if installed and head == new and not subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", installed, head]).returncode else head
     guard_agents(store, tools)
     guard_checks(tools, checkout, new)
     git(checkout, "merge", "--ff-only", new)
@@ -142,6 +150,6 @@ def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = L
         lines = [line for line in bad.splitlines() if line.startswith("FAIL")] or [bad]
         fail(f"The doctor failed on {new[:7]}: {'; '.join(lines)}.")
     store.write(INSTALLED_STATE, {"commit": new})
-    store.write(STATE, {"looked": clock(), "head": new, "missing": []})
+    store.write(STATE, {"looked": clock(), "head": new, "clone": new, "missing": []})
     titles = git(checkout, "log", "--format=%s", f"{old}..{new}").splitlines()
     return f"{INSTALLED} {new[:7]}: {'; '.join(titles) or 'installed again'}."

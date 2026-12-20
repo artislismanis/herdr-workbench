@@ -88,7 +88,7 @@ def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> 
                 entry[step], entry[why] = reader.parse(answer["result"])
             except STOPS as failed:  # you can still choose without a suggestion
                 print(f"{step}: {failed}")
-    waited(root, lambda: engine.store.write(SIZING, engine.store.read(SIZING) | {asked: entry}))
+    waited(root, lambda: engine.store.write(SIZING, engine.store.read(SIZING) | {asked: entry}), saving=True)
 
 
 def repo_commands(cfg: dict[str, Any], run: Run) -> dict[str, Any]:

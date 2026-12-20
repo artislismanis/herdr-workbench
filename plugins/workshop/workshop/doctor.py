@@ -646,10 +646,10 @@ def other_server() -> Result:
     return Result("herdr session", True, note=f"warning: this shell is in a herdr server at {here}, but workshop uses {ours}. To run on this one, set herdr_socket = \"{here}\" in the config, with no run in progress. `herdr session list` shows each server's path.")
 
 
-def up_to_date(checkout: Path = updates.CHECKOUT) -> Result:
-    """Warns when `main` has commits this install lacks. A look that fails stops no run."""
+def up_to_date(checkout: Path = updates.CHECKOUT, store: Store | None = None) -> Result:
+    """Warns when `main` has commits this install lacks, an update cut off included. A look that fails stops no run."""
     try:
-        missing = updates.missing(checkout)
+        missing = updates.missing(checkout, updates.since(store, checkout) if store else "HEAD")
     except STOPS as failed:
         return Result("workshop version", True, note=f"skipped: {failed}", skipped=True)
     return Result("workshop version", True, note=f"warning: {len(missing)} behind main: {'; '.join(missing)}. To install: workshop update" if missing else "")
@@ -752,7 +752,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(_try("herdr server", "herdr", "workspace", "list"))
         broken = [r.name for r in results[-1:] if not r.ok]
         results.append(other_server())
-    results.append(_skip("workshop version", GITHUB_HOST) if GITHUB_HOST in missing else up_to_date())
+    results.append(_skip("workshop version", GITHUB_HOST) if GITHUB_HOST in missing else up_to_date(store=Store(runs.parent) if runs and runs.is_dir() else None))
     if missing:
         broken.append("name resolution")
     if runs:

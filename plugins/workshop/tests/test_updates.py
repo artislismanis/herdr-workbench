@@ -279,7 +279,7 @@ class Update(unittest.TestCase):
         self.assertEqual(self.store.read(updates.STATE)["missing"], ["Second"])
         (self.root / f"log.fail-doctor-{new[:7]}").unlink()
         self.update()
-        self.assertEqual(self.store.read(updates.STATE), {"looked": 5.0, "head": new, "missing": []})
+        self.assertEqual(self.store.read(updates.STATE), {"looked": 5.0, "head": new, "clone": new, "missing": []})
         with mock.patch("workshop.updates.missing") as asked:
             updates.look(self.store, self.clone, lambda: 6.0)
         asked.assert_not_called()
@@ -367,6 +367,39 @@ class Update(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, f"{self.first[:7]} installed nothing either: install.sh exited 1"):
             self.update()
 
+    def test_a_clone_put_back_by_hand_is_behind_even_where_the_record_says_main(self):
+        new = self.merge()
+        self.update()
+        self.git(self.clone, "reset", "--hard", "-q", self.first)
+        self.assertTrue(self.update().startswith(updates.INSTALLED))
+        self.assertEqual(self.head(self.clone), new)
+
+    def test_a_failed_update_goes_back_to_the_commit_the_clone_came_from_not_the_older_record(self):
+        second = self.merge("Second")
+        self.update()
+        third = self.merge("Third")
+        self.git(self.clone, "pull", "-q", "--ff-only")
+        self.assertEqual(self.head(self.clone), third)
+        fourth = self.merge("Fourth")
+        (self.root / f"log.fail-install-{fourth[:7]}").write_text("")
+        with self.assertRaisesRegex(ToolError, f"Went back to {third[:7]}"):
+            self.update()
+        self.assertEqual((self.head(self.clone), second == third), (third, False))
+
+    def test_the_look_and_the_doctor_see_a_cut_off_install_and_the_board_offers_u(self):
+        self.merge("Second")
+        self.update()
+        new = self.merge("Third")
+        self.interrupted(new)
+        self.assertEqual(self.head(self.clone), new)
+        with contextlib.redirect_stdout(io.StringIO()):
+            updates.look(self.store, self.clone, lambda: 9.0)
+        self.assertEqual(self.store.read(updates.STATE)["missing"], ["Third"])
+        found = up_to_date(self.clone, self.store)
+        self.assertIn("1 behind main: Third", found.note)
+        self.assertIn("workshop update", found.note)
+        self.assertEqual(updates.since(self.store, self.clone), self.store.read(updates.INSTALLED_STATE)["commit"])
+
     def test_tick_sample_and_advance_never_run_an_update(self):
         source = Path(cli.__file__).read_text()
         self.assertEqual(source.count("updates.update("), 1)
@@ -392,6 +425,31 @@ class CodeMoved(unittest.TestCase):
         with mock.patch("workshop.launch.STARTED", "old"), mock.patch("workshop.launch.code_commit", return_value="old"):
             self.assertTrue(cli.locked(self.root, lambda: done.append(1)))
         self.assertEqual(done, [1])
+
+    def test_a_save_after_an_act_already_done_runs_whatever_the_code(self):
+        done = []
+        with mock.patch("workshop.launch.STARTED", "old"), mock.patch("workshop.launch.code_commit", return_value="new"):
+            cli.waited(self.root, lambda: done.append(1), saving=True)
+        self.assertEqual(done, [1])
+
+    def test_a_review_posted_across_an_update_is_still_recorded_and_left(self):
+        from workshop import finishing
+
+        engine = mock.MagicMock()
+        engine.source_for.return_value.action = "none"
+        engine.source_for.return_value.standing.return_value = {"failing": False, "copilot": 0}
+        run = mock.Mock(repo="r", key="pr-7", pr="https://x/pull/7", claimed=True)
+        with (
+            mock.patch("workshop.launch.STARTED", "old"),
+            mock.patch("workshop.launch.code_commit", return_value="new"),
+            mock.patch.object(finishing, "post_review", return_value=0),
+            mock.patch.object(finishing, "refresh_soon"),
+            mock.patch.object(finishing, "chat_of", return_value=None),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(finishing.finish_review(engine, run, "/w", {"repos": {"r": {}}}, self.root), 0)
+        engine.posted.assert_called_once()
+        engine.leave.assert_called_once()
 
 
 if __name__ == "__main__":

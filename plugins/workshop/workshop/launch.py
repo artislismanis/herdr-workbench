@@ -538,8 +538,8 @@ def code_commit() -> str:
 STARTED = code_commit()
 
 
-def locked(root: Path, work: Callable[[], None], patience: float = 0) -> bool:
-    """False where the lock stayed busy, and where the code on disk changed since this started: a tick or an update ran meanwhile, and the next run picks the work up with the new code."""
+def locked(root: Path, work: Callable[[], None], patience: float = 0, saving: bool = False) -> bool:
+    """False where the lock stayed busy, and where the code on disk changed since this started: a tick or an update ran meanwhile, and the next run picks the work up with the new code. A save of an act already done (`saving`) runs whatever the code."""
     deadline = time.monotonic() + patience
     with (root / "lock").open("w") as lock:
         while True:
@@ -550,17 +550,17 @@ def locked(root: Path, work: Callable[[], None], patience: float = 0) -> bool:
                 if time.monotonic() >= deadline:
                     return False  # another tick has this; the next one catches up
                 time.sleep(0.2)
-        if code_commit() != STARTED:
+        if not saving and code_commit() != STARTED:
             return False
         work()
         return True
 
-def waited(root: Path, work: Callable[[], None]) -> None:
-    """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up."""
-    if locked(root, work):
+def waited(root: Path, work: Callable[[], None], saving: bool = False) -> None:
+    """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up. `saving` is for the record of an act already done, which must run whatever the code."""
+    if locked(root, work, saving=saving):
         return
-    if code_commit() != STARTED:
+    if not saving and code_commit() != STARTED:
         raise ToolError(MOVED)
     print("Workshop is busy. This runs as soon as it's free.", file=sys.stderr, flush=True)
-    if not locked(root, work, PATIENCE):
-        raise ToolError(MOVED if code_commit() != STARTED else f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")
+    if not locked(root, work, PATIENCE, saving):
+        raise ToolError(MOVED if not saving and code_commit() != STARTED else f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")

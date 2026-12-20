@@ -195,7 +195,7 @@ def score(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
         except UsageLimit as limited:
             engine.store.note(delivery.repo, delivery.key, "check_failed", reason=f"scorer {scorer.name}: {limited}", scorer=scorer.name)
             until = limited.resets + RETRY_AFTER
-            locked(root, lambda: _put_off(engine, ident, until), PATIENCE)  # no one is waiting on a grade, so it says nothing
+            locked(root, lambda: _put_off(engine, ident, until), PATIENCE, saving=True)  # no one is waiting on a grade, so it says nothing
         except (*STOPS, TypeError) as failed:  # not tried again: a sampled point isn't worth a second call
             engine.store.note(delivery.repo, delivery.key, "check_failed", reason=f"scorer {scorer.name}: {failed}", scorer=scorer.name)
 
