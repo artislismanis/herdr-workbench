@@ -31,11 +31,12 @@ class Lead(Case):
         patch = mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(self.repos), "WORKSHOP_PROMPTS": str(self.root / "none")})
         patch.start()
         self.addCleanup(patch.stop)
-        self.calls = []
+        self.calls, self.tagged = [], []
         self.reply = {"answer": "Use `dev`.", "rule": DECIDED, "suggest": ""}
 
-    def claude(self, prompt, model, tools):
+    def claude(self, prompt, model, tools, **how):
         self.calls.append(prompt)
+        self.tagged.append(how.get("tags"))
         return {"result": json.dumps(self.reply), "model": model, "usd": 0.5, "turns": 1, "tokens_in": 10, "tokens_out": 5, "minutes": 0.1}
 
     def asking(self):
@@ -53,6 +54,7 @@ class Lead(Case):
         self.assertIn("Use `dev`.", (self.kept() / "answers.md").read_text(encoding="utf-8"))
         self.assertIn("From: " + DECIDED, self.source.reports[-1])
         self.assertIn(DECIDED, self.calls[0])
+        self.assertEqual(self.tagged, [{"repo": run.repo, "ticket": run.key, "step": "lead"}])
         self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
         self.assertFalse([r for r in self.source.reports if "No longer needed" in r])
 
@@ -160,10 +162,10 @@ class LeadOnTheLimit(Lead):
     def refusing(self, error):
         self.limited = [error]
 
-        def claude(prompt, model, tools):
+        def claude(prompt, model, tools, **how):
             if self.limited:
                 raise self.limited[0]
-            return self.claude(prompt, model, tools)
+            return self.claude(prompt, model, tools, **how)
 
         self.tools.claude = claude
 

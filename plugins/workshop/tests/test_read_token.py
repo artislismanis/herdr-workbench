@@ -107,6 +107,20 @@ class Who(unittest.TestCase):
             self.assertEqual({k: env[k] for k in BUILDS} if wanted else env, wanted or None)
             self.assertNotIn(READ, " ".join(called.call_args.args[0]))
 
+    def test_a_one_shot_call_carries_its_tags_after_yours_and_none_without(self):
+        reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        tags = {"repo": "r", "ticket": "T-1", "step": "pr text"}
+        for yours, given, wanted in (({}, tags, "repo=r,ticket=T-1,step=pr%20text"), ({"env": {"OTEL_RESOURCE_ATTRIBUTES": "host=dev"}}, tags, "host=dev,repo=r,ticket=T-1,step=pr%20text"), ({}, None, None)):
+            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch("workshop.tools.claude_settings", return_value=yours), mock.patch.dict(os.environ, {}, clear=True):
+                Tools("", "").claude("hi", "haiku", [], tags=given)
+            env = called.call_args.kwargs["env"]
+            self.assertEqual((env or {}).get("OTEL_RESOURCE_ATTRIBUTES"), wanted)
+        with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch("workshop.tools.claude_settings", return_value={}), mock.patch.dict(os.environ, {"OTEL_RESOURCE_ATTRIBUTES": "mine=1"}, clear=True):
+            Tools(BUILD, READ).claude("hi", "haiku", [], writes=True, tags=tags)
+        env = called.call_args.kwargs["env"]
+        self.assertEqual((env["OTEL_RESOURCE_ATTRIBUTES"], env["GH_TOKEN"]), ("mine=1,repo=r,ticket=T-1,step=pr%20text", BUILD))
+        self.assertNotIn("OTEL_RESOURCE_ATTRIBUTES", " ".join(called.call_args.args[0]))
+
     def test_the_copy_of_changed_settings_holds_no_token(self):
         self.assertEqual(Tools(BUILD, READ).redacted(f"a {BUILD} b {READ}"), "a <token> b <token>")
 
