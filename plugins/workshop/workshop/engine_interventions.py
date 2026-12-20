@@ -225,7 +225,12 @@ class Interventions:
             self._step_done(run, step, report, verdict)
         else:
             if step["id"] == OUTLINE and self._agreed(run, step):  # its sub-topics still need their steps
-                self._add_topics(run)
+                try:
+                    self._add_topics(run)
+                except Park as stop:
+                    self._park(run, str(stop))
+                    self.save(run)
+                    return run
             run.step, run.phase = run.step + 1, ""
         self._move(run, "working")
         self.save(run)

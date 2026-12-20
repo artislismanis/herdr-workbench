@@ -55,12 +55,12 @@ Nothing but the size and risk labels, written once you've chosen both, reaches t
 
 ### A large ticket in parts
 
-`prepare_pipeline = "prepare-staged"` on a repo prepares its L tickets, and M tickets at high risk, in parts. M at low or medium risk keeps its one talk.
+`prepare_pipeline = "prepare-staged"` on a repo prepares its L tickets in parts. M tickets at high risk go the same way. M at low or medium risk keeps its one talk.
 
-- `outline`, a short talk, splits the ticket into sub-topics. Each has an open question and a depth: `settled`, `light` or `explore`. You confirm or change each depth there.
+- `outline` is a short talk that splits the ticket into sub-topics. Each has an open question and a depth: `settled`, `light` or `explore`. You confirm or change each depth there.
 - Each sub-topic then gets its own step, in the outline's order. A `settled` one gets none. A `light` one gets a short draft to mark up, as `prepare-draft` does. An `explore` one gets a full talk.
 - `join`, a last talk, checks the parts against each other and puts the design together. Your yes there does what the design talk's yes does.
-- Until that yes, the outline and the parts stay in the run's folder, and the ticket is untouched.
+- Until that yes, the outline and the parts stay in the run's folder. Nothing writes to the ticket.
 - `workshop stats` shows staged tickets apart, as `L, staged`.
 
 ## PRs

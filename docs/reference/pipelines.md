@@ -148,8 +148,8 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `sub
 | `ai-review` | `sonnet` | `high` | | fresh |
 | `security` | `opus` | `high` | | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
-| `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
-| `grill-plan`, `draft-plan` | `sonnet` | `medium` | | fresh |
+| `requirements`, `design`, `queue`, `explore`, `join` | `opus` | `medium` | | fresh |
+| `grill-plan`, `draft-plan`, `outline`, `light` | `sonnet` | `medium` | | fresh |
 | `reply` | `opus` | `medium` | | shared |
 | `fix-ci`, `fix-conflict` | `sonnet` | `medium` | `opus` | shared |
 

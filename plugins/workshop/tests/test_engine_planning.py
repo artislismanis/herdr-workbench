@@ -1044,8 +1044,8 @@ class Prepare(unittest.TestCase):
             self.tools.statuses[run.step_agent] = "gone"
             run = self.engine.advance(run)
             self.assertEqual((run.status, run.current["id"]), ("parked", id))
-            run = self.engine.resume(run)
-            self.assertEqual((run.status, run.current["id"]), ("running", id))
+            run = self.engine.resume(self.engine.store.load("r", "prep-7"))
+            self.assertEqual((run.status, run.current["id"], run.until), ("running", id, 4))
             run = self.agree(run, id, "### Agreed\n\nA part.\n\nVERDICT: READY\n")
         self.assertEqual([s["id"] for s in run.pipeline["steps"]], ["outline", "explore-2", "light-3", "join", "queue"])
         self.assertEqual(run.current["id"], "join")
@@ -1057,7 +1057,12 @@ class Prepare(unittest.TestCase):
         run = self.agree(run, "outline", self.OUTLINE)
         self.assertEqual((run.status, run.current["id"]), ("parked", "outline"))
         self.tools.changed = []
+        (self.engine.store.files(run) / "outline.md").write_text("TOPIC: deep | Engine | Where?\nVERDICT: READY\n")
         run = self.engine.accept(run, "only a lock file")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "outline"))
+        self.assertIn("TOPIC: deep", run.reason)
+        (self.engine.store.files(run) / "outline.md").write_text(self.OUTLINE)
+        run = self.engine.accept(run, "fixed the outline")
         self.assertEqual((run.current["id"], run.until), ("explore-2", 4))
 
     def test_an_outline_line_that_cant_be_read_stops_and_names_it(self):
@@ -1067,6 +1072,11 @@ class Prepare(unittest.TestCase):
             self.assertEqual((run.status, run.current["id"]), ("parked", "outline"))
             self.assertIn("TOPIC: deep" if "deep" in outline else "lists no sub-topics", run.reason)
             self.assertEqual(self.written(), ("Body", [], [], []))
+        prompts = len(self.tools.prompts)
+        (self.engine.store.files(run) / "outline.md").write_text(self.OUTLINE)
+        run = self.engine.resume(self.engine.store.load("r", "prep-7"))
+        self.assertEqual((run.status, run.current["id"], run.until), ("running", "explore-2", 4))
+        self.assertFalse(any("splitting a large ticket" in p[1] for p in self.tools.prompts[prompts:]))
 
     def finished(self):
         return self.design("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")

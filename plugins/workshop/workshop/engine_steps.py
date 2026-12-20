@@ -696,6 +696,7 @@ class Steps:
             run.pipeline["steps"].insert(run.step + 1, {"id": TALKS[verdict]} | blocks()[TALKS[verdict]])
             run.until = run.step + 2
         elif step["id"] == OUTLINE:  # nothing reaches the ticket until the join
+            run.phase = "finished"  # an outline fixed by hand resumes here, not with a fresh agent
             self._add_topics(run)
         elif step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
             run.phase = "finished"  # a failed write resumes here, not with a fresh agent
