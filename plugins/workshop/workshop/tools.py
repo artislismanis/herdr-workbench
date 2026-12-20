@@ -740,7 +740,7 @@ class Tools:
         talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
         pane = made["result"]["root_pane"]["pane_id"]
-        run("herdr", "pane", "run", pane, f"claude --settings {flag}" + (" --continue" if talked else ""))
+        run("herdr", "pane", "run", pane, f"claude --settings {flag} --name {shlex.quote(label.lower())}" + (" --continue" if talked else ""))
         return pane
 
     def _to_top(self, workspace: str) -> None:

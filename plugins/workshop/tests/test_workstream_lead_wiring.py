@@ -35,7 +35,7 @@ class Start(unittest.TestCase):
             self.assertEqual((home / "CLAUDE.md").read_text(), "The briefing.")
         self.assertEqual(pane, "w2:p5")
         self.assertEqual(typed[:2], ["claude", "--settings"])
-        self.assertNotIn("--continue", typed)
+        self.assertEqual(typed[3:], ["--name", "lead repo--de-1"])  # never plain lead, which is the Lead tab, and no --continue
         self.assertEqual(kept["permissions"]["deny"], expected)  # every rule, the Edit ones that keep the record and its settings out of reach included
 
 
