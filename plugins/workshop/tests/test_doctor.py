@@ -1207,7 +1207,7 @@ def steps(*agents):
 
 class Models(unittest.TestCase):
     def check(self, *loaded, answers=None, launch=True):
-        def claude(prompt, model, tools):
+        def claude(prompt, model, tools, **how):
             found = (answers or {}).get(model, [f"claude-{model}-9"])
             if isinstance(found, Exception):
                 raise found

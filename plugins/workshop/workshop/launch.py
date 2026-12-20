@@ -646,6 +646,9 @@ def holder(root: Path) -> dict[str, Any]:
         return {}
     return held if isinstance(held, dict) else {}
 
+def done() -> str:
+    return f"Workshop stayed busy for {PATIENCE // 60} minutes. The act is done and only its record is missing. Check the run on the board and on GitHub before you do it again."
+
 def busy(root: Path) -> str:
     """What a command that waits says: who holds the lock, and for how long, where that is known."""
     if not (held := holder(root)):
@@ -677,11 +680,13 @@ def unlocked() -> Iterator[None]:
         yield
     finally:
         if not turn.take(PATIENCE, saving=True):
-            raise ToolError(f"Workshop stayed busy for {PATIENCE // 60} minutes after the wait, so the rest didn't happen. {busy(turn.root)}")
+            raise ToolError(f"{done()} {busy(turn.root)}")
 
 def waited(root: Path, work: Callable[[], None], what: str = "", saving: bool = False) -> None:
     """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up. `saving` is for the record of an act already done, which must run whatever the code."""
     if not locked(root, work, PATIENCE, what, lambda said: print(f"{said} This runs in its turn.", file=sys.stderr, flush=True), saving=saving):
-        if not saving and code_commit() != STARTED:
+        if saving:
+            raise ToolError(f"{done()} {busy(root)}")
+        if code_commit() != STARTED:
             raise ToolError(MOVED)
         raise ToolError(f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened. {busy(root)}")

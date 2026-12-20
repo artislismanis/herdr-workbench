@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .checkouts import mark_merged
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, ENVIRONMENTS, FIX_PR, NO_STEPS, PROD_CHECK, Park, STOPS
 from .review import section
 from .shell import ToolError
@@ -103,6 +104,7 @@ class Landing:
         """A branch is an environment. Only prod ends a run, so a ticket stays open while its work is in preprod."""
         if not run.merged_by:
             run.merged_by = (pr.get("mergedBy") or {}).get("login", "") or "someone"
+            mark_merged(self.store, run.repo, self.clock())
             self.store.event(
                 run, "merged", by=run.merged_by, approved=pr.get("reviewDecision") == "APPROVED", head=pr.get("headRefOid", ""),
                 merged_at=stamp(pr["mergedAt"]) if pr.get("mergedAt") else None,
