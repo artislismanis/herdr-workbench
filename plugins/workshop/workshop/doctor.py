@@ -75,7 +75,7 @@ def launch_test(repo: Path, name: str, base: str, token: str = "") -> Result:
     """Start a real agent where a run would, so first-launch prompts show up here and not at 3am."""
     title = f"launch {name}"
     branch = f"workshop-doctor-{slug(name)}"
-    agent = f"ws-doctor-{slug(name)}"
+    agent = f"ws-doctor-{slug(name)}"[:AGENT_NAME]
     path = None
     pane = ""
     settings = Path(tempfile.mkdtemp(prefix="workshop-doctor-"))
