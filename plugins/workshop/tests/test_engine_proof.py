@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import json
 import os
 import shutil
 import unittest
@@ -316,6 +317,21 @@ class Bugs(Proving):
         self.assertEqual(self.file("departures.md"), said.lstrip())
         run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.current["id"], self.tools.prompts[-1][0]), ("implement", "ws-fd420d-de-1"))
+
+    def test_a_solo_run_gives_each_step_its_own_kind_of_token_in_either_order(self):
+        self.tools.read_token = "t"
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")}):
+            pipeline = load("ticket-solo")
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands=self.commands)
+        self.assertEqual(self.tools.kinds, [("start", False)])  # tasks is read-only in `ticket`, and a builder here
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "implement", built())
+        run = self.ran(self.ran(run, "base", 1), "head", 0)
+        self.assertEqual((run.current["id"], self.tools.kinds[-1], json.loads(self.tools.local)["env"]), ("ai-review", ("start", True), {"GH_TOKEN": "read"}))
+        run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual((run.current["id"], self.tools.kinds[-1]), ("implement", ("retoken", False)))
+        self.assertEqual(self.tools.local, self.engine.store.read("local-settings.json")[run.worktree]["wrote"])
+        self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "build"})
 
     def test_a_solo_run_tells_the_builder_the_brief_changed_when_work_is_sent_back_after_the_reviewer_saw_the_line(self):
         with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")}):

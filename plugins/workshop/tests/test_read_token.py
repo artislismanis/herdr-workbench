@@ -76,19 +76,20 @@ class Who(unittest.TestCase):
         self.assertEqual((flag, local), (READS, READS))
         left = json.dumps({"env": {**READS, "MINE": "1"}})
         _, flag, local = started(Tools("", READ), repo(), False, before=left)
-        self.assertEqual((flag, local), (None, {"MINE": "1"}))
+        self.assertEqual((flag, local), (BLANK, {"MINE": "1"}))
 
     def test_a_token_you_put_in_the_settings_survives_for_an_agent_that_gets_none(self):
         _, flag, local = started(Tools("", READ), repo(), False, before=json.dumps({"env": {"GH_TOKEN": "yours"}}))
-        self.assertEqual((flag, local), (None, {"GH_TOKEN": "yours"}))
+        self.assertEqual((flag, local), ({"GH_TOKEN": "yours", "GITHUB_TOKEN": ""}, {"GH_TOKEN": "yours"}))
 
     def test_the_guards_hold_with_only_the_read_key(self):
         work = repo()
         (work / ".gitignore").write_text("!.claude/settings.local.json\n")
         (work / ".claude").mkdir()
-        with self.assertRaisesRegex(Exception, "doesn't ignore") as refused:
-            started(Tools("", READ), work, True)
-        self.assertNotIn(READ, str(refused.exception))
+        for read_only in (True, False):
+            with self.assertRaisesRegex(Exception, "doesn't ignore") as refused:
+                started(Tools("", READ), work, read_only)
+            self.assertNotIn(READ, str(refused.exception))
         self.assertTrue(Tools("", READ)._secret(".claude/settings.local.json"))
 
     def test_a_live_agent_swaps_its_token_in_both_files_and_a_builder_without_one_is_blanked(self):
@@ -144,9 +145,6 @@ class InTheEngine(Case):
         self.engine._retoken(run, run.agent, {"read_only": False})
         self.assertEqual(self.tools.kinds[-1], ("retoken", False))
         self.assertEqual(json.loads(self.engine.store.read("local-settings.json")[run.worktree]["wrote"])["env"], {"GH_TOKEN": "build"})
-        self.tools.read_token = ""
-        self.engine._retoken(run, run.agent, {"read_only": True})
-        self.assertEqual(self.tools.kinds[-1], ("retoken", False))
 
     def test_at_handover_the_local_settings_hold_the_lead_steps_token_and_in_a_step_that_steps_own(self):
         run = self.start()
@@ -156,6 +154,16 @@ class InTheEngine(Case):
         self.engine._keep_lead(run, handover=False)
         self.assertEqual(self.tools.kinds[-2:], [("keep", False), ("retoken", False)])
         self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "build"})
+
+    def test_a_gone_agent_starts_again_with_its_steps_own_kind_and_puts_the_file_back(self):
+        run = self.start()
+        self.tools.statuses[run.agent] = "gone"
+        run = self.engine.advance(run)
+        self.assertEqual(self.tools.kinds, [("start", True), ("start", True)])
+        self.tools.local = json.dumps({"hooks": {}})
+        self.engine._restore_settings(run)
+        self.assertEqual(self.tools.local, self.engine.store.read("local-settings.json")[run.worktree]["wrote"])
+        self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "read"})
 
     def test_a_copy_of_settings_an_agent_changed_has_no_token(self):
         run = self.start()

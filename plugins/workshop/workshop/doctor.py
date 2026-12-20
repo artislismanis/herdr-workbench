@@ -494,7 +494,7 @@ def push_refused(name: str, path: Path, found: str, token: str, uses: Result) ->
     done = _call(["git", "push", "--dry-run", "--no-verify", "origin", f"HEAD:refs/heads/{PROBE_BRANCH}"], path, token)
     if done.returncode == 0:
         return Result(title, False, f"the read-only token can push to {found}. Give it read access only")
-    if re.search(r"returned error: 40[13]|Permission to \S+ denied", done.stderr):
+    if re.search(r"returned error: 403|Permission to \S+ denied", done.stderr):
         return Result(title, True)
     return Result(title, False, f"can't tell whether GitHub refuses the push: {_said(done)}")
 

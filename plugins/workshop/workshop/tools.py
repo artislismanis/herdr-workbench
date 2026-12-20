@@ -475,7 +475,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     """
     path = work / LOCAL_SETTINGS
     # An exclude does nothing for a file the repo tracks, so a fix's git add -A would commit the token.
-    if env and (path.parent.is_symlink() or subprocess.run(["git", "ls-files", "--error-unmatch", LOCAL_SETTINGS], cwd=work, capture_output=True).returncode == 0):
+    if env is not None and (path.parent.is_symlink() or subprocess.run(["git", "ls-files", "--error-unmatch", LOCAL_SETTINGS], cwd=work, capture_output=True).returncode == 0):
         raise ToolError(f"{path} is tracked by the repo, or sits behind a link, so the agent token would be committed with it. Take it out of git, then retry.")
     found = json.loads(before) if before else {}
     found |= {k: v for k, v in (("model", model), ("effortLevel", effort), ("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
@@ -500,7 +500,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
         with exclude.open("a", encoding="utf-8") as out:
             out.write("/.claude/settings.local.json\n")
         # A .gitignore that lets the file back in beats the exclude.
-        if env and subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
+        if env is not None and subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
             raise ToolError(f"git doesn't ignore {path}, so the agent token could be committed. Look for a ! rule in the repo's .gitignore, then retry.")
     Tools().restore_settings(work, written)
     return written
@@ -559,6 +559,14 @@ class Tools:
 
     def env_for(self, read_only: bool) -> dict[str, str]:
         return token_vars(self.agent_token, self.read_token, read_only)
+
+    def _flag_env(self, read_only: bool, before: str | None) -> dict[str, str]:
+        """What an agent's own settings file holds. A builder with no token of its own still names the variables, as that file wins over the checkout's settings, where a read-only step may have left its token. Your own value stays."""
+        env = self.env_for(read_only)
+        if env or read_only or not self.read_token:
+            return env
+        held = json.loads(before or "{}").get("env", {})
+        return {k: v if (v := held.get(k, "")) not in {self.read_token, self.agent_token} else "" for k in BLANK_TOKEN}
 
     def redacted(self, text: str) -> str:
         for token in filter(None, (self.agent_token, self.read_token)):
@@ -1192,7 +1200,7 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
+        write_private(flag, json.dumps(with_token(settings, self._flag_env(read_only, before))))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only)
             if wrote:
@@ -1201,7 +1209,7 @@ class Tools:
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
-        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, self.env_for(read_only), launch)
+        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, self.env_for(read_only) if self.agent_token or self.read_token else None, launch)
 
     def _unleashed(self, before: str | None) -> str | None:
         """What the local settings held, less any token of workshop's. One a person put there stays."""

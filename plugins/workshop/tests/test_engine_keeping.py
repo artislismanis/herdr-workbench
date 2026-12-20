@@ -493,6 +493,13 @@ class StopOnMerge(OnAPr):
                 self.assertEqual(self.engine.advance(fix).landed, state.lower())
                 self.assertEqual(self.tools.pushes, 0)
 
+    def test_the_end_of_a_fix_puts_the_deliverys_own_token_back_in_the_shared_settings(self):
+        self.tools.read_token = "t"
+        self.start()
+        self.tools.kinds.clear()
+        self.ends("MERGED")
+        self.assertEqual((self.tools.kinds, json.loads(self.tools.local)["env"]), ([("keep", True)], {"GH_TOKEN": "read"}))
+
     def test_a_command_in_flight_is_stopped(self):
         run = self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True, commands={"qa": "make test"})
         (self.engine.store.files(run) / "fix-ci.md").write_text("VERDICT: FIXED\n")

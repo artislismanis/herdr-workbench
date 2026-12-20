@@ -90,7 +90,7 @@ The limits:
 - The repo's `qa` command, and git hooks in workshop's own commits, still run with your login, so code an agent writes isn't covered there.
 - A fine-grained token covers one owner, so `doctor` fails, by name, for repos under another owner.
 - Agents already running keep your login until they're restarted.
-- Claude Code takes up changed `env` values in a settings file for a running session, but a removed one stays. A live builder with no token of its own that held the read-only one gets an empty value in its place, which `gh` treats as unset. The doctor's launch shows what Claude Code does in practice.
+- Claude Code takes up changed `env` values in a settings file for a running session, but a removed one stays. A builder with no token of its own gets empty values in its own settings file, or your own value where you set one, so it never keeps the read-only token. `gh` treats an empty value as unset. The doctor's launch shows what Claude Code does in practice.
 - A command the agent in self-review runs through `workshop ci` gets that step's token, so one that needs write access to contents fails with the read-only token.
 - The token is in the local settings of each run's worktree until the worktree goes. Any Claude session there reads it, yours too, also in a worktree you already had that a run used. Your `gh` writes and `hunk-pr-push` fail there. `prefix+shift+u` still works.
 - A repo that tracks `.claude/settings.local.json`, or whose `.gitignore` lets it back in, stops the run, as the token would be committed.
