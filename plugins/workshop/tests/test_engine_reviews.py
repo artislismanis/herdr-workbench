@@ -350,6 +350,7 @@ class ReviewKinds(unittest.TestCase):
 
     def test_a_finding_the_code_handles_is_listed_with_why_and_starts_no_rework(self):
         self.checked(self.DROP)
+        self.assertEqual(self.tools.asked[0]["tags"], {"repo": self.run.repo, "ticket": self.run.key, "step": "ai-review"})
         reviewer = self.run.step_agent
         self.assertEqual((self.run.current["id"], self.events("sent_back")), ("ai-review", []))
         self.assertIn('## Checked and dropped\n\n- Dropped F1, "The total is wrong": a.py:40 already returns 404', self.report())

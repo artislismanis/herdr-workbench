@@ -58,7 +58,7 @@ To check a machine, run `claude -p --model haiku "Reply with ok"`. Within a minu
 
 ## Tags
 
-`OTEL_RESOURCE_ATTRIBUTES` tags every request of a session. The `host` label above is one. Workshop adds these to each agent it starts, after any tags you set:
+`OTEL_RESOURCE_ATTRIBUTES` tags every request of a session. The `host` label above is one. Workshop adds these to each agent it starts, after any tags you set. Each one-shot call it makes carries `repo`, `ticket` and `step`:
 
 - `repo` and `ticket`: the repo and the ticket key.
 - `cell`: the size cell of the run, such as `S-low`. It is `none` for a run with no cell.

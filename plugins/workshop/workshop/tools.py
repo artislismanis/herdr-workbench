@@ -1443,8 +1443,8 @@ class Tools:
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
-    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0, writes: bool = False) -> dict[str, Any]:
-        """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here."""
+    def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0, writes: bool = False, tags: dict[str, str] | None = None) -> dict[str, Any]:
+        """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here. Tags tell a collector whose spend it is."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = agent_settings()
         if any(t.startswith("mcp__") for t in tools):
@@ -1452,6 +1452,8 @@ class Tools:
         # Through the environment, as settings given here go on the command line, where ps shows them.
         env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
         env = os.environ | env if env else None
+        if tags:  # in the settings, as the env block of your own settings beats the process environment
+            settings = settings | {"env": {OTEL_TAGS: otel_tags(tags)}}
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
         reach = [*(["--add-dir", *map(str, add_dirs)] if add_dirs else []), *(["--setting-sources", "user"] if user_settings_only else [])]
         cap = ["--max-budget-usd", str(max_usd)] if max_usd else []
