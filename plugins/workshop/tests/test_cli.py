@@ -195,7 +195,7 @@ class DraftMerge(unittest.TestCase):
 
     def setUp(self):
         self.engine = merging_engine()
-        self.engine.tools.pr_state.return_value = {"isDraft": True, "reviewDecision": ""}
+        self.engine.tools.pr_state.return_value = {"isDraft": True, "reviewDecision": "", "state": "OPEN"}
         self.engine.tools.checks.return_value = ("head1234", [{"name": "ci", "state": "SUCCESS", "link": ""}])
         self.engine.tools.open_threads.return_value = 0
         self.engine.store.all.return_value = []
