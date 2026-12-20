@@ -67,15 +67,25 @@ def left_alone(engine: "Engine", path: Path, branch: str, remote: str) -> str:
     return "has edits" if engine.tools.changes(path) else ""
 
 
+def clobbered(path: Path, remote: str) -> list[str]:
+    """Ignored files in the checkout that an incoming commit adds, which the merge would overwrite."""
+    ignored = set(git(path, "ls-files", "-o", "-i", "--exclude-standard").splitlines())
+    return sorted(ignored & set(git(path, "diff", "--name-only", "--diff-filter=A", "HEAD", remote).splitlines()))
+
+
 def settle(engine: "Engine", name: str, path: Path, branch: str, said: str) -> str:
     """Moves the checkout where nothing stops it, and returns the reason it was left alone, if any."""
     remote = f"origin/{branch}"
     if git(path, "rev-list", "--count", f"{branch}..{remote}") == "0":
         return ""
-    if reason := left_alone(engine, path, branch, remote):
+    reason = left_alone(engine, path, branch, remote)
+    files = [] if reason else clobbered(path, remote)
+    if files:
+        reason = "has ignored files that new commits add"
+    if reason:
         if reason != said:
             engine.store.note(name, KEY, "checkout_left", reason=reason)
-            engine.tools.notify(f"{name}: checkout not updated", f"GitHub has new commits on {branch}, but the checkout {reason}.")
+            engine.tools.notify(f"{name}: checkout not updated", f"GitHub has new commits on {branch}, but the checkout {reason}" + (f": {', '.join(files)}." if files else "."))
         return reason
     was = git(path, "rev-parse", "HEAD")
     # Hooks off, as nobody is watching a post-merge hook run.

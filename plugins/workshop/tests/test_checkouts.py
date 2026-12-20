@@ -117,6 +117,26 @@ class Checkouts(unittest.TestCase):
             git(path, "stash", "-u", "-q") if name != "fresh" else (path / "fresh").unlink()
             git(path, "reset", "-q", "--hard")
 
+    def test_an_ignored_file_that_a_new_commit_adds_is_never_overwritten_and_its_name_is_said_once(self):
+        path = self.repos["r"]
+        (path / ".gitignore").write_text(".env\n")
+        git(path, "add", ".gitignore")
+        git(path, "commit", "-q", "-m", "ignore")
+        git(path, "push", "-q", "origin", "HEAD:main")
+        git(self.other, "pull", "-q", "origin", "main")
+        (path / ".env").write_text("secret")
+        (self.other / ".env").write_text("theirs")
+        git(self.other, "add", "-f", ".env")
+        git(self.other, "commit", "-q", "-m", "env")
+        git(self.other, "push", "-q", "origin", "HEAD:main")
+        before = self.head()
+        self.sync()
+        self.sync()
+        self.assertEqual((self.head(), (path / ".env").read_text()), (before, "secret"))
+        self.assertEqual([e["reason"] for e in self.logged("checkout_left")], ["has ignored files that new commits add"])
+        self.assertIn(".env", self.engine.tools.notify.call_args.args[1])
+        self.assertEqual(self.engine.tools.notify.call_count, 1)
+
     def test_commits_that_are_not_on_github_leave_it_alone_with_or_without_new_ones_there(self):
         path = self.repos["r"]
         git(path, "commit", "-q", "--allow-empty", "-m", "local")
