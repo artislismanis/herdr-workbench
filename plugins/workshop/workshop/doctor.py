@@ -36,6 +36,7 @@ from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_setti
 TOOLS = ("git", "claude")
 MINIMUMS = {"herdr": "HERDR_MIN", "wt": "WT_MIN", "hunk": "HUNK_MIN", "gh": "GH_MIN"}  # tool: its line in pins
 RELEASES = {"herdr": "herdrdev/herdr", "wt": "max-sixty/worktrunk", "hunk": "modem-dev/hunk", "gh": "cli/cli"}
+VERSION_SECONDS = 5  # a --version call that takes longer is read as printing nothing
 LAUNCH_TIMEOUT_MS = "60000"
 RANK = ("haiku", "sonnet", "opus", "fable")  # model aliases, weakest first
 CHOSEN_BY_CLAUDE = ("best", "default", "opusplan")  # names that don't say which model answers
@@ -61,9 +62,9 @@ class Result:
 
 
 def parse_version(output: str) -> tuple[int, ...] | None:
-    """The first x.y.z on the first line of a tool's --version output."""
-    found = re.search(r"\d+\.\d+\.\d+", output.strip().split("\n")[0])
-    return tuple(int(part) for part in found[0].split(".")) if found else None
+    """The first x.y.z, or x.y read as x.y.0, on any line of a tool's --version output."""
+    found = re.search(r"\d+\.\d+(?:\.\d+)?", output)
+    return tuple(int(part) for part in (found[0] + ".0" * (found[0].count(".") < 2)).split(".")) if found else None
 
 
 def minimums(pins: Path | None = None) -> dict[str, str]:
@@ -75,12 +76,15 @@ def _versioned(tool: str, minimum: str) -> Result:
     title = f"tool {tool}"
     path = shutil.which(tool)
     if not path:
-        return Result(title, False, "not on PATH")
-    printed = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.strip()
+        return Result(title, tool == "hunk", "not on PATH", note="hunk is not on PATH, so reviews cannot open" if tool == "hunk" else "")
+    try:
+        printed = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=VERSION_SECONDS).stdout.strip()
+    except subprocess.TimeoutExpired:
+        printed = ""
     found = parse_version(printed)
     releases = f"https://github.com/{RELEASES[tool]}/releases"
     if not found:
-        return Result(title, False, f"{tool} at {path} printed no version I can read: \"{printed.splitlines()[0] if printed else ''}\". The minimum is {minimum}. Releases: {releases}")
+        return Result(title, True, note=f"{tool} at {path} printed no version I can read: \"{printed.splitlines()[0] if printed else ''}\". The minimum is {minimum}. Releases: {releases}")
     shown = ".".join(map(str, found))
     if found < parse_version(minimum):
         return Result(title, False, f"{tool} {shown} at {path} is older than the minimum {minimum}. Upgrade from {releases}")

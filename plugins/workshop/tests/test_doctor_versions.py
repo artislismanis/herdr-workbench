@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,10 @@ class Versions(unittest.TestCase):
         for tool, (printed, expected) in OUTPUTS.items():
             with self.subTest(tool):
                 self.assertEqual(parse_version(printed), expected)
+
+    def test_a_version_on_a_later_line_or_as_x_y_is_read(self):
+        self.assertEqual(parse_version("warning: odd\nherdr 0.9.5"), (0, 9, 5))
+        self.assertEqual(parse_version("herdr 1.0"), (1, 0, 0))
 
     def test_a_line_with_no_version_reads_as_none(self):
         self.assertIsNone(parse_version("usage: herdr"))
@@ -71,13 +76,27 @@ class Tools(unittest.TestCase):
                 self.assertIn("older than the minimum", found[f"tool {tool}"].detail)
                 self.assertEqual([n for n, r in found.items() if not r.ok and n.split()[1] in OUTPUTS], [f"tool {tool}"])
 
-    def test_an_unreadable_version_fails_and_shows_what_it_printed(self):
+    def test_an_unreadable_version_warns_and_shows_what_it_printed(self):
         r = self.results(herdr="hello there")["tool herdr"]
-        self.assertFalse(r.ok)
-        self.assertIn("hello there", r.detail)
+        self.assertTrue(r.ok)
+        self.assertIn("hello there", r.note)
 
-    def test_a_missing_tool_fails_hunk_included(self):
-        for tool in OUTPUTS:
+    def test_a_tool_that_hangs_is_read_as_unreadable(self):
+        with mock.patch("workshop.doctor.subprocess.run", side_effect=subprocess.TimeoutExpired("x", 5)):
+            r = doctor._versioned("herdr", "0.9.5")
+        self.assertTrue(r.ok)
+        self.assertIn("no version I can read", r.note)
+
+    def test_a_missing_hunk_warns_as_install_does(self):
+        with mock.patch("workshop.doctor.shutil.which", side_effect=lambda t: None if t == "hunk" else "/x/" + t), \
+             mock.patch("workshop.doctor.subprocess.run") as ran:
+            ran.return_value.stdout = "9.9.9"
+            found = {r.name: r for r in _tools()}
+        self.assertTrue(found["tool hunk"].ok)
+        self.assertIn("hunk", found["tool hunk"].note)
+
+    def test_a_missing_tool_fails(self):
+        for tool in ("herdr", "wt", "gh"):
             with self.subTest(tool):
                 with mock.patch("workshop.doctor.shutil.which", side_effect=lambda t: None if t == tool else "/x/" + t), \
                      mock.patch("workshop.doctor.subprocess.run") as ran:
