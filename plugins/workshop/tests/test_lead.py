@@ -85,8 +85,14 @@ class Lead(Case):
         self.assertEqual(lead.repo_guidance(self.root), "")
 
     def test_an_import_line_is_no_rule(self):
-        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n- Mail ops@example.com first.\n  @docs/rules.md\n", encoding="utf-8")
+        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n- Mail ops@example.com first.\n  @docs/rules.md\n@~/mine\n", encoding="utf-8")
         self.assertEqual(lead.repo_guidance(self.root), "- Mail ops@example.com first.")
+
+    def test_a_decorator_in_an_example_is_kept(self):
+        (self.root / "AGENTS.md").write_text("Cache it:\n\n    @cached\n    @app.route\n    def f(): ...", encoding="utf-8")
+        said = lead.repo_guidance(self.root)
+        self.assertIn("@cached", said)
+        self.assertIn("@app.route", said)
 
     def test_a_spent_budget_is_never_offered_to_it(self):
         run = self.asking()
