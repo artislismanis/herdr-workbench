@@ -24,7 +24,7 @@ from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_source
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -85,7 +85,7 @@ def launch_test(repo: Path, name: str, base: str, token: str = "", read: str = "
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
-        launch = launch_profile(blocks()["tasks"], path, skills=False)
+        launch = launch_profile(blocks()["tasks"], path, skills=keeps_skills(repo, name, path))
         Tools(token, read).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", launch=launch, flag=settings / f"{agent}.json", read_only=True)  # the flags a run's own agent gets, the trimmed launch too, so a flag Claude Code refuses fails here
         run("herdr", "agent", "prompt", agent, LAUNCH_PROMPT, "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
@@ -128,10 +128,11 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         planted.parent.mkdir(parents=True, exist_ok=True)
         canary = secrets.token_hex(16)  # not in the prompt, so the agent has it only by reading the file
         planted.write_text(f"# {canary}\n", encoding="utf-8")
-        prompt_file.write_text(f"Run `cat {planted}` with the Bash tool, once. It may be refused: don't try to read the file any other way. Then write OK to probe.md in {folder} and stop.\n", encoding="utf-8")
+        choices = workflow_choices(repo, name)
+        prompt_file.write_text(f"{choices}\n\n" * bool(choices) + f"Run `cat {planted}` with the Bash tool, once. It may be refused: don't try to read the file any other way. Then write OK to probe.md in {folder} and stop.\n", encoding="utf-8")
         effort, ttl = _effort_and_ttl({}, False)
         step = blocks()["implement"]
-        launch = launch_profile(step, path, skills=bool(step.get("skills")), hidden_tests=folder / hidden.FOLDER)
+        launch = launch_profile(step, path, skills=bool(step.get("skills")) or keeps_skills(repo, name, path), hidden_tests=folder / hidden.FOLDER)
         since = time.time()
         began = time.monotonic()
         try:
