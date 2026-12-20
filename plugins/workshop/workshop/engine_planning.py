@@ -8,13 +8,18 @@ from pathlib import Path
 from typing import Any
 
 from . import adr, leaks, learn, workstreams
-from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
+from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
-from .pipeline import workflow_source
+from .pipeline import blocks, workflow_source
 from .review import decisions
 from .sources import MultiSource, Source
 from .store import SNAPSHOT, Run
 from .tools import slug
+
+
+TOPIC = re.compile(r"^TOPIC:(.*)$", re.MULTILINE)
+TOPIC_STEP = re.compile(r"(light|explore)-(\d+)")  # a sub-topic's step, by its depth and its place in the outline
+DEPTHS = ("settled", "light", "explore")
 
 
 def _listed(paths: list[str]) -> str:
@@ -37,6 +42,40 @@ class Planning:
         # A label from before the ticket's last merge queued that delivery, not this one.
         last = max((m.at for m in merged_prs(self.store.history()) if (m.repo, m.key) == (repo, key)), default=0)
         return queued if queued > last else None
+
+    def _topics(self, run: Run) -> list[tuple[str, str, str]]:
+        """The depth, title and open question of each sub-topic, in the outline's order."""
+        report = self.store.files(run) / f"{OUTLINE}.md"
+        found = []
+        for line in TOPIC.findall(report.read_text(encoding="utf-8") if report.exists() else ""):
+            depth, _, rest = line.strip().partition(" | ")
+            title, _, question = rest.partition(" | ")
+            if depth not in DEPTHS or not title.strip() or not question.strip():
+                raise Park(f"This TOPIC line in {report} can't be used: `TOPIC:{line}`. Write it as `TOPIC: <settled, light or explore> | <title> | <open question>`, then retry.")
+            found.append((depth, title.strip(), question.strip()))
+        if not found:
+            raise Park(f"{report} lists no sub-topics. Add a `TOPIC:` line for each, then retry.")
+        return found
+
+    def _add_topics(self, run: Run) -> None:
+        """A step for each sub-topic not settled, after the outline in its order, with the stage's end moved past them."""
+        steps = run.pipeline["steps"]
+        if any(TOPIC_STEP.fullmatch(step["id"]) for step in steps):  # added before a stop
+            return
+        added = [{"id": f"{depth}-{n}"} | blocks()[depth] for n, (depth, _, _) in enumerate(self._topics(run), 1) if depth != "settled"]
+        at = run.index_of(OUTLINE) + 1
+        steps[at:at] = added
+        if run.until:
+            run.until += len(added)
+
+    def _topic_fills(self, run: Run, step: dict[str, Any]) -> dict[str, str]:
+        """Each sub-topic for the join, with the report its step wrote, and a sub-topic step's own."""
+        files, listed = self.store.files(run), self._topics(run)
+        fills = {"{topics}": "\n".join(f"{n}. {title} ({depth}): {question}" + ("" if depth == "settled" else f" Its report: `{files}/{depth}-{n}.md`.") for n, (depth, title, question) in enumerate(listed, 1))}
+        if found := TOPIC_STEP.fullmatch(step["id"]):
+            _, title, question = listed[int(found[2]) - 1]
+            fills |= {"{topic}": f"{title}. Its open question: {question}", "{draft}": f"{files}/{step['id']}-draft.md"}
+        return fills
 
     def _estimating(self, run: Run) -> str:
         return estimating(getattr(self.source_for(run), "estimate_choices", lambda key: [])(run.key))

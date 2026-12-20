@@ -303,6 +303,13 @@ class PrepareBySize(unittest.TestCase):
             "M, drafted then talked: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
         ])
 
+    def test_staged_tickets_are_shown_apart_from_talked_ones(self):
+        events = [sized("1", "L"), spent("prep-1", "requirements", usd=4.0), spent("prep-1", "design", usd=4.0), sized("2", "L"), spent("prep-2", "outline", usd=1.0), spent("prep-2", "explore-2", usd=2.0), spent("prep-2", "join", usd=3.0)]
+        self.assertEqual(self.block(events), [
+            "L: 1 tickets, $8.00 each, 0 with tasks BLOCKED",
+            "L, staged: 1 tickets, $6.00 each, 0 with tasks BLOCKED",
+        ])
+
     def test_an_unpriced_round_is_said(self):
         self.assertIn("plus unpriced", self.block([sized("1", "L"), spent("prep-1", "design", usd=None)])[0])
 

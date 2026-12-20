@@ -116,6 +116,13 @@ class Validate(unittest.TestCase):
         self.assertNotIn("AskUserQuestion", steps[0]["tools"])
         self.assertIn("Ask nothing before it exists", prompt_text(steps[0]["prompt"]))
 
+    def test_a_staged_prepare_signs_off_only_at_the_join_in_one_stage(self):
+        steps = load("prepare-staged")["steps"]
+        self.assertEqual([s["id"] for s in steps], ["outline", "join", "queue"])
+        self.assertEqual([(s["id"], s["section"], s["label"], s["queues"]) for s in steps if "section" in s], [("join", "Design", "designed", True)])
+        self.assertEqual({s["stage"] for s in steps[:2]} | {blocks()[depth]["stage"] for depth in ("light", "explore")}, {"Design"})
+        self.assertTrue(all(b["fresh"] and b["read_only"] and b["interactive"] and "section" not in b and "queues" not in b for b in (blocks()[id] for id in ("outline", "light", "explore"))))
+
     def test_a_step_of_your_own_called_plan_takes_nothing_from_workshops(self):
         mine = {"prompt": "my-plan.md", "verdict": ["READY", "BLOCKED"]}
         steps = expand({"steps": ["plan"], "step": {"plan": mine}}, "x")["steps"]
@@ -174,6 +181,10 @@ class Validate(unittest.TestCase):
             "design": ("opus", "medium", "", True),
             "grill-plan": ("sonnet", "medium", "", True),
             "draft-plan": ("sonnet", "medium", "", True),
+            "outline": ("sonnet", "medium", "", True),
+            "light": ("sonnet", "medium", "", True),
+            "explore": ("opus", "medium", "", True),
+            "join": ("opus", "medium", "", True),
             "queue": ("opus", "medium", "", True),
             "investigate": ("sonnet", "medium", "", True),
             "write-up": ("opus", "high", "", False),
@@ -425,7 +436,7 @@ class Prompts(unittest.TestCase):
             self.assertIn(words, text, words)
 
     def test_the_talks_write_intent_even_with_a_method_of_your_own(self):
-        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md"):
+        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
             (self.mine / name).write_text("Grill them our way.\n")
             text = prompt_text(name)
             for words in ("Write what's wanted, not code", "`**Invariant:**`", "`(needs review)`", "don't guess a `file:line`"):
@@ -433,7 +444,7 @@ class Prompts(unittest.TestCase):
             self.assertNotIn("what changes where", text, name)
 
     def test_the_plans_write_done_as_behaviour_even_with_a_method_of_your_own(self):
-        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md", "draft-plan.md"):
+        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md", "draft-plan.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
             (self.mine / name).write_text("Grill them our way.\n")
             text = prompt_text(name)
             for words in ("as what a user or a test sees", "beside the value after", "Don't write implementation steps", '"tests pass" lines'):

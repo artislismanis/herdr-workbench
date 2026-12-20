@@ -167,6 +167,17 @@ class Aggregates(unittest.TestCase):
         self.assertEqual((found["M", "talked"]["cost_usd"], found["M", "talked"]["minutes"]), (spread(4.0, 6.0), spread(120.0, 240.0)))
         self.assertEqual(found["L", "talked"]["minutes"], NONE)  # never signed off
 
+    def test_staged_tickets_are_costed_apart_from_talked_ones(self):
+        def prepared(key, steps, usd):
+            return [
+                ev("sized", 3, 10, key=f"prep-{key}", size="L", by="you", suggested=""),
+                *(ev("spent", 3, 10, key=f"prep-{key}", step=step, turns=1, tokens_in=1, tokens_out=1, minutes=1.0, usd=usd) for step in steps),
+                ev("signed_off", 3, 11, key=f"prep-{key}", step=steps[-1], section="Design"),
+            ]
+
+        found = {(p["size"], p["style"]): p for p in self.build([*prepared("1", ["requirements", "design"], 4.0), *prepared("2", ["outline", "light-1", "join"], 1.0)])["prepare"]}
+        self.assertEqual((found["L", "staged"]["cost_usd"], found["L", "talked"]["cost_usd"], found["L", "drafted"]["cost_usd"]), (spread(3.0), spread(8.0), NONE))
+
     def test_the_acceptance_tests_step_and_the_proof_send_backs_a_hidden_test_caused(self):
         def proved(key, **fields):
             return [ev("proof", 5, key=key, bug=False, unverified=0, skipped=False, base="", head="", **fields), ev("sent_back", 5, key=key, step="implement", by="proof", verdict="FAILED")]
@@ -363,7 +374,7 @@ class Output(unittest.TestCase):
                ev("sized", 3, key="prep-9", size="M", by="you", suggested=""), spent(3, "prep-9", "design", None), ev("signed_off", 3, 1, key="prep-9", step="design", section="Design")]
         found = build(log, "", "2026-12-20", None, None)
         self.assertEqual((found["splits"]["count"], found["splits"]["spend_usd"]), (1, NONE))
-        self.assertEqual([p["cost_usd"] for p in found["prepare"] if p["size"] == "M"], [NONE, NONE])
+        self.assertEqual([p["cost_usd"] for p in found["prepare"] if p["size"] == "M"], [NONE, NONE, NONE])
 
     def test_repos_are_numbered_from_the_first_appearance_in_the_whole_log_and_pseudo_repos_get_none(self):
         log = [spent(5, "x", "tasks", 1.0, repo="chat"), spent(5, "lead", "lead", 1.0, repo="workshop"), spent(5, "1", "tasks", 1.0, repo="zeta", hour=1), spent(5, "1", "tasks", 1.0, repo="alpha", hour=2), spent(5, "3", "tasks", 1.0, repo="alpha", hour=3)]
@@ -383,7 +394,7 @@ class Output(unittest.TestCase):
 
     def test_every_text_value_is_from_a_fixed_list_or_a_number_day_or_version(self):
         found = build([*every_event(), *LOG], "", "2026-12-20", "d" * 40, "2.1.5")
-        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {"other", "you", "drafted", "talked", "not recorded", "S", "M", "L"}
+        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {"other", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
         for text in texts(found):
             self.assertTrue(text in fixed or re.fullmatch(r"(?:repo|scorer)-\d+|\d{4}-W\d{2}|\d{4}-\d{2}-\d{2}|[0-9a-f]{40}|\d+\.\d+\.\d+", text), text)
 

@@ -53,6 +53,16 @@ Nothing but the size and risk labels, written once you've chosen both, reaches t
 
 `medium_pipeline = "prepare-draft"` on a repo prepares its M tickets without the questions one at a time. A fresh agent reads the ticket and the code, drafts the requirements and the design, and writes each open question where it matters, with its recommended answer. The draft is at most 12,000 characters and opens with a summary that says what was left out. It opens in the [annotate pane](https://github.com/plannotator/herdr-annotate) beside the agent. Mark it up in one sitting and send your notes from there. The agent revises it once, and again only if you ask. Your go in the agent's pane does what a talk's yes does: it writes the `Design` section, adds `designed` and settles the queue. Until then the draft and your notes stay in the run's folder, and the ticket is untouched. Where the pane can't open, the agent gives you the draft's path and takes your notes where it is. Where the draft shows it needs a talk, say `talk` in the agent's pane for the M talk, `grill-plan`, in the same run. `talk large` starts the requirements talk instead, for a draft that opens deep questions of design, and the design talk follows at the next `p`. The talk starts from the draft and your notes, and asks only what they left open or you disputed. The ticket stays untouched until the talk ends in a yes. `prepare_pipeline = "prepare-draft"` does the same for L, with no separate requirements sign-off. `workshop stats` shows what drafted, talked and drafted-then-talked tickets cost apart.
 
+### A large ticket in parts
+
+`prepare_pipeline = "prepare-staged"` on a repo prepares its L tickets, and M tickets at high risk, in parts. M at low or medium risk keeps its one talk.
+
+- `outline`, a short talk, splits the ticket into sub-topics. Each has an open question and a depth: `settled`, `light` or `explore`. You confirm or change each depth there.
+- Each sub-topic then gets its own step, in the outline's order. A `settled` one gets none. A `light` one gets a short draft to mark up, as `prepare-draft` does. An `explore` one gets a full talk.
+- `join`, a last talk, checks the parts against each other and puts the design together. Your yes there does what the design talk's yes does.
+- Until that yes, the outline and the parts stay in the run's folder, and the ticket is untouched.
+- `workshop stats` shows staged tickets apart, as `L, staged`.
+
 ## PRs
 
 The same poll saves your open PRs, PRs you're asked to review or have reviewed, and those merged in the last week, in one GitHub call. Each gets whose move it is. They come only from the repos set up in `[repos]`, matched on each checkout's `origin`, since those are the only PRs workshop can review, so a repo you add shows with nothing else to change. `[prs] search` replaces that, in GitHub search terms.

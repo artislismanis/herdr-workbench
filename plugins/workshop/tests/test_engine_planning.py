@@ -992,6 +992,82 @@ class Prepare(unittest.TestCase):
         self.assertEqual(seen[1][0][1], ["designed"])
         self.assertEqual({call[0] for call in seen[1][1]}, {"forward", "hand_on", "add_part", "estimate"})
 
+    OUTLINE = "TOPIC: settled | Names | What is it called?\nTOPIC: explore | Engine | Where do the steps go?\nTOPIC: light | Stats | How is it counted?\nVERDICT: READY\n"
+
+    def staged(self, outline=OUTLINE):
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare-staged"), self.source, preparing=True, until=2)
+        return self.agree(run, "outline", outline)
+
+    def test_a_staged_outline_starts_a_step_for_each_sub_topic_not_settled_in_its_order(self):
+        swapped = "TOPIC: light | Stats | How is it counted?\nTOPIC: settled | Names | What is it called?\nTOPIC: explore | Engine | Where do the steps go?\nVERDICT: READY\n"
+        for outline, order in ((self.OUTLINE, [("explore-2", "Engine", "Where do the steps go?"), ("light-3", "Stats", "How is it counted?")]), (swapped, [("light-1", "Stats", "How is it counted?"), ("explore-3", "Engine", "Where do the steps go?")])):
+            self.setUp()
+            run = self.staged(outline)
+            files = self.engine.store.files(run)
+            for id, title, question in order:
+                self.assertEqual((run.status, run.current["id"], run.current["model"]), ("running", id, "opus" if id.startswith("explore") else "sonnet"))
+                self.assertIn(f"{title}. Its open question: {question}", self.tools.prompts[-1][1])
+                if id.startswith("light"):
+                    self.assertIn(f'PLANNOTATOR_TUI_FILE="{files}/{id}-draft.md"', self.tools.prompts[-1][1])
+                self.assertEqual(self.written(), ("Body", [], [], []))
+                run = self.agree(run, id, "### Agreed\n\nA part.\n\nVERDICT: READY\n")
+            self.assertEqual((run.current["id"], [s["id"] for s in run.pipeline["steps"]]), ("join", ["outline", *(id for id, _, _ in order), "join", "queue"]))
+            joining = self.tools.prompts[-1][1]
+            for line in ("Names (settled): What is it called?", "Engine (explore): Where do the steps go?", "Stats (light): How is it counted?", *(f"`{files}/{id}.md`" for id, _, _ in order)):
+                self.assertIn(line, joining)
+            self.assertEqual(self.written(), ("Body", [], [], []))
+            run = self.agree(run, "join", "### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
+            self.assertEqual((run.status, run.landed, self.ticket.tags), ("done", "designed", ["designed"]))
+            self.assertTrue(self.ticket.text.startswith("## Design\n\n### How"))
+
+    def test_your_yes_at_the_join_writes_what_the_talks_yes_does(self):
+        report = "### How\n\nLike so.\n\nHANDOFF: 9 | Do the rest.\nESTIMATE: Small\nPR: One\nPR: Two\nQUEUE: 1\nVERDICT: READY\n"
+        seen = []
+        for staged in (False, True):
+            self.setUp()
+            calls = []
+            self.ticket.forward = lambda key, move: calls.append(("forward", key, move))
+            self.ticket.hand_on = lambda key, target, what: calls.append(("hand_on", key, target, what))
+            self.ticket.add_part = lambda original, blocker, title, body: calls.append(("add_part", blocker, title, body)) or "8"
+            self.source.set_estimate = lambda key, value: calls.append(("estimate", key, value))
+            if staged:
+                run = self.agree(self.staged("TOPIC: settled | All | Is it known?\nVERDICT: READY\n"), "join", report)
+            else:
+                run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "grill-plan", report)
+            seen.append((self.written(), calls, run.status, run.landed_as))
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual({call[0] for call in seen[1][1]}, {"forward", "hand_on", "add_part", "estimate"})
+
+    def test_a_staged_run_stopped_in_a_sub_topic_resumes_there_and_runs_each_once(self):
+        run = self.staged()
+        for id in ("explore-2", "light-3"):
+            self.tools.statuses[run.step_agent] = "gone"
+            run = self.engine.advance(run)
+            self.assertEqual((run.status, run.current["id"]), ("parked", id))
+            run = self.engine.resume(run)
+            self.assertEqual((run.status, run.current["id"]), ("running", id))
+            run = self.agree(run, id, "### Agreed\n\nA part.\n\nVERDICT: READY\n")
+        self.assertEqual([s["id"] for s in run.pipeline["steps"]], ["outline", "explore-2", "light-3", "join", "queue"])
+        self.assertEqual(run.current["id"], "join")
+
+    def test_a_pass_on_an_outline_you_agreed_still_starts_its_sub_topics(self):
+        self.tools.changed = [" M terraform/.terraform.lock.hcl"]
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare-staged"), self.source, preparing=True, until=2)
+        self.tools.changed = ["MM terraform/.terraform.lock.hcl"]
+        run = self.agree(run, "outline", self.OUTLINE)
+        self.assertEqual((run.status, run.current["id"]), ("parked", "outline"))
+        self.tools.changed = []
+        run = self.engine.accept(run, "only a lock file")
+        self.assertEqual((run.current["id"], run.until), ("explore-2", 4))
+
+    def test_an_outline_line_that_cant_be_read_stops_and_names_it(self):
+        for outline in ("TOPIC: deep | Engine | Where?\nVERDICT: READY\n", "No topics.\nVERDICT: READY\n"):
+            self.setUp()
+            run = self.staged(outline)
+            self.assertEqual((run.status, run.current["id"]), ("parked", "outline"))
+            self.assertIn("TOPIC: deep" if "deep" in outline else "lists no sub-topics", run.reason)
+            self.assertEqual(self.written(), ("Body", [], [], []))
+
     def finished(self):
         return self.design("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
 

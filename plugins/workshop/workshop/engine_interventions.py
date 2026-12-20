@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -224,6 +224,8 @@ class Interventions:
             run.phase = ""
             self._step_done(run, step, report, verdict)
         else:
+            if step["id"] == OUTLINE and self._agreed(run, step):  # its sub-topics still need their steps
+                self._add_topics(run)
             run.step, run.phase = run.step + 1, ""
         self._move(run, "working")
         self.save(run)
