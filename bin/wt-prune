@@ -4,30 +4,23 @@
 # HERDR_ACTIVE_PANE_ID. wt skips dirty worktrees and young ones by itself.
 set -uo pipefail
 PATH="$HOME/.local/bin:$PATH"
-herdr="${HERDR_BIN_PATH:-herdr}"
+# shellcheck source=bin/herdr-lib.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/herdr-lib.sh"
 
-# The popup closes when this exits, so hold it open for the message.
-stop() {
-  printf '%s Press a key to close.' "$1"
-  read -rn1
-  exit "${2:-0}"
-}
-
-cwd="$("$herdr" pane get "$HERDR_ACTIVE_PANE_ID" | jq -r '.result.pane.cwd')"
-top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || stop "Not in a git repository: $cwd." 1
-before="$("$herdr" worktree list --cwd "$top" --json)"
+top="$(pane_repo "$HERDR_ACTIVE_PANE_ID" 2>&1)" || hold_and_exit 1 "$top"
+before="$(herdr worktree list --cwd "$top" --json)"
 main="$(jq -r '.result.source.repo_root' <<<"$before")"
 
-plan="$(wt step prune --dry-run --format=json -C "$main")" || stop "wt couldn't list what's merged." 1
-[ "$(jq 'length' <<<"$plan")" -gt 0 ] || stop "Nothing merged to remove."
+plan="$(wt step prune --dry-run --format=json -C "$main")" || hold_and_exit 1 "wt couldn't list what's merged."
+[ "$(jq 'length' <<<"$plan")" -gt 0 ] || hold_and_exit 0 "Nothing merged to remove."
 jq -r '.[] | "  \(.branch): \(.reason) \(.target)"' <<<"$plan"
 
 read -rp "Remove these? [Y/n] " reply
 case "$reply" in n|N|no|NO) exit 0 ;; esac
-wt step prune --foreground --yes -C "$main" || stop "wt step prune failed (see above)." 1
+wt step prune --foreground --yes -C "$main" || hold_and_exit 1 "wt step prune failed (see above)."
 
 # wt doesn't know about workspaces, so close the ones left without a checkout.
 jq -r '.result.worktrees[] | select(.is_linked_worktree and .open_workspace_id != null) | [.path, .open_workspace_id] | @tsv' <<<"$before" |
   while IFS=$'\t' read -r path wsid; do
-    [ -e "$path" ] || "$herdr" workspace close "$wsid" >/dev/null
+    [ -e "$path" ] || herdr workspace close "$wsid" >/dev/null
   done
