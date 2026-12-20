@@ -57,7 +57,7 @@ def check_chat(engine: Engine, cfg: dict[str, Any], root: Path | None = None) ->
     if engine.clock() - saved.get("checked", 0) < cfg["chat"].get("check_minutes", 30) * 60:
         return
     checked = engine.clock()
-    save = (lambda work: locked(root, work, PATIENCE)) if root else (lambda work: work())
+    save = (lambda work, saving=False: locked(root, work, PATIENCE, saving=saving)) if root else (lambda work, saving=False: work())
     save(lambda: engine.store.write(CHAT, engine.store.read(CHAT) | {"checked": checked}))
 
     def wanted(url: str) -> bool:
@@ -76,7 +76,7 @@ def check_chat(engine: Engine, cfg: dict[str, Any], root: Path | None = None) ->
         now = engine.store.read(CHAT)  # read again, as a reply sent meanwhile marks what it answered
         engine.store.write(CHAT, now | {"found": chat.seen(found, now.get("found", {}))})
 
-    save(record)
+    save(record, saving=True)  # the first save runs before the model call, so a busy or moved lock costs one more cheap call
 
 def note_herdr(engine: Engine, whole: bool = False) -> None:
     """What the board says of herdr: that it gave no answer, until a tick where it is asked and answers. Kept in a file, as the board is another process. A part of a tick that asked nothing leaves it; a whole tick that asked nothing clears it."""

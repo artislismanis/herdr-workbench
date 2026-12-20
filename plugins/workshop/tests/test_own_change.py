@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import reconcile  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 
@@ -200,3 +201,55 @@ class ThroughUnchanged(Repo):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TookBase(Repo):
+    """A PR's head is its approved commit with a commit of the base merged in and nothing else, whoever merged it."""
+    URL = "https://github.com/o/r/pull/9"
+
+    def setUp(self):
+        super().setUp()
+        self.git("checkout", "-q", "layer")
+        self.commit("more.txt", "more")  # its head when approved
+        self.was = self.git("rev-parse", "HEAD")
+        self.main = self.git("rev-parse", "main")
+
+    def took(self, head, taken=None):
+        self.git("push", "-q", "origin", f"{head}:refs/pull/9/head")
+        return Tools().took_base(self.work, self.URL, self.was, taken or self.main, head, "main")
+
+    def test_a_clean_merge_of_the_base_counts(self):
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertTrue(self.took(self.git("rev-parse", "HEAD")))
+
+    def test_a_merge_with_an_edit_in_it_does_not(self):
+        self.git("merge", "-q", "--no-edit", "main")
+        (self.work / "more.txt").write_text("changed in the merge")
+        self.git("commit", "-q", "-a", "--amend", "--no-edit")
+        self.assertFalse(self.took(self.git("rev-parse", "HEAD")))
+
+    def test_a_merge_of_a_commit_that_is_not_on_the_base_does_not(self):
+        self.git("checkout", "-q", "-b", "other", "main~1")
+        other = self.commit("other.txt", "other")
+        self.git("checkout", "-q", "layer")
+        self.git("merge", "-q", "--no-edit", other)
+        self.assertFalse(self.took(self.git("rev-parse", "HEAD"), other))
+
+    def test_a_merge_that_conflicts_does_not(self):
+        (self.work / "main.txt").write_text("layer's own")
+        self.git("add", "main.txt")
+        self.git("commit", "-q", "-m", "own")
+        self.was = self.git("rev-parse", "HEAD")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.work, capture_output=True)
+        (self.work / "main.txt").write_text("resolved")
+        self.git("add", "main.txt")
+        self.git("commit", "-q", "--no-edit")
+        self.assertFalse(self.took(self.git("rev-parse", "HEAD")))
+
+    def test_a_head_git_has_no_answer_for_does_not(self):
+        self.git("push", "-q", "origin", "HEAD:refs/pull/9/head")
+        self.assertFalse(Tools().took_base(self.work, self.URL, self.was, self.main, "0" * 40, "main"))
+
+    def test_a_fetch_that_fails_is_raised_so_the_tick_tries_again(self):
+        with self.assertRaisesRegex(ToolError, "git fetch failed"):
+            Tools().took_base(self.work, self.URL, self.was, self.main, self.was, "main")

@@ -61,6 +61,25 @@ class Launch(unittest.TestCase):
         kwargs = tools.start_agent.call_args.kwargs
         self.assertEqual((kwargs["work"], kwargs["base"], kwargs["effort"], kwargs["ttl"]), (Path("/w"), "main", "medium", "1h"))
 
+    def names_given(self, repo):
+        tools = mock.create_autospec(Tools, instance=True)
+        tools.worktree.return_value = Path("/w")
+        tools.workspace.return_value = "p1"
+        full = trimmed()
+        tools.launched_settings.return_value = full
+        tools.local_settings.return_value = json.dumps(full)
+        tools.offered_tools.return_value = ["WebFetch"]
+        tools.unread_fields.return_value = ([], [])
+        with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.run") as ran, mock.patch("workshop.doctor.subprocess.run"):
+            launch_test(Path("/r"), repo, "main")
+        return tools.start_agent.call_args.args[0], ran.call_args.args[3], tools.agent_status.call_args.args[0]
+
+    def test_cuts_a_long_agent_name_for_every_call(self):
+        self.assertEqual(self.names_given("obsidian-starter-template"), ("ws-doctor-obsidian-starter-templ",) * 3)
+
+    def test_keeps_a_short_agent_name_whole(self):
+        self.assertEqual(self.names_given("r"), ("ws-doctor-r",) * 3)
+
     def launch(self, process=None, local=None, offered=(), unread=(([], []),), status=(), token=""):
         full = trimmed()
         tools = mock.create_autospec(Tools, instance=True)
@@ -295,6 +314,17 @@ class ProbeWiring(unittest.TestCase):
         probed.assert_not_called()
         self.assertFalse(found[-1].ok)
         self.assertIn("tool x", found[-1].detail)
+
+    def test_the_version_check_reads_the_record_in_a_runs_folder_that_exists_and_makes_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "state" / "runs"
+            with mock.patch("workshop.doctor.up_to_date", return_value=Result("workshop version", True)) as looked:
+                self.run_doctor(runs=runs)
+                self.assertIsNone(looked.call_args.kwargs["store"])
+                self.assertFalse(runs.exists())
+                runs.mkdir(parents=True)
+                self.run_doctor(runs=runs)
+                self.assertEqual(looked.call_args.kwargs["store"].root, runs.parent)
 
     def test_it_names_another_early_check_that_failed(self):
         with mock.patch("workshop.doctor.run_folder", return_value=Result("run folder trusted", False)):
@@ -845,7 +875,7 @@ class TokenChecks(unittest.TestCase):
         check = lambda: token_writes("r", "o/r", TOKEN)  # noqa: E731
         found, calls = self.asked(check, answer(403), answer(410), answer(403))
         self.assertEqual((found.ok, found.note), (True, ""))
-        self.assertEqual([(c.args[0][5], c.kwargs["input"], c.kwargs["env"]["GH_TOKEN"]) for c in calls], [(f"repos/o/r/{what}", "{}", TOKEN) for what in ("issues", "pulls", "keys")])
+        self.assertEqual([(c.args[0][5], c.kwargs["input"], c.kwargs["env"]["GH_TOKEN"]) for c in calls], [(f"repos/o/r/{what}", "{}", TOKEN) for what in ("labels", "pulls", "keys")])
         found, _ = self.asked(check, answer(422), answer(201), answer(403))
         self.assertFalse(found.ok)
         self.assertIn("can write issues, pulls in o/r", found.detail)

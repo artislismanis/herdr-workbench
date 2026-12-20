@@ -7,7 +7,7 @@ status: draft
 ---
 How work is meant to move through workshop, from an idea to production and back to the next idea, and what you do at each point. There are three phases: dream it up on the Backlog, build it on Delivery and Review, and operate it on Operate, where deploys and sweeps turn up the next tickets. The [workshop README](../../plugins/workshop/README.md) is the reference for commands and settings.
 
-The board is where you work. Open it with `prefix+shift+b`. You don't need to keep it open: herdr's sidebar shows each run's state beside its workspace, and anything waiting on you for an hour gets a reminder, then one each working morning. Agents do the work, and you make the decisions. Nothing goes out in your name without your go.
+The board is where you work. Open it with `prefix+shift+b`. When the installed workshop is behind `main`, its bottom line says so, and `u` runs `workshop update`. You don't need to keep it open: herdr's sidebar shows each run's state beside its workspace, and anything waiting on you for an hour gets a reminder, then one each working morning. Agents do the work, and you make the decisions. Nothing goes out in your name without your go.
 
 ## The path of a ticket
 
@@ -52,7 +52,7 @@ A run is checked before it starts, while it works and as it merges, so you needn
 | [A ticket that can't start](commands.md#json-output) | Its repo's pipeline, prompts and git identity | Nothing: the other tickets go on, and it's tried again each tick | The reason, in `workshop status` and on the board's Backlog |
 | [A herdr that doesn't answer](lead-agent.md#what-it-keeps-and-what-it-proposes) | An agent's or pane's lookup, asked a few times in a tick, then not again until the next | Nothing: no answer isn't a death, so every run stays as it was | A tick waits no longer than one lookup's worst case, and the board's status line says herdr isn't answering until it does |
 | [Open-PR cap](commands.md#json-output) | Unmerged delivery PRs against `max_open_prs`, when set | Nothing: the timer starts no more | The reason, in `workshop status` |
-| [Merge at the approved commit](../how-to/deploy.md#deploy) | The PR's head is still the one you confirmed | Nothing: the merge is refused | The question again, at the new head |
+| [Merge at the approved commit](../how-to/deploy.md#deploy) | The PR's head is still the one you confirmed, or that commit with the base merged in and nothing else. The PR is not a draft again, and no run is at work on it | Nothing: the merge is refused, and a go saved while it waited for checks ends | The question again, at the new head, or a line in `workshop needs-you` that says why the go ended |
 | [Merge on a current base](../how-to/deploy.md#deploy) | The PR, and each one below it in a GitHub stack, has its base's head in its branch | Nothing: your PR is brought up to date first, and a stale one below stops the merge | Which PR below to merge first |
 | [Learn keys](../how-to/run-on-a-schedule.md#maintain) | What recurred on two PRs or more | A proposal its runs don't back is dropped | One proposed guard each, for your go |
 
