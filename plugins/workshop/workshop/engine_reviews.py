@@ -1,12 +1,13 @@
 """Reviews: of other people's PRs, your self-review of a delivery and its handover, replies to comments, and the shadow verdict."""
 
+import json
 from pathlib import Path
 from typing import Any
 
 from . import app_evidence, shadow
-from .engine_base import PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
 from .pipeline import approvals_source
-from .review import load_notes, load_replies, place, review_report, risk_view, section
+from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
 
@@ -72,6 +73,53 @@ class Reviews:
         self.store.event(run, "review", notes=len(placed), outside=len(outside))
         lines = [f"Loaded {len(placed)} note(s) into hunk. Full report: {self._last_report(run)}"]
         return "\n".join(lines + [f"  {n['file']}:{n['line']} {n['note']}" for n in outside])
+
+    def blocking(self, run: Run) -> dict[str, str]:
+        """An independent review's blocking findings, by id with their whole text, as its report has them."""
+        report = self.store.files(run) / "independent-review.md"
+        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+        mine = {f["id"] for f in findings(text) or [] if f["kind"] in ("blocking", "needs you")}
+        return {id: block for id, block in finding_blocks(text).items() if id in mine}
+
+    def _finish_independent(self, run: Run) -> None:
+        """A clean verdict is offered for merge at the commit the reviewer read. A blocking one waits for the tick to start a reply run. Nothing here approves or merges."""
+        report = self.store.files(run) / "independent-review.md"
+        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+        found, said = findings(text), (verdicts(text) or [""])[-1]
+        if found is None or not run.read_head:
+            raise Park(f"{report} has no readable `## Findings` section, so its verdict isn't acted on.")
+        blocking = list(self.blocking(run))
+        if said != "PASS" and not blocking:
+            raise Park(f"{report} says {said or 'nothing'} with no blocking finding.")
+        self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED" if blocking else "PASS", blocking=blocking, head=run.read_head)
+        self._release(run)
+        if blocking:
+            run.status, run.landed = "done", "reviewed"
+            self.save(run)
+            return
+        notes = [f"{f['id']}: {f['summary']}" for f in found if f["kind"] != "blocking"]
+        folder = self.store.files(run)
+        (folder / MERGES).write_text(f"{run.pr}\n", encoding="utf-8")
+        (folder / MERGE_HEADS).write_text(json.dumps({run.pr: run.read_head}, indent=2), encoding="utf-8")
+        run.offered = True
+        self.ask_again(run, "\n".join([
+            f"What: an independent review of {run.pr} found nothing blocking.",
+            "Why: it read the ticket and the diff alone, and it is clean.",
+            f"Background: it read {run.read_head[:7]}. {'Notes: ' + '; '.join(notes) + '.' if notes else 'It has no notes.'} A push after that ends this offer.",
+            "Bottom line: approve and merge it.",
+            f"Ask: Approve and merge {run.pr} at {run.read_head[:7]}?",
+        ]))
+
+    def close_offer(self, run: Run, text: str) -> Run:
+        """The merge was settled, or ended unmerged. This run has nothing else to do, so its reviewer is not asked again."""
+        for name in ("ask.md", MERGES, MERGE_HEADS):
+            (self.store.files(run) / name).unlink(missing_ok=True)
+        self.store.event(run, "answered")
+        run.status, run.reason, run.landed, run.blocked_at = "done", "", "reviewed", 0.0
+        self.save(run)
+        if "Not merged" in text:
+            self.tools.notify(f"Workshop: {run.key} wasn't merged", f"{run.pr} was not merged. {text}")
+        return run
 
     def self_review(self, run: Run) -> None:
         """Your look at a delivery counts once each time it's handed to you, however often you reopen it."""
