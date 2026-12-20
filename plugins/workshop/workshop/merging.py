@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import tools
+from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
 from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
 from .launch import repo_of, unlocked
@@ -98,6 +99,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     except tools.HeadMoved as refusal:
         log_refusal(engine, repo, refusal)
         raise
+    mark_merged(engine.store, repo, engine.clock())
     if held and not held["run"]:  # a listed PR's stays, so the tick still tells its run
         drop(engine, url)
     if done := next((r for r in engine.store.all() if r.pr == url and r.status == "done" and not r.landed), None):
