@@ -1041,7 +1041,7 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual(self.reopened_between(14.5, 14.9), 0)
 
     def tick(self):
-        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
         with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
             cli.timed_tick(self.engine, self.cfg, self.root)
 
@@ -1056,6 +1056,19 @@ class CheckOutcomes(unittest.TestCase):
         self.tick()
         self.assertEqual(free, [True])  # once, so what was read isn't read again under the lock
         self.assertEqual([kind for kind, *_ in self.logged("reverted")], ["reverted"])
+
+    def test_the_sync_of_checkouts_runs_after_the_poll_and_with_the_lock_free(self):
+        calls, free = [], []
+
+        def synced(*args):
+            calls.append("sync")
+            free.append(cli.locked(self.root, lambda: None))
+
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("poll", side_effect=lambda *a: calls.append("poll")), cli_patch("sync_checkouts", side_effect=synced), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
+            cli.timed_tick(self.engine, self.cfg, self.root)
+        self.assertEqual(calls, ["poll", "sync"])
+        self.assertEqual(free, [True])
 
     def test_a_tick_logs_the_workstream_leads_turns(self):
         with mock.patch("workshop.workstream_lead.collect") as collected:
@@ -1226,7 +1239,7 @@ class FailedStarts(unittest.TestCase):
     def test_the_other_repos_the_sweeps_and_the_work_after_the_lock_still_happen(self):
         self.ready = {"r": ["1"], "s": ["2"]}
         self.errors = {"r/1": Park("first")}
-        quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score")
+        quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score", "sync_checkouts")
         with (
             self.patched(),
             mock.patch("workshop.tick.ticket_pipeline"),

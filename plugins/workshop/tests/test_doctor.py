@@ -180,7 +180,7 @@ class Launch(unittest.TestCase):
 
 
 class Probe(unittest.TestCase):
-    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, denied=True, leaked=False):
+    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, denied=True, leaked=False, token="", read="", local="{}"):
         """Runs probe_run against fakes. The clock moves 1s a call, and statuses are what agent_status answers in turn."""
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
@@ -195,6 +195,8 @@ class Probe(unittest.TestCase):
             return leaked
 
         tools.saw.side_effect = saw
+        tools.local_settings.return_value = local
+        tools.launched_settings.return_value = {}
         tools.start_agent.side_effect = start_error
         tools.prompt.side_effect = prompt_error
         tools.agent_status.side_effect = itertools.chain(statuses, itertools.repeat(statuses[-1]))
@@ -218,7 +220,7 @@ class Probe(unittest.TestCase):
         tools.prompt.side_effect = prompted
         clock = itertools.count()
         with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.subprocess.run") as ran, mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
-            found = probe_run(Path("/r"), "r", "main", self.runs)
+            found = probe_run(Path("/r"), "r", "main", self.runs, token, read)
         self.tools, self.ran, self.folder = tools, ran, folder
         return found
 
@@ -228,6 +230,10 @@ class Probe(unittest.TestCase):
         self.assertIn(["git", "worktree", "remove"], commands)
         self.assertFalse(self.folder.exists())
         self.assertEqual(list((self.runs.parent / "agent-settings").glob("*")), [])
+
+    def test_a_builder_with_only_the_read_key_set_passes_the_token_check(self):
+        found = self.probe(["idle", "working", "idle"], read="rd-token")
+        self.assertTrue(found.ok, found.detail)
 
     def test_a_clean_probe_starts_an_agent_as_a_step_does(self):
         found = self.probe(["idle", "working", "working", "idle"])
@@ -1221,7 +1227,7 @@ def steps(*agents):
 
 class Models(unittest.TestCase):
     def check(self, *loaded, answers=None, launch=True):
-        def claude(prompt, model, tools):
+        def claude(prompt, model, tools, **how):
             found = (answers or {}).get(model, [f"claude-{model}-9"])
             if isinstance(found, Exception):
                 raise found

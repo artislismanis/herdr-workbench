@@ -149,6 +149,7 @@ class Proposals(Case):
         self.look(self.proposal([1, 2]))
         ask_lead(self.engine, {})  # nothing new since
         self.assertEqual(len(self.looks()), 1)
+        self.assertEqual(self.looks()[0]["tags"], {"step": "lead"})
         self.answered("vault", "9")
         self.look(self.proposal([1, 2, 3], line="Date the migrations."))
         self.assertEqual([p["line"] for p in lead.pending(self.engine)], [LINE])

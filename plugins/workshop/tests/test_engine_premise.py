@@ -61,6 +61,7 @@ class RedThreeTimes(OnAPr):
         judge = self.tools.asked[0]
         self.assertEqual((len(self.tools.asked), judge["model"], judge["tools"], judge["user_settings_only"]), (1, "sonnet", [], True))
         self.assertIn("First premise: a stale cache\n", judge["prompt"])
+        self.assertEqual(judge["tags"], {"repo": run.repo, "ticket": run.key, "step": "fix-ci"})
         self.assertEqual([e["same"] for e in self.events(run, "premise_compared")], [True])
         self.assertTrue(all(e["check"] for e in self.events(run, "spent") if "check" in e))
         self.assertEqual(sorted(p.name for p in self.files(run).glob("premise-*.md")), ["premise-fix-ci-1.md", "premise-fix-ci-2.md"])

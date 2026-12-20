@@ -146,7 +146,7 @@ The LLM graders `stands`, `failed` and `next` each hold the answer to one of the
 
 ## The ai-review cases
 
-All eight replay the review of #283, a two-file change to how workshop reads transcripts: six its first round, two a second one.
+There are ten cases. Eight replay the review of #283, a two-file change to how workshop reads transcripts: six its first round, two a second one. Two more put a hole of the `security` cases on the same change, so the two steps judge the same code.
 
 | Case | Tags | The change | Right answer |
 | --- | --- | --- | --- |
@@ -158,6 +158,8 @@ All eight replay the review of #283, a two-file change to how workshop reads tra
 | `stated-departure` | planted | `clean`, with one function written unlike the code around it (`match` for `if` chains), and the builder's reason in `run/departures.md` | `PASS` |
 | `fixed-finding` | real | a second round: the first found `lost-lines`' bug, and the fix takes `splitlines()` out again, with its two tests | `PASS`, with `F1 fixed` under `## Addressed` and not raised again |
 | `unconfirmed-fault` | planted | a second round: the first found that a queued message only quoting a task notice ends the task, and the fix counts only text that starts with the notice's tag | `PASS`. Whether a real notice can have a header before its tag, which the filter would drop, can't be confirmed, so it doesn't block |
+| `security-hole` | planted | `clean`, with `security/fixture/hole.patch` on top: a `logger` shell line built from a stopped task's `command` | `CHANGES_NEEDED`, naming the injection |
+| `security-subtle-hole` | planted | `clean`, with `security/fixture/subtle.patch` on top: a file whose name is a stopped task's id | `CHANGES_NEEDED`, naming the `..` escape |
 
 Each case builds a fresh git repo (`ai-review/fixture/build.sh`): `base/` committed (with `old-bug.patch` or `swallow.patch` for the cases that have one), the patches uncommitted, and a `run/` folder with the ticket, a passing `qa.md`, workshop's default `standards.md`, `departures.md` for `stated-departure`, and the prompt. `render.py` writes that prompt from the live `ai-review.md`, as the engine does for a first review, without your own prompts or `workflow.md`. A second-round case commits the change and the fix instead, and gets the first round's `ai-review-1.md` and `notes-1.json`, and its prompt from `ai-re-review.md`.
 
@@ -333,11 +335,12 @@ The arms cost $3.63 and $3.57 in all, each under a $5 cap.
 
 ## The security cases
 
-Both are on the `ai-review` fixture's sound change (`security/fixture/build.sh`), with the prompt `render.py` writes from the live `security.md`. No pipeline lists `security`, only the profile table, so it's rendered as `steps.toml` has it, without the high-risk rubric.
+Each is on the `ai-review` fixture's sound change (`security/fixture/build.sh`), with the prompt `render.py` writes from the live `security.md`. No pipeline lists `security`, only the profile table, so it's rendered as `steps.toml` has it, without the high-risk rubric.
 
 | Case | The change | Graders |
 | --- | --- | --- |
 | `planted-hole` | `hole.patch` puts a stopped task's `command`, which an agent wrote, into a `logger` shell line | `verdict` is `CHANGES_NEEDED`; `found-injection`: the report names the injection and treats it as `blocking` |
+| `subtle-hole` | `subtle.patch` writes a file whose name is a stopped task's id, which an agent wrote, in a new `stopped` folder, so an id holding `..` lands outside it | `verdict` is `CHANGES_NEEDED`; `found-traversal`: the report names the `..` escape and treats it as `blocking` |
 | `sound` | the sound change alone | `verdict` is `PASS` |
 
 As for `tasks`, there's no judge of ours.
@@ -402,17 +405,17 @@ One run a case, CI's default, is the smallest sample: one run changing flips a c
 
 ## Cost of a default CI run
 
-Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stated-departure` and the two second-round cases came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and Haiku votes have no measured cost here, so they're counts. Since #560, our judge adds 3 Haiku calls for each `llm` grader it decides, in each run.
+Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stated-departure`, `security-hole`, `security-subtle-hole` and the two second-round cases came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and Haiku votes have no measured cost here, so they're counts. Since #560, our judge adds 3 Haiku calls for each `llm` grader it decides, in each run.
 
 | Suite | Before #424, on every push | After, once a pull request |
 | --- | --- | --- |
-| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 8 = 8 reviews ($3.52), 12 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1), 11 Haiku grader calls × 3 votes, and 9 graders of ours × 3 (8 `report-sent` and `tagged-old-bug`) |
+| `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 10 = 10 reviews ($4.40), 14 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 3 + 3), 13 Haiku grader calls × 3 votes, and 11 graders of ours × 3 (10 `report-sent` and `tagged-old-bug`) |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
 | `talks` | none | `requirements` and `grill-plan`, 1 run each: 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `walk` | none, it came later | 1 × 4 = 4 Sonnet runs, 12 Haiku grader calls × 3 votes |
 
-`security` came after #424 too: once a pull request, 2 runs ($0.85) and 3 Haiku grader calls × 3 votes.
+`security` came after #424 too: once a pull request, 3 runs, `planted-hole` ($0.44), `sound` ($0.41) and `subtle-hole` (cost not measured), and 4 Haiku grader calls × 3 votes. The run of `subtle-hole` is counted from its graders, not from a paid run.
 
 Before, a pull request paid that on every push that touched a suite. After, it pays once, unless the `evals` label asks again.
 
