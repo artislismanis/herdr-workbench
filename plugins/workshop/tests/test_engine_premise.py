@@ -223,7 +223,7 @@ class Loops(Case):
     def start(self):
         self.tools.tree = None
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands={"qa": "make test"})
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         return self.implement(run)
 
     def implement(self, run, premise=None):
@@ -310,11 +310,11 @@ class Loops(Case):
     def test_a_rejection_at_a_gate_isnt_a_fix_and_starts_the_loop_again(self):
         pipeline = {"name": "x", "steps": [{"id": "work", "kind": "agent", "prompt": "implement.md"}, {"id": "look", "kind": "gate", "report": "work", "then": {"REJECTED": {"goto": "work", "max": 2, "prompt": "fix.md"}}}]}
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        run = self.finish_agent(run, "ws-de-1", "work")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "work")
         run.premises = {"work": [{"sender": "", "premise": "x"}] * 2}
         run = self.engine.reject(run, "Not like that")
         self.assertEqual((run.current["id"], run.premises), ("work", {}))
-        self.assertEqual(self.finish_agent(run, "ws-de-1", "work").premises, {})
+        self.assertEqual(self.finish_agent(run, "ws-fd420d-de-1", "work").premises, {})
 
     def test_a_pipeline_without_the_fields_still_loads(self):
         run = self.start()

@@ -32,7 +32,7 @@ class Written(Case):
     def writing(self, pipeline=None):
         pipeline = pipeline or expand({"steps": ["tasks", "acceptance-tests", "implement"]}, "x")
         run = self.engine.start("repo", "DE-1", self.root, "main", validate(pipeline), self.source)
-        return self.finish_agent(run, "ws-de-1", "tasks", TASKS + "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", TASKS + "VERDICT: READY\n")
 
     def leave(self, entries, code=CODE):
         folder = self.kept() / "hidden-tests"
@@ -64,7 +64,7 @@ class Written(Case):
                     self.assertEqual(run.current["id"], "approve")
                     run = self.engine.reject(run, "Say less.")
                     self.assertEqual(run.current["id"], "tasks")
-                    run = self.finish_agent(run, "ws-de-1", "tasks", TASKS + "VERDICT: READY\n")
+                    run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", TASKS + "VERDICT: READY\n")
                     self.assertEqual(run.current["id"], "approve")
                     self.assertFalse([p for _, p in self.tools.prompts if "hidden-tests/manifest.json" in p])
                     run = self.engine.approve(run)
@@ -76,7 +76,7 @@ class Written(Case):
         (folder / "implement.md").write_text("Say f'{test}'.\n", encoding="utf-8")
         with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(folder)}):
             run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["tasks", "acceptance-tests", "implement"]}, "x")), self.source, commands={"test": ["pytest $TEST", "bats t"]})
-            run = self.finish_agent(run, "ws-de-1", "tasks", TASKS + "VERDICT: READY\n")
+            run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", TASKS + "VERDICT: READY\n")
             self.assertIn("as `$TEST`: `pytest $TEST` then `bats t`", self.tools.prompts[-1][1])
             self.leave(GOOD)
             self.finish(run)
@@ -90,7 +90,7 @@ class Written(Case):
         rules = hidden.deny_rules(self.kept() / "hidden-tests")
         denied = lambda name: self.tools.launches[name].settings.get("permissions", {}).get("deny", [])  # noqa: E731
         self.assertFalse(set(rules) & set(denied(writer)))
-        for name in ("ws-de-1", run.step_agent):
+        for name in ("ws-fd420d-de-1", run.step_agent):
             self.assertLessEqual(set(rules), set(denied(name)))
 
     def test_a_shared_builder_resumes_refused_after_their_writer_rewrote_the_local_settings(self):
@@ -98,10 +98,10 @@ class Written(Case):
         steps = expand({"steps": ["tasks", "acceptance-tests", "implement"], "step": {"tasks": shared, "implement": shared}}, "x")
         run = self.writing(steps)
         self.leave(GOOD)
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         kept = len(self.tools.kept_launches)
         run = self.finish(run)
-        self.assertEqual(self.tools.prompts[-1][0], "ws-de-1")
+        self.assertEqual(self.tools.prompts[-1][0], "ws-fd420d-de-1")
         [launch] = self.tools.kept_launches[kept:]
         self.assertLessEqual(set(hidden.deny_rules(self.kept() / "hidden-tests")), set(launch.settings["permissions"]["deny"]))
         # Mid-run, so it keeps what the builder launched with, unlike a handover's.

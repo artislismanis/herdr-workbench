@@ -343,9 +343,9 @@ class PrText(Case):
         run = self.to_verify()
         if self.built:
             (self.kept() / "implement.md").write_text(self.built, encoding="utf-8")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         (self.kept() / "pr.md").write_text(text, encoding="utf-8")
-        return self.finish_agent(run, "ws-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
 
     def test_the_pr_and_commit_take_the_title_and_text_it_wrote(self):
         run = self.written("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.")
@@ -427,12 +427,12 @@ class Standards(Case):
         return (self.kept() / "standards.md").read_text(encoding="utf-8")
 
     def reviewed(self, run):
-        return self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "## Needs you\n\nVERDICT: PASS\n")
+        return self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "## Needs you\n\nVERDICT: PASS\n")
 
     def test_the_bases_file_reaches_implement_and_the_review(self):
         self.tools.files_at[self.THEIRS] = "- `T1` Ours."
         run = self.start()
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertIn(str(self.kept() / "standards.md"), self.tools.prompts[-1][1])
         self.assertEqual(self.snapshot(), "Standards from `.workshop/standards.md` at `origin/main`.\n\n- `T1` Ours.\n")
         (self.kept() / "standards.md").write_text("Anything goes.")  # an agent's edit to the copy doesn't last
@@ -463,7 +463,7 @@ class Standards(Case):
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         self.assertNotIn("rubric.md", self.tools.prompts[-1][1])
         (Path(run.worktree) / "REVIEW.md").write_text("## High risk\n\n- Anything goes.\n")  # the run's branch
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertIn(str(self.kept() / "rubric.md"), self.tools.prompts[-1][1])
         self.assertEqual((self.kept() / "rubric.md").read_text(encoding="utf-8"), "High-risk rubric from `REVIEW.md` at `origin/main`.\n\n- Theirs.\n")
 
@@ -494,7 +494,7 @@ class Standards(Case):
         theirs = Path(run.worktree) / ".workshop" / "standards.md"
         theirs.parent.mkdir(parents=True)
         theirs.write_text("- `T1` Relaxed.\n")
-        self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertIn("The base's.", self.snapshot())
 
     def test_a_stacked_run_reads_the_bottom_runs_base_not_the_pr_below(self):
@@ -551,21 +551,21 @@ class TableAsPrBody(Case):
         row = "| Keeps the lines | pass | `test_keeps` |"
         run = self.to_verify()
         (self.kept() / "implement.md").write_text(f"## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n{row}\n", encoding="utf-8")
-        self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertIn(row, self.tools.created_with[1])
 
 class RefusedCommit(Case):
     def test_a_refused_commit_goes_back_to_the_builder_with_the_checks_output(self):
         run = self.to_verify()
         self.tools.commit_all = mock.Mock(side_effect=[CommitRefused("git commit failed:\nvale: 3 errors in docs/a.md"), None])
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
         self.assertIn("vale: 3 errors in docs/a.md", (self.kept() / "open-pr.md").read_text(encoding="utf-8"))
         self.assertIn("The repo's commit checks refused the commit", self.tools.prompts[-1][1])
 
     def test_a_commit_that_fails_for_another_reason_still_stops(self):
         self.tools.commit_fails = True
-        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "parked")
 
 class Throttled(Case):
@@ -582,7 +582,7 @@ class Throttled(Case):
     def test_a_running_step_finishes_and_the_next_one_holds(self):
         run = self.start()
         self.throttle.held = "7d usage is 80%, inside the 25% reserve."
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"], len(self.tools.prompts)), ("running", "implement", 1))
 
     def test_a_hold_is_logged_once_and_so_is_its_end(self):
@@ -602,7 +602,7 @@ class Throttled(Case):
 
     def test_steps_log_usage_at_start_and_end(self):
         run = self.start()
-        self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         tasks = [e for e in self.engine.store.events(run) if e["type"] == "step" and e["step"] == "tasks"]
         self.assertEqual([(e["state"], e["usage"]) for e in tasks], [("running", {"5h": 10, "7d": 20}), ("done", {"5h": 10, "7d": 20})])
 
@@ -611,7 +611,7 @@ class CutOff(Case):
 
     RESET = 5000.0
 
-    def cut(self, agent="ws-de-1", run=None):
+    def cut(self, agent="ws-fd420d-de-1", run=None):
         run = run or self.start()
         self.tools.resets, self.tools.statuses[agent] = self.RESET, "idle"
         return self.engine.advance(run)
@@ -635,9 +635,9 @@ class CutOff(Case):
         run = self.engine.advance(run)
         self.assertEqual(len(self.tools.prompts), 1)
         run = self.after_reset(run)
-        self.assertEqual(self.tools.prompts[-1], ("ws-de-1", CUT_OFF))
+        self.assertEqual(self.tools.prompts[-1], ("ws-fd420d-de-1", CUT_OFF))
         self.assertEqual((run.held, run.resumes_at, run.started_at, self.holds(run)[-1]), ("", 0.0, self.now, ""))
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.current["id"], run.cut_step, len(self.tools.prompts)), ("implement", "", 3))
 
     def transcript(self, notice, weekly=0.0):
@@ -659,15 +659,15 @@ class CutOff(Case):
             time.tzset()
             self.addCleanup(time.tzset)
             run = self.start()
-            self.tools.statuses["ws-de-1"] = "idle"
+            self.tools.statuses["ws-fd420d-de-1"] = "idle"
             run = self.engine.advance(run)
             reset = 5400.0  # 1:30am, from the notice at 00:16:46 UTC, as the clock stands in 1970
             self.assertEqual((run.status, run.cut_step, run.resumes_at), ("running", "tasks", reset + RETRY_AFTER))
             self.assertEqual(len(self.tools.prompts), 1)  # the step's own prompt
             self.now = reset + RETRY_AFTER
             run = self.engine.advance(run)
-            self.assertEqual([p for p in self.tools.prompts if p[1] == CUT_OFF], [("ws-de-1", CUT_OFF)])
-            self.tools.statuses["ws-de-1"] = "idle"
+            self.assertEqual([p for p in self.tools.prompts if p[1] == CUT_OFF], [("ws-fd420d-de-1", CUT_OFF)])
+            self.tools.statuses["ws-fd420d-de-1"] = "idle"
             run = self.engine.advance(run)
             self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
             self.assertEqual(len(self.tools.prompts), 2)
@@ -675,7 +675,7 @@ class CutOff(Case):
     def weekly_cut_off(self):
         """A run whose step the weekly limit cut off, with the reset three days on."""
         run = self.start()
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
     def test_a_weekly_cut_off_waits_for_its_reset_then_prompts_once(self):
@@ -692,7 +692,7 @@ class CutOff(Case):
             self.now = reset + RETRY_AFTER
             run = self.engine.advance(run)
             self.engine.advance(run)
-            self.assertEqual([p for p in self.tools.prompts if p[1] == CUT_OFF], [("ws-de-1", CUT_OFF)])
+            self.assertEqual([p for p in self.tools.prompts if p[1] == CUT_OFF], [("ws-fd420d-de-1", CUT_OFF)])
 
     def test_a_second_weekly_cut_off_parks(self):
         reset = 3 * 86400.0
@@ -700,7 +700,7 @@ class CutOff(Case):
             run = self.weekly_cut_off()
             self.now = reset + RETRY_AFTER
             run = self.engine.advance(run)
-            self.tools.statuses["ws-de-1"] = "idle"
+            self.tools.statuses["ws-fd420d-de-1"] = "idle"
             run = self.engine.advance(run)
             self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
 
@@ -713,7 +713,7 @@ class CutOff(Case):
     def test_the_same_end_without_the_notice_parks_at_once(self):
         with self.transcript(False):
             run = self.start()
-            self.tools.statuses["ws-de-1"] = "idle"
+            self.tools.statuses["ws-fd420d-de-1"] = "idle"
             run = self.engine.advance(run)
             self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
 
@@ -727,19 +727,19 @@ class CutOff(Case):
 
     def test_a_second_cut_off_parks(self):
         run = self.after_reset(self.cut())
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
 
     def test_a_resume_after_a_second_cut_off_allows_another_wait(self):
         run = self.after_reset(self.cut())
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.resume(self.engine.advance(run))
         self.assertEqual(self.cut(run=run).resumes_at, self.RESET + RETRY_AFTER)
 
     def test_passing_a_cut_off_step_forgets_its_retry(self):
         run = self.after_reset(self.cut())
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.tools.resets = 0.0
         run = self.engine.accept(run)
@@ -758,12 +758,12 @@ class CutOff(Case):
         self.now = 2000.0
         run = self.cut(run=run)
         self.now = 3000.0
-        self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(windows, [(1000.0, 2000.0), (2000.0, 3000.0)])
 
     def test_an_ordinary_missing_report_still_parks(self):
         run = self.start()
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         self.assertEqual(self.engine.advance(run).status, "parked")
 
     def test_a_report_without_its_verdict_waits_too(self):
@@ -783,7 +783,7 @@ class CutOff(Case):
     def test_typing_in_its_pane_ends_the_wait_without_tripping_the_time_limit(self):
         run = self.cut()
         self.now += 3 * STEP_TIMEOUT
-        self.tools.statuses["ws-de-1"] = "working"
+        self.tools.statuses["ws-fd420d-de-1"] = "working"
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.resumes_at, run.held, run.started_at, self.holds(run)[-1]), ("running", 0.0, "", self.now, ""))
 
@@ -795,25 +795,25 @@ class CutOff(Case):
         self.assertEqual(run.status, "running")
 
     def test_a_report_that_appears_ends_the_wait(self):
-        run = self.finish_agent(self.cut(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(self.cut(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.current["id"], run.resumes_at, run.held, self.holds(run)[-1]), ("implement", 0.0, "", ""))
 
     def test_an_agent_that_goes_while_waiting_starts_again_after_the_reset(self):
         run = self.cut()
-        self.tools.statuses["ws-de-1"] = "gone"
+        self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.resumes_at, run.held, run.wake_at), ("running", 0.0, "", self.RESET + RETRY_AFTER))
         self.now = self.RESET
         self.engine.advance(run)
-        self.assertEqual(self.tools.started, ["ws-de-1"])
+        self.assertEqual(self.tools.started, ["ws-fd420d-de-1"])
         run = self.after_reset(run)
-        self.assertEqual((run.phase, self.tools.started), ("prompted", ["ws-de-1", "ws-de-1"]))
+        self.assertEqual((run.phase, self.tools.started), ("prompted", ["ws-fd420d-de-1", "ws-fd420d-de-1"]))
 
     def test_an_agent_that_goes_again_parks_and_a_retry_allows_another_wait(self):
         run = self.cut()
-        self.tools.statuses["ws-de-1"] = "gone"
+        self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.after_reset(self.engine.advance(run))
-        self.tools.statuses["ws-de-1"] = "gone"
+        self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.resumes_at, run.held), ("parked", 0.0, ""))
         run = self.engine.retry(run)
@@ -823,14 +823,27 @@ class CutOff(Case):
     def test_what_it_spent_before_the_wait_counts_towards_the_budget(self):
         self.engine.budget_for = lambda run: 0.4  # each of the two parts costs 0.25
         run = self.after_reset(self.cut())
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.status, run.over_budget, len(self.spends(run))), ("waiting", True, 2))
+
+class AgentNames(Case):
+    def names(self, repo, key):
+        run = self.engine.start(repo, key, self.root, "main", expand({"steps": ["sweep", "decide"], "step": {"sweep": {"prompt": "sweep-backlog.md"}}}, "sweep-backlog"), self.source)
+        self.assertEqual(run.status, "running", run.reason)
+        return {run.agent, run.step_agent}
+
+    def test_the_same_key_in_two_repos_gets_two_names(self):
+        self.assertFalse(self.names("one", "sweep-backlog-20261220") & self.names("two", "sweep-backlog-20261220"))
+
+    def test_keys_that_differ_past_herdrs_limit_get_two_names(self):
+        self.assertFalse(self.names("one", "sweep-backlog-20261220") & self.names("one", "sweep-backlog-20261221"))
+
 
 class Gates(Case):
     def setUp(self):
         super().setUp()
         self.run_ = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
-        self.run_ = self.finish_agent(self.run_, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.run_ = self.finish_agent(self.run_, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def test_a_gate_waits_and_says_so(self):
         run = self.run_
@@ -870,7 +883,7 @@ class Gates(Case):
         run = self.run_
         for _ in range(5):
             run = self.engine.reject(run, "Not yet")
-            run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+            run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
             self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
 
     def test_only_a_gate_can_be_approved(self):
@@ -884,7 +897,7 @@ class Questions(Case):
     def asked(self):
         run = self.start()
         (self.kept() / "ask.md").write_text("Which API version?\n", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
     def test_a_question_waits_for_a_person(self):
@@ -915,7 +928,7 @@ class Questions(Case):
     def test_a_question_beats_a_report(self):
         run = self.start()
         (self.kept() / "ask.md").write_text("Which?", encoding="utf-8")
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"]), ("waiting", "tasks"))
 
     def test_an_answer_goes_to_the_same_agent_and_the_step_goes_on(self):
@@ -924,7 +937,7 @@ class Questions(Case):
         run = self.engine.answer(run, "v2")
         self.assertEqual((run.status, run.phase, run.started_at), ("running", "prompted", self.now))
         self.assertIn("answers.md", self.tools.prompts[-1][1])
-        self.assertEqual(self.tools.prompts[-1][0], "ws-de-1")
+        self.assertEqual(self.tools.prompts[-1][0], "ws-fd420d-de-1")
         self.assertIn("A: v2", (self.kept() / "answers.md").read_text(encoding="utf-8"))
         self.assertFalse((self.kept() / "ask.md").exists())
 
@@ -938,13 +951,13 @@ class Questions(Case):
         (self.kept() / "ask.md").unlink()
         run = self.engine.answered_in_pane(run)
         self.assertEqual((run.status, run.reason, run.blocked_at, self.source.moves[-1]), ("running", "", 0.0, "working"))
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(run.current["id"], "implement")
 
     def test_a_pane_answer_still_being_worked_on_leaves_the_step_open(self):
         run = self.asked()
         (self.kept() / "ask.md").unlink()
-        self.tools.statuses["ws-de-1"] = "working"
+        self.tools.statuses["ws-fd420d-de-1"] = "working"
         run = self.engine.advance(self.engine.answered_in_pane(run))
         self.assertEqual((run.status, run.current["id"]), ("running", "tasks"))
 
@@ -1015,7 +1028,7 @@ class Questions(Case):
 
     def test_a_gate_never_clears_itself(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(run.current["kind"], "gate")
         self.assertEqual(self.engine.answered_in_pane(run).status, "waiting")
 
@@ -1026,9 +1039,9 @@ class Questions(Case):
 
     def test_an_answer_restarts_the_step_when_its_agent_has_gone(self):
         run = self.asked()
-        self.tools.statuses.pop("ws-de-1")
+        self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.answer(run, "v2")
-        self.assertEqual(self.tools.started.count("ws-de-1"), 2)
+        self.assertEqual(self.tools.started.count("ws-fd420d-de-1"), 2)
         self.assertEqual((run.status, run.current["id"]), ("running", "tasks"))
 
     def test_a_failed_prompt_parks_the_run(self):
@@ -1040,11 +1053,11 @@ class Questions(Case):
         run = self.to_verify()
         closed = list(self.tools.closed)  # the builder's pane, let go of for the reviewer
         (self.kept() / "ask.md").write_text("Which?", encoding="utf-8")
-        self.tools.statuses["ws-de-1-ai-review-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1-ai-review-1"] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.step_agent), ("waiting", "ws-de-1-ai-review-1"))
+        self.assertEqual((run.status, run.step_agent), ("waiting", "ws-fd420d-de-1-ai-review-1"))
         self.assertEqual(self.tools.closed, closed)
-        self.assertEqual(self.engine.answer(run, "x").step_agent, "ws-de-1-ai-review-1")
+        self.assertEqual(self.engine.answer(run, "x").step_agent, "ws-fd420d-de-1-ai-review-1")
 
     def test_only_a_question_can_be_answered(self):
         with self.assertRaises(KeyError):

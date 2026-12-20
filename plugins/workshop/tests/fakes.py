@@ -724,7 +724,7 @@ class Case(unittest.TestCase):
 
     def to_verify(self):
         run = self.start()
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         return self.finish_agent(run, run.step_agent, "implement")
 
     def park_gone(self, run):

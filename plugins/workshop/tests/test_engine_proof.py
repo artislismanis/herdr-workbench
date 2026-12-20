@@ -30,7 +30,7 @@ def built(rows=PASSING, regression=""):
 class Table(Case):
     def to_proof(self, report=None):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         return self.finish_agent(run, run.step_agent, "implement", built() if report is None else report)
 
     def file(self, name):
@@ -108,7 +108,7 @@ class Table(Case):
         pipeline = to_draft("proof")
         pipeline["steps"].insert(-1, {"id": "security", "kind": "agent", "prompt": "security.md"})
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement", built())
         run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
         return self.finish_agent(run, run.step_agent, "implement", built() + f"\n## Disputed\n\n{said}\n")
@@ -150,7 +150,7 @@ class Table(Case):
 
     def test_a_ci_fix_round_is_told_to_keep_the_table(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", "ci"), self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement", built())
         run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
         self.tools.ci = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
@@ -179,7 +179,7 @@ class Table(Case):
 class Weakened(Case):
     def to_proof(self, *kept, bug="no"):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", *kept), self.source, commands={"test": 'pytest "$TEST"'})
-        run = self.finish_agent(run, "ws-de-1", "tasks", f"Bug: {bug}\nVERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"Bug: {bug}\nVERDICT: READY\n")
         return self.finish_agent(run, run.step_agent, "implement", built(regression=TEST))
 
     def assert_sent_back(self, run, line):
@@ -248,7 +248,7 @@ class Proving(Case):
 
     def to_proof(self, report=None, bug="yes"):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source, commands=self.commands)
-        run = self.finish_agent(run, "ws-de-1", "tasks", f"Bug: {bug}\nVERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"Bug: {bug}\nVERDICT: READY\n")
         return self.finish_agent(run, run.step_agent, "implement", built(regression=TEST) if report is None else report)
 
     def restart(self, **kwargs):
@@ -296,7 +296,7 @@ class Bugs(Proving):
 
     def test_the_task_list_rewritten_after_the_tasks_step_still_needs_the_proof(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source, commands=self.commands)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "Bug: yes\nVERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "Bug: yes\nVERDICT: READY\n")
         (self.kept() / "tasks.md").write_text("Bug: no\nVERDICT: READY\n", encoding="utf-8")
         run = self.finish_agent(run, run.step_agent, "implement", built())
         self.assertIn("no `## Regression test`", self.sent_back(run))
@@ -306,25 +306,25 @@ class Bugs(Proving):
             pipeline = load("ticket-solo")
         said = "\n## Departures\n\n- The plan said two lists, and one does it.\n"
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands=self.commands)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "Bug: yes\n\nVERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "Bug: yes\n\nVERDICT: READY\n")
         self.assertTrue(run.bug)
-        self.assertEqual((run.current["id"], run.step_agent, self.tools.started), ("implement", "", ["ws-de-1"]))
-        run = self.finish_agent(run, "ws-de-1", "implement", built(regression=TEST) + said)
+        self.assertEqual((run.current["id"], run.step_agent, self.tools.started), ("implement", "", ["ws-fd420d-de-1"]))
+        run = self.finish_agent(run, "ws-fd420d-de-1", "implement", built(regression=TEST) + said)
         run = self.ran(self.ran(run, "base", 1), "head", 0)
         self.assertEqual(run.current["id"], "ai-review")
         self.assertEqual([(e["bug"], e["skipped"], e["base"], e["head"]) for e in self.events(run, "proof")], [(True, False, "1", "0")])
         self.assertEqual(self.file("departures.md"), said.lstrip())
         run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n### F1 blocking: Lines are lost\n\nVERDICT: CHANGES_NEEDED\n")
-        self.assertEqual((run.current["id"], self.tools.prompts[-1][0]), ("implement", "ws-de-1"))
+        self.assertEqual((run.current["id"], self.tools.prompts[-1][0]), ("implement", "ws-fd420d-de-1"))
 
     def test_a_solo_run_tells_the_builder_the_brief_changed_when_work_is_sent_back_after_the_reviewer_saw_the_line(self):
         with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")}):
             pipeline = load("ticket-solo")
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands=self.commands)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "Bug: yes\n\nVERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "Bug: yes\n\nVERDICT: READY\n")
         run.brief_changed = True  # set while it builds, as apply does
         self.engine.save(run)
-        run = self.finish_agent(run, "ws-de-1", "implement", built(regression=TEST))
+        run = self.finish_agent(run, "ws-fd420d-de-1", "implement", built(regression=TEST))
         run = self.ran(self.ran(run, "base", 1), "head", 0)
         self.assertEqual(run.current["id"], "ai-review")
         self.assertIn("brief.md` changed", (self.kept() / "prompt-ai-review-1.md").read_text(encoding="utf-8"))
@@ -337,7 +337,7 @@ class Bugs(Proving):
     def test_a_tasks_step_passed_by_hand_still_says_its_a_bug(self):
         run = self.start()
         (self.kept() / "tasks.md").write_text("Bug: yes\n", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
         self.assertTrue(self.engine.accept(run).bug)

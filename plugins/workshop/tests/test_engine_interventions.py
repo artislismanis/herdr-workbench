@@ -16,9 +16,9 @@ class Concluding(Case):
     def parked_after_rounds(self):
         run = self.to_verify()
         for attempt in (1, 2):
-            run = self.finish_agent(run, f"ws-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+            run = self.finish_agent(run, f"ws-fd420d-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
             run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-3", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-3", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.status, run.current["id"]), ("parked", "ai-review"))
         return run
 
@@ -46,7 +46,7 @@ class Concluding(Case):
         self.assertNotIn("ai-review", run.loops)
         self.assertIn("A: Use v2", (self.kept() / "answers.md").read_text(encoding="utf-8"))
         self.assertIn("[ai] Retrying ai-review. Use v2", self.source.reports)
-        run = self.finish_agent(run, "ws-de-1-ai-review-4", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-4", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
 
     def test_retry_without_a_note_runs_the_step_again(self):
@@ -60,7 +60,7 @@ class Concluding(Case):
 
     def test_pass_refuses_a_gate(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         with self.assertRaisesRegex(KeyError, "no stopped step"):
             self.engine.accept(run)
 
@@ -92,7 +92,7 @@ class Concluding(Case):
 
     def gate(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
-        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def test_a_command_can_put_its_note_on_the_next_line(self):
         self.assertEqual(self.engine._ticket_action("/ai drop\nNo longer needed"), ("drop", "No longer needed"))
@@ -113,14 +113,14 @@ class Resume(Case):
         self.to_verify()
         self.engine = self.fresh_engine()
         run = self.engine.store.find("DE-1")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
         self.assertEqual(self.tools.worktrees, 1)
 
     def test_a_failed_commit_parks_and_resume_finishes_without_rerunning_agents(self):
         self.tools.commit_fails = True
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "parked")
         self.assertIn("empty ident name", run.reason)
         prompts = len(self.tools.prompts)
@@ -132,7 +132,7 @@ class Resume(Case):
     def test_a_resume_moves_the_ticket_back_from_blocked(self):
         self.tools.commit_fails = True
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(self.source.moves[-1], "blocked")
         self.tools.commit_fails = False
         moves = len(self.source.moves)
@@ -142,7 +142,7 @@ class Resume(Case):
     def test_resume_doesnt_open_a_second_pr(self):
         self.tools.pr = "https://example.test/pr/9"
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(self.tools.created, 0)
         self.assertEqual(run.pr, "https://example.test/pr/9")
 
@@ -151,7 +151,7 @@ class Resume(Case):
         run.status, run.reason = "parked", "herdr not found"
         prompts = len(self.tools.prompts)
         (self.kept() / "tasks.md").write_text("VERDICT: READY\n", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.resume(run)
         self.assertEqual(run.current["id"], "implement")
         self.assertEqual(len(self.tools.prompts), prompts + 1)
@@ -160,15 +160,15 @@ class Resume(Case):
     def test_resume_starts_the_step_again_when_its_agent_has_gone(self):
         run = self.start()
         run.status = "parked"
-        self.tools.statuses.pop("ws-de-1")
+        self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.resume(run)
-        self.assertEqual(self.tools.started.count("ws-de-1"), 2)
+        self.assertEqual(self.tools.started.count("ws-fd420d-de-1"), 2)
 
     def test_a_step_started_again_opens_a_new_pane_when_you_closed_its_own(self):
         run = self.start()
         run.status, run.pane = "parked", "w9:pW"
         self.tools.lost = {"w9:pW"}
-        self.tools.statuses.pop("ws-de-1")
+        self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.resume(run)
         self.assertEqual(run.pane, "p1")
 
@@ -177,7 +177,7 @@ class Resume(Case):
         self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", status="done"))
         run.status, run.pane = "parked", "w9:pW"
         self.tools.lost = {"w9:pW"}
-        self.tools.statuses.pop("ws-de-1")
+        self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.resume(run)
         self.assertEqual(run.pane, "p2")
 
@@ -185,7 +185,7 @@ class Resume(Case):
         run = self.start()
         self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", status="done"))
         run.status = "parked"
-        self.tools.statuses.pop("ws-de-1")
+        self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.resume(run)
         self.assertEqual(run.pane, "p2")
 
@@ -193,7 +193,7 @@ class Resume(Case):
         self.tools.changed = [" M src/a.py"]
         run = self.start()
         self.tools.changed = ["MM src/a.py"]
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.tools.changed = [" M src/a.py"]
         prompts = len(self.tools.prompts)
         run = self.engine.resume(run)
@@ -207,19 +207,19 @@ class Resume(Case):
 class Interventions(Case):
     def gate(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
-        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def asked(self):
         run = self.start()
         (self.kept() / "ask.md").write_text("Which API?", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
     def parked(self):
         return self.park_gone(self.start())
 
     def delivered(self):
-        return self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        return self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
 
     def test_a_plain_start_is_none(self):
         self.start()
@@ -310,7 +310,7 @@ class Interventions(Case):
         (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
         run = self.engine.rework(run)
         run = self.finish_agent(run, run.step_agent, "implement")
-        run = self.finish_agent(run, "ws-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(acted(self.engine), [("self-review", "")])
         self.engine.self_review(run)
         self.assertEqual(acted(self.engine), [("self-review", "")] * 2)
@@ -329,7 +329,7 @@ FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "br
 class Facts(Case):
     def gate(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
-        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def test_a_run_at_a_gate_has_its_report_and_the_commands_that_answer_it(self):
         run = self.gate()

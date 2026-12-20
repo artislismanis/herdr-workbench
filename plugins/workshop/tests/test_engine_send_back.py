@@ -20,7 +20,7 @@ class SendBack(Case):
         pipeline = load("gated")
         pipeline["steps"].insert(-1, next(s for s in load("ticket")["steps"] if s["id"] == "pr-text"))
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def seed(self):
         for name in LATER:
@@ -36,7 +36,7 @@ class SendBack(Case):
     def delivered(self):
         """Through a first review that sent the work back once, so there are earlier rounds, to a draft."""
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", f"{FINDING}VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", f"{FINDING}VERDICT: CHANGES_NEEDED\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
@@ -62,7 +62,7 @@ class SendBack(Case):
         run = self.at_gate()
         self.seed()
         run = self.engine.reject(run, "One", to="tasks")
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         (self.kept() / "implement.md").write_text("second\n")
         self.engine.reject(run, "Two", to="tasks")
         self.assertEqual((self.kept() / "stale-1.implement.md").read_text(), "old implement.md\n")
@@ -97,7 +97,7 @@ class SendBack(Case):
 
         self.assertIn("A person rejected your task list", (self.kept() / "prompt-tasks-2.md").read_text())
         self.assertIn("Loaded 0 note(s)", self.engine.review(run))
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         implement = sorted(self.kept().glob("prompt-implement-*.md"), key=lambda p: p.stat().st_mtime_ns)[-1].read_text()
         self.assertNotIn("This step ran before", implement)
         self.assertNotIn("feedback.md", implement)  # the new plan holds what your note asked
