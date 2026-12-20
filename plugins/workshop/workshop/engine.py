@@ -102,6 +102,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
+        self._lose_go(run, "has a new run on it")
+        if old:
+            self._lose_go(old, "was restarted")
         if below:
             workstreams.stacked(self.store, run)  # before its first brief
         self._close_findings(run, "the run was restarted")

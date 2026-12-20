@@ -12,12 +12,13 @@ status: draft
 | `workshop tick` | Moves every run on, then starts one ready ticket if there's room |
 | `workshop start <repo> <key> [--override] [--restart]` | Starts one ticket now. `--override` skips the last-editor check. `--restart` redoes a ticket that already has a run, in the same worktree and workspace |
 | `workshop status [--json]` | Every run, plus what's skipped or held. `--json` for scripts |
-| `workshop needs-you [--json]` | The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish, and what to do |
+| `workshop needs-you [--json]` | The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish, and what to do. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again |
 | `workshop explain [--json] <key>` | One run in detail |
 | `workshop resume <key>` | Tries a stopped run's step again |
 | `workshop review <key>` | Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready |
 | `workshop pr-context <key>` | Writes `pr-context.md` in the run folder: the checks, CI started by hand, every review thread and whether it's resolved, and the comments. Your self-review runs it, as agents can't read threads themselves |
 | `workshop merge <url> [sha]` | Merges your PR, as `M` on the board does, only at commit `sha`, or else at the one its checks are read at. A draft named here is marked ready first, and waits for any check that starts. A PR behind its base is brought up to date first, and merges once its checks pass |
+| `workshop merge-cancel <url>` | Ends the go that a merge is waiting on, such as a PR brought up to date and waiting for its checks. It says so, and exits 1 where the PR has none. The run that listed the PR is answered, and needs-you holds no notice, as you asked |
 | `workshop merge-after <key> [order]` | Sets what must be true before workshop merges the PR of the run, such as a build a design waits for. The detail on the board shows it, and `M` and `workshop merge` refuse until you clear it with no order. A merge on GitHub itself doesn't check it |
 | `workshop follow-up <key> <file>` | Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`) and extra `labels:`. Otherwise it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token |
 | `workshop ci <key>` | Starts the repo's `ci_by_hand` command, or else its `ci` command, on the pushed head of the run's branch |
@@ -58,7 +59,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 | Command | Top-level keys | Each entry |
 |---|---|---|
 | `status` | `runs`, `held`, `skipped` | `runs`: the run fields. `skipped`: ticket to reason |
-| `needs-you` | `runs` | The run fields, `next` (what to do) and `choices` |
+| `needs-you` | `runs`, `dropped_merges` | `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why` |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |
 | `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `analysis`, `sent_back`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings`, `corrections`, `scores`, `risk_review` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share`. `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`, each a name to `scored`, `passed`, `pass_share`, `mean_score`. `risk_review`: `rated` and `by_default`, each a rated risk to `compared`, `matched`, `too_low`, `too_high`, and `not_reviewed`, a count of tickets. `analysis`: `finished` and `cost_per_run`, for runs that ended in a report, which no ticket figure includes |

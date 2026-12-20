@@ -1685,6 +1685,17 @@ class Tools:
         replayed = subprocess.run(["git", "merge-tree", "--write-tree", f"--merge-base={under(was)}", under(now), was], cwd=work, capture_output=True, text=True)
         return replayed.returncode == 0 and replayed.stdout.split()[0] == run("git", "rev-parse", f"{now}^{{tree}}", cwd=work).strip()
 
+    def took_base(self, work: Path, url: str, was: str, taken: str, now: str, base: str) -> bool:
+        """Whether `now` is `was` with `taken`, a commit of the base, merged in and nothing else: its files are those of a clean merge of the two. A look git can't answer says no. A failed fetch raises, so it's tried again."""
+        run("git", "fetch", "-q", "origin", base, f"pull/{url.rstrip('/').rsplit('/', 1)[-1]}/head", cwd=work)
+        try:
+            if subprocess.run(["git", "merge-base", "--is-ancestor", taken, f"origin/{base}"], cwd=work, capture_output=True).returncode != 0:
+                return False
+            merged = subprocess.run(["git", "merge-tree", "--write-tree", was, taken], cwd=work, capture_output=True, text=True)
+            return merged.returncode == 0 and merged.stdout.split()[0] == run("git", "rev-parse", f"{now}^{{tree}}", cwd=work).strip()
+        except ToolError:
+            return False
+
     def move_onto(self, work: Path, base: str, old: str) -> None:
         """The commits after old, replayed onto the base. A conflict leaves the branch as it was."""
         if subprocess.run(["git", "rebase", "--onto", f"origin/{base}", old], cwd=work, capture_output=True).returncode != 0:
