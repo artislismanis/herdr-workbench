@@ -55,7 +55,7 @@ STOPPED = (
     ("report", r"\S+ finished without writing|\S+ gave no valid verdict|\S+ left (hidden tests|a report)|\S+ showed nothing:|\S+ has nothing to check|\S+ needs (branch|a title)|The line `OWNS:|PR \d+ and PR \d+ both own|A HANDOFF line|PR \d+'s size wasn't set|The report's glossary|\S+ is missing, so there is nothing to post|You approved proposal"),
     ("proof", r"The proof's|A hidden test's run|The hidden tests go where|A finding's test run would write"),
     ("step failed", r"\S+ failed\. |The fix after qa failed changed no files|\S+'s fixes failed twice"),
-    ("tool error", r"\S+ failed: |Attaching \S+ to \S+ failed|Publishing to .* failed|The failed checks couldn't be rerun"),
+    ("tool error", r"\S+( \S+){0,2} +failed: |GitHub didn't merge |Attaching \S+ to \S+ failed|Publishing to .* failed|The failed checks couldn't be rerun"),
     ("blocked", r"No tests could be written|The app couldn't be run"),
     ("rejected", r"Rejected at "),
     ("nothing to do", r"The agents changed nothing|\S+ has no new commits|This run works on a PR that exists|\S+ hasn't stopped"),
