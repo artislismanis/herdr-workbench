@@ -23,7 +23,7 @@ from workshop.review import decisions  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.tools import HeadMoved  # noqa: E402
 from workshop.store import Run  # noqa: E402
-from cli_patch import cli_patch  # noqa: E402
+from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
 
 
 def merging_engine(**more):
@@ -851,6 +851,12 @@ class Counting(unittest.TestCase):
             Path(tmp, "config.toml").write_text(config, encoding="utf-8")
             with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(io.StringIO()):
                 return main(argv)
+
+    def test_sample_looks_for_a_newer_workshop(self):
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in ("read_limits", "sample", "agents_open", "look_after")}), mock.patch("workshop.updates.look") as looked:
+            engine = mock.Mock()
+            self.assertEqual(self.run_main(engine, ["sample"]), 0)
+        looked.assert_called_once_with(engine.store)
 
     def test_doctor_passes_the_probe_flag_on(self):
         for argv, launch, probe in ((["doctor", "--no-launch", "--probe"], False, True), (["doctor"], True, False)):

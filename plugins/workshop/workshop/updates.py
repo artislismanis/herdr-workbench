@@ -20,7 +20,7 @@ def missing(checkout: Path) -> list[str]:
 
 
 def look(store: Store, checkout: Path = CHECKOUT, clock: Callable[[], float] = time.time) -> None:
-    """Once a day, and again after an install. A failed look keeps the last answer and waits a day too, as a tick comes every few minutes."""
+    """Once a day, and again after an install. A failed look keeps the last answer and waits a day too, as the timer comes every few minutes."""
     last = store.read(STATE)
     try:
         head = run("git", "-C", str(checkout), "rev-parse", "HEAD").strip()

@@ -23,7 +23,7 @@ status: draft
 | `workshop ci <key>` | Starts the repo's `ci_by_hand` command, or else its `ci` command, on the pushed head of the run's branch |
 | `workshop prepare <[repo/]key or idea>` | Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog |
 | `workshop sweep <repo> <name>` | Runs a sweep now: see Maintain |
-| `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes |
+| `workshop sample` | Saves one reading for the Usage tab. Its timer does this every 5 minutes, and once a day also looks whether the installed workshop is behind `main` |
 | `workshop finish` | Ends a review from its workspace, on `prefix+shift+u`: see Board |
 | `workshop approve <key> [places]`, `workshop reject <key> <note>` | Answers a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;` |
 | `workshop reject <key> <note> --to <step>` | [Sends the work back](../how-to/send-work-back.md#sending-work-back) to a step you choose, at a gate or in your self-review |
