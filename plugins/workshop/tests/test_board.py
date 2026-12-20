@@ -924,7 +924,7 @@ class OpenLead(unittest.TestCase):
         self.assertEqual(kept["permissions"]["additionalDirectories"], [str(lead.parent), f"{home}/.config/workshop", f"{home}/.herdr/worktrees"])
         asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Lead", "--focus")
         self.assertEqual(called.call_args.args[:4], ("herdr", "pane", "run", "w2:p5"))
-        self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--continue"]))
+        self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--name", "Lead", "--continue"]))
         self.assertIn("Bash(git push --force*)", flag["permissions"]["deny"])
 
     def test_the_tab_takes_the_connectors_named_for_it(self):
@@ -975,6 +975,17 @@ class OpenLead(unittest.TestCase):
             with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
                 Tools().open_lead(Path(folder) / "lead")
         self.assertNotIn("--continue", called.call_args.args[4])
+        self.assertEqual(shlex.split(called.call_args.args[4])[3:], ["--name", "Lead"])
+
+    def test_the_session_takes_the_name_you_give_and_the_tab_stays_lead(self):
+        tabs = {"result": {"tabs": []}}
+        made = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
+        with tempfile.TemporaryDirectory() as folder:
+            lead = Path(folder) / "lead"
+            with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]) as asked, mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
+                Tools().open_lead(lead, name="Team lead; it's me")
+        self.assertEqual(shlex.split(called.call_args.args[4])[3:], ["--name", "Team lead; it's me"])
+        asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Lead", "--focus")
 
 class OpenBoard(unittest.TestCase):
     def test_asks_herdr_to_move_it_first_and_a_failure_is_harmless(self):
