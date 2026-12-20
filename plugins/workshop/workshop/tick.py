@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import lead, outcomes, reconcile, workstream_lead
+from . import digest, lead, outcomes, reconcile, workstream_lead
 from .backlog import SNAPSHOT, poll
 from .boardview import waiting as runs_waiting
 from .chat import CHAT
@@ -452,6 +452,8 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
             found.append((run.repo, run.key, "stop", stop))
     if proposed := lead.consult_proposals(engine, settings):
         found.append(("", "", "decisions", proposed))
+    if weekly := digest.consult(engine, work_of(cfg)):
+        found.append(("", "", "digest", weekly))
     found += [("", "", "reconcile", landing) for landing in reconcile.consult(engine, cfg)]
     return found
 
@@ -460,6 +462,9 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
     for repo, key, kind, found in consult_lead(engine, cfg) if consulted is None else consulted:
         if kind == "decisions":
             lead.settle_proposals(engine, found)
+            continue
+        if kind == "digest":
+            digest.settle(engine, found)
             continue
         if kind == "reconcile":
             reconcile.settle(engine, found)
