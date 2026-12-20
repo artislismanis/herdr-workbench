@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import collections
 import curses
+import dataclasses
 import sys
 import tempfile
 import unittest
@@ -166,7 +167,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.board.tab, BACKLOG)
 
     def test_a_card_half_answered_stays_put(self):
-        self.board.asking = Ask("1", "?", (), (), "", "")
+        self.board.asking = Ask("r/1", "?", (), (), "", "")
         self.notified("2", 1.0)
         self.assertIsNone(self.board.picked)
 
@@ -339,7 +340,7 @@ class Keys(unittest.TestCase):
         self.stopped()
         self.board.press(ord("a"))
         self.assertIn("› Run it again", joined(self.board.note(80)))
-        self.assertEqual(self.sent(), ("retry", "1"))
+        self.assertEqual(self.sent(), ("retry", "r/1"))
 
     def test_a_run_that_lists_prs_offers_to_approve_and_merge_them(self):
         self.stopped(status="waiting")
@@ -349,7 +350,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.board.asking.options[0][:2], ("Approve and merge the 2 PRs listed", "merge-listed"))
         self.assertIn("#1 at abc1234", self.board.asking.context)
         self.assertIn("#2 with no commit recorded, so it asks again", self.board.asking.context)
-        self.assertEqual(self.sent(), ("merge-listed", "1"))
+        self.assertEqual(self.sent(), ("merge-listed", "r/1"))
 
     def test_heads_that_changed_under_an_open_card_arent_merged(self):
         self.stopped(status="waiting")
@@ -374,7 +375,7 @@ class Keys(unittest.TestCase):
     def test_an_answer_becomes_a_standing_decision_only_on_a_yes(self):
         self.answered_with_lead(True)
         self.assertEqual(self.board.asking.command, "keep")
-        self.assertEqual(self.sent(), ("keep", "1", "Use dev"))
+        self.assertEqual(self.sent(), ("keep", "r/1", "Use dev"))
 
     def test_no_offer_to_keep_an_answer_the_lead_agent_never_saw(self):
         self.answered_with_lead(False)
@@ -386,12 +387,12 @@ class Keys(unittest.TestCase):
         self.assertIn("Talk it through", joined(self.board.note(80)))
         while self.board.asking.options[self.board.choice][1] != "talk":
             self.board.press(curses.KEY_DOWN)
-        self.assertEqual(self.sent(), ("talk", "1"))
+        self.assertEqual(self.sent(), ("talk", "r/1"))
         self.assertIsNone(self.board.asking)
         self.assertEqual(self.board.follow, "")
 
     def test_a_talk_is_never_the_default(self):
-        self.board.begin_note(Ask("1", "Which API?", (), (("Talk it through with Claude first", "talk", ""),), "Answer", "answer"))
+        self.board.begin_note(Ask("r/1", "Which API?", (), (("Talk it through with Claude first", "talk", ""),), "Answer", "answer"))
         self.assertEqual(self.board.choice, 1)
 
     def test_the_status_line_says_which_repo_the_pile_is_in(self):
@@ -410,7 +411,7 @@ class Keys(unittest.TestCase):
         self.stopped()
         self.board.press(ord("a"))
         self.type_in("use q and r")
-        self.assertEqual(self.sent(), ("retry", "1", "use q and r"))
+        self.assertEqual(self.sent(), ("retry", "r/1", "use q and r"))
 
     def noted(self, text, width=40):
         self.stopped()
@@ -478,7 +479,7 @@ class Keys(unittest.TestCase):
 
     def test_sending_clears_the_draft(self):
         self.noted("words")
-        self.assertEqual(self.sent(), ("retry", "1", "words"))
+        self.assertEqual(self.sent(), ("retry", "r/1", "words"))
         self.board.press(ord("a"))
         self.assertEqual(self.board.typed, "")
 
@@ -535,7 +536,7 @@ class Keys(unittest.TestCase):
             self.assertIsNone(self.board.asking)
             self.assertIn("1 queued", "".join(span.text for span in self.board.footer().spans))
             thread.call_args.kwargs["target"]()
-        self.assertEqual(self.tools.workshop.call_args_list[:2], [mock.call("refresh"), mock.call("retry", "1", "keep me")])
+        self.assertEqual(self.tools.workshop.call_args_list[:2], [mock.call("refresh"), mock.call("retry", "r/1", "keep me")])
         self.assertFalse(self.board.refreshing)
 
     def reported(self):
@@ -586,7 +587,7 @@ class Keys(unittest.TestCase):
             self.board.press(ord("g"))
             self.tools.focus.assert_called_once_with("w1:p1")
             thread.call_args.kwargs["target"]()
-        self.tools.workshop.assert_called_once_with("review", "7")
+        self.tools.workshop.assert_called_once_with("review", "r/7")
 
     def on_pr(self, **fields):
         self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 200.0, "error": "", "items": [pr(**fields)]}})
@@ -631,7 +632,7 @@ class Keys(unittest.TestCase):
         with mock.patch("workshop.board.threading.Thread") as thread:
             self.board.press(ord("m"))
             thread.call_args.kwargs["target"]()
-        self.tools.workshop.assert_called_once_with("claim", "pr-7")
+        self.tools.workshop.assert_called_once_with("claim", "r/pr-7")
 
     def test_a_review_shows_on_review_and_not_on_delivery(self):
         self.on_pr()
@@ -1200,7 +1201,7 @@ class Keys(unittest.TestCase):
         self.board.seen = None
         self.board.reload()
         self.board.tab = DELIVERY
-        for moves, sent in (([], ("reject", "1", "Rethink it")), ([curses.KEY_DOWN], ("reject", "1", "--to", "tasks", "Rethink it"))):
+        for moves, sent in (([], ("reject", "r/1", "Rethink it")), ([curses.KEY_DOWN], ("reject", "r/1", "--to", "tasks", "Rethink it"))):
             self.board.press(ord("a"))
             self.type_in("Rethink it")
             self.board.press(10)
@@ -1309,13 +1310,20 @@ class Keys(unittest.TestCase):
     def test_agreeing_with_them_all_is_one_go(self):
         self.many()
         self.board.press(10)
-        self.assertEqual(self.sent(), ("approve", "1"))
+        self.assertEqual(self.sent(), ("approve", "r/1"))
+
+    def test_an_answer_says_which_repo_when_two_share_the_key(self):
+        self.store.save(dataclasses.replace(run("1", "done"), repo="another"))
+        self.many()
+        self.board.press(10)
+        _, key = self.sent()
+        self.assertEqual(self.store.find(key).repo, "r")
 
     def test_your_words_on_any_of_them_go_back_together(self):
         self.many()
         self.board.press(10)
         self.type_in("no short form")
-        self.assertEqual(self.sent(), ("reject", "1", "Add -w? no short form"))
+        self.assertEqual(self.sent(), ("reject", "r/1", "Add -w? no short form"))
 
     def test_esc_keeps_your_place_in_a_series(self):
         self.many()
@@ -1333,7 +1341,7 @@ class Keys(unittest.TestCase):
     def test_an_agents_recommendation_can_be_agreed_with(self):
         self.asked("plan asks: What: Two APIs\nBottom line: Use v2\nAsk: Which one?")
         self.assertIn("› Agree", joined(self.board.note(100)))
-        self.assertEqual(self.sent(), ("retry", "1", "Agreed, go with your recommendation"))
+        self.assertEqual(self.sent(), ("retry", "r/1", "Agreed, go with your recommendation"))
 
     def test_the_reviews_call_offers_its_recommendation_or_a_pass(self):
         self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "ai-review", "kind": "agent"}]}, status="parked", reason="The AI review needs your call. See /ai-review.md."))
@@ -1344,13 +1352,13 @@ class Keys(unittest.TestCase):
         self.assertIn("› Go with its recommendation", card)
         self.assertIn("Pass it as it is", card)
         self.assertNotIn("Run it again", card)
-        self.assertEqual(self.sent(), ("retry", "1", "Agreed, go with your recommendation"))
+        self.assertEqual(self.sent(), ("retry", "r/1", "Agreed, go with your recommendation"))
 
     def test_several_questions_go_back_numbered(self):
         self.asked("plan asks: Overview: Two\nWhat: A\nBottom line: X\nAsk: One?\nWhat: B\nBottom line: Y\nAsk: Two?")
         self.board.press(10)
         self.type_in("no")
-        self.assertEqual(self.sent(), ("retry", "1", "One? Agreed, go with your recommendation\nTwo? no"))
+        self.assertEqual(self.sent(), ("retry", "r/1", "One? Agreed, go with your recommendation\nTwo? no"))
 
     def test_a_question_with_no_recommendation_still_needs_words(self):
         self.asked("Which one?")
@@ -1398,7 +1406,7 @@ class Keys(unittest.TestCase):
         self.assertIn("Close it", text)
         self.assertIn("Skip it", text)
         self.board.press(curses.KEY_DOWN)
-        self.assertEqual(self.sent(), ("reject", "1", "n"))
+        self.assertEqual(self.sent(), ("reject", "r/1", "n"))
 
     def at_a_push_decision(self):
         steps = [{"id": "fix-conflict", "kind": "agent"}, {"id": "ci", "kind": "ci"}]
@@ -1409,12 +1417,12 @@ class Keys(unittest.TestCase):
 
     def test_push_it_on_the_board_sends_approve(self):
         self.at_a_push_decision()
-        self.assertEqual(self.sent(), ("approve", "1"))
+        self.assertEqual(self.sent(), ("approve", "r/1"))
 
     def test_words_at_a_push_decision_send_reject_with_them(self):
         self.at_a_push_decision()
         self.type_in("keep five")
-        self.assertEqual(self.sent(), ("reject", "1", "keep five"))
+        self.assertEqual(self.sent(), ("reject", "r/1", "keep five"))
 
     def test_a_learned_proposals_card_shows_the_runs_it_comes_from(self):
         self.question()
@@ -1450,7 +1458,7 @@ class Keys(unittest.TestCase):
         self.board.refreshing = True
         self.board.carry_on()
         self.assertIsNone(self.board.asking)
-        self.assertEqual(self.board.follow, "1")
+        self.assertEqual(self.board.follow, "r/1")
 
     def test_a_run_thats_done_says_so_and_moves_to_what_needs_you(self):
         self.question()
@@ -1478,7 +1486,7 @@ class Keys(unittest.TestCase):
         self.question()
         self.board.press(ord("a"))
         card = self.board.note(80)
-        self.assertTrue(card[0].text.startswith("─ 1 "))
+        self.assertTrue(card[0].text.startswith("─ r/1 "))
         self.assertEqual(next(line for line in card if "It's done" in line.text).style, "")
 
     def test_no_workspace_means_no_g(self):
@@ -1491,13 +1499,13 @@ class Keys(unittest.TestCase):
         self.at_gate()
         self.board.press(ord("a"))
         self.assertIn("› Start building", joined(self.board.note(80)))
-        self.assertEqual(self.sent(), ("approve", "1"))
+        self.assertEqual(self.sent(), ("approve", "r/1"))
 
     def test_words_at_a_gate_send_it_back(self):
         self.at_gate()
         self.board.press(ord("a"))
         self.type_in("call it --whisper")
-        self.assertEqual(self.sent(), ("reject", "1", "call it --whisper"))
+        self.assertEqual(self.sent(), ("reject", "r/1", "call it --whisper"))
 
     def test_a_question_needs_words(self):
         steps = [{"id": "plan", "kind": "agent"}]
@@ -1509,12 +1517,12 @@ class Keys(unittest.TestCase):
         self.board.press(10)
         self.assertIsNotNone(self.board.asking)
         self.type_in("the first")
-        self.assertEqual(self.sent(), ("retry", "1", "the first"))
+        self.assertEqual(self.sent(), ("retry", "r/1", "the first"))
 
     def test_a_drop_needs_no_reason(self):
         self.stopped()
         self.board.press(ord("d"))
-        self.assertEqual(self.sent(), ("drop", "1"))
+        self.assertEqual(self.sent(), ("drop", "r/1"))
 
 class Mouse(Keys):
     def test_a_drag_catches_up_in_one_go(self):
