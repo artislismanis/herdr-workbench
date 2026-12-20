@@ -132,7 +132,7 @@ def repo_guidance(repo: Path) -> str:
     files = {os.path.realpath(repo / name): name for name in ("CLAUDE.md", "AGENTS.md")}
     said = []
     for path, name in reversed(files.items()):
-        text = re.sub(r"^[ \t]*@\S+[ \t]*$\n?", "", read(Path(path)), flags=re.MULTILINE).strip()
+        text = re.sub(r"^[ \t]*@(?:\S*/\S*|\S+\.(?:md|txt))[ \t]*$\n?", "", read(Path(path)), flags=re.MULTILINE).strip()
         said.append(text if len(text) <= GUIDANCE else f"{text[:GUIDANCE]}\n[{name} is cut here]")
     return "\n\n".join(filter(None, said))
 
