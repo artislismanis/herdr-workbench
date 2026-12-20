@@ -1,3 +1,4 @@
+import isolation  # noqa: F401
 import stat
 import tempfile
 import unittest
