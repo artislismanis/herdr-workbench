@@ -169,6 +169,13 @@ class Checking(Case):
         cli.check_chat(self.engine, self.cfg)
         self.assertEqual(self.store.read(CHAT)["found"][URL], {"channel": "C1", "ts": "1.2", "root": "1.2", "ours": False, "taken": False})
 
+    def test_what_it_found_is_saved_where_the_code_changed_during_the_model_call(self):
+        self.answer = json.dumps([{"url": URL, "channel": "C1", "ts": "1.2", "root": "1.2", "reactions": []}])
+        root = Path(tempfile.mkdtemp())
+        with mock.patch("workshop.launch.STARTED", "old"), mock.patch("workshop.launch.code_commit", side_effect=["old", "new"]):
+            cli.check_chat(self.engine, self.cfg, root)
+        self.assertIn(URL, self.store.read(CHAT)["found"])
+
     def test_only_in_working_hours(self):
         self.engine.throttle.working.return_value = False
         cli.check_chat(self.engine, self.cfg)
