@@ -1,16 +1,23 @@
-"""Whether the installed workshop is behind its repo's `main`."""
+"""Whether the installed workshop is behind its repo's `main`, and the move to its tip."""
 
+import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .engine_base import STOPS
-from .shell import run
+from .backlog import github_repo
+from .engine_base import FAILED_CHECKS, PASSED_CHECKS, STOPS, ci_state
+from .shell import ToolError, Unanswered, run
 from .store import Store
+from .tools import Tools
 
 STATE = "workshop-update.json"
+INSTALLED_STATE = "workshop-installed.json"
 EVERY = 86400
 CHECKOUT = Path(__file__).resolve().parents[3]
+LINK = Path.home() / ".local/bin/workshop"
+INSTALLED = "Installed"
+INSTALL_SECONDS, DOCTOR_SECONDS = 900, 300
 
 
 def missing(checkout: Path) -> list[str]:
@@ -35,5 +42,106 @@ def look(store: Store, checkout: Path = CHECKOUT, clock: Callable[[], float] = t
         print(f"Couldn't look for a newer workshop: {failed}")
 
 
-def how(checkout: Path = CHECKOUT) -> str:
-    return f"git -C {checkout} fetch && git -C {checkout} checkout --detach origin/main && {checkout}/install.sh"
+def attempt(argv: list[str], cwd: Path, timeout: float) -> str | None:
+    """What a command that failed said, or None where its exit code was 0. A failure that said nothing gives its exit code."""
+    try:
+        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as failed:
+        return f"{argv[0]}: {failed}"
+    return None if done.returncode == 0 else (done.stdout + done.stderr).strip() or f"{Path(argv[0]).name} exited {done.returncode}"
+
+
+def git(checkout: Path, *argv: str) -> str:
+    return run("git", "-C", str(checkout), *argv).strip()
+
+
+def guard_clone(checkout: Path, link: Path) -> None:
+    """Refuses unless the checkout is the installed copy, on `main` with nothing of its own."""
+    entry = checkout / "plugins/workshop/bin/workshop"
+    if link.resolve() != entry.resolve():
+        raise ToolError(f"{checkout} isn't the installed workshop, which is {link.resolve()}. Run workshop update from the installed copy.")
+    branch = git(checkout, "branch", "--show-current")
+    if not branch:
+        raise ToolError(f"{checkout} is on a detached HEAD, so nothing was updated. Go back to main with: git -C {checkout} checkout main")
+    if branch != "main":
+        raise ToolError(f"{checkout} is on branch {branch}, not main, so nothing was updated.")
+    if git(checkout, "status", "--porcelain"):
+        raise ToolError(f"{checkout} has local changes or untracked files, so nothing was updated.")
+
+
+def guard_agents(store: Store, tools: Tools) -> None:
+    """Refuses while any agent of any run is working, whatever the run's own status."""
+    for found in store.all():
+        if found.status == "done":
+            continue
+        for agent in dict.fromkeys(name for name in (found.agent, found.step_agent) if name):
+            try:
+                said = tools.agent_status(agent)
+            except Unanswered as unsure:
+                raise ToolError(f"Not updating: {unsure}") from unsure
+            if said in ("working", "blocked"):
+                raise ToolError(f"Not updating: {found.repo}/{found.key} has an agent at work ({agent}).")
+
+
+def guard_checks(tools: Tools, checkout: Path, sha: str) -> None:
+    """Refuses unless the commit's checks have run and all passed."""
+    if not (repo := github_repo(checkout)):
+        raise ToolError(f"Not updating: can't tell the GitHub repo of {checkout} from its origin.")
+    checks = tools.commit_checks(repo, sha)
+    if (state := ci_state(checks)) == "passed":
+        return
+    if state == "none":
+        raise ToolError(f"Not updating: main at {sha[:7]} has no checks yet.")
+    named = [c["name"] for c in checks if c["state"] in FAILED_CHECKS] if state == "failed" else [c["name"] for c in checks if c["state"] not in (*FAILED_CHECKS, *PASSED_CHECKS)]
+    raise ToolError(f"Not updating: main at {sha[:7]} has {'a red' if state == 'failed' else 'a running'} check: {', '.join(named)}.")
+
+
+def go_back(checkout: Path, old: str, new: str, why: str) -> None:
+    """Puts the clone back on `main` at the commit it came from, and installs that. Nothing here loads code from the new commit."""
+    try:
+        git(checkout, "reset", "--keep", old)
+    except ToolError as stuck:
+        raise ToolError(f"{why} Going back to {old[:7]} failed too: {stuck}. The clone is at {new[:7]}.") from stuck
+    if (again := attempt([str(checkout / "install.sh")], checkout, INSTALL_SECONDS)) is not None:
+        raise ToolError(f"{why} Going back to {old[:7]} installed nothing either: {again}. The clone is at {old[:7]}, from {new[:7]}.")
+    raise ToolError(f"{why} Went back to {old[:7]} and installed it.")
+
+
+def installed_commit(store: Store, checkout: Path, head: str) -> str:
+    """The commit last installed in full. Without a record, `head` counts only where `install.sh --check` finds nothing different."""
+    if recorded := store.read(INSTALLED_STATE).get("commit", ""):
+        return recorded
+    return head if attempt([str(checkout / "install.sh"), "--check"], checkout, INSTALL_SECONDS) is None else ""
+
+
+def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time) -> str:
+    """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile."""
+    guard_clone(checkout, link)
+    run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=60)
+    head, new = git(checkout, "rev-parse", "HEAD"), git(checkout, "rev-parse", "origin/main")
+    installed = installed_commit(store, checkout, head)
+    old = installed or head
+    if installed == new:
+        return f"Nothing to update: the installed workshop is at main, {new[:7]}."
+    if subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", head, new]).returncode:
+        raise ToolError(f"{checkout} has commits of its own on main, so nothing was updated.")
+    if subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", old, head]).returncode:
+        old = head
+    guard_agents(store, tools)
+    guard_checks(tools, checkout, new)
+    git(checkout, "merge", "--ff-only", new)
+
+    def fail(why: str) -> None:
+        if old == new:
+            raise ToolError(f"{why} There is no older commit to go back to.")
+        go_back(checkout, old, new, why)
+
+    if (bad := attempt([str(checkout / "install.sh")], checkout, INSTALL_SECONDS)) is not None:
+        fail(f"The install of {new[:7]} failed: {bad}.")
+    if (bad := attempt([str(checkout / "plugins/workshop/bin/workshop"), "doctor", "--no-launch"], checkout, DOCTOR_SECONDS)) is not None:
+        lines = [line for line in bad.splitlines() if line.startswith("FAIL")] or [bad]
+        fail(f"The doctor failed on {new[:7]}: {'; '.join(lines)}.")
+    store.write(INSTALLED_STATE, {"commit": new})
+    store.write(STATE, {"looked": clock(), "head": new, "missing": []})
+    titles = git(checkout, "log", "--format=%s", f"{old}..{new}").splitlines()
+    return f"{INSTALLED} {new[:7]}: {'; '.join(titles) or 'installed again'}."

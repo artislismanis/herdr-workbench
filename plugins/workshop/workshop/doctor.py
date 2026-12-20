@@ -76,7 +76,7 @@ def launch_test(repo: Path, name: str, base: str, token: str = "", read: str = "
     """Start a real agent where a run would, so first-launch prompts show up here and not at 3am."""
     title = f"launch {name}"
     branch = f"workshop-doctor-{slug(name)}"
-    agent = f"ws-doctor-{slug(name)}"
+    agent = f"ws-doctor-{slug(name)}"[:AGENT_NAME]
     path = None
     pane = ""
     settings = Path(tempfile.mkdtemp(prefix="workshop-doctor-"))
@@ -697,7 +697,7 @@ def up_to_date(checkout: Path = updates.CHECKOUT) -> Result:
         missing = updates.missing(checkout)
     except STOPS as failed:
         return Result("workshop version", True, note=f"skipped: {failed}", skipped=True)
-    return Result("workshop version", True, note=f"warning: {len(missing)} behind main: {'; '.join(missing)}. To install: {updates.how(checkout)}" if missing else "")
+    return Result("workshop version", True, note=f"warning: {len(missing)} behind main: {'; '.join(missing)}. To install: workshop update" if missing else "")
 
 
 def temp_space(folder: Path, statvfs: Callable[[Path], os.statvfs_result] = os.statvfs) -> Result:
