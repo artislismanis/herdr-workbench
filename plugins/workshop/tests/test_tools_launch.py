@@ -59,8 +59,8 @@ class Profile(unittest.TestCase):
     def test_a_tagged_agent_tells_telemetry_its_repo_ticket_and_step(self):
         with mock.patch("workshop.tools.claude_settings", return_value={}), mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("OTEL_RESOURCE_ATTRIBUTES", None)
-            settings = launch_profile(blocks()["implement"], WORK, skills=False, tags={"repo": "my repo", "ticket": "DE-1", "step": "implement"}).settings
-        self.assertEqual(settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=my%20repo,ticket=DE-1,step=implement")
+            settings = launch_profile(blocks()["implement"], WORK, skills=False, tags={"repo": "my repo", "ticket": "DE-1", "cell": "S-low", "round": "2", "role": "run", "step": "implement"}).settings
+        self.assertEqual(settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=my%20repo,ticket=DE-1,cell=S-low,round=2,role=run,step=implement")
 
     def test_your_own_telemetry_tags_stay_ahead_of_ours(self):
         with mock.patch("workshop.tools.claude_settings", return_value={"env": {"OTEL_RESOURCE_ATTRIBUTES": "host=dev"}}):

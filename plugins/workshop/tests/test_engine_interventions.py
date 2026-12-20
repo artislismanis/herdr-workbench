@@ -315,6 +315,13 @@ class Interventions(Case):
         self.engine.self_review(run)
         self.assertEqual(acted(self.engine), [("self-review", "")] * 2)
 
+    def test_a_rework_or_a_send_back_from_self_review_counts_one_round(self):
+        for act in (lambda run: self.engine.rework(run), lambda run: self.engine.reject(run, "No", to="implement")):
+            self.setUp()
+            run = self.delivered()
+            (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+            self.assertEqual(act(run).rounds, 1)
+
     def test_a_push_or_a_rework_is_a_self_review_you_opened_another_way(self):
         for method in ("push_fixes", "rework"):
             self.setUp()

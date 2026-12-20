@@ -412,6 +412,7 @@ class Interventions:
             self._post(run, f"Rejected. {note}")
             self.store.event(run, "rejected", note=note)
             self._lose_go(run, f"was rejected back to {to}")
+            run.rounds += 1
             self._fresh_rounds(run)
             self._new_guidance(run)
         else:
