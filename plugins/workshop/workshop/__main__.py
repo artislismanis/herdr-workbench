@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key> [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | workstream on|off|open <[repo/]key> [<usd>]"""
+"""Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | workstream on|off|open <[repo/]key> [<usd>]"""
 
 import fcntl
 import json
@@ -10,6 +10,7 @@ import time
 import tomllib
 import tty
 from collections.abc import Callable
+from functools import partial
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,9 @@ from .engine_base import DATA_WAIT, DROPPED
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import FOLLOW_UP_FIELDS, MOVED, code_commit, STARTED, PATIENCE, STACK_DEPTH, TICKET_KEY, TITLE, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
+from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
+from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
+from .launch import waited as take_turn
 from .merging import cancel, merge, merge_listed
 from .pipeline import RISKS, PipelineError, load
 from .publishers import publishers
@@ -49,6 +52,29 @@ SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
 COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "workstream": 2}
+
+
+def merge_asks(words: list[str]) -> list[tuple[str, str]]:
+    """Each PR link with the sha after it, where a word that isn't a link follows."""
+    asks: list[tuple[str, str]] = []
+    for word in words:
+        if asks and not word.startswith(("https://", "http://")):
+            asks[-1] = (asks[-1][0], word)
+        else:
+            asks.append((word, ""))
+    return asks
+
+
+def each(root: Path, command: str, items: list[str], act: Callable[[str], None]) -> int:
+    """Each item takes its own turn at the lock, so a command that asked meanwhile runs between them. One that fails is named, and the rest still run."""
+    failed = 0
+    for item in items:
+        try:
+            take_turn(root, lambda: act(item), f"{command} {item}")
+        except (Park, PipelineError, ToolError, KeyError) as stop:
+            print(f"workshop: {item}: {stop.args[0] if isinstance(stop, KeyError) and stop.args else stop}", file=sys.stderr)
+            failed = 1
+    return failed
 
 
 def merge_after(engine: Engine, run: Run, order: str) -> str:
@@ -191,6 +217,7 @@ def run_update(engine: Engine, root: Path) -> None:
 
 
 ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look included
+NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "reject", "answer", "keep", "retry", "pass", "drop", "tidy", "sweep"}  # their first word is a ticket or a PR, never text a person wrote
 
 
 def main(argv: list[str]) -> int:
@@ -242,6 +269,9 @@ def main(argv: list[str]) -> int:
     if bad_budget_stop(cfg):
         print(f"workshop: budget_stop in {config_path()} must be true or false", file=sys.stderr)
         return 1
+    if bad_setting(cfg):
+        print(f"workshop: update_checkouts in {config_path()} must be true or false", file=sys.stderr)
+        return 1
     if bad := bad_commands(cfg) or bad_watch(cfg) or bad_liveness(cfg) or bad_queue(cfg) or bad_lead(cfg) or bad_repo_sources(cfg):
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
@@ -253,6 +283,7 @@ def main(argv: list[str]) -> int:
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
+    waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     engine = Engine(Tools(token, read), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0])
     try:
@@ -260,9 +291,9 @@ def main(argv: list[str]) -> int:
             case "tick":
                 timed_tick(engine, cfg, root)
             case "advance":
-                locked(root, lambda: advance_all(engine), ADVANCE_WAIT)  # an agent's event comes once, so a busy tick mustn't drop it
+                locked(root, lambda: advance_all(engine), ADVANCE_WAIT, "advance")  # an agent's event comes once, so a busy tick mustn't drop it
             case "start":
-                waited(root, lambda: print(engine.explain(begin(engine, cfg, argv[1], argv[2], "--override" in argv, "--restart" in argv))))
+                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: print(engine.explain(begin(engine, cfg, argv[1], key, "--override" in argv, "--restart" in argv))))
             case "status":
                 show_status(engine, cfg, as_json)
             case "needs-you":
@@ -278,7 +309,8 @@ def main(argv: list[str]) -> int:
             case "rerequest":
                 waited(root, lambda: rerequest(engine, cfg, argv[1]))
             case "merge":
-                waited(root, lambda: print(merge(engine, cfg, argv[1], argv[2] if len(argv) > 2 else "")))
+                shas = dict(merge_asks(argv[1:]))
+                return each(root, "merge", list(shas), lambda url: print(merge(engine, cfg, url, shas[url])))
             case "reply":
                 waited(root, lambda: print(engine.explain(begin_reply(engine, cfg, argv[1]))))
             case "fix-ci":

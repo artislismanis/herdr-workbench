@@ -289,7 +289,7 @@ class Scoring(Case):
     def test_a_tick_grades_after_its_locked_work(self):
         self.delivered()
         self.tools.replies = ["good"]
-        with mock.patch.multiple("workshop.tick", name_check=mock.Mock(return_value=False), read_limits=mock.DEFAULT, warm_tickets=mock.DEFAULT, warm_watched=mock.Mock(return_value={}), look_outcomes=mock.Mock(return_value=[]), consult_lead=mock.Mock(return_value=[]), check_chat=mock.DEFAULT, tick=mock.DEFAULT, poll=mock.DEFAULT):
+        with mock.patch.multiple("workshop.tick", name_check=mock.Mock(return_value=False), read_limits=mock.DEFAULT, warm_tickets=mock.DEFAULT, warm_watched=mock.Mock(return_value={}), look_outcomes=mock.Mock(return_value=[]), consult_lead=mock.Mock(return_value=[]), check_chat=mock.DEFAULT, tick=mock.DEFAULT, poll=mock.DEFAULT, sync_checkouts=mock.DEFAULT):
             timed_tick(self.engine, self.cfg, self.root)
         self.assertEqual(len(self.logged("scored")), 1)
 

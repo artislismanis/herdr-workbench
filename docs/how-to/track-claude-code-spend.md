@@ -110,6 +110,43 @@ Each `api_request` event has the model, effort, cost in USD, input and output to
 
 The dashboard reads cost from these events in Loki, not from Prometheus's counters: a short headless session can export its counter once, which Prometheus reads as no increase.
 
+## Read it from a script
+
+A script or a Claude session can query the data with a read-only Grafana service account. Nothing is clicked through.
+
+1. In Grafana, as `admin`, go to **Administration** → **Users and access** → **Service accounts** and add one with the `Viewer` role.
+2. Add a token to it and set an expiry. Pick a short one, and make a new token when it ends.
+3. Save the token to a private file. `read -rs` hides what you paste, and the file is only for you:
+
+```bash
+mkdir -p ~/.config/grafana && umask 077
+printf 'Grafana token: '; read -rs t; echo
+printf 'Authorization: Bearer %s\n' "$t" > ~/.config/grafana/auth
+chmod 600 ~/.config/grafana/auth; unset t
+```
+
+The commands below read the file with `-H @file`. That keeps the token off the screen and out of `ps`.
+
+Spend by `step` and `model`. An instant query on the raw counter sees only sessions from the last five minutes. `max_over_time` reads each series over the range, so the sum is spend for the period:
+
+```bash
+curl -s --cacert /path/to/root-ca.pem -H @$HOME/.config/grafana/auth -G \
+  "https://<host>:3000/api/datasources/proxy/uid/prometheus/api/v1/query" \
+  --data-urlencode 'query=sum by (step, model) (max_over_time(claude_code_cost_usage_USD_total[30d]))'
+```
+
+Events by `event_name`, from Loki:
+
+```bash
+curl -s --cacert /path/to/root-ca.pem -H @$HOME/.config/grafana/auth -G \
+  "https://<host>:3000/api/datasources/proxy/uid/loki/loki/api/v1/query" \
+  --data-urlencode 'query=sum by (event_name) (count_over_time({service_name="claude-code"}[30d]))'
+```
+
+`--cacert` is for Grafana behind HTTPS on a private CA. Grafana on port 3000 serves plain HTTP, so there use `http://<host>:3000` and drop `--cacert`. The data source uids are `prometheus` and `loki`. To list them, run `curl -s -H @$HOME/.config/grafana/auth http://<host>:3000/api/datasources`.
+
+The `Viewer` role reads everything in both data sources. That includes prompts, where `OTEL_LOG_USER_PROMPTS` is on. It also includes the email and organisation id on each event and data point. Treat the token like the data files.
+
 ## Upkeep
 
 - The images are pinned. To update, change their tags in `compose.yaml` and run `docker compose up -d`.

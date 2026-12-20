@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from . import tools
+from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
 from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
-from .launch import repo_of
+from .launch import repo_of, unlocked
 from .shell import Offline, ToolError
 from .store import Run
 
@@ -83,10 +84,14 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         raise ToolError(f"{url} isn't merged: {lower}, below it in the stack, is {count} commit{'s' * (count > 1)} behind {stale['branch']}. {way}")
     gap = engine.tools.against_base(url, head)
     if pr["isDraft"] and not gap["behind"]:  # the checks above were read before it left draft
-        if started := ready_checks(engine, repo, url, head, checks):
+        with unlocked():  # the wait is long, so others take their turn
+            started = ready_checks(engine, repo, url, head, checks)
+        if said := moved_on(engine, repo, url, head):
+            return said
+        gap = engine.tools.against_base(url, head)  # the base can move during that wait
+        if started:
             wait_for(engine, url, {"approved": head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": [c["name"] for c in started], "since": engine.clock(), "rounds": 0, "run": run or (held or {}).get("run", ""), "ready": True})
             return Updating(f"Marked #{url.rsplit('/', 1)[-1]} ready, which started checks. It merges once they pass.")
-        gap = engine.tools.against_base(url, head)  # the base can move during that wait
     if gap["behind"]:
         return update(engine, repo, url, head, checks, gap, pending, run or (held or {}).get("run", ""))
     try:
@@ -94,11 +99,26 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     except tools.HeadMoved as refusal:
         log_refusal(engine, repo, refusal)
         raise
+    mark_merged(engine.store, repo, engine.clock())
     if held and not held["run"]:  # a listed PR's stays, so the tick still tells its run
         drop(engine, url)
     if done := next((r for r in engine.store.all() if r.pr == url and r.status == "done" and not r.landed), None):
         engine.land(done)  # at once, rather than at the next tick
     return f"Merged {url}" + (" with admin override." if admin else ".")
+
+
+def moved_on(engine: Engine, repo: str, url: str, head: str) -> str:
+    """What another command did while the lock was let go: said, where the merge needs no more, or raised where it can't go on. Nothing where it can."""
+    if engine.store.read(MERGING).get(url):
+        return Updating(f"{url} is waiting for its checks on another go. It merges once they pass.")
+    state = engine.tools.pr_state(url)["state"]
+    if state == "MERGED":
+        return f"{url} was merged meanwhile."
+    if state != "OPEN":
+        raise ToolError(f"{url} was closed while it waited, so it isn't merged.")
+    if (now := engine.tools.checks(url)[0]) != head:
+        raise head_moved(engine, repo, url, head, now)
+    return ""
 
 
 def names(sha: str, head: str) -> bool:
@@ -240,7 +260,9 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                 if head != approved and not (pending and carries(engine, cfg, url, pending, head)):
                     raise head_moved(engine, repo_of(cfg, url)[0], url, approved, head)
                 engine.tools.approve(url, f"{engine.mark}Approved for {run.key} on your go in workshop.")
-                if isinstance(merge(engine, cfg, url, approved, f"{run.repo}/{run.key}"), Updating):
+                said = merge(engine, cfg, url, approved, f"{run.repo}/{run.key}")
+                stopped = dict(merge_heads(folder).get("held", {})) | stopped  # merge may have let go of the lock, so what others wrote meanwhile is read again
+                if isinstance(said, Updating):
                     waiting.append(url)
                     continue
             done.append(url)
