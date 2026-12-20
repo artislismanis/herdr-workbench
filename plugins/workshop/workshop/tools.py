@@ -564,12 +564,14 @@ def scratchpad_under(where: str) -> Path:
 class Tools:
     agent_token = ""  # what builders get in place of your gh login. Workshop's own calls never use it
     read_token = ""  # what steps that only read get, and talks and single calls, where it's set
+    lead_token = ""  # what the Lead tab and workstream leads get, and so the workshop commands they run
     silent = ""  # why herdr gave no answer this tick, or nothing
     asked = False  # whether herdr was called this tick
 
-    def __init__(self, agent_token: str = "", read_token: str = "") -> None:
+    def __init__(self, agent_token: str = "", read_token: str = "", lead_token: str = "") -> None:
         self.agent_token = agent_token
         self.read_token = read_token
+        self.lead_token = lead_token
 
     def env_for(self, read_only: bool) -> dict[str, str]:
         return token_vars(self.agent_token, self.read_token, read_only)
@@ -583,7 +585,7 @@ class Tools:
         return ("read" if read_only else "build") if self.read_token else ""
 
     def redacted(self, text: str) -> str:
-        for token in filter(None, (self.agent_token, self.read_token)):
+        for token in filter(None, (self.agent_token, self.read_token, self.lead_token)):
             text = text.replace(token, "<token>")
         return text
 
@@ -771,14 +773,18 @@ class Tools:
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = agent_settings(home, servers, issues=issues)
+        settings = with_token(agent_settings(home, servers, issues=issues), token_env(self.lead_token))
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
             local["claudeMdExcludes"] = [str(home.parent / name) for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")]
-        (home / LOCAL_SETTINGS).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
+        text = json.dumps(local, indent=2) + "\n"
+        if self.lead_token:
+            write_private(home / LOCAL_SETTINGS, text)  # a resume reads it, so it holds the Lead token
+        else:
+            (home / LOCAL_SETTINGS).write_text(text, encoding="utf-8")
         flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
         talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))

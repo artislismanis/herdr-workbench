@@ -57,7 +57,7 @@ Save it in a file only you can read (`chmod 600`), and name the file:
 agent_token_file = "~/.config/workshop/agent-token"
 ```
 
-Each agent then gets it as `GH_TOKEN` and `GITHUB_TOKEN`: a run's agents, a talk beside a stopped run, and workshop's single calls. Workshop's own pushes, PRs, reviews, replies, reruns and merges keep your login, and so does the Lead tab, where you're at the keyboard. A token file that's missing, empty or unreadable stops every command. Without `agent_token_file`, nothing changes.
+Each agent then gets it as `GH_TOKEN` and `GITHUB_TOKEN`: a run's agents, a talk beside a stopped run, and workshop's single calls. Workshop's own pushes, PRs, reviews, replies, reruns and merges keep your login. So does the Lead tab, unless you set `lead_token_file` below. A token file that's missing, empty or unreadable stops every command. Without `agent_token_file`, nothing changes.
 
 A step that only reads can hold a second token that can't write. Make it with the same steps, with Contents, Pull requests, Issues, Actions, Commit statuses and Dependabot alerts all read-only and nothing else, and name its file:
 
@@ -78,6 +78,28 @@ Who gets which token, with this key set:
 | The agent in self-review | The token of its own step. In `ticket` that is `tasks`, so read-only |
 
 Without `read_only_token_file`, each of these gets what it did before. A running agent never changes token: in a trial, Claude Code 2.1.353 didn't reread the settings file given by flag. The run's own agent starts again, as a new agent, where its next step needs the other kind, including after the key is removed. A resume after a herdr restart has no settings flag, so it reads the local settings of the worktree. With both keys set, those hold the read-only token, and a `SessionStart` hook (`workshop session-token`) gives a builder its own on a resume. The hook records each session's kind by session id in `agent-settings/sessions/` when the agent starts, and holds no token. A hook that fails leaves the agent with the read-only token. With only `read_only_token_file`, the hook gives a reading agent its token on a resume, and a builder keeps what the local settings held. Workshop notes when a builder has started since the run's agent did, and starts that agent again at its next step. A talk gets the read-only token in the local settings when it opens, with the model, base and launch profile of the step beside it. It is closed when any builder starts in the worktree, including a fix run's, and when you answer a live agent, which also puts that step's own settings back. A restart of the run keeps the record of its talk. A builder that has no `agent_token_file` never gets the read-only token: `workshop doctor` warns that it uses your full `gh` login. A delivered worktree keeps the token of its lead step, so a Claude session of yours there can't push with it.
+
+The Lead tab and each workstream lead can hold a token of their own, so a slip or an injected order there can do no more than that token allows. Name its file:
+
+```toml
+[github]
+lead_token_file = "~/.config/workshop/lead-token"
+```
+
+The Lead then holds it as `GH_TOKEN` and `GITHUB_TOKEN` on a fresh open, on `--continue` and on a resume after a herdr restart. Workshop writes it to the flag settings and the local settings of the `lead/` folder, both mode `0600`. The `workshop` commands the Lead runs keep that variable, so each `gh` and `git` call they make acts with the Lead token. A merge the Lead starts can wait in `MERGING`, and the tick from the timer ends it with your login. Without `lead_token_file`, the Lead starts as before.
+
+The Lead merges, marks drafts ready, updates branches, pushes, replies, files tickets and reads alerts, so pick GitHub permissions for what it may do. None is tried yet, so none is proved here:
+
+| Action | Permission to pick | Tried |
+| --- | --- | --- |
+| Read PRs, checks, runs and alerts | Metadata, Commit statuses, Actions and Checks, and the three alert kinds, all read | Reads only, by `doctor` |
+| Push, open a PR, reply, review, update a branch | Contents and Pull requests write | Push by dry run only |
+| Merge past a branch rule, mark a draft ready | Administration may be needed | Not tried |
+| Rerun failed checks | Actions write | Not tried |
+| File and label tickets on GitHub | Issues write | Not tried |
+| Push under `.github/workflows` | Workflows | Not tried |
+
+`workshop doctor` checks that the Lead token reads each repo and that a push dry run is allowed, and warns 14 days before it expires and where others can read its file. It writes nothing to a repo with it. A doctor run from the Lead uses the Lead token, and says so. The token is in the environment of the Lead, so a typed `env` there puts it in the transcript. A Lead that goes looking in `~/.config/workshop` finds your login, as this is not a sandbox.
 
 An agent's push uses the token only where `origin` is an https URL and git asks `gh` for the login (`gh auth setup-git`). Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
 

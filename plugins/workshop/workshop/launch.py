@@ -77,6 +77,11 @@ def read_only_token(cfg: dict[str, Any]) -> str:
     return _token(cfg, "read_only_token_file")
 
 
+def lead_token(cfg: dict[str, Any]) -> str:
+    """The token the Lead tab and workstream leads get as GH_TOKEN, or "" with none set. Raises like agent_token."""
+    return _token(cfg, "lead_token_file")
+
+
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
     return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg), read_only_token(cfg)).claude) if "chat" in cfg else None
 
