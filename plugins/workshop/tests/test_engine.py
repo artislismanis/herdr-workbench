@@ -725,7 +725,7 @@ class ModelAndEffort(Case):
         self.assertEqual(self.started("ws-de-1"), ("opus", "high", "", "1h"))
         for round in (1, 2):
             self.assertEqual(self.started(f"ws-de-1-implement-{round}"), ("sonnet", "medium", "opus", "5m"))
-            self.assertEqual(self.started(f"ws-de-1-ai-review-{round}"), ("opus", "high", "", "5m"))
+            self.assertEqual(self.started(f"ws-de-1-ai-review-{round}"), ("sonnet", "high", "", "5m"))
 
     def test_pr_text_is_a_fresh_sonnet(self):
         run = self.run_of("pr-text")

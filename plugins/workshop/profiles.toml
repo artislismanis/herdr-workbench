@@ -31,7 +31,7 @@ prepare = "prepare-medium"
 insert = { security = "ai-review" }
 rounds = 2
 max_usd = 12
-step.ai-review = { rubric = "high-risk" }
+step.ai-review = { model = "opus", rubric = "high-risk" }
 step.security = { rubric = "high-risk" }
 
 [M-low]
@@ -51,7 +51,7 @@ rounds = 3
 max_usd = 25
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "medium", advisor = "" }
-step.ai-review = { rubric = "high-risk" }
+step.ai-review = { model = "opus", rubric = "high-risk" }
 step.security = { rubric = "high-risk" }
 
 [L-low]
@@ -74,5 +74,5 @@ rounds = 3
 max_usd = 50
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "high", advisor = "" }
-step.ai-review = { rubric = "high-risk" }
+step.ai-review = { model = "opus", rubric = "high-risk" }
 step.security = { rubric = "high-risk" }

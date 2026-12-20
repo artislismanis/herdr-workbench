@@ -34,16 +34,17 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 
 | Cell | Steps | tasks / implement / ai-review | Rounds | `max_usd` |
 |---|---|---|---|---|
-| S-low | `ticket` without `copilot` | sonnet medium / sonnet medium, no advisor / opus high | 1 | 5 |
-| S-medium, S-high | `ticket` + `security` | opus high / sonnet medium + opus advisor / opus high | 2 | 8, 12 |
-| M-low | `ticket`, as it is | the same | 2 | 10 |
-| M-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | the same | 2 | 15 |
+| S-low | `ticket` without `copilot` | sonnet medium / sonnet medium, no advisor / sonnet high | 1 | 5 |
+| S-medium | `ticket` + `security` | opus high / sonnet medium + opus advisor / sonnet high | 2 | 8 |
+| S-high | `ticket` + `security` | opus high / sonnet medium + opus advisor / opus high | 2 | 12 |
+| M-low | `ticket`, as it is | the same as S-medium | 2 | 10 |
+| M-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | the same as S-medium | 2 | 15 |
 | M-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus medium / opus high | 3 | 25 |
-| L-low | `ticket` | opus high / opus medium / opus high | 2 | 20 |
-| L-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | opus high / opus medium / opus high | 3 | 30 |
+| L-low | `ticket` | opus high / opus medium / sonnet high | 2 | 20 |
+| L-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | opus high / opus medium / sonnet high | 3 | 30 |
 | L-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus high / opus high | 3 | 50 |
 
-`security` is a second reviewer, run after `ai-review` in every medium and high cell, on `opus` at `high`. It looks for security faults alone, marks each finding `blocking`, `note` or `pre-existing`, and sends the work back to `implement` for a `blocking` one. Its findings are handled like [`ai-review`'s](#pipelines): a new `blocking` one is checked, each gets its outcome in `findings.json`, hunk shows its notes marked `security:`, and the handover lists its `pre-existing` and `note` findings. Its report is `security.md` in the run's folder. In the high cells, it and `ai-review` are also held to the [high-risk rubric](../how-to/change-a-pipeline.md#changing-how-a-step-works).
+`security` is a second reviewer, run after `ai-review` in every medium and high cell, on `opus` at `high`. It looks for security faults alone, marks each finding `blocking`, `note` or `pre-existing`, and sends the work back to `implement` for a `blocking` one. Its findings are handled like [`ai-review`'s](#pipelines): a new `blocking` one is checked, each gets its outcome in `findings.json`, hunk shows its notes marked `security:`, and the handover lists its `pre-existing` and `note` findings. Its report is `security.md` in the run's folder. In the high cells, it and `ai-review` are also held to the [high-risk rubric](../how-to/change-a-pipeline.md#changing-how-a-step-works), and `ai-review` runs on `opus`: elsewhere it runs on `sonnet`, which found as much as `opus` in the `ai-review` evals at a third of the cost, though those evals can't yet tell them apart on harder bugs.
 
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
@@ -143,7 +144,8 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `sub
 |---|---|---|---|---|
 | `tasks` | `opus` | `high` | | shared |
 | `implement` | `sonnet` | `medium` | `opus` | fresh each round |
-| `ai-review`, `security` | `opus` | `high` | | fresh |
+| `ai-review` | `sonnet` | `high` | | fresh |
+| `security` | `opus` | `high` | | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
 | `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
 | `grill-plan`, `draft-plan` | `sonnet` | `medium` | | fresh |

@@ -84,7 +84,7 @@ again = "ai-re-review.md"
 fresh = true
 read_only = true
 tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
-model = "opus"
+model = "sonnet"
 effort = "high"
 verdict = ["PASS", "CHANGES_NEEDED", "NEEDS_YOU"]
 then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
