@@ -32,8 +32,25 @@ Only when `HERDR_ENV=1`. Every code review reaches me through hunk, whichever sk
 - Hunk notes can't be edited: remove a note and add a new one to change it.
 - When the review is of a PR, your notes are the draft review: a confidence prefix (high, medium, low), about two sentences, a `suggestion` block where it helps. Anything that doesn't fit a changed line goes in one note with `--author pr-level` and a `PR-level:` prefix, anchored to the first hunk.
 - Post only when I name the outcome: `~/.config/herdr/bin/hunk-pr-push --as comment|approve|request-changes|draft`. It speaks for me on GitHub.
-- Reply to and resolve threads on GitHub without asking, from people and from bots such as Copilot. Reply to each one you fix, then resolve it.
-- Email, Slack, chat and forums still need my OK.
+
+## Posting in my name
+
+- On GitHub, reply to and resolve threads from people and bots without asking. Reply to each one you fix, then resolve it.
+- Email, Slack, chat and forums always need my OK on the text first.
+- Start anything you post with the AI tag, unless I read and approved that exact text. No tag means I checked the words. A general go, such as "reply to them all", never takes it off.
+- The tag is `comment_prefix` in `~/.config/workshop/config.toml`, or `[ai]` where that isn't set. Workshop starts its own comments with the same one.
+- Reviews keep their own rule, above: post one only when I name the outcome.
+
+## Clean-up
+
+An exception to my general rule on destructive actions: leftovers that a Claude session or workshop agent made on this machine, another session's included. Stop or remove these without asking:
+
+- stopped Docker containers and their images
+- test servers on localhost
+- files under `~/.cache/claude-tmp`
+- git worktrees under `~/.herdr/worktrees` whose PR is merged and whose tree is clean
+
+Name each one exactly, by id, name or full path, and only where the transcript shows which agent made it. Still ask before wildcards, prune commands, Docker volumes, forced worktree removal, uncommitted or unpushed work, and anything a person made.
 
 ## Documents
 
