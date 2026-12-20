@@ -46,28 +46,38 @@ def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]
         raise KeyError("a chat claim or reply needs a [chat] table")
     return found
 
-def agent_token(cfg: dict[str, Any]) -> str:
-    """The token agents get as GH_TOKEN, or "" with none set. One that's set and can't be read raises, as agents would quietly get your login instead."""
+def _token(cfg: dict[str, Any], key: str) -> str:
     github = cfg.get("github", {})
     if not isinstance(github, dict):
         raise ValueError("github must be a table")
-    if "agent_token_file" not in github:
+    if key not in github:
         return ""
-    named = github["agent_token_file"]
+    named = github[key]
     if not isinstance(named, str) or not (path := Path(named).expanduser()).is_absolute():
-        raise ValueError("github.agent_token_file must be a full path, or one from ~")
+        raise ValueError(f"github.{key} must be a full path, or one from ~")
     try:
         found = path.read_text(encoding="utf-8").split()
     except UnicodeError:
-        raise ValueError(f"github.agent_token_file: {path} isn't text") from None
+        raise ValueError(f"github.{key}: {path} isn't text") from None
     except OSError as failed:
-        raise ValueError(f"github.agent_token_file: can't read {path}: {failed.strerror}") from None
+        raise ValueError(f"github.{key}: can't read {path}: {failed.strerror}") from None
     if len(found) != 1:
-        raise ValueError(f"github.agent_token_file: {path} must hold one token and nothing else")
+        raise ValueError(f"github.{key}: {path} must hold one token and nothing else")
     return found[0]
 
+
+def agent_token(cfg: dict[str, Any]) -> str:
+    """The token builders get as GH_TOKEN, or "" with none set. One that's set and can't be read raises, as agents would quietly get your login instead."""
+    return _token(cfg, "agent_token_file")
+
+
+def read_only_token(cfg: dict[str, Any]) -> str:
+    """The token steps that only read get as GH_TOKEN, or "" with none set. Raises like agent_token."""
+    return _token(cfg, "read_only_token_file")
+
+
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
-    return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg)).claude) if "chat" in cfg else None
+    return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg), read_only_token(cfg)).claude) if "chat" in cfg else None
 
 def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
     def find(run: Run) -> Source:
@@ -538,8 +548,8 @@ def code_commit() -> str:
 STARTED = code_commit()
 
 
-def locked(root: Path, work: Callable[[], None], patience: float = 0) -> bool:
-    """False where the lock stayed busy, and where the code on disk changed since this started: a tick or an update ran meanwhile, and the next run picks the work up with the new code."""
+def locked(root: Path, work: Callable[[], None], patience: float = 0, saving: bool = False) -> bool:
+    """False where the lock stayed busy, and where the code on disk changed since this started: a tick or an update ran meanwhile, and the next run picks the work up with the new code. A save of an act already done (`saving`) runs whatever the code."""
     deadline = time.monotonic() + patience
     with (root / "lock").open("w") as lock:
         while True:
@@ -550,17 +560,17 @@ def locked(root: Path, work: Callable[[], None], patience: float = 0) -> bool:
                 if time.monotonic() >= deadline:
                     return False  # another tick has this; the next one catches up
                 time.sleep(0.2)
-        if code_commit() != STARTED:
+        if not saving and code_commit() != STARTED:
             return False
         work()
         return True
 
-def waited(root: Path, work: Callable[[], None]) -> None:
-    """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up."""
-    if locked(root, work):
+def waited(root: Path, work: Callable[[], None], saving: bool = False) -> None:
+    """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up. `saving` is for the record of an act already done, which must run whatever the code."""
+    if locked(root, work, saving=saving):
         return
-    if code_commit() != STARTED:
+    if not saving and code_commit() != STARTED:
         raise ToolError(MOVED)
     print("Workshop is busy. This runs as soon as it's free.", file=sys.stderr, flush=True)
-    if not locked(root, work, PATIENCE):
-        raise ToolError(MOVED if code_commit() != STARTED else f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")
+    if not locked(root, work, PATIENCE, saving):
+        raise ToolError(MOVED if not saving and code_commit() != STARTED else f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")

@@ -190,7 +190,8 @@ class FakeTools:
         self.replies, self.asked = [], []  # what claude answers, in turn, and each call it got
         self.reads, self.batched = Counter(), []
         self.unresolved_hosts = []
-
+        self.read_token = ""  # set it to have the fake write which kind of token each start leaves in the local settings
+        self.kinds = []  # (what wrote it, whether read-only) for each write of a token
 
     def claude(self, prompt, model, tools, **how):
         """With no reply set it says nothing, which keeps every finding."""
@@ -549,19 +550,29 @@ class FakeTools:
     def restore_settings(self, work, text):
         self.local = text
 
-    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None):
+    def _local(self, how, read_only, extra=None):
+        self.kinds.append((how, read_only))
+        return json.dumps((extra or {}) | ({"env": {"GH_TOKEN": "read" if read_only else "build"}} if self.read_token else {}))
+
+    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None, read_only=False):
         self.kept_launches.append(launch)
         self.kept.append((before, model, advisor, effort, ttl))
-        self.local = json.dumps({"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
+        self.local = self._local("keep", read_only, {"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
         return self.local
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, handover=False, *, flag):
+    def kind(self, read_only):
+        return ("read" if read_only else "build") if self.read_token else ""
+
+    def redacted(self, text):
+        return text.replace("build", "<token>").replace("read", "<token>") if self.read_token else text
+
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, handover=False, *, flag, read_only=False):
         self.handovers = [*getattr(self, "handovers", []), handover]
         self.efforts[name], self.ttls[name] = effort, ttl
         self.launches[name] = launch
         self.befores.append(before)
         self.servers[name], self.bases[name] = servers, base
-        self.local = '{"by": "workshop"}'
+        self.local = self._local("start", read_only, {"by": "workshop"})
         if wrote:
             wrote(self.local)
         if self.busy:

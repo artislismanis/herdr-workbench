@@ -168,7 +168,7 @@ class Safety:
         copy = ""
         if found is not None:
             path = self.store.files(run) / "settings.local.changed.json"
-            write_private(path, found)
+            write_private(path, self.tools.redacted(found))
             copy = str(path)
         self.tools.restore_settings(work, kept["wrote"])
         self.store.event(run, "settings_restored", copy=copy)
