@@ -1,6 +1,7 @@
 """The lead agent: answers a run's question from the standing decisions for its repo, and runs a stopped step once more when the cause looks passing, so you only get what needs you."""
 
 import json
+import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,7 +19,7 @@ from .tools import UsageLimit
 LEAD = "lead.json"  # the question the lead agent looked at, and what it said
 MODEL = "claude-opus-5-5"
 DAILY_USD = 5.0
-GUIDANCE = 20_000  # characters of the repo's AGENTS.md and CLAUDE.md, enough for its rules
+GUIDANCE = 20_000  # characters of each of the repo's AGENTS.md and CLAUDE.md, enough for its rules
 TAIL = 8_000  # characters from the end of a stopped step's report, where the failure is
 PROPOSED = "lead-proposals.json"  # the standing decisions it proposed, and how you answered them
 RECENT, PART = 50, 600  # the answers a proposing look reads, and the characters of each question or answer
@@ -124,9 +125,16 @@ def read(path: Path, limit: int = 0) -> str:
 
 
 def repo_guidance(repo: Path) -> str:
-    """The repo's own rules for agents, from AGENTS.md and CLAUDE.md, once where one links to the other."""
-    paths = {(repo / name).resolve(): None for name in ("AGENTS.md", "CLAUDE.md")}
-    return "\n".join(text for path in paths if (text := read(path)))[:GUIDANCE]
+    """The repo's own rules for agents, from AGENTS.md and CLAUDE.md, once where one links to the other.
+
+    Lines that only import a file are dropped: `claude -p` would look for that file in its own folder, not the repo.
+    """
+    files = {os.path.realpath(repo / name): name for name in ("CLAUDE.md", "AGENTS.md")}
+    said = []
+    for path, name in reversed(files.items()):
+        text = re.sub(r"^[ \t]*@\S+[ \t]*$\n?", "", read(Path(path)), flags=re.MULTILINE).strip()
+        said.append(text if len(text) <= GUIDANCE else f"{text[:GUIDANCE]}\n[{name} is cut here]")
+    return "\n\n".join(filter(None, said))
 
 
 def loads(text: str) -> Any:
