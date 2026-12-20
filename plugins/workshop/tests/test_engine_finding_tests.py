@@ -20,7 +20,7 @@ class FindingTests(Case):
         """To the send-back of a first review, with no `qa` command."""
         commands = {"test": "pytest"} if commands is None else commands
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands=commands)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         self.copy = self.kept() / "finding-tests" / "F1" / PATH
         if copy is not None:
@@ -175,7 +175,7 @@ class FindingTests(Case):
 
     def review_past_qa(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands={"qa": "make", "test": "pytest"})
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.ran_qa(self.finish_agent(run, run.step_agent, "implement"), 0)
         self.another("F1")
         self.copy = self.kept() / "finding-tests" / "F1" / PATH
@@ -227,7 +227,7 @@ class FindingTests(Case):
         self.assert_no_copy_is_left_to_hand_on()
 
     def test_a_self_review_rework_forgets_the_tests(self):
-        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.another("F1")
         (self.kept() / "finding-tests.json").write_text(json.dumps({"F1": {"test": "t", "problem": "p"}}))
         (self.kept() / "rework.md").write_text("Rename x to y.")

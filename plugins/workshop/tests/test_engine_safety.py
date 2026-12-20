@@ -33,7 +33,7 @@ class Budget(Case):
         return Engine(self.tools, Store(self.root / "state"), lambda run: self.source, self.throttle, lambda: self.now, budget_for=lambda run: self.limit, budget_stops=lambda run: self.stops)
 
     def stopped(self):
-        return self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def two_steps(self, **first):
         steps = [{"id": "tasks", "kind": "agent", "prompt": "tasks.md", **first}, {"id": "implement", "kind": "agent", "prompt": "implement.md"}]
@@ -44,7 +44,7 @@ class Budget(Case):
 
     def test_over_budget_it_stops_before_the_next_step_and_says_where_it_went(self):
         self.price = 11.0
-        run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         prompted = len(self.tools.prompts)
         run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual((run.status, run.current["id"], run.over_budget), ("waiting", "implement", True))
@@ -57,12 +57,12 @@ class Budget(Case):
 
     def test_past_80_percent_it_says_so_once_and_carries_on(self):
         self.price = 8.5
-        run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertNotIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
         run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual(self.tools.bodies[-1], "tasks $8.50, implement $8.50")
         self.price = 1.0
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.status, run.over_budget), ("running", False))
         self.assertEqual(self.tools.notes.count("Workshop: DE-1 past 80% of its budget"), 1)
         self.assertEqual(len(self.events(run, "budget")), 1)
@@ -73,10 +73,10 @@ class Budget(Case):
 
     def test_a_budget_that_only_warns_says_so_at_80_and_100_percent_once_each(self):
         self.stops, self.price = False, 8.5
-        run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         self.price = 5.0
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual((run.status, run.over_budget), ("running", False))
         self.assertEqual((self.tools.notes.count("Workshop: DE-1 past 80% of its budget"), self.tools.notes.count("Workshop: DE-1 past its budget")), (1, 1))
@@ -93,7 +93,7 @@ class Budget(Case):
         self.limit = 0
         run = self.start()
         self.assertEqual(self.tools.marked[run.pane], "working")
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(self.tools.marked[run.pane], "working $25.00")
 
     def test_no_budget_means_no_notice_and_no_stop(self):
@@ -104,10 +104,10 @@ class Budget(Case):
 
     def test_pass_follows_the_verdict_and_buys_another_budget(self):
         self.price = 1.0
-        run = self.finish_agent(self.start(), "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         self.price = 25.0
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
         self.assertEqual((run.status, run.current["id"]), ("waiting", "ai-review"))
         self.assertEqual(self.engine.choices(run), ([("Carry on, with another $20.00", "pass", ""), ("Run the step again", "retry", "")], "Say what to change first", "retry"))
         run = self.engine.accept(run, "Worth it")
@@ -124,14 +124,14 @@ class Budget(Case):
         self.assertEqual(run.reason, "It has spent $50.00 of its $45.00 budget: tasks $25.00, implement $25.00.")
 
     def test_pass_still_publishes_a_report_for_the_ticket(self):
-        run = self.finish_agent(self.two_steps(publish="ticket"), "ws-de-1", "tasks", "The plan.")
+        run = self.finish_agent(self.two_steps(publish="ticket"), "ws-fd420d-de-1", "tasks", "The plan.")
         self.assertFalse(any("The plan." in text for text in self.source.reports))
         self.engine.accept(run)
         self.assertTrue(any("The plan." in text for text in self.source.reports))
 
     def test_a_park_after_a_pass_resumes_by_running_the_step_again(self):
         run = self.two_steps(verdict=["FAILED"], then={"FAILED": {"park": "No good."}})
-        run = self.engine.accept(self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: FAILED\n"))
+        run = self.engine.accept(self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: FAILED\n"))
         self.assertEqual((run.status, run.phase), ("parked", ""))
 
     def test_retry_runs_the_step_again(self):
@@ -166,19 +166,19 @@ class Budget(Case):
     def test_nothing_stops_after_the_last_step(self):
         pipeline = {"name": "x", "steps": [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}]}
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, preparing=True)
-        run = self.finish_agent(run, "ws-de-1", "tasks")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks")
         self.assertEqual((run.status, run.over_budget), ("done", False))
 
     def test_a_talk_isnt_stopped_but_still_gets_the_notice(self):
-        run = self.finish_agent(self.two_steps(interactive=True, verdict=["AGREED"]), "ws-de-1", "tasks", "VERDICT: AGREED\n")
+        run = self.finish_agent(self.two_steps(interactive=True, verdict=["AGREED"]), "ws-fd420d-de-1", "tasks", "VERDICT: AGREED\n")
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
         self.assertIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
-        self.assertEqual(self.finish_agent(run, "ws-de-1", "implement").status, "done")
+        self.assertEqual(self.finish_agent(run, "ws-fd420d-de-1", "implement").status, "done")
 
     def test_a_question_keeps_its_own_stop(self):
         run = self.start()
         (self.kept() / "ask.md").write_text("Which?", encoding="utf-8")
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.reason, run.over_budget), ("tasks asks: Which?", False))
 
     def test_spend_from_before_this_claim_doesnt_count(self):
@@ -721,18 +721,18 @@ class HooksGuard(Case):
 
     def test_it_parks_before_any_agent_starts_and_your_retry_accepts_them(self):
         run = self.engine.retry(self.parked(), accept_hooks=True)
-        self.assertEqual((run.status, self.tools.started, run.hooks_pending), ("running", ["ws-de-1"], []))
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.status, self.tools.started, run.hooks_pending), ("running", ["ws-fd420d-de-1"], []))
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(run.status, "running")
 
     def test_a_retry_with_a_note_accepts_them_too(self):
         run = self.engine.retry(self.parked(), "They're fine", accept_hooks=True)
-        self.assertEqual((run.status, self.tools.started), ("running", ["ws-de-1"]))
+        self.assertEqual((run.status, self.tools.started), ("running", ["ws-fd420d-de-1"]))
 
     def test_different_hooks_park_again(self):
         run = self.engine.retry(self.parked(), accept_hooks=True)
         self.change('{"hooks": {"Stop": ["y"]}}')
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
 
     def test_hooks_changed_since_the_park_arent_accepted_with_it(self):
@@ -775,25 +775,25 @@ class HooksGuard(Case):
         self.assertEqual(self.tools.split.call_args.args[1], self.tools.work)
 
     def test_the_lead_agent_waits_and_nothing_says_ready_until_theyre_accepted(self):
-        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(run.status, "done")
         self.setUp()
         run = self.to_verify()
         self.change(HOOKS)
-        self.tools.statuses["ws-de-1"] = "gone"
+        self.tools.statuses["ws-fd420d-de-1"] = "gone"
         prompted = len(self.tools.prompts)
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.status, run.current, len(self.tools.prompts), self.source.finished), ("parked", None, prompted, []))
         self.assertFalse([r for r in self.source.reports if "Draft PR ready" in r])
         with self.assertRaises(KeyError):
             self.engine.accept(run)
         run = self.engine.retry(run, accept_hooks=True)
-        self.assertEqual((run.status, self.source.finished, self.tools.prompts[-1][0]), ("done", ["DE-1"], "ws-de-1"))
+        self.assertEqual((run.status, self.source.finished, self.tools.prompts[-1][0]), ("done", ["DE-1"], "ws-fd420d-de-1"))
 
 class AgentCommits(Case):
     def to_implement(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
-        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def test_a_secret_in_an_agents_commit_parks_the_step_once(self):
         run = self.to_implement()
@@ -822,21 +822,21 @@ class AgentCommits(Case):
     def test_a_read_only_step_that_commits_parks(self):
         run = self.start()
         self.tools.heads = ["its own commit"]
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(run.status, "parked")
         self.assertIn("read-only but changed files", run.reason)
         self.assertEqual(self.tools.secret_checks, [])
 
     def test_the_handover_lists_rule_files_and_what_was_held_back(self):
         self.tools.rules, self.tools.held = [".github/x.yml", "CLAUDE.md"], [".env"]
-        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
         lines = ["- Sets rules: .github/x.yml, CLAUDE.md", "- Not committed, looks like a secret: .env"]
         self.assertEqual(self.engine.handover(run).splitlines()[-2:], lines)
         self.assertIn("\n".join(lines), next(r for r in self.source.reports if "Draft PR ready" in r))
 
     def test_the_handover_lists_secrets_the_branchs_commits_hold(self):
         self.tools.in_branch = ["id_rsa"]
-        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
         self.assertEqual(self.engine.handover(run).splitlines()[-1], "- In the branch's commits, looks like a secret: id_rsa")
         # A run noted before this was listed has no such field.
         older = {"type": "committed", "repo": run.repo, "key": run.key, "rules": [], "held": []}
@@ -845,19 +845,19 @@ class AgentCommits(Case):
         self.assertEqual(self.engine.handover(run), "- Built it.")
 
     def test_a_branch_with_neither_adds_nothing(self):
-        run = self.finish_agent(self.to_verify(), "ws-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "## Handover\n\n- Built it.\n\nVERDICT: PASS\n")
         self.assertEqual(self.engine.handover(run), "- Built it.")
 
     def test_an_agents_push_before_the_pr_exists_then_a_rebase_reaches_the_pr(self):
         run = self.to_verify()
         self.tools.tips, self.tools.made, self.tools.ancestor = {run.branch: "agents"}, ["agents"], False
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         self.assertEqual((run.status, self.tools.leases, self.tools.pushes, self.tools.created), ("done", ["agents"], 0, 1))
 
     def test_a_delivery_may_push_and_a_read_only_step_neither(self):
         run = self.start()
         self.assertNotIn("git push", self.tools.prompts[-1][1])
-        self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertIn(f"`git push -u origin {run.branch}`", self.tools.prompts[-1][1])
         self.assertIn("Commit your work", self.tools.prompts[-1][1])
 
@@ -881,7 +881,7 @@ class AgentCommits(Case):
 class LocalSettings(Case):
     def to_implement(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
-        return self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
     def test_an_edit_is_put_back_and_the_handover_says_so(self):
         run = self.to_implement()
@@ -908,7 +908,7 @@ class LocalSettings(Case):
         self.tools.local = '{"hooks": {}}'
         self.finish_agent(run, run.step_agent, "implement")
         self.assertEqual(self.tools.befores, ['{"mine": 1}'] * 3)
-        self.assertEqual(self.tools.bases["ws-de-1"], "main")
+        self.assertEqual(self.tools.bases["ws-fd420d-de-1"], "main")
         self.assertEqual([e["type"] for e in self.engine.store.events(run)].count("settings_restored"), 1)
 
     def test_a_failed_start_keeps_what_was_there_before_any_agent(self):
@@ -926,9 +926,9 @@ class LocalSettings(Case):
         pipeline = to_draft()
         next(s for s in pipeline["steps"] if s["id"] == "ai-review")["mcp"] = ["local"]
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual((self.tools.servers["ws-de-1"], self.tools.servers["ws-de-1-ai-review-1"]), ([], ["local"]))
+        self.assertEqual((self.tools.servers["ws-fd420d-de-1"], self.tools.servers["ws-fd420d-de-1-ai-review-1"]), ([], ["local"]))
 
 
 class Quarantine(Case):

@@ -546,7 +546,7 @@ class Ask(Case):
 
     def prompt(self):
         run = self.start()
-        run = self.finish_agent(run, "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         return (self.kept() / "prompt-implement-1.md").read_text(encoding="utf-8")
 
     def test_a_build_in_a_workstream_is_asked_what_others_rely_on(self):
@@ -560,7 +560,7 @@ class Ask(Case):
         run = self.start()
         run.brief_changed = True
         self.engine.save(run)
-        run = self.finish_agent(self.engine.store.load("repo", "DE-1"), "ws-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(self.engine.store.load("repo", "DE-1"), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertIn("brief.md` changed", (self.kept() / "prompt-implement-1.md").read_text(encoding="utf-8"))
         self.assertFalse(self.engine.store.load("repo", "DE-1").brief_changed)
 

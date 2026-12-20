@@ -1,5 +1,6 @@
 """Before delivery: talks and their sign-off, splitting a design into tickets, the queue, and a sweep's proposals and standing decisions."""
 
+import hashlib
 import json
 import re
 import shutil
@@ -497,4 +498,5 @@ class Planning:
             if self._shares_checkout(run):  # that's the delivery's workspace, and its pane holds the delivery's agent
                 run.pane = self.tools.split(run.pane, Path(run.worktree))
         if not run.agent:
-            run.agent = f"ws-{slug(run.key)}"[:AGENT_NAME]
+            mark = hashlib.sha256(f"{run.repo}/{run.key}".encode()).hexdigest()[:6]  # ahead of the key, as herdr's names are unique across repos and get cut at the end
+            run.agent = f"ws-{mark}-{slug(run.key)}"[:AGENT_NAME]

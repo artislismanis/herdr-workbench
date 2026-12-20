@@ -37,7 +37,7 @@ class Opening(Case):
 
     def opened(self):
         run = self.to_verify()
-        return self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        return self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
 
     def test_a_part_logs_how_many_files_it_changed_outside_its_list(self):
         self.plan(["a.py", "src/"])
@@ -125,7 +125,7 @@ class Opening(Case):
         run = self.to_verify()
         bad.mkdir(parents=True)
         (bad / "record.json").write_text("{not json", encoding="utf-8")
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files")]
         self.assertEqual((run.status, self.tools.created, self.counts(), len(failed)), ("done", 1, [], 1))
 
@@ -157,9 +157,9 @@ class Editing(Case):
         self.tools.pr = "https://example.test/pr/9"
         edit, self.tools.edit_pr = self.tools.edit_pr, lambda *a: (_ for _ in ()).throw(ToolError("gh pr edit failed: HTTP 502"))
         run = self.to_verify()
-        run = self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.", encoding="utf-8")
-        run = self.finish_agent(run, "ws-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
+        run = self.finish_agent(run, "ws-fd420d-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
         self.assertEqual((run.status, self.counts()), ("parked", []))
         self.tools.edit_pr = edit
         run = self.engine.retry(run)

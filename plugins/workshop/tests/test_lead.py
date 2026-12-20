@@ -42,7 +42,7 @@ class Lead(Case):
         self.tools.claude = self.claude
         run = self.start()
         (self.kept() / "ask.md").write_text("Ask: Which Databricks profile?", encoding="utf-8")
-        self.tools.statuses["ws-de-1"] = "idle"
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")
         return run
@@ -187,10 +187,10 @@ class LeadOnStops(Lead):
     def test_it_retries_a_step_once_a_run(self):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
         run = lead.look_stopped(self.engine, self.parked(), {})
-        self.tools.statuses["ws-de-1"] = "gone"
+        self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
-        run.reason = "tasks ran past its time limit. Look at agent ws-de-1."  # a new stop, on the step it already retried
+        run.reason = "tasks ran past its time limit. Look at agent ws-fd420d-de-1."  # a new stop, on the step it already retried
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(len(self.calls), 1)
 
