@@ -845,7 +845,7 @@ class TokenChecks(unittest.TestCase):
         check = lambda: token_writes("r", "o/r", TOKEN)  # noqa: E731
         found, calls = self.asked(check, answer(403), answer(410), answer(403))
         self.assertEqual((found.ok, found.note), (True, ""))
-        self.assertEqual([(c.args[0][5], c.kwargs["input"], c.kwargs["env"]["GH_TOKEN"]) for c in calls], [(f"repos/o/r/{what}", "{}", TOKEN) for what in ("issues", "pulls", "keys")])
+        self.assertEqual([(c.args[0][5], c.kwargs["input"], c.kwargs["env"]["GH_TOKEN"]) for c in calls], [(f"repos/o/r/{what}", "{}", TOKEN) for what in ("labels", "pulls", "keys")])
         found, _ = self.asked(check, answer(422), answer(201), answer(403))
         self.assertFalse(found.ok)
         self.assertIn("can write issues, pulls in o/r", found.detail)
