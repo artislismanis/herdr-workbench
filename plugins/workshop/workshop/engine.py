@@ -446,6 +446,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
         run.status, run.self_reviewed = "done", False
+        run.handed_at = 0.0 if run.on_a_pr else self.clock()
         head = fork = ""
         if not run.on_a_pr:
             try:

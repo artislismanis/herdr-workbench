@@ -1575,6 +1575,29 @@ class SelfReview(Case):
         self.assertEqual(run.status, "done")
         self.assertTrue(self.tools.reloads[-1])
 
+    def self_review_rounds(self, run):
+        return [e for e in self.engine.store.events(run) if e["type"] == "spent" and e["step"] == "self-review"]
+
+    def test_your_talk_in_self_review_is_costed_when_it_ends_in_a_rework(self):
+        run = self.to_draft()
+        handed = self.now
+        self.now += 600
+        (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+        with mock.patch.object(self.tools, "spent", wraps=self.tools.spent) as spent:
+            run = self.engine.rework(run)
+        self.assertIn(mock.call(Path(run.worktree), handed, handed + 600), spent.call_args_list)
+        self.assertEqual(len(self.self_review_rounds(run)), 1)
+
+    def test_your_talk_in_self_review_is_costed_once_when_the_pr_leaves_draft(self):
+        run = self.to_draft()
+        self.tools.pr = {"state": "OPEN", "isDraft": True, "reviewDecision": "", "headRefOid": "one"}
+        self.engine.land(run)
+        self.assertEqual(self.self_review_rounds(run), [])  # still yours
+        self.tools.pr = {"state": "OPEN", "isDraft": False, "reviewDecision": "", "headRefOid": "one"}
+        self.engine.land(run)
+        self.engine.land(run)
+        self.assertEqual(len(self.self_review_rounds(run)), 1)
+
     def test_after_a_rework_the_waiting_agent_hears_what_landed(self):
         run = self.to_draft()
         self.assertNotIn("Rework round", self.tools.prompts[-1][1])
