@@ -132,3 +132,40 @@ ensure_bottom_block() {
   [ -f "$dst" ] && mode="$(stat -L -c %a "$dst")"
   _apply "$tmp" "$dst" "$mode"
 }
+
+# The first x.y.z on the first line of a tool's --version output, or nothing.
+tool_version() {
+  local out
+  out="$("$1" --version 2>&1 || true)"
+  if [[ "${out%%$'\n'*}" =~ [0-9]+\.[0-9]+\.[0-9]+ ]]; then printf '%s' "${BASH_REMATCH[0]}"; fi
+}
+
+# True when $1 is at or above $2, compared by number part by part.
+version_at_least() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
+
+# Stops on a herdr, wt, hunk or gh below its minimum in pins, before anything is
+# written. A missing tool is left to the caller. --check lists each tool.
+check_tools() {
+  local row name bin min url path found out bad=0
+  for row in "herdr:HERDR_MIN:herdrdev/herdr" "wt:WT_MIN:max-sixty/worktrunk" "hunk:HUNK_MIN:modem-dev/hunk" "gh:GH_MIN:cli/cli"; do
+    IFS=: read -r bin name url <<<"$row"
+    min="${!name}"
+    url="https://github.com/$url/releases"
+    if ! path="$(command -v "$bin")"; then
+      [ "$MODE" != check ] || skip "$bin not installed (minimum $min)"
+      continue
+    fi
+    found="$(tool_version "$path")"
+    if [ -z "$found" ]; then
+      out="$("$path" --version 2>&1 | head -n1 || true)"
+      warn "$bin at $path printed no version I can read: \"$out\". The minimum is $min. Releases: $url"
+      bad=$((bad + 1))
+    elif ! version_at_least "$found" "$min"; then
+      warn "$bin $found at $path is older than the minimum $min. Upgrade from $url"
+      bad=$((bad + 1))
+    elif [ "$MODE" = check ]; then
+      ok "$bin $found at $path (minimum $min)"
+    fi
+  done
+  [ "$bad" -eq 0 ] || die "$bad tool(s) too old or unreadable. Nothing was changed."
+}

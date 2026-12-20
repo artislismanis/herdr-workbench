@@ -12,6 +12,7 @@ setup() {
   cat >"$BATS_TEST_TMPDIR/bin/herdr" <<'STUB'
 #!/bin/sh
 case "$1 ${2:-}" in
+  "--version ") echo "herdr 0.9.5" ;;
   "--skill ") printf -- '---\nname: herdr\n---\nstub skill\n' ;;
   "config check")
     [ "$(grep -c '^\[update\]' "$HERDR_CONFIG_PATH" 2>/dev/null)" -le 1 ] || { echo "duplicate key update" >&2; exit 1; } ;;
@@ -39,11 +40,13 @@ esac
 STUB
   cat >"$BATS_TEST_TMPDIR/bin/hunk" <<'STUB'
 #!/bin/sh
+[ "$1" = --version ] && echo "0.26.0"
 [ "$1 $2 $3" = "skill path hunk-review" ] && echo "$HOME/hunk-skill.md"
 STUB
   echo 'stub hunk skill' >"$HOME/hunk-skill.md"
   chmod +x "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  stub_version gh "gh version 2.48.0 (2024-04-24)"
 }
 
 install() { run --separate-stderr "$REPO_ROOT/install.sh" "$@"; }
