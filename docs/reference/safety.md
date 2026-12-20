@@ -77,7 +77,7 @@ Who gets which token, with this key set:
 | The call of an agent publisher | `agent_token_file`, or your login, as it writes |
 | The agent in self-review | The token of its own step. In `ticket` that is `tasks`, so read-only |
 
-Without `read_only_token_file`, each of these gets what it did before. The local settings of a worktree hold the token of the step in progress, and workshop puts the right one in before an agent is next used. A builder that has no `agent_token_file` never gets the read-only token: `workshop doctor` warns that it uses your full `gh` login. A delivered worktree keeps the token of its lead step, so a Claude session of yours there can't push with it. A resumed talk has only the token of the step the run stopped at.
+Without `read_only_token_file`, each of these gets what it did before. A running agent never changes token: in a trial, Claude Code 2.1.353 didn't reread the settings file given by flag. The run's own agent starts again, as a new agent, where its next step needs the other kind, including after the key is removed. The local settings of a worktree hold the token of the last start, and a resume after a herdr restart takes it, as a resumed agent has no settings flag. Workshop notes when they hold another kind than the run's agent has, and starts it again at its next step. A talk gets the read-only token in the local settings when it opens, and is closed when a builder starts. A builder that has no `agent_token_file` never gets the read-only token: `workshop doctor` warns that it uses your full `gh` login. A delivered worktree keeps the token of its lead step, so a Claude session of yours there can't push with it.
 
 An agent's push uses the token only where `origin` is an https URL and git asks `gh` for the login (`gh auth setup-git`). Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
 
@@ -90,7 +90,7 @@ The limits:
 - The repo's `qa` command, and git hooks in workshop's own commits, still run with your login, so code an agent writes isn't covered there.
 - A fine-grained token covers one owner, so `doctor` fails, by name, for repos under another owner.
 - Agents already running keep your login until they're restarted.
-- Claude Code takes up changed `env` values in a settings file for a running session, but a removed one stays. A builder with no token of its own gets empty values in its own settings file, or your own value where you set one, so it never keeps the read-only token. `gh` treats an empty value as unset. The doctor's launch shows what Claude Code does in practice.
+- Claude Code didn't reread the settings file of a running agent in a trial, so workshop starts a new agent when the kind changes, and the doctor's launch shows what a start holds.
 - A command the agent in self-review runs through `workshop ci` gets that step's token, so one that needs write access to contents fails with the read-only token.
 - The token is in the local settings of each run's worktree until the worktree goes. Any Claude session there reads it, yours too, also in a worktree you already had that a run used. Your `gh` writes and `hunk-pr-push` fail there. `prefix+shift+u` still works.
 - A repo that tracks `.claude/settings.local.json`, or whose `.gitignore` lets it back in, stops the run, as the token would be committed.

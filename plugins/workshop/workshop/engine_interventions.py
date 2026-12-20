@@ -520,6 +520,14 @@ class Interventions:
         work = Path(run.worktree) if run.worktree and Path(run.worktree).exists() and not self._hooks_in_doubt(run) else Path(run.repo_path)
         pane = self.tools.split(run.pane, work) if run.pane and self.tools.pane_alive(run.pane) else self.tools.workspace(work, f"talk-{run.key}")
         files = self.store.files(run)
+        if self.tools.read_token and work == Path(run.worktree):  # a resume after a herdr restart reads the token from the local settings
+            if run.agent_kind != "read":
+                self._restore_settings(run)
+                before, wrote = self._keeping(run)
+                wrote(self.tools.keep_settings(work, before=before, read_only=True))
+                self._wrote_kind(run, "read")
+            run.talk_pane = pane
+            self.save(run)
         step = run.current
         report = step.get("output", f"{step['id']}.md") if step["kind"] != "gate" else run.pipeline["steps"][run.index_of(step["report"])].get("output", f"{step['report']}.md")
         self.tools.talk(pane, files, f"The workshop run {run.repo}/{run.key} stopped at its {step['id']} step: {run.reason.splitlines()[0] if run.reason else 'no reason given'}. The ticket is in {files / 'brief.md'} and the step's report in {files / report}, with the other reports beside them. Read them, then talk it through with me: what went wrong or what's being asked, and the options, with your recommendation. Don't commit, push or post anything. When we've decided, I'll answer the run from the board.")

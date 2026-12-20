@@ -560,9 +560,8 @@ class FakeTools:
         self.local = self._local("keep", read_only, {"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
         return self.local
 
-    def retoken(self, flag, work, read_only):
-        self.local = self._local("retoken", read_only, json.loads(self.local or "{}") if self.local else None)
-        return self.local
+    def kind(self, read_only):
+        return ("read" if read_only else "build") if self.read_token else ""
 
     def redacted(self, text):
         return text.replace("build", "<token>").replace("read", "<token>") if self.read_token else text

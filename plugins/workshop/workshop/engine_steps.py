@@ -42,6 +42,7 @@ class Steps:
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark, tags=_tags(run, step))
         self._guard_pane(run, pane)
         run.launched_at = self.clock()
+        self._wrote_kind(run, self.tools.kind(bool(step.get("read_only"))), name == run.agent)
         waits = iter(rules.BUSY_WAITS)
         while True:
             try:
@@ -60,10 +61,21 @@ class Steps:
     def _flag(self, agent: str) -> Path:
         return self.store.root / "agent-settings" / f"{agent}.json"
 
-    def _retoken(self, run: Run, agent: str, step: dict[str, Any]) -> None:
-        """A live agent's next step may be of the other kind. Its own settings file wins over the checkout's, so both are swapped."""
-        if self.tools.read_token and (text := self.tools.retoken(self._flag(agent), Path(run.worktree), bool(step.get("read_only")))):
-            self._keeping(run)[1](text)
+    def _wrote_kind(self, run: Run, kind: str, own: bool = False) -> None:
+        """The local settings now hold this kind's token, which a resume after a herdr restart gives whoever it brings back. The run's agent holding another kind starts again at its next step, and a talk beside it is closed."""
+        if own:
+            run.agent_kind = kind
+        elif run.agent_kind not in (kind, ""):
+            run.agent_kind = "stale"
+        if kind != "read" and run.talk_pane:
+            self.tools.close_pane(run.talk_pane)
+            run.talk_pane = ""
+
+    def _replace_agent(self, run: Run, agent: str, step: dict[str, Any], handover: bool = False) -> None:
+        self._pane_kept(run)
+        old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
+        self.tools.close_pane(old)
+        self._start_agent(run, agent, run.pane, step, handover)
 
     def _guard_pane(self, run: Run, pane: str) -> None:
         """A replacement never starts on top of an agent still at work. The run is left as it was, as that agent may yet write its report."""
@@ -550,16 +562,11 @@ class Steps:
             agent = run.step_agent
         else:
             agent = run.agent
-            if not gone and not (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST):
-                self._retoken(run, agent, step)  # before the hooks' resume file below: that's written for this step too
             if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
-            elif status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST:  # a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
-                self._pane_kept(run)
-                old, run.pane = run.pane, self.tools.split(run.pane, work)  # the new pane first, as the last pane closing takes the workspace
-                self.tools.close_pane(old)
-                self._start_agent(run, agent, run.pane, step)
+            elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
+                self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):
                 self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
         if step.get("again"):
@@ -1060,8 +1067,8 @@ class Steps:
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))
         wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, kind))
-        if run.agent:
-            self._retoken(run, run.agent, {"read_only": kind})
+        self._wrote_kind(run, self.tools.kind(kind))
+        self.save(run)
 
     def _reworked(self, run: Run) -> str:
         """The agent still holds the talk from before the rework, so it hears what landed and what to read again."""
@@ -1078,9 +1085,13 @@ class Steps:
 
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
-        if gone := self.tools.agent_status(run.agent) == "gone":
+        lead, status = self._lead_step(run), self.tools.agent_status(run.agent)
+        if gone := status == "gone" or run.agent_kind != self.tools.kind(bool(lead.get("read_only"))):  # a live agent with another kind's token starts again
             self._restore_settings(run)
-            self._start_agent(run, run.agent, run.pane, self._lead_step(run), handover=True)
+            if status == "gone":
+                self._start_agent(run, run.agent, run.pane, lead, handover=True)
+            else:
+                self._replace_agent(run, run.agent, lead, handover=True)
             self.tools.point_review(Path(run.worktree), run.pane)
         else:
             self._keep_lead(run)

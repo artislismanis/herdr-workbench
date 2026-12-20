@@ -451,7 +451,7 @@ def token_env(token: str) -> dict[str, str]:
     return {"GH_TOKEN": token, "GITHUB_TOKEN": token} if token else {}
 
 
-BLANK_TOKEN = {"GH_TOKEN": "", "GITHUB_TOKEN": ""}  # gh reads an empty one as unset, so your login. A running agent keeps a token its settings once held, until one like this replaces it
+TOKEN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN")
 
 
 def token_vars(agent: str, read: str, read_only: bool) -> dict[str, str]:
@@ -562,13 +562,9 @@ class Tools:
     def env_for(self, read_only: bool) -> dict[str, str]:
         return token_vars(self.agent_token, self.read_token, read_only)
 
-    def _flag_env(self, read_only: bool, before: str | None) -> dict[str, str]:
-        """What an agent's own settings file holds. A builder with no token of its own still names the variables, as that file wins over the checkout's settings, where a read-only step may have left its token. Your own value stays."""
-        env = self.env_for(read_only)
-        if env or read_only or not self.read_token:
-            return env
-        held = json.loads(before or "{}").get("env", {})
-        return {k: v if (v := held.get(k, "")) not in {self.read_token, self.agent_token} else "" for k in BLANK_TOKEN}
+    def kind(self, read_only: bool) -> str:
+        """Which token a start holds: "read" or "build", or "" where there's no read-only key, so a run that never had one never has to start again."""
+        return ("read" if read_only else "build") if self.read_token else ""
 
     def redacted(self, text: str) -> str:
         for token in filter(None, (self.agent_token, self.read_token)):
@@ -1202,7 +1198,7 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_token(settings, self._flag_env(read_only, before))))
+        write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only)
             if wrote:
@@ -1219,26 +1215,8 @@ class Tools:
             return before
         found = json.loads(before)
         mine = {self.agent_token, self.read_token} - {""}
-        env = {k: v for k, v in found.get("env", {}).items() if not (k in BLANK_TOKEN and v in mine)}
+        env = {k: v for k, v in found.get("env", {}).items() if not (k in TOKEN_KEYS and v in mine)}
         return json.dumps(found | {"env": env} if "env" in found else found)
-
-    def retoken(self, flag: Path, work: Path, read_only: bool) -> str:
-        """Swaps the token in a live agent's own settings file and the checkout's local settings for the other kind's. Returns the local settings as written, or nothing where there are none."""
-        env, mine = self.env_for(read_only), {self.agent_token, self.read_token} - {""}
-
-        def swapped(text: str) -> dict[str, Any]:
-            found = json.loads(text)
-            # A running agent keeps what it held, so with no token to give, a blank replaces one of workshop's.
-            return with_token(found, env or {k: "" for k, v in found.get("env", {}).items() if k in BLANK_TOKEN and v in mine})
-
-        if flag.is_file():
-            write_private(flag, json.dumps(swapped(flag.read_text(encoding="utf-8"))))
-        text = self.local_settings(work)
-        if text is None:
-            return ""
-        text = json.dumps(swapped(text), indent=2) + "\n"
-        self.restore_settings(work, text)
-        return text
 
     def local_settings(self, work: Path) -> str | None:
         path = work / LOCAL_SETTINGS

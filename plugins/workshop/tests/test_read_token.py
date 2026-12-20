@@ -18,7 +18,6 @@ from workshop.tools import Tools, token_env, token_vars  # noqa: E402
 
 BUILD, READ = "build-token-for-tests", "read-token-for-tests"
 BUILDS, READS = token_env(BUILD), token_env(READ)
-BLANK = {"GH_TOKEN": "", "GITHUB_TOKEN": ""}
 
 
 def repo():
@@ -76,11 +75,11 @@ class Who(unittest.TestCase):
         self.assertEqual((flag, local), (READS, READS))
         left = json.dumps({"env": {**READS, "MINE": "1"}})
         _, flag, local = started(Tools("", READ), repo(), False, before=left)
-        self.assertEqual((flag, local), (BLANK, {"MINE": "1"}))
+        self.assertEqual((flag, local), (None, {"MINE": "1"}))
 
     def test_a_token_you_put_in_the_settings_survives_for_an_agent_that_gets_none(self):
         _, flag, local = started(Tools("", READ), repo(), False, before=json.dumps({"env": {"GH_TOKEN": "yours"}}))
-        self.assertEqual((flag, local), ({"GH_TOKEN": "yours", "GITHUB_TOKEN": ""}, {"GH_TOKEN": "yours"}))
+        self.assertEqual((flag, local), (None, {"GH_TOKEN": "yours"}))
 
     def test_the_guards_hold_with_only_the_read_key(self):
         work = repo()
@@ -92,16 +91,6 @@ class Who(unittest.TestCase):
             self.assertNotIn(READ, str(refused.exception))
         self.assertTrue(Tools("", READ)._secret(".claude/settings.local.json"))
 
-    def test_a_live_agent_swaps_its_token_in_both_files_and_a_builder_without_one_is_blanked(self):
-        for tools, first, second, after in ((Tools(BUILD, READ), True, False, BUILDS), (Tools("", READ), True, False, BLANK)):
-            work = repo()
-            flag, _, _ = started(tools, work, first)
-            text = tools.retoken(flag, work, second)
-            for held in (json.loads(flag.read_text())["env"], json.loads((work / ".claude" / "settings.local.json").read_text())["env"], json.loads(text)["env"]):
-                self.assertEqual(held, after)
-            tools.retoken(flag, work, True)
-            self.assertEqual(json.loads(flag.read_text())["env"], READS)
-
     def test_a_talk_is_read_only_and_a_single_call_too_but_a_publisher_keeps_the_builders(self):
         with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
             Tools(BUILD, READ).talk("p1", Path(files), "hello")
@@ -110,7 +99,7 @@ class Who(unittest.TestCase):
         self.assertNotIn(READ, typed)
         reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):
-            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
+            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}, clear=True):
                 tools.claude("hi", "haiku", ["Read"], writes=writes)
             env = called.call_args.kwargs["env"]
             self.assertEqual({k: env[k] for k in BUILDS} if wanted else env, wanted or None)
@@ -139,20 +128,49 @@ class InTheEngine(Case):
         self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertNotIn("env", json.loads(self.tools.local))
 
-    def test_a_live_agent_takes_its_next_steps_token(self):
+    def test_an_agent_left_with_the_other_kind_starts_again_at_handover_and_one_of_its_kind_stays(self):
         run = self.start()
         self.tools.statuses[run.agent] = "idle"
-        self.engine._retoken(run, run.agent, {"read_only": False})
-        self.assertEqual(self.tools.kinds[-1], ("retoken", False))
-        self.assertEqual(json.loads(self.engine.store.read("local-settings.json")[run.worktree]["wrote"])["env"], {"GH_TOKEN": "build"})
+        self.engine._brief_lead(run)
+        self.assertEqual((self.tools.started, run.agent_kind), ([run.agent], "read"))
+        run = self.finish_agent(run, run.agent, "tasks", "VERDICT: READY\n")
+        self.assertEqual(run.agent_kind, "stale")  # a builder started in the shared settings
+        self.tools.statuses[run.agent] = "idle"
+        self.engine._brief_lead(run)
+        self.assertEqual((self.tools.started.count(run.agent), self.tools.kinds[-1], run.agent_kind), (2, ("start", True), "read"))
+        self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "read"})
+
+    def test_a_talk_gets_the_read_only_token_before_any_resume_and_is_closed_when_a_builder_starts(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "build"})
+        self.engine._park(run, "Stopped for something else")
+        self.engine.talk(run)
+        self.assertEqual((json.loads(self.tools.local)["env"], run.talk_pane, run.agent_kind), ({"GH_TOKEN": "read"}, "p2", "stale"))
+        run = self.engine.retry(run)
+        self.assertEqual((json.loads(self.tools.local)["env"], run.talk_pane, "p2" in self.tools.closed), ({"GH_TOKEN": "build"}, "", True))
+
+    def test_a_talk_beside_a_read_only_agent_leaves_the_settings_and_the_agent_alone(self):
+        run = self.start()
+        self.engine._park(run, "Stopped for something else")
+        self.tools.kinds.clear()
+        self.engine.talk(run)
+        self.assertEqual((self.tools.kinds, run.talk_pane, run.agent_kind), ([], "p2", "read"))
+
+    def test_with_the_key_unset_a_talk_and_the_agents_stay_as_they_were(self):
+        self.tools.read_token = ""
+        run = self.start()
+        self.engine._park(run, "Stopped for something else")
+        self.engine.talk(run)
+        run = self.engine.retry(run)
+        self.assertEqual((self.tools.kinds, run.talk_pane, run.agent_kind, self.tools.closed), ([("start", True)], "", "", []))
 
     def test_at_handover_the_local_settings_hold_the_lead_steps_token_and_in_a_step_that_steps_own(self):
         run = self.start()
         self.engine._keep_lead(run)
-        self.assertEqual(self.tools.kinds[-2:], [("keep", True), ("retoken", True)])
+        self.assertEqual((self.tools.kinds[-1], run.agent_kind), (("keep", True), "read"))
         run.step = 1  # the builder's step, where the file is put back for a resume
         self.engine._keep_lead(run, handover=False)
-        self.assertEqual(self.tools.kinds[-2:], [("keep", False), ("retoken", False)])
+        self.assertEqual((self.tools.kinds[-1], run.agent_kind), (("keep", False), "stale"))
         self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "build"})
 
     def test_a_gone_agent_starts_again_with_its_steps_own_kind_and_puts_the_file_back(self):
@@ -174,7 +192,7 @@ class InTheEngine(Case):
 
 class Doctor(unittest.TestCase):
     def asked(self, check, *answers):
-        with mock.patch("workshop.doctor.subprocess.run", side_effect=list(answers)) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
+        with mock.patch("workshop.doctor.subprocess.run", side_effect=list(answers)) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}, clear=True):
             return check(), called.call_args_list
 
     https = done(out="https://github.com/o/r.git\n")
