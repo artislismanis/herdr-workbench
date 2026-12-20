@@ -890,7 +890,7 @@ class Runner(unittest.TestCase):
         return args[args.index("--tag") + 1], args[args.index("--model") + 1], self.effort, tools
 
     def test_each_step_runs_its_own_cases_with_its_own_settings(self):
-        self.assertEqual(self.settings(), ("ai-review", "opus", "high", ["Bash", "Write", "Edit"]))
+        self.assertEqual(self.settings(), ("ai-review", "sonnet", "high", ["Bash", "Write", "Edit"]))
         self.assertEqual(self.settings("--step", "tasks"), ("tasks", "opus", "high", ["Bash", "Write"]))
         self.assertEqual(self.settings("--step", "requirements"), ("requirements", "opus", "medium", ["Bash", "Write"]))
         self.assertEqual(self.settings("--step", "grill-plan"), ("grill-plan", "sonnet", "medium", ["Bash", "Write"]))
