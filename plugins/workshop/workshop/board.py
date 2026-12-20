@@ -81,6 +81,11 @@ class Keys(Protocol):
     def timeout(self, delay: int) -> None: ...
 
 
+def named(run: Run) -> str:
+    """As a command finds one run, when two repos share its key."""
+    return f"{run.repo}/{run.key}"
+
+
 class Ask(NamedTuple):
     """A question with what you need to answer it, the options, and room to say something else. Everything stays together, at the bottom."""
 
@@ -405,7 +410,7 @@ class Board:
             if key == ANSWER:
                 self.begin_series(run)
             else:
-                self.begin_note(Ask(run.key, f"Drop {run.key}?", (), (("Drop it", "drop", ""),), "Drop it, and say why", "drop"))
+                self.begin_note(Ask(named(run), f"Drop {run.key}?", (), (("Drop it", "drop", ""),), "Drop it, and say why", "drop"))
             return True
         if key == AI_REVIEW and (pr := self.fixable(lines)):
             self.send("fix-ci", pr)
@@ -427,7 +432,7 @@ class Board:
             self.begin_note(self.merge_ask(pr, next(p["head"] for p in self.snapshot["prs"]["items"] if p["url"] == pr)))
             return True
         if key == CLAIM and (found := self.claimable(lines)):
-            self.send("claim", found.key)
+            self.send("claim", named(found))
             return True
         if key == PREPARE and self.tab == BACKLOG:
             self.ask_to_prepare(self.open or self.selected(lines))
@@ -615,12 +620,12 @@ class Board:
         if not options and any("Bottom line" in item for item in said):  # a recommendation can be taken with a key, not only typed back
             options = [("Agree", command, "Agreed, go with your recommendation")]
         if not said:
-            return [Ask(run.key, run.reason.splitlines()[0], (*fits, *self.plain_lines(report)), tuple(options), typed, command)]
+            return [Ask(named(run), run.reason.splitlines()[0], (*fits, *self.plain_lines(report)), tuple(options), typed, command)]
         if len(said) == 1:
             added = [line for line in report.splitlines() if line.startswith(PROPOSAL_LINES)] if (run.current or {}).get("proposals") else []
-            return [Ask(run.key, said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
+            return [Ask(named(run), said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
         agree = (("Agree", *options[0][1:]),) if options else ()
-        return [Ask(run.key, f"{n} of {len(said)}: {item.get('Ask', '')}", (*fits, *(f"{label}: {item[label]}" for label in BRIEF if label in item)), agree, "Say what to do instead", command) for n, item in enumerate(said, 1)]
+        return [Ask(named(run), f"{n} of {len(said)}: {item.get('Ask', '')}", (*fits, *(f"{label}: {item[label]}" for label in BRIEF if label in item)), agree, "Say what to do instead", command) for n, item in enumerate(said, 1)]
 
     def plain_lines(self, report: str) -> tuple[str, ...]:
         """A proposal's own lines are a brief already, and anything else stays in the panel above."""
@@ -629,8 +634,8 @@ class Board:
 
     def begin_series(self, run: Run) -> None:
         """Answers are collected, and sent as one, so several decisions are one go. Esc leaves your place."""
-        if run.key in self.paused:
-            first, self.queue, self.given = self.paused.pop(run.key)
+        if named(run) in self.paused:
+            first, self.queue, self.given = self.paused.pop(named(run))
             self.begin_note(first)
             return
         first, *self.queue = self.answers(run)
@@ -654,7 +659,7 @@ class Board:
     def follow_up(self) -> None:
         if not self.follow:
             return
-        run = next((r for r in self.runs if r.key == self.follow), None)
+        run = next((r for r in self.runs if named(r) == self.follow), None)
         self.follow, offer, self.offer = "", self.offer, None
         if run is None or self.failed:
             return
@@ -678,7 +683,7 @@ class Board:
         if not others:
             return None
         options = ((f"{usual}, as usual", CHOOSE_STEP, ""), *((target, CHOOSE_STEP, target) for target in others))
-        return Ask(run.key, "Send it back to which step?", (), options, "", CHOOSE_STEP, flags=(note,))
+        return Ask(named(run), "Send it back to which step?", (), options, "", CHOOSE_STEP, flags=(note,))
 
     def ask_size(self, asked: str) -> None:
         """What the size command found. A ticket past new has nothing to ask, so it's prepared at once."""
@@ -775,7 +780,7 @@ class Board:
                         return
                     notes = [note for note in self.given if note]
                     command, words = (asking.command, "\n".join(notes)) if notes else (command, "")
-                run = next((r for r in self.runs if r.key == asking.key), None)
+                run = next((r for r in self.runs if named(r) == asking.key), None)
                 flags = asking.flags
                 if command == CHOOSE_STEP:  # the options' words are the step, empty for the gate's own
                     command, words, flags = "reject", asking.flags[0], ("--to", words) if words else ()
@@ -891,7 +896,7 @@ class Board:
                 raise KeyError("no workspace")
             self.engine.tools.focus(run.pane)
             if self.engine.review_ready(run):
-                self.send("review", run.key)  # hunk may have been closed since
+                self.send("review", named(run))  # hunk may have been closed since
         except STOPS:
             self.say("That run has no workspace now.")
 
