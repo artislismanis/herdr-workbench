@@ -96,9 +96,9 @@ Reply with only a JSON object, with an empty list where nothing qualifies:
 
 
 def question(run: Run) -> str:
-    """Only an agent's own question. A gate, a stopped step or a spent budget is the person's."""
+    """Only an agent's own question. A gate, a stopped step, a spent budget or a merge offer is the person's."""
     step = run.current
-    if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or REFUSED in run.reason:
+    if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or REFUSED in run.reason:
         return ""  # a refused command needs the person's hands, and a look can only say so
     return run.reason
 
@@ -185,7 +185,7 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     seen: dict[str, Any] = {"question": reason, "answer": "", "rule": "", "suggest": ""}
     retry, note = False, ""
     try:
-        reply = engine.tools.claude(STOPPED.format(step=step, reason=reason, folder=files, files=listing, report=report, tail=read(report)[-TAIL:] or "None."), settings.get("model", MODEL), ["Read", "Grep", "Glob"])
+        reply = engine.tools.claude(STOPPED.format(step=step, reason=reason, folder=files, files=listing, report=report, tail=read(report)[-TAIL:] or "None."), settings.get("model", MODEL), ["Read", "Grep", "Glob"], tags={"repo": run.repo, "ticket": run.key, "step": step})
         engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
         found = loads(reply["result"])
         retry, note, seen["suggest"] = found.get("retry") is True, str(found.get("note") or "").strip(), str(found.get("why") or "").strip()
@@ -241,7 +241,7 @@ def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str
     guidance = repo_guidance(repo)
     seen = {"question": asked, "answer": "", "rule": "", "suggest": ""}
     try:
-        reply = engine.tools.claude(ASK.format(question=asked, workflow=workflow or "none", decisions=rules or "None yet.", guidance=guidance or "None.", brief=read(files / "brief.md")), settings.get("model", MODEL), ["Read"])
+        reply = engine.tools.claude(ASK.format(question=asked, workflow=workflow or "none", decisions=rules or "None yet.", guidance=guidance or "None.", brief=read(files / "brief.md")), settings.get("model", MODEL), ["Read"], tags={"repo": run.repo, "ticket": run.key, "step": "lead"})
         engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
         seen |= parse(reply["result"])
     except UsageLimit as limited:
@@ -302,7 +302,7 @@ def consult_proposals(engine: Engine, settings: dict[str, Any]) -> dict[str, Any
     known = "\n".join(one["line"] for one in state.get("proposals", []))
     found: dict[str, Any] = {"looked": log[-1]["id"], "proposals": []}
     try:
-        reply = engine.tools.claude(PROPOSE.format(answers=json.dumps(shown, indent=1), known=known or "None."), settings.get("model", MODEL), ["Read"])
+        reply = engine.tools.claude(PROPOSE.format(answers=json.dumps(shown, indent=1), known=known or "None."), settings.get("model", MODEL), ["Read"], tags={"step": "lead"})
         engine.store.note("workshop", "lead", "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
         found["proposals"] = [one for one in loads(reply["result"])["proposals"] if isinstance(one, dict)]
     except UsageLimit as limited:
