@@ -1,4 +1,4 @@
-Build the change the task list asks for, following this repo's conventions. It gives the outcome and the constraints: the approach is yours. Add tests for the behaviour you change, and check your work with the repo's own commands from its CLAUDE.md, README or package config.
+Build the change the task list asks for, following this repo's conventions. It gives the outcome and the constraints: the approach is yours. Add tests for the behaviour you change, and check your work with the repo's own commands from its AGENTS.md, CLAUDE.md, README or package config.
 
 Match the repo's style: its naming, formatting and idiom. Where the standards and the surrounding code differ, follow the standards, as a flaw already there is no reason to add another. A better approach than the code nearby is fine when it's in scope.
 

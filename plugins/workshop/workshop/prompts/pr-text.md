@@ -9,7 +9,7 @@ Read these first:
 - The ticket, in `{run}/brief.md`. Where the ticket was split, its summary names the one PR this ticket builds. Title the PR for that part, not the whole ticket.
 - What the builder wrote, in `{run}/implement.md`, and the review, in `{run}/ai-review.md`. `{run}/qa.md`, if it exists, holds the repo's checks.
 - The repo's PR template: the first of `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `pull_request_template.md` and `docs/pull_request_template.md` that exists.
-- What the repo's `CLAUDE.md` says about PR titles, descriptions and commits.
+- What the repo's `AGENTS.md` or `CLAUDE.md` says about PR titles, descriptions and commits.
 
 The prose style: use your own first. That is a skill named `prose-style` from your user skills or a plugin, such as `de-prose:prose-style`. Load it. Only where you have none, follow the repo's `.claude/skills/prose-style`. Where neither exists, write short, plain sentences.
 
