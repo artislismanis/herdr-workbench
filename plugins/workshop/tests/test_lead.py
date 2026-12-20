@@ -178,6 +178,7 @@ class LeadOnTheLimit(Lead):
     def test_a_stop_it_could_not_look_at_waits_for_the_reset(self):
         self.refusing(UsageLimit("limit", self.RESET))
         run = self.park_gone(self.start())
+        step = run.current["id"]
         run = lead.look_stopped(self.engine, run, {})
         self.assertEqual((run.status, self.left_for_you(), self.after(run)), ("parked", False, self.RESET + RETRY_AFTER))
         self.assertEqual(lead.suggestion(self.engine, run), "")
@@ -189,6 +190,7 @@ class LeadOnTheLimit(Lead):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
         run = lead.look_stopped(self.engine, run, {})
         self.assertEqual((len(self.calls), run.status), (1, "running"))
+        self.assertEqual(self.tagged, [{"repo": run.repo, "ticket": run.key, "step": step}])
 
     def test_a_question_it_could_not_look_at_waits_for_the_reset(self):
         self.tools.claude = self.claude

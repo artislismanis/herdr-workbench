@@ -90,6 +90,7 @@ class Scoring(Case):
         self.score()
         (call,) = self.tools.asked
         self.assertEqual((call["model"], call["tools"], call["max_usd"], call["add_dirs"]), ("claude-haiku-5-5", ["Read", "Grep", "Glob"], 0.5, [self.kept()]))
+        self.assertEqual(call["tags"], {"repo": "repo", "ticket": "DE-1", "step": "score"})
         for given in ("# DE-1: Do the thing", "I built the thing.", "diff f1 h1", "Changed behaviour has a test", "- poor"):
             self.assertIn(given, call["prompt"])
         (event,) = self.logged("scored")

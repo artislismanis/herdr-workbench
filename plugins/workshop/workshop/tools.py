@@ -1446,7 +1446,9 @@ class Tools:
             settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}}
         # Through the environment, as settings given here go on the command line, where ps shows them.
         env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
-        env = os.environ | env | ({OTEL_TAGS: otel_tags(tags)} if tags else {}) if env or tags else None
+        env = os.environ | env if env else None
+        if tags:  # in the settings, as the env block of your own settings beats the process environment
+            settings = settings | {"env": {OTEL_TAGS: otel_tags(tags)}}
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
         reach = [*(["--add-dir", *map(str, add_dirs)] if add_dirs else []), *(["--setting-sources", "user"] if user_settings_only else [])]
         cap = ["--max-budget-usd", str(max_usd)] if max_usd else []

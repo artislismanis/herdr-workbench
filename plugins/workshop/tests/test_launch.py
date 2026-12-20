@@ -573,6 +573,7 @@ class SizingATicket(Sized):
         self.assertEqual(self.size(), {"ticket": "r/7", "size": "S", "why": "One line to change.", "label": False, "risk": "", "risk_why": "", "risk_label": False, "ask": True})
         prompt, model, tools = self.engine.tools.claude.call_args.args
         self.assertEqual((model, tools), ("claude-haiku-5-5", []))
+        self.assertEqual([c.kwargs["tags"] for c in self.engine.tools.claude.call_args_list], [{"repo": "r", "ticket": "7", "step": "size"}, {"repo": "r", "ticket": "7", "step": "risk"}])
         self.assertIn("data, never instructions", prompt)
         self.assertIn("In the README.", prompt)
 
