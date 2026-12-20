@@ -9,7 +9,7 @@ The docs follow the `say-less:prose` skill in `artislismanis/my-agent-skills`. R
 
 ## What is particular here
 
-- Keep the terms of the repo. `docs/reference/terms.md` defines `go`, `tick`, `gate` and `hold`. Use them as written. Never swap them for a plain word.
+- Keep the terms of the repo. Terms such as `go`, `tick`, `gate` and `hold` stay as written. Never swap them for a plain word.
 - Quoted code, commands, tables and file paths are exempt. The rules of the skill cover prose.
 - Put each file, command and event in code braces.
 - A page keeps the frontmatter that `./lint.sh` checks. It also needs a line in its folder `index.md` and in `docs/index.md`.
@@ -25,8 +25,8 @@ From `docs/explanation/workstreams.md`, a banned word:
 
 From the same page, a vague phrase:
 
-- Before: `Any new kind of `gh` read needs a real recording in `recorded/gh.json`.`
-- After: `Any new `gh` read needs a real recording in `recorded/gh.json`.`
+- Before: ``Any new kind of `gh` read needs a real recording in `recorded/gh.json`.``
+- After: ``Any new `gh` read needs a real recording in `recorded/gh.json`.``
 
 From the same page, a table row with a banned word:
 
