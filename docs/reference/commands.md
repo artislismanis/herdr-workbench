@@ -7,17 +7,19 @@ status: draft
 ---
 ## Commands
 
+Commands that act on a run take the lock in the order they asked, `workshop advance` from an agent included. A command that has to wait says on stderr which command holds the lock, the ticket or PR it acts on, and for how long. Where the holder isn't known it says only that workshop is busy. A `workshop refresh` never goes ahead of a command that waits. A tick that finds the lock busy waits its turn for up to 3 minutes, then gives up quietly.
+
 | Command | Does |
 |---|---|
 | `workshop tick` | Moves every run on, then starts one ready ticket if there's room |
-| `workshop start <repo> <key> [--override] [--restart]` | Starts one ticket now. `--override` skips the last-editor check. `--restart` redoes a ticket that already has a run, in the same worktree and workspace |
+| `workshop start <repo> <key>... [--override] [--restart]` | Starts the tickets you list now, in the order given. `--override` skips the last-editor check, and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1 |
 | `workshop status [--json]` | Every run, plus what's skipped or held. `--json` for scripts |
 | `workshop needs-you [--json]` | The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish, and what to do. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again |
 | `workshop explain [--json] <key>` | One run in detail |
 | `workshop resume <key>` | Tries a stopped run's step again |
 | `workshop review <key>` | Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready |
 | `workshop pr-context <key>` | Writes `pr-context.md` in the run folder: the checks, CI started by hand, every review thread and whether it's resolved, and the comments. Your self-review runs it, as agents can't read threads themselves |
-| `workshop merge <url> [sha]` | Merges your PR, as `M` on the board does, only at commit `sha`, or else at the one its checks are read at. A draft named here is marked ready first, and waits for any check that starts. A PR behind its base is brought up to date first, and merges once its checks pass |
+| `workshop merge <url> [sha] [<url> [sha]]...` | Merges your PRs one after another, as `M` on the board does, each only at commit `sha`, or else at the one its checks are read at. A word after a link that isn't a link is the sha for that PR. Each takes its own turn at the lock. One that fails is named with its reason, the rest still run, and the command exits 1. A draft named here is marked ready first, and waits for any check that starts, with the lock free for others meanwhile. A PR behind its base is brought up to date first, and merges once its checks pass |
 | `workshop merge-cancel <url>` | Ends the go that a merge is waiting on, such as a PR brought up to date and waiting for its checks. It says so, and exits 1 where the PR has none. The run that listed the PR is answered, and needs-you holds no notice, as you asked |
 | `workshop merge-after <key> [order]` | Sets what must be true before workshop merges the PR of the run, such as a build a design waits for. The detail on the board shows it, and `M` and `workshop merge` refuse until you clear it with no order. A merge on GitHub itself doesn't check it |
 | `workshop follow-up <key> <file>` | Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`) and extra `labels:`. Otherwise it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token |
