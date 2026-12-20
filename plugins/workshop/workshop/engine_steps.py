@@ -766,7 +766,7 @@ class Steps:
         run.phase = ""
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
-        if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
+        if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
 
     def _record_heads(self, run: Run) -> None:

@@ -1,0 +1,228 @@
+import isolation  # noqa: F401
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workshop import lead, profiles  # noqa: E402
+from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
+from workshop.merging import merge_listed  # noqa: E402
+from workshop.pipeline import PipelineError  # noqa: E402
+from workshop.pipeline import prompt_text  # noqa: E402
+from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
+from workshop.tick import start_reviews  # noqa: E402
+from fakes import Case, FakeSource  # noqa: E402
+from test_cli import merging_engine  # noqa: E402
+
+URL = "https://github.com/o/r/pull/9"
+CLEAN = "## Findings\n\n### F1 note: a name could be clearer\n\nOn `a.py:3`.\n\nVERDICT: PASS\n"
+BLOCKED = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\nVERDICT: CHANGES_NEEDED\n"
+
+
+class ReviewSource(FakeSource):
+    def __init__(self, path, ticket):
+        super().__init__()
+
+    def details(self, key):
+        return {"baseRefName": "main"}
+
+
+class Review(Case):
+    def setUp(self):
+        super().setUp()
+        self.cfg = {"repos": {"repo": {"path": str(self.root)}}, "max_active": 5}
+        self.replies, self.full = [], False
+
+    def draft(self, wants=True):
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        run.pr, run.wants_review = URL, wants
+        self.engine.save(run)
+        return run
+
+    def tick(self):
+        patches = (mock.patch("workshop.launch.repo_of", return_value=("repo", "9")), mock.patch("workshop.launch.IndependentSource", ReviewSource), mock.patch("workshop.launch.make_source", return_value=self.source), mock.patch("workshop.tick.no_room", side_effect=lambda engine, cfg: self.full), mock.patch("workshop.tick.begin_reply", side_effect=lambda engine, cfg, url, found="": self.replies.append((url, found)) or mock.Mock()))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        start_reviews(self.engine, self.cfg)
+
+    def reviews(self):
+        return [r for r in self.engine.store.all() if r.independent]
+
+    def report(self, run, text):
+        (self.engine.store.files(run) / "independent-review.md").write_text(text, encoding="utf-8")
+        self.tools.statuses[run.step_agent] = "idle"
+        return self.engine.advance(run)
+
+    def review(self, text):
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        return self.report(run, text)
+
+    def test_a_drafted_pr_in_a_cell_with_the_setting_gets_one_review_run(self):
+        run = self.draft()
+        self.tick()
+        self.tick()
+        (review,) = self.reviews()
+        self.assertEqual((review.key, review.pr, self.engine.store.load("repo", "DE-1").reviewed_by), ("rev-9", URL, "rev-9"))
+        self.assertEqual(run.key, "DE-1")
+        self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "independent_review"], ["independent_review"])
+
+    def test_a_cell_with_the_setting_off_gets_no_review_run(self):
+        self.draft(wants=False)
+        self.tick()
+        self.assertEqual(self.reviews(), [])
+
+    def test_a_full_house_holds_the_review_back_until_there_is_room(self):
+        self.draft()
+        self.full = True
+        self.tick()
+        self.assertEqual(self.reviews(), [])
+        self.full = False
+        self.tick()
+        self.assertEqual(len(self.reviews()), 1)
+
+    def test_a_draft_that_has_left_draft_gets_none(self):
+        run = self.draft()
+        run.opened = True
+        self.engine.save(run)
+        self.tick()
+        self.assertEqual(self.reviews(), [])
+
+    def test_the_reviewer_is_given_the_ticket_and_no_report_of_the_run_that_built_it(self):
+        self.draft()
+        self.tick()
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn("brief.md", prompt)
+        for name in ("tasks.md", "implement.md", "ai-review.md", "security.md", "qa.md"):
+            self.assertNotIn(name, prompt)
+
+    def test_a_clean_verdict_is_offered_for_merge_at_the_commit_it_read(self):
+        run = self.review(CLEAN)
+        folder = self.engine.store.files(run)
+        self.assertEqual((run.status, run.offered), ("waiting", True))
+        self.assertEqual(MERGES and (folder / MERGES).read_text(encoding="utf-8").split(), [URL])
+        self.assertEqual(json.loads((folder / MERGE_HEADS).read_text(encoding="utf-8")), {URL: run.read_head})
+        self.assertIn("a name could be clearer", run.reason)
+        verdict = [e for e in self.engine.store.history() if e["type"] == "independent_verdict"]
+        self.assertEqual([(e["verdict"], e["blocking"], e["head"]) for e in verdict], [("PASS", [], run.read_head)])
+        self.assertEqual(self.replies, [])
+
+    def test_the_offer_closes_without_asking_the_reviewer_again(self):
+        run = self.review(CLEAN)
+        before = len(self.tools.prompts)
+        run = self.engine.answer(run, "Approved and merged.", who="Workshop, on the person's go,")
+        self.assertEqual((run.status, run.landed), ("done", "reviewed"))
+        self.assertEqual(len(self.tools.prompts), before)
+        self.assertFalse((self.engine.store.files(run) / MERGES).exists())
+
+    def test_a_blocking_finding_starts_a_reply_run_with_the_finding_and_no_offer(self):
+        run = self.review(BLOCKED)
+        self.assertFalse(run.offered)
+        self.assertFalse((self.engine.store.files(run) / MERGES).exists())
+        self.tick()
+        self.tick()
+        ((url, found),) = self.replies
+        self.assertEqual(url, URL)
+        self.assertIn("total.py:12", found)
+        self.assertEqual([e["findings"] for e in self.engine.store.history() if e["type"] == "independent_reply"], [["F1"]])
+
+    def test_a_report_with_no_findings_section_is_not_acted_on(self):
+        run = self.review("VERDICT: PASS\n")
+        self.assertEqual(run.status, "parked")
+        self.assertFalse(run.offered)
+
+    def test_a_pass_with_a_blocking_finding_is_not_offered(self):
+        run = self.review(BLOCKED.replace("CHANGES_NEEDED", "PASS"))
+        self.assertFalse(run.offered)
+        self.assertEqual(list(self.engine.blocking(run)), ["F1"])
+
+    def test_the_lead_agent_never_answers_the_offer(self):
+        run = self.review(CLEAN)
+        self.assertEqual(lead.question(run), "")
+
+    def test_a_merge_offer_does_not_hold_back_the_watch(self):
+        delivery = self.draft()
+        self.tick()
+        (review,) = self.reviews()
+        self.assertTrue(self.engine.other_run(delivery))
+        self.report(review, CLEAN)
+        self.assertFalse(self.engine.other_run(self.engine.store.load("repo", "DE-1")))
+
+
+class Offer(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        (self.folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
+        (self.folder / MERGE_HEADS).write_text(json.dumps({URL: "1111111aaa"}), encoding="utf-8")
+        self.engine = merging_engine(mark="[ai] ")
+        self.engine.store.files.return_value = self.folder
+        self.engine.store.all.return_value = []
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
+        self.engine.tools.open_threads.return_value = 0
+        self.run_ = mock.Mock(key="rev-9", independent=True)
+
+    def go(self, head):
+        self.engine.tools.checks.side_effect = lambda url: (head, [])
+        with mock.patch("workshop.merging.repo_of", return_value=("r", "9")):
+            return merge_listed(self.engine, {"repos": {"r": {}}}, self.run_)
+
+    def test_the_commit_it_read_is_approved_and_merged_on_the_go(self):
+        said = self.go("1111111aaa")
+        self.engine.tools.merge.assert_called_once_with(URL, False, "1111111aaa")
+        self.assertIn(f"Approved and merged: {URL}", said)
+
+    def test_a_moved_head_ends_the_offer_with_a_message_and_merges_nothing(self):
+        said = self.go("2222222bbb")
+        self.engine.tools.approve.assert_not_called()
+        self.engine.tools.merge.assert_not_called()
+        self.engine.ask_again.assert_not_called()
+        self.assertIn("Not merged", said)
+        self.engine.answer.assert_called_once()
+        self.assertFalse((self.folder / MERGES).exists())
+
+
+class Settings(unittest.TestCase):
+    def test_a_cell_takes_a_true_or_false_and_the_error_names_the_cell(self):
+        profiles.check("S-low", {"independent_review": False})
+        with self.assertRaisesRegex(PipelineError, "profiles.M-low: independent_review is true or false"):
+            profiles.check("M-low", {"independent_review": "yes"})
+
+    def test_it_is_on_for_every_cell_but_the_smallest_and_safest(self):
+        shipped = profiles.shipped()
+        self.assertEqual(sorted(cell for cell, found in shipped.items() if not found.get("independent_review")), ["S-low"])
+
+    def test_a_cell_a_repo_replaces_takes_it_too(self):
+        repo = {"profiles": {"M-low": {"independent_review": True}}}
+        self.assertTrue(profiles.cell_of(repo, "M", "low")[1]["independent_review"])
+
+    def test_the_review_pipeline_builds_and_its_prompt_is_found(self):
+        from workshop.pipeline import load
+
+        self.assertEqual([s["id"] for s in load("independent-review")["steps"]], ["independent-review"])
+        self.assertIn("{run}/brief.md", prompt_text("independent-review.md"))
+
+
+class Sources(unittest.TestCase):
+    def test_the_reviewer_reads_the_delivery_ticket(self):
+        ticket = Ticket("DE-1", "Title", "Body")
+        self.assertIs(IndependentSource(Path("."), lambda: ticket).get("rev-9"), ticket)
+
+    def test_a_reply_brief_marks_the_finding_as_a_claim_to_check(self):
+        source = ReplySource(Path("."), found="### F1 blocking: x")
+        with mock.patch.object(ReplySource, "details", return_value={"title": "T", "body": "B", "url": URL}), mock.patch.object(ReplySource, "conversation", return_value={"reviews": {"nodes": []}, "comments": {"nodes": []}, "reviewThreads": {"nodes": []}}):
+            ticket = source.get("reply-9")
+        self.assertIn("(independent review: a claim to check)", ticket.body)
+        self.assertIn("### F1 blocking: x", ticket.body)
+
+
+if __name__ == "__main__":
+    unittest.main()

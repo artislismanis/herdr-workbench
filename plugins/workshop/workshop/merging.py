@@ -208,7 +208,7 @@ def drop(engine: Engine, url: str) -> None:
 def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "") -> str:
     """The PRs a run listed, approved and merged on your go. The agent never does it, so auto mode has nothing to refuse.
 
-    Each merges only at the head recorded when you were asked. One that has moved, or has none, is asked about again, once.
+    Each merges only at the head recorded when you were asked. One that has moved, or has none, is asked about again, once. An independent review's offer isn't: a moved head ends it.
     One being brought up to date is waited for, and the agent is answered once none is. ready is the one whose checks the tick has seen pass.
     """
     folder = engine.store.files(run)
@@ -258,7 +258,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
         (folder / MERGE_HEADS).write_text(json.dumps(heads | {"held": stopped}, indent=2), encoding="utf-8")
         return "\n".join([f"Approved and merged: {', '.join(done) or 'none'}.", f"Waiting on checks: {', '.join(waiting)}. {run.key}'s agent is answered once they're done."])
     failed += [f"{url}: {why}" for url, why in stopped.items()]
-    if moved and not heads.get("reasked"):
+    if moved and not heads.get("reasked") and not run.independent:  # an independent review's offer is for the commit it read, so a moved head ends it
         (folder / MERGES).write_text("".join(f"{url}\n" for url in moved), encoding="utf-8")
         record = {url: head for url, (head, _) in moved.items()} | {"reasked": True, "done": done, "failed": failed}
         (folder / MERGE_HEADS).write_text(json.dumps(record, indent=2), encoding="utf-8")
