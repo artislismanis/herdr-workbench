@@ -727,6 +727,14 @@ class ModelAndEffort(Case):
             self.assertEqual(self.started(f"ws-de-1-implement-{round}"), ("sonnet", "medium", "opus", "5m"))
             self.assertEqual(self.started(f"ws-de-1-ai-review-{round}"), ("sonnet", "high", "", "5m"))
 
+    def test_each_agent_tags_its_telemetry_with_its_own_step(self):
+        with mock.patch("workshop.tools.claude_settings", return_value={}):
+            run = self.to_verify()
+            self.finish_agent(run, "ws-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        tags = {name: launch.settings["env"]["OTEL_RESOURCE_ATTRIBUTES"] for name, launch in self.tools.launches.items()}
+        self.assertEqual(tags["ws-de-1"], "repo=repo,ticket=DE-1,step=tasks")
+        self.assertEqual(tags["ws-de-1-ai-review-1"], "repo=repo,ticket=DE-1,step=ai-review")
+
     def test_pr_text_is_a_fresh_sonnet(self):
         run = self.run_of("pr-text")
         self.assertEqual(self.started(run.step_agent), ("sonnet", "medium", "", "5m"))

@@ -1,0 +1,28 @@
+# Claude Code telemetry: an OTLP collector that keeps every event as JSONL, and Grafana to look at it.
+name: claude-telemetry
+
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"  # must be able to write ./data
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./collector.yaml:/etc/otelcol/config.yaml:ro
+      - ./data:/data
+    ports:
+      - "4318:4318"  # OTLP over HTTP, what Claude Code sends to
+      - "4317:4317"  # OTLP over gRPC, if you prefer it
+    depends_on:
+      - lgtm
+
+  lgtm:
+    image: grafana/otel-lgtm:0.44.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD}"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./lgtm:/data
+    ports:
+      - "3000:3000"  # Grafana. Its own OTLP ports stay inside: only the collector feeds it.
