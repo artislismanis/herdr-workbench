@@ -1690,8 +1690,8 @@ class AutoApprove(unittest.TestCase):
         pipeline = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "CHANGES_NEEDED"]}, {"id": "open-pr", "kind": "draft_pr"}]}
         run = self.engine.start("r", key, self.root, "main", pipeline, self.source)
         self.engine.store.event(run, "profiled", cell=cell, size="S", sized_by="you", risk="low", rated_by="you", decided="", floor="")
-        for kind in before:
-            self.engine.store.event(run, kind)
+        for kind, fields in before:
+            self.engine.store.event(run, kind, **fields)
         (self.engine.store.files(run) / "ai-review.md").write_text(self.SAFE)
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
@@ -1749,8 +1749,20 @@ class AutoApprove(unittest.TestCase):
         self.assert_stops_for_you()
 
     def test_a_handover_after_rework_stops_for_you(self):
-        self.deliver(before=["rework"])
+        self.deliver(before=[("rework", {})])
         self.assert_stops_for_you()
+
+    def test_settings_an_agent_changed_stop_for_you(self):
+        self.deliver(before=[("settings_restored", {"copy": ""})])
+        self.assert_stops_for_you()
+
+    def test_an_agent_that_reached_the_hidden_tests_stops_for_you(self):
+        self.deliver(before=[("hidden_touched", {"step": "implement", "reached": ["Read: hidden/test_x.py"], "refused": []})])
+        self.assert_stops_for_you()
+
+    def test_an_agent_refused_the_hidden_tests_still_passes(self):
+        self.deliver(before=[("hidden_touched", {"step": "implement", "reached": [], "refused": ["Read: hidden/test_x.py"]})])
+        self.assertEqual(len(self.logged("auto_approved")), 1)
 
 if __name__ == "__main__":
     unittest.main()

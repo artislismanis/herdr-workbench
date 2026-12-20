@@ -93,6 +93,7 @@ Each of these stops at self-review:
 - a verdict that asks, or a failed check
 - a handover after rework
 - a commit with a line or a file that looks like a secret
+- an agent that changed its own Claude settings, or reached the hidden acceptance tests
 
 The record starts at the source's first shadow event. A revert or a rejection keeps the source ineligible until `workshop reset-auto <repo> <source>` starts the record again. Workshop sends a notice where someone reverts a PR it marked ready. The notice names the PR and that command. Every agent is denied the command. `doctor` also warns for a repo with `auto_approve` on where marking a draft ready could merge it: GitHub allows auto-merge there, and the base needs one approval or none.
 
