@@ -19,7 +19,7 @@ Two containers in one Compose project, `telemetry/compose.yaml`:
 1. Copy `telemetry/` to the host, without any `data/`, `lgtm/` or `.env` from a test.
 2. In that folder, create `data` and `lgtm`, then copy `.env.example` to `.env` and fill it in:
    - `PUID` and `PGID`: the user the collector runs as, from `id -u` and `id -g`. It must own `data`.
-   - `GRAFANA_PASSWORD`: for Grafana's `admin` user. It's read on the first start only; change it in Grafana after that.
+   - `GRAFANA_PASSWORD`: for Grafana's `admin` user. Grafana reads it on the first start only. Portainer and Compose read a `$` in a value as the start of a variable, so write `$$` or pick a password with none. To change it later, run this inside the `lgtm` container: `cd /otel-lgtm/grafana && GF_PATHS_DATA=/data/grafana/data ./bin/grafana cli --homepath /otel-lgtm/grafana admin reset-admin-password '<password>'`
 3. `docker compose up -d`. A host with a container GUI, such as a NAS's container manager, can create a project from the same folder instead.
 4. Check: `http://<host>:3000` shows Grafana's login, and `docker compose logs collector` says "Everything is ready".
 5. In Grafana, **Dashboards** → **New** → **Import**, and upload `claude-code-dashboard.json`.
@@ -28,7 +28,7 @@ Keep ports 3000, 4317 and 4318 on your own network: no port forward, and a firew
 
 ## Point Claude Code at it
 
-On each machine, merge this into the `env` block of `~/.claude/settings.json`, with `<host>` the collector's address:
+On each machine, merge this into the `env` block of `~/.claude/settings.json`, with `<host>` the address of the collector and `<name>` a label for this machine:
 
 ```json
 {
@@ -38,10 +38,19 @@ On each machine, merge this into the `env` block of `~/.claude/settings.json`, w
     "OTEL_METRICS_EXPORTER": "otlp",
     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://<host>:4318",
-    "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE": "cumulative"
+    "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE": "cumulative",
+    "OTEL_RESOURCE_ATTRIBUTES": "host=<name>"
   }
 }
 ```
+
+Use one name per machine, made of letters, digits and dashes. It shows as `host` in Grafana. To set only the label, run this. It writes through a temp file, so the settings stay whole, and it adds `env` where there is none:
+
+```bash
+f=~/.claude/settings.json; jq --arg n "<name>" '.env.OTEL_RESOURCE_ATTRIBUTES = "host=" + $n' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+```
+
+A `"CLAUDE_CODE_ENABLE_TELEMETRY": "0"` already in the same `env` block turns telemetry off, so remove it or set it to `1`.
 
 Every session started after that sends its data, headless `claude -p` ones and workshop's agents included. Prompts, responses and commands aren't sent unless you turn on `OTEL_LOG_USER_PROMPTS` or the like; leave those off.
 
@@ -49,7 +58,51 @@ To check a machine, run `claude -p --model haiku "Reply with ok"`. Within a minu
 
 ## Tags
 
-`OTEL_RESOURCE_ATTRIBUTES` tags every request of a session, such as `host=laptop`. Workshop adds `repo`, `ticket` and `step` to each agent it starts, after any tags you set. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`. The dashboard groups spend by these tags, and a session without them shows them empty.
+`OTEL_RESOURCE_ATTRIBUTES` tags every request of a session. The `host` label above is one. Workshop adds `repo`, `ticket` and `step` to each agent it starts, after any tags you set. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`. The dashboard groups spend by `model`, `repo`, `ticket` and `step`, and a session without those tags shows them empty.
+
+## Behind HTTPS with a private CA
+
+Put the collector behind a reverse proxy that serves HTTPS on a certificate from your own CA. On each machine, make the endpoint `https://` and add the root certificate of that CA, in PEM, to the same `env` block:
+
+```json
+"OTEL_EXPORTER_OTLP_ENDPOINT": "https://<host>:4318",
+"NODE_EXTRA_CA_CERTS": "/path/to/root-ca.pem"
+```
+
+`NODE_EXTRA_CA_CERTS` works from the `env` block, with no need to set it in the shell.
+
+## Ask for a token
+
+This is optional. Without it, any machine that reaches the ports can send data. In `collector.yaml`, add the extension, name it under both ports and list it under `service`. Both ports need it, or the one left out stays open:
+
+```yaml
+extensions:
+  bearertokenauth:
+    token: <token>
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        auth:
+          authenticator: bearertokenauth
+      grpc:
+        endpoint: 0.0.0.0:4317
+        auth:
+          authenticator: bearertokenauth
+
+service:
+  extensions: [bearertokenauth]
+```
+
+Keep the rest of the file as it is, and run `docker compose up -d --force-recreate collector`. Then add this to the `env` block on each machine, with the same token:
+
+```json
+"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer <token>"
+```
+
+Machines without the header are refused, so set it on every machine first.
 
 ## What's in the data
 
