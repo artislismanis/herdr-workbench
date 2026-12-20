@@ -94,7 +94,7 @@ Anything that needs you says what you do next.
 
 | Word | Means | What you do |
 |---|---|---|
-| `fix` | Something went wrong: a failure, a time limit, an agent that's gone, or your PR's CI | Read why, then choose |
+| `fix` | Something went wrong: a failure, a time limit, a command whose process died, an agent that's gone, or your PR's CI | Read why, then choose |
 | `decide` | It stopped as planned, at a gate or with a question, or a Prepare talk waits for your answer | Read what's shown and decide, or `g` to answer in the talk |
 | `check` | An agent's work waits for your check: your draft's self-review, AI review notes, or replies | `g`, then `prefix+shift+u` when you're happy |
 | `merge` | Your PR is approved | Merge it on GitHub |
