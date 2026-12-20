@@ -389,19 +389,18 @@ class Steps:
                 return
             self._start_step_command(run, step, report, finished)
             return
+        # Asked before the file is read, as the command can end in between.
+        gone = self._gone(run)
         if run.preflighting:
-            self._preflight(run, step, report, finished, checked)
+            self._preflight(run, step, report, finished, checked, gone)
             return
         if not finished.exists():
-            if self.clock() - run.started_at > self._time_limit(run, step):
+            died = gone or self.clock() - run.started_at > self._time_limit(run, step)
+            if died:
                 self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
-                # Listed now, as a retry takes the files as they then are for qa's starting point.
-                try:
-                    also = f" and {CHANGED}" if self._changed_by_qa(run, step, report) else ""
-                except STOPS:  # it may still be cleaning up under the check
-                    also = f", and workshop couldn't check whether it {CHANGED}"
-                raise Park(f"{step['id']} ran past its time limit{also}. See {report}.")
+                what = "process died without an exit code" if gone else "ran past its time limit"
+                raise Park(f"{step['id']} {what}{self._also_changed(run, step, report)}. See {report}.")
             return
         run.phase, run.command_pid = "", 0
         if run.reviewing and self.tools.tracked_changes(Path(run.worktree)):
@@ -423,6 +422,17 @@ class Steps:
             self._follow(run, step, rule, verdict, where)
         else:
             raise Park(f"{step['id']} failed. {where}")
+
+    def _gone(self, run: Run) -> bool:
+        """A pid of 0 reads as alive to `running`, so it never counts as gone."""
+        return bool(run.command_pid) and not self.tools.running(run.command_pid)
+
+    def _also_changed(self, run: Run, step: dict[str, Any], report: Path) -> str:
+        """Listed at the stop, as a retry takes the files as they then are for qa's starting point."""
+        try:
+            return f" and {CHANGED}" if self._changed_by_qa(run, step, report) else ""
+        except STOPS:  # it may still be cleaning up under the check
+            return f", and workshop couldn't check whether it {CHANGED}"
 
     def _changed_by_qa(self, run: Run, step: dict[str, Any], report: Path) -> bool:
         """Whether the files differ from before qa. The report then names them and says how to put them back, whichever prompt reads it."""
@@ -453,10 +463,10 @@ class Steps:
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running")
 
-    def _preflight(self, run: Run, step: dict[str, Any], report: Path, finished: Path, checked: Path) -> None:
+    def _preflight(self, run: Run, step: dict[str, Any], report: Path, finished: Path, checked: Path, gone: bool) -> None:
         """A failure is a login to renew, not the code's fault, so it never follows the step's FAILED rule."""
         done = checked.exists()
-        if not done and self.clock() - run.started_at <= PREFLIGHT_SECONDS:
+        if not done and not gone and self.clock() - run.started_at <= PREFLIGHT_SECONDS:
             return
         if not done:
             self.tools.stop_command(run.command_pid)
@@ -466,6 +476,8 @@ class Steps:
             self._start_step_command(run, step, report, finished)
             return
         # The report is named, never quoted: the reason goes on the ticket, and a login's output can hold a code or an account.
+        if not done and gone:
+            raise Park(f"preflight process died without an exit code, so {step['id']} never ran. See {report}.")
         what = "failed" if done else f"didn't finish in {PREFLIGHT_SECONDS // 60} minutes"
         raise Park(f"login: preflight {what}, so {step['id']} didn't run. See {report}.")
 

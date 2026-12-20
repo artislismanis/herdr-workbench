@@ -136,9 +136,10 @@ class Gathering(unittest.TestCase):
             a_run(self.store, self.root, key, files=[("qa-1.md", "tests/test_tenant.py:8: AssertionError", NOW - 300)])
             log(self.store, key, "step", NOW - 299, step="qa", state="done", verdict="FAILED")
             log(self.store, key, "parked", NOW - 200, reason="qa ran past its time limit")
+            log(self.store, key, "parked", NOW - 150, reason="qa process died without an exit code. See qa.md.")
             log(self.store, key, "parked", NOW - 100, reason="Something odd")
         new = self.gather()[0]
-        self.assertEqual(list(self.corrections), ["qa:tests.test_tenant.py", "stop:time-limit"])
+        self.assertEqual(list(self.corrections), ["qa:tests.test_tenant.py", "stop:command-died", "stop:time-limit"])
         self.assertIn("### stopped, time limit", new)
         self.assertNotIn("Something odd", new)
 

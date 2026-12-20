@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost, lead  # noqa: E402
+from workshop import cost, lead, rules  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -159,6 +159,78 @@ class Commands(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertTrue(run.reason.startswith("login: preflight didn't finish in 2 minutes"))
         self.assertEqual((self.tools.stopped, self.tools.commands, run.phase, run.preflighting), ([4242], ["login"], "", False))
+
+    def test_a_qa_whose_process_died_parks_at_the_next_tick(self):
+        run = self.at_qa({"qa": "x"})
+        self.tools.dead = {4242}
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, run.command_pid, run.preflighting, self.tools.stopped), ("parked", "", 0, False, [4242]))
+        self.assertTrue(run.reason.startswith("qa process died without an exit code. See "))
+        self.assertNotIn("time limit", run.reason)
+        self.assertEqual(rules.match(run.reason), None)
+        self.assertTrue(lead.stopped(run))
+        self.assertFalse([e for e in self.engine.store.events(run) if e.get("verdict") == "FAILED"])
+        self.tools.dead = set()
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, run.phase, self.tools.commands), ("running", "prompted", ["x", "x"]))
+
+    def test_a_qa_that_died_past_its_limit_says_it_died(self):
+        run = self.at_qa({"qa": "x"})
+        self.tools.dead = {4242}
+        self.now += 301
+        self.assertIn("process died", self.engine.advance(run).reason)
+
+    def test_a_qa_that_ends_with_its_exit_file_between_the_checks_still_finished(self):
+        run = self.at_qa({"qa": "x"})
+        file = self.engine.store.files(run) / "qa.exit"
+        self.tools.running = lambda pid: file.write_text("0\n", encoding="utf-8") and False
+        self.assertEqual(self.engine.advance(run).current["id"], "after")
+
+    def test_a_qa_that_died_after_changing_files_waits_for_you(self):
+        self.tools.touched_files = ["uv.lock"]
+        run = self.at_qa({"qa": "x"})
+        self.tools.dead = {4242}
+        run = self.engine.advance(run)
+        self.assertIn("- uv.lock", (self.engine.store.files(run) / "qa.md").read_text(encoding="utf-8"))
+        self.assertIn("changed files, which would land in the PR", run.reason)
+        self.assertEqual(lead.stopped(run), "")
+
+    def test_a_qa_that_died_whose_files_cant_be_checked_says_so(self):
+        run = self.at_qa({"qa": "x"})
+        self.tools.touched = mock.Mock(side_effect=ToolError("a file went away"))
+        self.tools.dead = {4242}
+        run = self.engine.advance(run)
+        self.assertIn("couldn't check whether it changed files", run.reason)
+        self.assertEqual(lead.stopped(run), "")
+
+    def test_a_command_with_no_pid_never_reads_as_dead(self):
+        run = self.at_qa({"qa": "x"})
+        run.command_pid = 0
+        self.tools.dead = {0}
+        self.assertEqual(self.engine.advance(run).status, "running")
+
+    def test_a_preflight_whose_process_died_parks_with_the_person(self):
+        run = self.at_qa({"qa": "make test", "preflight": "login"})
+        self.tools.dead = {4242}
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, run.command_pid, run.preflighting, self.tools.stopped, self.tools.commands), ("parked", "", 0, False, [4242], ["login"]))
+        self.assertIn("preflight process died", run.reason)
+        self.assertIn("qa never ran", run.reason)
+        self.assertFalse(run.reason.startswith("login:"))
+        self.assertEqual((rules.match(run.reason), lead.stopped(run)), (None, ""))
+
+    def test_a_preflight_that_ends_with_its_file_between_the_checks_still_finished(self):
+        run = self.at_qa({"qa": "make test", "preflight": "login"})
+        file = self.engine.store.files(run) / "qa.preflight"
+        self.tools.running = lambda pid: file.write_text("0\n", encoding="utf-8") and False
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, self.tools.commands), ("running", ["login", "make test"]))
+
+    def test_a_preflight_that_ended_with_a_failing_file_is_a_login(self):
+        run = self.at_qa({"qa": "make test", "preflight": "login"})
+        file = self.engine.store.files(run) / "qa.preflight"
+        self.tools.running = lambda pid: file.write_text("1\n", encoding="utf-8") and False
+        self.assertTrue(self.engine.advance(run).reason.startswith("login: preflight failed"))
 
     def test_preflight_goes_only_before_a_qa_that_runs(self):
         run = self.at_qa({"preflight": "login"})
