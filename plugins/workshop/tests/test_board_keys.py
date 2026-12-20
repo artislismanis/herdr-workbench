@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.backlog import SNAPSHOT  # noqa: E402
-from workshop.board import BACKLOG, DELIVERY, NOTE_ROWS, OPERATE, RELEASE_WAIT, REVIEW, WHEEL, Ask, Board  # noqa: E402
+from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, OPERATE, RELEASE_WAIT, REVIEW, WHEEL, Ask, Board  # noqa: E402
 from workshop.boardview import backlog, waiting, columns, deliveries, drill, refs  # noqa: E402
 from workshop.engine import APPROVALS, Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -308,6 +308,48 @@ class Keys(unittest.TestCase):
             self.board.press(ord("L"))
             thread.call_args.kwargs["target"]()
         self.tools.workshop.assert_called_once_with("lead")
+
+    def press_u(self, behind=True, said="", failing=None):
+        self.store.write("workshop-update.json", {"missing": ["Fix"] if behind else []})
+        self.tools.workshop.return_value, self.tools.workshop.side_effect = said, failing
+        with mock.patch("workshop.board.threading.Thread") as thread:
+            self.board.press(ord("u"))
+            if thread.called:
+                thread.call_args.kwargs["target"]()
+        return thread.called
+
+    def test_u_runs_the_update_only_when_the_bottom_line_says_behind(self):
+        self.assertFalse(self.press_u(behind=False))
+        self.tools.workshop.assert_not_called()
+        self.assertTrue(self.press_u())
+        self.tools.workshop.assert_called_once_with("update")
+
+    def test_q_waits_while_an_update_runs(self):
+        self.board.pending.append(("update",))
+        self.assertTrue(self.board.press(ord("q")))
+        self.assertIn("update is running", self.board.message)
+        self.board.pending.clear()
+        self.assertFalse(self.board.press(ord("q")))
+
+    def test_the_footer_offers_u_only_when_behind(self):
+        self.store.write("workshop-update.json", {"missing": ["Fix"]})
+        self.assertIn("u update", self.board.footer().text)
+        self.store.write("workshop-update.json", {"missing": []})
+        self.assertNotIn("u update", self.board.footer().text)
+
+    def test_an_update_tells_you_to_reopen_for_longer_than_a_message_lasts(self):
+        self.press_u(said="Installed abc1234: Fix.")
+        self.assertTrue(self.board.reopen)
+        self.board.clock = lambda: 500.0 + MESSAGE_SECONDS * 10
+        self.assertIn("reopen the board", self.board.status().text)
+
+    def test_nothing_to_update_a_refusal_and_going_back_say_no_reopen(self):
+        self.press_u(said="Nothing to update: at main.")
+        self.press_u(failing=ToolError("Not updating: r/1 has an agent at work."))
+        self.assertIn("Not updating", self.board.message)
+        self.press_u(failing=ToolError("The doctor failed. Went back to abc1234 and installed it."))
+        self.assertIn("Went back", self.board.message)
+        self.assertFalse(self.board.reopen)
 
     def stopped(self, status="parked", step=0):
         self.store.save(run("1", status, step=step, reason="Stuck", pane="w1:p1"))
