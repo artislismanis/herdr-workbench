@@ -109,7 +109,7 @@ def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> 
                 entry |= {step: held, labelled: True}
                 continue
             try:
-                answer = engine.tools.claude(reader.prompt(source.get(prep)), sizing.MODEL, [])
+                answer = engine.tools.claude(reader.prompt(source.get(prep)), sizing.MODEL, [], tags={"repo": name, "ticket": key, "step": step})
                 engine.store.note(name, prep, "spent", step=step, **{k: v for k, v in answer.items() if k != "result"})
                 entry[step], entry[why] = reader.parse(answer["result"])
             except STOPS as failed:  # you can still choose without a suggestion

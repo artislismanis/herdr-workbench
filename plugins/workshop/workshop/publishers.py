@@ -73,13 +73,13 @@ def link_in(text: str) -> str:
     return found[-1]
 
 
-def publish(tools: Any, publisher: dict[str, Any], report: Path, where: str, spent: Callable[[dict[str, Any]], None]) -> str:
+def publish(tools: Any, publisher: dict[str, Any], report: Path, where: str, spent: Callable[[dict[str, Any]], None], tags: dict[str, str] | None = None) -> str:
     """Posts the report to one place, and returns its link. An agent's spend goes to spent as soon as it ends, as a missing link loses none of it."""
     if "command" in publisher:
         argv = [str(Path(publisher["command"][0]).expanduser()), *publisher["command"][1:]]
         return link_in(run(*argv, stdin=f"{report}\n", env=os.environ | {"WORKSHOP_PLACE": where}, timeout=COMMAND_SECONDS))
     # The report goes in the prompt, as a call with no folder to read can't open the run's.
     prompt = contract_text("publish.md").format(task=publisher["agent"].strip(), where=where or "where the task says", report=report.read_text(encoding="utf-8"))
-    reply = tools.claude(prompt, publisher.get("model", MODEL), publisher["tools"], timeout=CHAT_TIMEOUT * 5, max_usd=publisher.get("max_usd", MAX_USD), writes=True)
+    reply = tools.claude(prompt, publisher.get("model", MODEL), publisher["tools"], timeout=CHAT_TIMEOUT * 5, max_usd=publisher.get("max_usd", MAX_USD), writes=True, tags=tags)
     spent(reply)
     return link_in(reply["result"])

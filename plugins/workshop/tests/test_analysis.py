@@ -97,7 +97,7 @@ class Analysing(Case):
         self.engine.publishers["slite"] = {"name": "slite", "agent": "Post it as a doc.", "tools": ["mcp__slite__create-note"]}
 
         def agent(prompt, model, tools, **how):
-            self.tools.asked.append({"tools": tools, "prompt": prompt})
+            self.tools.asked.append({"tools": tools, "prompt": prompt, **how})
             return {"result": "Posted it.\nhttps://slite.test/doc/1", "model": model, "models": [model], "turns": 3, "tokens_in": 10, "tokens_out": 2, "minutes": 0.5, "usd": 0.2}
 
         self.tools.claude = agent
@@ -246,6 +246,7 @@ class Publish(Analysing):
         self.assertEqual(len([e for e in events if e["type"] == "published"]), 2)
         self.assertEqual([e["usd"] for e in events if e["type"] == "spent" and e["step"] == "publish"], [0.2])
         self.assertEqual(self.tools.asked[-1]["tools"], ["mcp__slite__create-note"])
+        self.assertEqual(self.tools.asked[-1]["tags"], {"repo": run.repo, "ticket": run.key, "step": "publish"})
         self.assertIn("The cache is never read.", self.tools.asked[-1]["prompt"])
         self.assertNotIn("VERDICT", self.tools.asked[-1]["prompt"])
         self.assertEqual(run.landed, "done")
