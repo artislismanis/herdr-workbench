@@ -8,7 +8,7 @@ Pick the cheapest guard that enforces it, the first of these that can:
 - `test`: a test,
 - `qa`: a command in the repo's `qa`,
 - `standard`: a rule in the repo's standards file, `.workshop/standards.md`, with a check,
-- `prompt`: only where nothing deterministic fits, a line in the repo's `CLAUDE.md` (what every agent building here should know), its `REVIEW.md` (for its reviewers), the verify skill, `.claude/skills/verify/SKILL.md` (how to start and exercise the app), or a prompt in `.workshop/prompts/` (when a workshop step's method is what misses it).
+- `prompt`: only where nothing deterministic fits, a line in the repo's `AGENTS.md`, or its `CLAUDE.md` where that holds the rules (what every agent building here should know), its `REVIEW.md` (for its reviewers), the verify skill, `.claude/skills/verify/SKILL.md` (how to start and exercise the app), or a prompt in `.workshop/prompts/` (when a workshop step's method is what misses it).
 
 Besides guards, you may propose:
 

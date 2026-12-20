@@ -56,6 +56,21 @@ class Lead(Case):
         self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
         self.assertFalse([r for r in self.source.reports if "No longer needed" in r])
 
+    def test_a_rule_in_agents_md_settles_a_question(self):
+        rule = "- Use the `dev` profile."
+        run = self.asking()
+        repo = Path(run.repo_path)
+        (repo / "AGENTS.md").write_text(rule, encoding="utf-8")
+        (repo / "CLAUDE.md").write_text("@AGENTS.md", encoding="utf-8")
+        self.reply["rule"] = rule
+        self.assertEqual(lead.look(self.engine, run, {}).status, "running")
+        self.assertIn(rule, self.calls[0])
+
+    def test_guidance_that_links_to_itself_is_read_once(self):
+        (self.root / "AGENTS.md").write_text("- Use tabs.", encoding="utf-8")
+        (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
+        self.assertEqual(lead.repo_guidance(self.root), "- Use tabs.")
+
     def test_a_spent_budget_is_never_offered_to_it(self):
         run = self.asking()
         run.over_budget = True
