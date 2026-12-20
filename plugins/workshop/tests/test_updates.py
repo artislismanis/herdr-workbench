@@ -400,6 +400,32 @@ class Update(unittest.TestCase):
         self.assertIn("workshop update", found.note)
         self.assertEqual(updates.since(self.store, self.clone), self.store.read(updates.INSTALLED_STATE)["commit"])
 
+    def test_a_first_update_cut_off_with_no_record_still_goes_back_to_the_commit_it_started_from(self):
+        new = self.merge()
+        self.assertEqual(self.store.read(updates.INSTALLED_STATE), {})
+        self.interrupted(new)
+        (self.root / f"log.fail-install-{new[:7]}").write_text("")
+        with self.assertRaisesRegex(ToolError, f"Went back to {self.first[:7]}"):
+            self.update()
+        self.assertEqual(self.head(self.clone), self.first)
+
+    def test_the_look_sees_a_first_update_cut_off_with_no_record(self):
+        new = self.merge()
+        self.interrupted(new)
+        self.assertEqual(updates.since(self.store, self.clone), self.first)
+
+    def test_a_failed_update_after_a_cut_off_one_goes_back_to_the_last_full_install_not_the_cut_off_commit(self):
+        self.merge("Second")
+        self.update()
+        full = self.head(self.clone)
+        third = self.merge("Third")
+        self.interrupted(third)
+        fourth = self.merge("Fourth")
+        (self.root / f"log.fail-install-{fourth[:7]}").write_text("")
+        with self.assertRaisesRegex(ToolError, f"Went back to {full[:7]}"):
+            self.update()
+        self.assertEqual(self.head(self.clone), full)
+
     def test_tick_sample_and_advance_never_run_an_update(self):
         source = Path(cli.__file__).read_text()
         self.assertEqual(source.count("updates.update("), 1)

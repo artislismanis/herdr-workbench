@@ -125,7 +125,7 @@ def installed_commit(store: Store, checkout: Path, head: str) -> str:
 
 
 def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time) -> str:
-    """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile."""
+    """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile. Before the merge the record keeps the commit to go back to and the one being tried, so a cut-off install leaves both."""
     guard_clone(checkout, link)
     run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=60)
     head, new = git(checkout, "rev-parse", "HEAD"), git(checkout, "rev-parse", "origin/main")
@@ -134,9 +134,11 @@ def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = L
         return f"Nothing to update: the installed workshop is at main, {new[:7]}."
     if subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", head, new]).returncode:
         raise ToolError(f"{checkout} has commits of its own on main, so nothing was updated.")
-    old = installed if installed and head == new and not subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", installed, head]).returncode else head
+    cut_off = head == new or head == store.read(INSTALLED_STATE).get("trying")
+    old = installed if installed and cut_off and not subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", installed, head]).returncode else head
     guard_agents(store, tools)
     guard_checks(tools, checkout, new)
+    store.write(INSTALLED_STATE, {"commit": installed or head, "trying": new})
     git(checkout, "merge", "--ff-only", new)
 
     def fail(why: str) -> None:
