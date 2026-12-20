@@ -75,7 +75,7 @@ def finish_review(engine: Engine, run: Run, path: str, cfg: dict[str, Any], root
             print(f"Since you started: {seen}")
         code = post_review(path, *held, "--before", f"{Path.home()}/.local/bin/workshop claim {run.repo}/{run.key}")
     if code == 0:
-        waited(root, lambda: engine.posted(engine.store.load(run.repo, run.key)))
+        waited(root, lambda: engine.posted(engine.store.load(run.repo, run.key)), saving=True)
     if code == 0 and settings["after_post"] == "chat-reply":
         offer_reply(run, source, chat, started)
     if code == 0:
@@ -84,7 +84,7 @@ def finish_review(engine: Engine, run: Run, path: str, cfg: dict[str, Any], root
 
 def step_away(engine: Engine, run: Run, root: Path) -> None:
     refresh_soon()
-    waited(root, lambda: engine.leave(engine.store.load(run.repo, run.key)))
+    waited(root, lambda: engine.leave(engine.store.load(run.repo, run.key)), saving=True)
 
 def refresh_soon() -> None:
     """The board only sees files, and this happened on GitHub. On its own, as the popup is about to close."""
