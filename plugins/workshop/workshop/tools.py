@@ -593,6 +593,10 @@ class Tools:
         self._seed(found, read, *args)
         return found
 
+    def cool(self) -> None:
+        """Drops the reads made before the lock, once waiting for it has made them old."""
+        self.__dict__.pop("warmed", None)
+
     def _seed(self, found: Any, read: str, *args: Any) -> None:
         self.__dict__.setdefault("warmed", {})[_key(read, *args)] = found
 
