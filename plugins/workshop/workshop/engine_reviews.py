@@ -233,7 +233,7 @@ class Reviews:
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"auto-approve: {failed}")
             return False
-        run.opened = True
+        run.opened, run.handed_at = True, 0.0  # no self-review of yours to cost
         self.store.event(run, "auto_approved", source=source, pr=run.pr)
         self.save(run)
         self._post(run, "Marked ready for review, as auto-approve passed it.")

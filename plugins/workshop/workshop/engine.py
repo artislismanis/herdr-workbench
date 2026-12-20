@@ -451,7 +451,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.source_for(run).finish(run.key)
         run.status, run.self_reviewed = "done", False
         auto = self._auto_approves(run, verdict)
-        run.handed_at = 0.0 if run.on_a_pr or auto else self.clock()
+        run.handed_at = 0.0 if run.on_a_pr else self.clock()
         head = fork = ""
         if not run.on_a_pr:
             try:

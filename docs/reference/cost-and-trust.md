@@ -85,9 +85,15 @@ override = { percentile = 3, confidence = 9 }
 
 A missed saving costs you time and never safety, so it never blocks. `stats` gives their count apart on the line for each source.
 
-Where a source is on and eligible, workshop acts at the first handover of a claim in cell `S-low`. When the shadow verdict passes, it marks the draft ready and tells you. Hunk doesn't open, and it logs `auto_approved` with no self-review of yours. It never merges, and never turns on auto-merge. Any other cell, a verdict that asks, a failed check or a handover after rework stops at self-review as before.
+Workshop acts for a source that is on and eligible. It acts at the first handover of a claim in cell `S-low`. Where the shadow verdict passes, workshop marks the draft ready and sends you a notice. Hunk stays shut. The log holds `auto_approved` and no self-review of yours. You merge it yourself, and workshop turns on no auto-merge.
 
-The record starts at the source's first shadow event. A revert or a rejection keeps the source ineligible until `workshop reset-auto <repo> <source>` starts the record again. A revert of a PR that workshop marked ready also sends you a notice that names the PR and that command. Every agent is denied the command. `doctor` also warns for a repo with `auto_approve` on where marking a draft ready could merge it: GitHub allows auto-merge there, and the base needs one approval or none.
+Each of these stops at self-review:
+
+- any other cell
+- a verdict that asks, or a failed check
+- a handover after rework
+
+The record starts at the source's first shadow event. A revert or a rejection keeps the source ineligible until `workshop reset-auto <repo> <source>` starts the record again. Workshop sends a notice where someone reverts a PR it marked ready. The notice names the PR and that command. Every agent is denied the command. `doctor` also warns for a repo with `auto_approve` on where marking a draft ready could merge it: GitHub allows auto-merge there, and the base needs one approval or none.
 
 ## Scorers
 

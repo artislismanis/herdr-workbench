@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import autoapprove  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
 from workshop.launch import auto_approve_for  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 from workshop.shadow import Policy  # noqa: E402
 from workshop.stats import stats  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -95,6 +96,13 @@ class Switch(unittest.TestCase):
     def test_the_engine_reads_the_switch_from_your_config(self):
         found = auto_approve_for({"repos": {**CFG["repos"], "bad": {"auto_approve": "ticket"}}})
         self.assertEqual([found(Run(repo, "1", "/r", "main", {"steps": []})) for repo in ("r", "bad", "gone")], [["ticket"], [], []])
+
+    def test_the_command_line_hands_the_switch_to_the_engine(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "config.toml").write_text('[repos.r]\npath = "/nowhere"\nauto_approve = ["ticket"]\n')
+        with mock.patch.dict("os.environ", {"WORKSHOP_CONFIG": str(home / "config.toml"), "XDG_STATE_HOME": str(home)}), cli_patch("Engine") as engine, contextlib.redirect_stdout(io.StringIO()):
+            main(["stats"])
+        self.assertEqual(engine.call_args.kwargs["auto_approve_for"](Run("r", "1", "/r", "main", {"steps": []})), ["ticket"])
 
     def test_stats_names_each_source_switched_on_and_why_not(self):
         said = autoapprove.lines(run("1"), CFG, START.timestamp())

@@ -1700,7 +1700,8 @@ class AutoApprove(unittest.TestCase):
         run = self.deliver()
         self.assertEqual((len(self.logged("auto_approved")), self.tools.readied, self.tools.reviews), (1, run.pr, []))
         self.assertEqual(self.logged("intervened"), [])
-        self.assertTrue(run.opened)
+        self.assertEqual((run.opened, run.handed_at, self.engine.review_ready(run)), (True, 0.0, False))
+        self.assertNotIn("prefix+shift+u", self.engine.next_action(run))
         self.assertIn("marked it ready", self.tools.bodies[-1])
         self.assertNotIn("hunk", " ".join(self.tools.bodies))
         self.assertFalse((self.engine.store.root / MERGING).exists())  # FakeTools has no merge, so a call would fail the run
@@ -1730,6 +1731,12 @@ class AutoApprove(unittest.TestCase):
         self.tools.diff = ToolError("git diff failed")
         self.deliver(key="8")
         self.assertEqual((self.logged(key="8"), self.logged("auto_approved", "8"), len(self.tools.reviews)), ([], [], 2))
+
+    def test_a_draft_github_wont_mark_ready_comes_to_you(self):
+        self.tools.mark_ready = mock.Mock(side_effect=ToolError("gh pr ready failed"))
+        run = self.deliver()
+        self.assertEqual((self.logged("auto_approved"), len(self.tools.reviews), run.handed_at), ([], 1, 1000.0))
+        self.assertIn("auto-approve: gh pr ready failed", self.logged("check_failed")[0]["reason"])
 
     def test_a_handover_after_rework_stops_for_you(self):
         self.deliver(before=["rework"])
