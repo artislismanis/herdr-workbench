@@ -29,7 +29,7 @@ from .store import FOCUS, HERDR, SIZING, Run
 from .system import Meter
 from .throttle import hours_of
 from .tools import HeadMoved
-from .updates import STATE as UPDATE
+from .updates import INSTALLED, STATE as UPDATE
 from .usage import samples
 
 SKIPPED = "skipped.json"
@@ -66,6 +66,7 @@ MERGE = ord("M")
 PREPARE = ord("p")
 FIND = ord("/")
 LEAD = ord("L")
+UPDATE_KEY = ord("u")
 TALK = "talk"
 SIZE = "size"  # the command that reads a ticket's size before it's asked
 CHOOSE_REPO = "choose-repo"  # stays on the board: its answer leads to the next question
@@ -119,7 +120,7 @@ class Board:
         self.viewing = ""
         self.side = 0  # how far the panel has scrolled
         self.earlier = False  # older rounds' reports showing
-        self.message, self.said, self.refreshing, self.seen = "", 0.0, False, None
+        self.message, self.said, self.refreshing, self.seen, self.reopen = "", 0.0, False, None, False
         self.pending: list[tuple[str, ...]] = []  # commands in the order you gave them, the running one first
         self.sending = threading.Lock()
         self.grab: tuple[int, int] | None = None  # where a press landed, until its release
@@ -473,6 +474,8 @@ class Board:
             self.refresh()
         elif key == LEAD:
             self.send("lead")
+        elif key == UPDATE_KEY and self.behind():
+            self.send("update")
         elif key == ord("g"):
             self.jump(self.open or self.selected(lines))
         elif key == ord("o") and (url := self.link(lines)):
@@ -874,7 +877,9 @@ class Board:
                     return
                 args = self.pending[0]
             try:
-                self.engine.tools.workshop(*args)
+                said = self.engine.tools.workshop(*args)
+                if args[0] == "update" and str(said).startswith(INSTALLED):
+                    self.reopen = True  # the open board still runs the old code
                 if args[0] != "refresh":
                     self.catch_up()
             except STOPS as failed:
@@ -886,6 +891,9 @@ class Board:
                     self.catch_up()  # the row still shows the old head
             with self.sending:
                 self.pending.pop(0)
+
+    def behind(self) -> bool:
+        return bool(self.engine.store.read(UPDATE).get("missing"))
 
     def say(self, text: str) -> None:
         self.message, self.said = text, self.clock()
@@ -925,7 +933,7 @@ class Board:
         age = f"updated {ago(self.clock() - min(times))} ago" if times else "not updated yet"
         failed = [name for name, found in sources.items() if found.get("error")]
         held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), self.cfg.get("max_waiting", 0))
-        return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow"), Span(f"   workshop is {behind} behind: workshop doctor" if (behind := len(self.engine.store.read(UPDATE).get("missing", []))) else "", "yellow")])
+        return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow"), Span(f"   workshop is {behind} behind: workshop update, or u" if (behind := len(self.engine.store.read(UPDATE).get("missing", []))) else "", "yellow"), Span("   workshop updated: quit and reopen the board to run it" if self.reopen else "", "yellow")])
 
     def repo_chips(self) -> list[Line]:
         """Where your pile is, once it spans repos. A click narrows the list to one, and again to undo."""
@@ -952,6 +960,7 @@ class Board:
         offers += [("m claim", CLAIM)] * bool(self.claimable(lines))
         offers += [("M merge", MERGE)] * bool(self.mergeable(lines))
         offers += [("p prepare", PREPARE)] * (self.tab == BACKLOG)
+        offers += [("u update", UPDATE_KEY)] * self.behind()
         offers += [(f"esc clear /{self.filter}", ESCAPE)] if self.filter and not self.open else [("/ filter", FIND)] * (self.tab != USAGE and not self.open)
         common = [("g review" if run and self.engine.review_ready(run) else "g workspace", ord("g"))] * bool(run and run.pane) + [("o link", ord("o"))] * bool(self.link(lines)) + [("w wide" if self.phone else "w phone", PHONE), ("L lead", LEAD), ("r refresh", ord("r"))] + ([] if self.open else [("q quit", ord("q"))])
         return Line(busy + [part for label, key in (stopped or moves) + offers + common for part in (Span(f" {label} ", "button", f"key:{key}"), Span(" "))])
