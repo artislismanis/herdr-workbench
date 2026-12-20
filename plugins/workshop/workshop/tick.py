@@ -127,6 +127,9 @@ def check_tickets(engine: Engine) -> None:
         run = engine.store.load(found.repo, found.key)  # landing a delivery ends its fix runs, which an older copy would undo
         if run.reviewing and not run.claimed and not run.landed:
             run = engine.watch(run)
+        if run.independent and not run.landed and run.status in ("parked", "waiting") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
+            engine.drop(run, "the delivery run it reviews has restarted", person=False)  # nothing is left to read its ticket from
+            continue
         if run.blocked_at:
             engine.advance(engine.unblock(run))
         elif run.status == "done" and run.pr and not run.landed:

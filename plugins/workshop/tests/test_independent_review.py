@@ -9,11 +9,12 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import lead, profiles  # noqa: E402
+from workshop import launch, lead, profiles  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.pipeline import prompt_text  # noqa: E402
+from workshop.tick import check_tickets  # noqa: E402
 from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
 from workshop.tick import start_reviews  # noqa: E402
 from fakes import Case, FakeSource  # noqa: E402
@@ -154,6 +155,57 @@ class Review(Case):
         self.assertTrue(self.engine.other_run(delivery))
         self.report(review, CLEAN)
         self.assertFalse(self.engine.other_run(self.engine.store.load("repo", "DE-1")))
+
+
+class Real(Case):
+    """The reviewer's source as launch builds it, with the ticket and the PR told apart."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = {"repos": {"repo": {"path": str(self.root)}}, "max_active": 5}
+        self.source.get = lambda key: Ticket(key, "Title", "THE TICKET" if key == "DE-1" else "THE PR BODY")
+        for patch in (mock.patch("workshop.launch.state_root", return_value=self.engine.store.root), mock.patch("workshop.launch.make_source", return_value=self.source), mock.patch("workshop.launch.repo_of", return_value=("repo", "9")), mock.patch("workshop.launch.PullRequestSource.details", return_value={"baseRefName": "main"}), mock.patch("workshop.launch.PullRequestSource.guard", return_value="")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.engine.source_for = launch.source_for(self.cfg)
+
+    def started(self):
+        delivery = self.to_verify()
+        delivery.pr = URL
+        self.engine.save(delivery)
+        return delivery, launch.begin_independent(self.engine, self.cfg, delivery)
+
+    def test_the_brief_holds_the_ticket_and_not_the_pr_body(self):
+        _, run = self.started()
+        brief = (self.engine.store.files(run) / "brief.md").read_text(encoding="utf-8")
+        self.assertIn("THE TICKET", brief)
+        self.assertNotIn("THE PR BODY", brief)
+
+    def test_a_review_whose_delivery_restarted_reads_no_ticket_and_does_not_crash(self):
+        delivery, run = self.started()
+        delivery.reviewed_by = ""
+        self.engine.save(delivery)
+        with self.assertRaises(KeyError):
+            self.engine.source_for(run).get(run.key)
+        self.engine.source_for(run).finish(run.key)
+
+    def test_a_stopped_review_whose_delivery_restarted_is_closed_by_the_tick(self):
+        delivery, run = self.started()
+        run.status = "waiting"
+        self.engine.save(run)
+        delivery.reviewed_by = ""
+        self.engine.save(delivery)
+        check_tickets(self.engine)
+        self.assertEqual((self.engine.store.load("repo", run.key).status, self.engine.store.load("repo", run.key).landed), ("done", "dropped"))
+
+    def test_a_reviewer_lets_go_of_its_pane_when_its_step_ends_even_if_the_report_parks(self):
+        _, run = self.started()
+        run.step_pane, run.step_agent = "pane-1", "agent-1"
+        self.engine.save(run)
+        self.tools.statuses["agent-1"] = "idle"
+        (self.engine.store.files(run) / "independent-review.md").write_text("VERDICT: PASS\n", encoding="utf-8")
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.step_pane), ("parked", ""))
 
 
 class Offer(unittest.TestCase):

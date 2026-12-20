@@ -21,7 +21,7 @@ from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, bad_sources, failures, for_key, make_source
+from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source
 from .store import SIZING, Run, Store
 from .throttle import hours_of
 from .tools import Tools
@@ -80,6 +80,9 @@ def read_only_token(cfg: dict[str, Any]) -> str:
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
     return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg), read_only_token(cfg)).claude) if "chat" in cfg else None
 
+def _gone(run: Run) -> Ticket:
+    raise KeyError(f"{run.key} has no delivery run to read the ticket from")
+
 def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
     def find(run: Run) -> Source:
         repo = cfg["repos"][run.repo]
@@ -90,8 +93,8 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
             return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""))
         if run.independent:
-            delivery = next(r for r in Store(state_root()).all() if r.repo == run.repo and r.reviewed_by == run.key)
-            return IndependentSource(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
+            delivery = next((r for r in Store(state_root()).all() if r.repo == run.repo and r.reviewed_by == run.key), None)
+            return IndependentSource(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
         if run.replying:
             return ReplySource(path, repo.get("bots", []))
         if run.fixing:
