@@ -999,6 +999,18 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual(self.logged(), [("reverted", "7", self.URL, "r1"), ("followed_up", "7", self.URL, "https://github.com/o/r/pull/11")])
         self.assertEqual(self.tools.base_log.call_args.args, (self.root, "dev", self.AT))
 
+    def test_a_revert_of_an_auto_approved_pr_says_so_once(self):
+        self.engine.store.note("r", "7", "auto_approved", source="ticket", pr=self.URL)
+        self.look()
+        self.look()
+        [said] = [body for call in self.tools.notify.call_args_list for body in call.args[1:]]
+        self.assertIn(self.URL, said)
+        self.assertIn("workshop reset-auto r ticket", said)
+
+    def test_a_revert_of_a_pr_you_approved_sends_no_notice(self):
+        self.look()
+        self.tools.notify.assert_not_called()
+
     def test_it_looks_at_most_every_six_hours_even_after_a_failure(self):
         self.tools.base_log.side_effect = ToolError("git fetch failed")
         self.look()

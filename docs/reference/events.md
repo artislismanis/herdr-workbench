@@ -53,6 +53,15 @@ A PR lost an approval it had before a push of workshop's. Since 2026-12-04.
 
 You said yes at a gate. Since 2026-10-31.
 
+## `auto_approved`
+
+Workshop marked a draft ready in place of your self-review, as its source is switched on and eligible and the shadow verdict passed it. It never merges. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `source` | always |  | `ticket`, or a sweep's name |
+| `pr` | always |  | the PR's URL |
+
 ## `auto_reset`
 
 You reset a source's auto-approve record, so its eligibility counts from here. Since 2026-12-15.
@@ -752,7 +761,7 @@ An agent changed the checkout's local Claude settings, and workshop put them bac
 
 ## `shadow`
 
-What an automatic approval would have decided at a gate or at handover. Nothing acts on it. A gate has only the first four fields and `size`. Since 2026-11-30.
+What an automatic approval would have decided at a gate or at handover. A gate has only the first four fields and `size`. Since 2026-11-30.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

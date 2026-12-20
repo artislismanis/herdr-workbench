@@ -19,7 +19,7 @@ from workshop.__main__ import finish_reply  # noqa: E402
 from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
-from workshop.engine_base import SETTINGS  # noqa: E402
+from workshop.engine_base import MERGING, SETTINGS  # noqa: E402
 from workshop.cost import figures  # noqa: E402
 from workshop.pipeline import blocks, load, prompt_text  # noqa: E402
 from workshop.review import findings  # noqa: E402
@@ -1670,6 +1670,70 @@ class PointReview(unittest.TestCase):
             entry = json.loads((state / "review-index.json").read_text())[work]
             self.assertEqual((entry["agentPaneId"], entry["sent"]), ("w1:p1", ["n1"]))
             self.assertFalse((state / "review-index.json.lock").exists())
+
+class AutoApprove(unittest.TestCase):
+    """An eligible source that you switched on has its S-low draft marked ready in place of your self-review."""
+
+    SAFE = Shadow.SAFE
+    logged = Shadow.logged
+
+    def setUp(self):
+        Shadow.setUp(self)
+        self.switched = ["ticket"]
+        self.engine.auto_approve_for = lambda run: self.switched
+        for n in range(20):  # a record that's eligible, and enough past scores for a verdict
+            self.engine.store.note("r", f"old-{n}", "shadow", step="handover", verdict="passes", why=[], source="ticket", score=500, head="a")
+            self.engine.store.note("r", f"old-{n}", "merged", by="me", approved=True, head="a")
+
+    def deliver(self, cell="S-low", key="7", before=()):
+        self.tools.pr = ""
+        pipeline = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "CHANGES_NEEDED"]}, {"id": "open-pr", "kind": "draft_pr"}]}
+        run = self.engine.start("r", key, self.root, "main", pipeline, self.source)
+        self.engine.store.event(run, "profiled", cell=cell, size="S", sized_by="you", risk="low", rated_by="you", decided="", floor="")
+        for kind in before:
+            self.engine.store.event(run, kind)
+        (self.engine.store.files(run) / "ai-review.md").write_text(self.SAFE)
+        self.tools.statuses[run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def test_an_eligible_s_low_draft_is_marked_ready_without_you(self):
+        run = self.deliver()
+        self.assertEqual((len(self.logged("auto_approved")), self.tools.readied, self.tools.reviews), (1, run.pr, []))
+        self.assertEqual(self.logged("intervened"), [])
+        self.assertTrue(run.opened)
+        self.assertIn("marked it ready", self.tools.bodies[-1])
+        self.assertNotIn("hunk", " ".join(self.tools.bodies))
+        self.assertFalse((self.engine.store.root / MERGING).exists())  # FakeTools has no merge, so a call would fail the run
+
+    def assert_stops_for_you(self):
+        self.assertEqual((self.logged("auto_approved"), getattr(self.tools, "readied", ""), len(self.tools.reviews)), ([], "", 1))
+
+    def test_another_cell_stops_for_you(self):
+        for n, cell in enumerate(("M-low", "S-medium", "")):
+            self.deliver(cell, key=f"c{n}")
+            self.assertEqual((self.logged("auto_approved", f"c{n}"), getattr(self.tools, "readied", ""), len(self.tools.reviews)), ([], "", n + 1))
+
+    def test_a_source_off_or_not_eligible_stops_for_you(self):
+        self.switched = []
+        self.deliver()
+        self.assert_stops_for_you()
+        self.switched = ["ticket"]
+        self.engine.store.note("r", "old-0", "reverted", pr="u", commit="c")
+        self.deliver(key="8")
+        self.assertEqual((self.logged("auto_approved", "8"), len(self.tools.reviews)), ([], 2))
+
+    def test_a_verdict_that_asks_or_none_stops_for_you(self):
+        self.tools.diff = [("app/auth/guard.py", 0, 1)]
+        self.deliver()
+        self.assertEqual(self.logged()[0]["verdict"], "asks")
+        self.assert_stops_for_you()
+        self.tools.diff = ToolError("git diff failed")
+        self.deliver(key="8")
+        self.assertEqual((self.logged(key="8"), self.logged("auto_approved", "8"), len(self.tools.reviews)), ([], [], 2))
+
+    def test_a_handover_after_rework_stops_for_you(self):
+        self.deliver(before=["rework"])
+        self.assert_stops_for_you()
 
 if __name__ == "__main__":
     unittest.main()

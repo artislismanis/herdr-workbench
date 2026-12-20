@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from . import app_evidence, shadow
+from . import app_evidence, autoapprove, shadow
 from .engine_base import PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
 from .pipeline import approvals_source
 from .review import load_notes, load_replies, place, review_report, risk_view, section
@@ -213,14 +213,41 @@ class Reviews:
     def _size(self, run: Run) -> str:
         return self.store.sized(run.repo, run.key)
 
-    def _shadow(self, run: Run, step: str) -> None:
-        """Logs what an automatic approval would decide here. Nothing acts on it, so a failure never stops the run."""
+    def _auto_approves(self, run: Run, verdict: str) -> str:
+        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low`, passed by its own verdict, from a source you switched on that is eligible now."""
+        if verdict != "passes" or run.on_a_pr:
+            return ""
+        events = self.store.events(run)
+        claimed = max((n for n, e in enumerate(events) if e["type"] == "claimed"), default=0)
+        cell = next((e["cell"] for e in reversed(events) if e["type"] == "profiled"), "")
+        handovers = [e for e in events[claimed:] if e["type"] == "rework" or e["type"] == "shadow" and e["step"] == "handover"]
+        source = self._source_kind(run)
+        if cell != "S-low" or len(handovers) != 1 or source not in self.auto_approve_for(run):
+            return ""
+        return "" if autoapprove.eligibility(self.store.history(), run.repo, source, self.clock())[2] else source
+
+    def _auto_ready(self, run: Run, source: str) -> bool:
+        """Marks the draft ready in place of your self-review. It never merges. Where GitHub refuses, the draft comes to you as usual."""
+        try:
+            self.tools.mark_ready(Path(run.worktree), run.pr)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"auto-approve: {failed}")
+            return False
+        run.opened = True
+        self.store.event(run, "auto_approved", source=source, pr=run.pr)
+        self.save(run)
+        self._post(run, "Marked ready for review, as auto-approve passed it.")
+        self._notify(run, "ready", f"{run.pr} Workshop marked it ready for review for you, as {source} is eligible for auto-approve.")
+        return True
+
+    def _shadow(self, run: Run, step: str) -> str:
+        """Logs what an automatic approval would decide here, and gives the verdict, or nothing where the check failed. A failure never stops the run."""
         try:
             source, size = self._source_kind(run), self._size(run)
             if step != "handover":
                 verdict, why = shadow.at_gate(source)
                 self.store.event(run, "shadow", step=step, verdict=verdict, why=why, source=source, size=size)
-                return
+                return verdict
             work = Path(run.worktree)
             files = self.tools.changed_lines(work, run.base)
             policy = shadow.load_policy(approvals_source(Path(run.repo_path), run.repo))  # the main checkout's, never the run's own
@@ -235,8 +262,10 @@ class Reviews:
                 run, "shadow", step=step, verdict=verdict, why=why, source=source, size=size, score=score, percentile=percentile, past=len(past), files=len(files),
                 lines=sum((added or 0) + (deleted or 0) for _, added, deleted in files), never_auto=[path for path, _, _ in files if policy.never_auto(path)], reviewer=reviewer, head=self.tools.head(work),
             )
+            return verdict
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"shadow verdict: {failed}")
+            return ""
 
     def rework(self, run: Run) -> Run:
         """The plan you agreed in self-review is built, checked and reviewed again before the draft comes back to you."""
