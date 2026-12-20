@@ -153,7 +153,7 @@ Gates are the exception: they're answered only from the board or the terminal, n
 
 ## Whose rules apply
 
-Agents work inside the team's repos, so they meet the repo's own guidance too: its `CLAUDE.md`, skills, plugins and hooks. The split is fixed, and you choose the exceptions:
+Agents work inside the team's repos, so they meet the repo's own guidance too: its `AGENTS.md` or `CLAUDE.md`, skills, plugins and hooks. The split is fixed, and you choose the exceptions:
 
 - **The repo decides its conventions:** code style, tests, its commands, domain rules.
 - **Workshop decides how work moves:** steps, branches, stacks, reviews, PRs, what gets posted, replies to threads, ticket moves. A repo flow that would do these on its own, such as a ticket-to-PR plugin, is declined, so one ticket never runs through two pipelines.
