@@ -25,11 +25,16 @@ from workshop.store import Store  # noqa: E402
 from workshop.tools import KILLS, ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
 
 
+LOOKED = mock.patch("workshop.updates.missing", return_value=[])
+
+
 def setUpModule():
     """No test asks GitHub for a newer workshop."""
-    looked = mock.patch("workshop.updates.missing", return_value=[])
-    looked.start()
-    unittest.addModuleCleanup(looked.stop)
+    LOOKED.start()
+
+
+def tearDownModule():
+    LOOKED.stop()
 
 
 def flag_file():
