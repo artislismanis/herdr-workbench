@@ -24,7 +24,7 @@ from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -277,9 +277,9 @@ def prompts(name: str, path: Path, pipelines: list[dict[str, Any]] | None = None
 
 
 def workflow(name: str, path: Path) -> Result:
-    """Which workflow.md the repo's agents get, so a file in the wrong folder shows by its absence."""
-    file = workflow_source(path, name)
-    return Result(f"{name} workflow", True, note=str(file) if file else "workshop's own")
+    """Which workflow.md files the repo's agents get, the shared one first, so a file in the wrong folder shows by its absence."""
+    files = workflow_files(path, name)
+    return Result(f"{name} workflow", True, note=", ".join(map(str, files)) if files else "workshop's own")
 
 
 def standards_in_use(name: str, path: Path, base: str) -> Result:
