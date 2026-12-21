@@ -63,6 +63,33 @@ class AnswerWaitsForASlot(Case):
         self.assertEqual(self.engine.store.load(run.repo, run.key).queued_at, 0.0)
 
 
+    def queued(self):
+        run = self.asked()
+        self.full = True
+        return self.engine.answer(run, "Use v2")
+
+    def test_a_queued_run_can_be_dropped(self):
+        run = self.engine.drop(self.queued(), "not needed")
+        self.assertEqual((run.status, run.queued_at, run.queued_prompt), ("done", 0.0, ""))
+
+    def test_a_queued_run_can_be_retried(self):
+        run = self.engine.retry(self.queued())
+        self.assertEqual((run.queued_at, run.queued_prompt), (0.0, ""))
+        self.assertNotEqual(run.status, "done")
+
+    def test_a_queued_run_cannot_be_passed(self):
+        with self.assertRaises(KeyError):
+            self.engine.accept(self.queued())
+
+    def test_a_queued_run_that_stopped_keeps_no_mark(self):
+        run = self.queued()
+        run.status = "parked"
+        self.engine.save(run)
+        self.full = False
+        self.engine.resume_answer(run)
+        self.assertEqual(self.engine.store.load(run.repo, run.key).queued_at, 0.0)
+
+
 class AnswerWiring(Case):
     def asked(self, key="DE-1"):
         run = self.engine.start("repo", key, self.root, "main", to_draft(), self.source)

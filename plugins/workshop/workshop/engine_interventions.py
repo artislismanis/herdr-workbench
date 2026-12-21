@@ -85,7 +85,8 @@ class Interventions:
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
         timed = word != "retry" and run.status == "running" and run.wake_at > self.clock()  # a step waiting to try again, which a person can call off
-        if run.status not in ("parked", "waiting") and not timed and not (word == "drop" and run.your_turn):
+        queued = word != "pass" and bool(run.queued_at)  # an answer waiting for a free slot, which a person can call off
+        if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
@@ -145,6 +146,8 @@ class Interventions:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "") -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead."""
         self._check(run, "retry")
+        if run.queued_at:  # the answer is in answers.md, and the step starts again below
+            run.queued_at, run.queued_prompt, run.status = 0.0, "", "parked"
         if to:
             return self._send_back(run, note, to, stopped=True, accept_hooks=accept_hooks)
         self._lose_go(run, "was retried")
@@ -268,6 +271,7 @@ class Interventions:
         return self._drop(run, reason, person)
 
     def _drop(self, run: Run, reason: str, person: bool) -> Run:
+        run.queued_at, run.queued_prompt = 0.0, ""
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
@@ -528,7 +532,10 @@ class Interventions:
     def resume_answer(self, run: Run) -> Run:
         """An answer that waited for a slot goes to the agent now."""
         prompt, run.queued_at, run.queued_prompt = run.queued_prompt, 0.0, ""
-        return self._send_answer(run, prompt) if run.status == "running" else run
+        if run.status != "running":  # it stopped while it waited, so only the cleared mark is kept
+            self.save(run)
+            return run
+        return self._send_answer(run, prompt)
 
     def _send_answer(self, run: Run, prompt: str) -> Run:
         step = run.current
