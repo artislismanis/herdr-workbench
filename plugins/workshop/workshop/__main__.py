@@ -309,6 +309,8 @@ def main(argv: list[str]) -> int:
     engine = Engine(Tools(token, read), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0])
     engine.acts = acts_of(cfg)
     try:
+        if command not in ("doctor", "schedule"):
+            engine.store.all()  # refuses an old run file before any write: docs/reference/run-files.md
         match command:
             case "tick":
                 timed_tick(engine, cfg, root)

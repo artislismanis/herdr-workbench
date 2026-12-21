@@ -1,9 +1,15 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import json
+import os
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from cli_patch import cli_patch
 from fakes import Case
+from workshop import __main__ as cli
 from workshop.__main__ import advance_all, warm_tickets
 from workshop.shell import ToolError
 
@@ -49,6 +55,17 @@ class OldRunFile(Case):
         (self.kept() / "tasks.md").write_text("VERDICT: READY\n", encoding="utf-8")
         advance_all(self.fresh_engine())
         self.assertNotEqual(run.step, self.engine.store.load(run.repo, run.key).step)
+
+    def test_doctor_and_schedule_still_run_beside_an_old_run_file(self):
+        root = self.engine.store.root
+        self.age(self.start(), "parked")
+        config = root / "config.toml"
+        config.write_text(f'[repos.repo]\npath = "{root}"\n', encoding="utf-8")
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config)}), cli_patch("state_root", return_value=root), cli_patch("doctor", return_value=[]), cli_patch("schedule", return_value="off"):
+            for argv, code in ((["doctor"], 0), (["schedule", "off"], 0), (["follow-ups", "skip", "1"], 1)):
+                with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(cli.main(argv), code, err.getvalue())
+                    self.assertEqual("no `state`" in err.getvalue(), code == 1)
 
     def test_the_script_it_names_is_there(self):
         self.assertTrue(SCRIPT.is_file())
