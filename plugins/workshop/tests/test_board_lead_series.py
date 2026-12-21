@@ -53,6 +53,17 @@ class LeadSeries(Keys):
         self.board.follow_up()
         self.assertIn("Store widgets in the existing table? yes Keep the old API? yes", self.card_text())
 
+    def test_the_keep_offer_of_a_series_shows_long_agent_asks_and_answers_in_full(self):
+        first = "Should the warehouse permanently persist historical transformation configuration definitions alongside downstream consumption documentation metadata?"
+        second = "Should the scheduler permanently retain superseded orchestration configuration definitions alongside downstream consumption documentation metadata?"
+        turned = FIRST.replace("Store widgets in the existing table?", "Add a new table?") + SECOND.replace("Keep the old API?", "Remove the old API?")
+        self.led(FIRST.replace("Store widgets in the existing table?", first) + SECOND.replace("Keep the old API?", second), turned)
+        self.answer("yes")
+        self.type_in("yes")
+        self.sent()
+        self.board.follow_up()
+        self.assertIn(f"{first} yes {second} yes", self.card_text())
+
     def test_a_lead_ask_that_matches_adds_no_line(self):
         self.led(FIRST, FIRST)
         self.assertNotIn("Your answer goes to", self.card_text())

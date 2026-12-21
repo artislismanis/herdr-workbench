@@ -52,7 +52,7 @@ NOTE_ROWS = 6
 BRIEF = ("What", "Why", "Background", "Bottom line")
 PROPOSAL_LINES = ("From:", "Into:")  # what workshop adds to a proposal's brief, which its card shows too
 BRIEF_ROWS = 2  # a line that runs longer is cut, as the report above has it in full
-ANSWERS, KEPT = "Your answer goes to: ", "Kept with: "  # never cut: docs/reference/board.md
+ANSWERS, KEPT = "Your answer goes to: ", "Kept with: "  # the answers line is never cut: docs/reference/board.md
 OPTION_ROWS = 3  # an option that isn't picked is cut here, so it can't push the picked one off screen
 CURSOR = "▌"
 CTRL_U, CTRL_W = 21, 23
@@ -1137,7 +1137,7 @@ class Board:
             return fold(self.footer(width), width)
         asking, room = self.asking, max(width - 4, 20)
         typing = self.choice == len(asking.options)
-        context = [part.text for line in asking.context for part in wrapped(line, room)[: None if line.startswith((ANSWERS, KEPT)) else BRIEF_ROWS]]
+        context = [part.text for line in asking.context for part in wrapped(line, room)[: None if asking.command == "keep" or line.startswith(ANSWERS) else BRIEF_ROWS]]
         lines = [rule(cell(asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
         lines += [plain(f" {text}") for text in context]
         lines += [plain()]
