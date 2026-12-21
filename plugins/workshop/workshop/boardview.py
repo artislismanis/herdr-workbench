@@ -1060,9 +1060,9 @@ TICKET_FILES = ("brief.md", "answers.md", "context.md")  # all that sits with th
 RUN_FILES = (  # written mid-run: they sit with the step running at their last write
     "feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "departures.md", "findings.json", "finding-tests.md", "finding-tests.json", "disputed.md", "release.md", "sweep.md",
     "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", CHECKED, "published.md", PLACES, "links.json", "parts.json", "handoffs.json", "settings.local.changed.json",
-    "copilot-replies.json", PR_BODY, "fix-pr.json", "rounds.md", "rounds-earlier.md", "rounds.json", "follow-up.md",
+    "copilot-replies.json", PR_BODY, "fix-pr.json", "follow-up.md",
 )
-NEXT_FILES = ("standards.md", "rubric.md", "glossary.md")  # written as a prompt is built, before its step logs `running`
+NEXT_FILES = ("standards.md", "rubric.md", "glossary.md", "rounds.md", "rounds-earlier.md", "rounds.json")  # written as a prompt is built, before its step logs `running`
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
 
 
