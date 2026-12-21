@@ -119,6 +119,18 @@ class Doctor(unittest.TestCase):
         self.assertIn(LEAD_UNCHECKED, found[-1].note)
         self.assertNotIn(LEAD, repr(found))
 
+    def test_a_failed_read_and_a_failed_push_fail_their_results(self):
+        import subprocess
+
+        def call(argv, cwd=None, token="", stdin=""):
+            if argv[0] == "git":
+                return subprocess.CompletedProcess(argv, 1, "", "denied")
+            return subprocess.CompletedProcess(argv, 1, "HTTP/2.0 404 Not Found\n", "Not Found")
+
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call), mock.patch("workshop.doctor.git_uses_token", return_value=Result("r git uses the Lead token", True)):
+            found = lead_token_checks("r", Path("/r"), LEAD)
+        self.assertEqual([r.ok for r in found], [False, True, False, True])
+
     def test_a_repo_gets_the_lead_checks_only_with_the_token(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()

@@ -587,7 +587,7 @@ def read_token_checks(name: str, path: Path, token: str) -> list[Result]:
     return [token_reads(name, found, token, "read-only "), uses, push_refused(name, path, found, token, uses), token_writes(name, found, token, "read-only ")]
 
 
-LEAD_UNCHECKED = "merge, mark ready, branch update, rerun, filed ticket, reads of issues, check runs and alerts"
+LEAD_UNCHECKED = "merge, mark ready, branch update, rerun, filed ticket, push under .github/workflows, new PR, reply, review, reads of issues, check runs and alerts"
 
 
 def lead_token_checks(name: str, path: Path, token: str) -> list[Result]:
