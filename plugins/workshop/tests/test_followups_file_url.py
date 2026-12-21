@@ -15,6 +15,25 @@ class FileUrl(unittest.TestCase):
     def test_a_windows_home_path_seen_from_wsl_is_private(self) -> None:
         self.assertEqual(followups.private(draft("/mnt/c/Users/bob/x.py:3")), "a path under the home folder")
 
+    def test_a_home_path_behind_a_prefix_is_private(self) -> None:
+        for where in (
+            "vscode-remote://wsl+Ubuntu/home/data/x",
+            "file://wsl.localhost/Ubuntu/home/data/x",
+            "file://localhost/home/bob/x",
+            "-I/home/data/include",
+            "/var/home/bob/x",
+            "/c/Users/bob/x.py",
+            "/cygdrive/c/Users/bob/x",
+            "/mnt/wsl/Users/x",
+            "C:\\Users\\bob\\x.py",
+            "\\\\wsl.localhost\\Ubuntu\\home\\data\\x",
+        ):
+            with self.subTest(where=where):
+                self.assertEqual(followups.private(draft(where)), "a path under the home folder")
+
+    def test_a_relative_path_with_a_users_folder_is_not_private(self) -> None:
+        self.assertEqual(followups.private(draft("web/Users/list.ts")), "")
+
 
 if __name__ == "__main__":
     unittest.main()
