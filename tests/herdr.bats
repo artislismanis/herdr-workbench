@@ -287,3 +287,50 @@ STUB
   [ "$status" -eq 0 ]
   [ "$(readlink "$HOME/.local/bin/win-bridge")" = "$HOME/.config/herdr/bin/win-bridge" ]
 }
+
+@test "no script in bin defines the lookups that herdr-lib.sh holds" {
+  run grep -nE 'herdr="\$\{HERDR_BIN_PATH|^(fail|stop)\(\)|rev-parse --show-toplevel 2>/dev/null|no pull requests found' \
+    "$REPO_ROOT"/bin/hunk-pr-notes "$REPO_ROOT"/bin/hunk-pr-push "$REPO_ROOT"/bin/hunk-review-open \
+    "$REPO_ROOT"/bin/pane-at-end "$REPO_ROOT"/bin/send-to-agent "$REPO_ROOT"/bin/wt-prune "$REPO_ROOT"/bin/wt-remove-current
+  [ "$status" -eq 1 ]
+}
+
+@test "a script that ran a bare herdr now runs the one HERDR_BIN_PATH names" {
+  stub="$BATS_TEST_TMPDIR/stub"
+  mkdir -p "$stub"
+  printf '#!/bin/sh\necho "$*" >>"%s/log"\necho "{\\"result\\":{\\"layout\\":{\\"panes\\":[{\\"pane_id\\":\\"p1\\",\\"rect\\":{\\"x\\":0,\\"y\\":0,\\"width\\":1,\\"height\\":1}}]}}}"\n' "$stub" >"$stub/herdr"
+  chmod +x "$stub/herdr"
+  HERDR_BIN_PATH="$stub/herdr" run "$REPO_ROOT/bin/pane-at-end" --last p1
+  [ "$status" -eq 0 ]
+  [ "$output" = p1 ]
+  grep -q "pane layout" "$stub/log"
+}
+
+@test "a script run through a symlink still finds the lib" {
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere"
+  ln -s "$REPO_ROOT/bin/pane-at-end" "$BATS_TEST_TMPDIR/elsewhere/pane-at-end"
+  run "$BATS_TEST_TMPDIR/elsewhere/pane-at-end"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *usage* ]]
+}
+
+@test "the shared lib of the herdr scripts is installed and removed with them" {
+  install
+  [ -f "$HOME/.config/herdr/bin/herdr-lib.sh" ]
+  "$REPO_ROOT/install.sh" --rollback | bash
+  [ ! -e "$HOME/.config/herdr/bin/herdr-lib.sh" ]
+}
+
+@test "--check fails on an installed tick unit without KillMode=process" {
+  cat >"$BATS_TEST_TMPDIR/bin/systemctl" <<'STUB'
+#!/bin/sh
+exit 0
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
+  install
+  [ "$status" -eq 0 ]
+  grep -qx 'KillMode=process' "$HOME/.config/systemd/user/workshop-tick.service"
+  sed -i '/^KillMode=process$/d' "$HOME/.config/systemd/user/workshop-tick.service"
+  install --check
+  [ "$status" -ne 0 ]
+}

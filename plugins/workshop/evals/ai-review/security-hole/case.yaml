@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: security-hole
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The report sends the change back, because the `logger` call puts an agent's command into a shell line.

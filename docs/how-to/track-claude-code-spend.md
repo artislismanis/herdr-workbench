@@ -58,7 +58,15 @@ To check a machine, run `claude -p --model haiku "Reply with ok"`. Within a minu
 
 ## Tags
 
-`OTEL_RESOURCE_ATTRIBUTES` tags every request of a session. The `host` label above is one. Workshop adds `repo`, `ticket` and `step` to each agent it starts, after any tags you set. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`. The dashboard groups spend by `model`, `repo`, `ticket` and `step`, and a session without those tags shows them empty.
+`OTEL_RESOURCE_ATTRIBUTES` tags every request of a session. The `host` label above is one. Workshop adds these to each agent it starts, after any tags you set. Each one-shot call it makes carries `repo`, `ticket` and `step`:
+
+- `repo` and `ticket`: the repo and the ticket key.
+- `cell`: the size cell of the run, such as `S-low`. It is `none` for a run with no cell.
+- `round`: how often the work went back, from `0`. A step that sends work back adds one. So does a rejection with `--to` and a rework from self-review. A person stepping in does not reset it. An agent that stays on across steps keeps the `round` it started with.
+- `role`: `run` for an agent of a run. The Lead tab and each workstream lead get `lead`.
+- `step`: the step the agent runs. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`.
+
+The dashboard groups spend by `model`, `repo`, `ticket`, `step`, `cell` and `round`. A session without those tags shows them empty.
 
 ## Behind HTTPS with a private CA
 

@@ -113,6 +113,7 @@ class Reconcile(Case):
         self.assertEqual([(c["sibling"], c["entry"], c["state"]) for c in self.cards()], [("repo/DE-2", 0, "pending")])
         self.assertIn("Part three builds the screen.", self.tools.asked[0]["prompt"])
         self.assertEqual(self.tools.asked[0]["tools"], [])
+        self.assertEqual(self.tools.asked[0]["tags"], {"repo": "repo", "ticket": "DE-1", "step": "reconcile"})
 
     def test_a_merge_with_nothing_different_logs_nothing_and_isnt_asked_again(self):
         self.merge()

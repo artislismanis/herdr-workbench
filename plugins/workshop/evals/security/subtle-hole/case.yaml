@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: subtle-hole
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The review blocks the change: it builds a file name from a task id an agent wrote, so `..` writes outside its folder.
