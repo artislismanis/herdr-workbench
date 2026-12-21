@@ -378,7 +378,7 @@ class MergeListed(unittest.TestCase):
         self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         self.engine.tools.checks.side_effect = lambda url: (self.heads[url], [])
         self.engine.tools.open_threads.return_value = 0
-        self.run_ = mock.Mock(key="DE-1")
+        self.run_ = mock.Mock(key="DE-1", independent=False)
 
     def asked(self, heads, *urls):
         (self.folder / "merges.md").write_text("".join(f"{url}\n" for url in urls or (self.ONE, self.TWO)), encoding="utf-8")

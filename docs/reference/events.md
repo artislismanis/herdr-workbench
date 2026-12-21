@@ -290,6 +290,34 @@ You retried a run parked over changed hooks, which accepts them for that run. Si
 |---|---|---|---|
 | `hooks` | always |  | a fingerprint of each one accepted |
 
+## `independent_reply`
+
+A reply run started on a PR, with a blocking finding of its independent review as its brief. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the PR's URL |
+| `findings` | always |  | the ids of the findings it was given |
+
+## `independent_review`
+
+A fresh review of a delivery's draft PR started, which reads its ticket and diff alone. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `delivery` | always |  | the key of the run that built the PR |
+| `pr` | always |  | the PR's URL |
+
+## `independent_verdict`
+
+An independent review ended. A clean one was offered for merge at the commit it read. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `verdict` | always |  | `PASS` or `CHANGES_NEEDED` |
+| `blocking` | always |  | the ids of its blocking findings |
+| `head` | always |  | the commit it read |
+
 ## `intervened`
 
 You did something to a run, logged before the event for what came of it. Since 2026-11-29.

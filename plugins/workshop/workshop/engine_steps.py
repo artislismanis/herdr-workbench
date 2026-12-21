@@ -10,7 +10,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, rules, workstreams
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
+from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import TRUST, ToolError, Unanswered, on_screen
@@ -148,7 +148,7 @@ class Steps:
             except PipelineError:  # the run parks on it when it's sent
                 return False
 
-        return any(s.get("skills") for s in ours) or any((work / ".claude" / folder).is_dir() for folder in ("skills", "commands")) or workflow_source(repo, run.repo) is not None or any(map(opens_with_skill, dict.fromkeys(names)))
+        return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names)))
 
     def _write_brief(self, run: Run) -> None:
         source = self.source_for(run)
@@ -557,6 +557,7 @@ class Steps:
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
         run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
+        run.loops.pop(f"{step['id']}^", None)  # and a missing verdict line is asked for once more
         if step["id"] == hidden.STEP and (earlier := self.store.files(run) / hidden.FOLDER).exists():
             shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
         if _sorts_findings(step):
@@ -768,6 +769,11 @@ class Steps:
                 return
             self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's {self._verdict_rule(step)}. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
+        if self._verdict_missing(run, step) and not run.loops.get(f"{step['id']}^"):
+            run.loops[f"{step['id']}^"] = 1
+            run.started_at = self.clock()
+            self.tools.prompt(run.step_agent or run.agent, f"`{self._report(run, step)}` has no valid verdict line. Add only its last line, `VERDICT:` and one of {', '.join(f'`{v}`' for v in step['verdict'])}, and change nothing else.")
+            return
         wrong, told, _ = self._left_problems(run, step)
         if wrong and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1
@@ -778,8 +784,16 @@ class Steps:
         run.phase = ""
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
-        if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
+        if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
+
+    def _verdict_missing(self, run: Run, step: dict[str, Any]) -> bool:
+        """A report whose last verdict line is absent or not one the step allows. A step with rows that decide has no line to ask for."""
+        report = self._report(run, step)
+        if not step.get("verdict") or step["id"] == app_evidence.STEP or not report.exists():
+            return False
+        found = verdicts(report.read_text(encoding="utf-8"))
+        return not found or found[-1] not in step["verdict"]
 
     def _record_heads(self, run: Run) -> None:
         """Here, as the board only reads. One that can't be read is left empty, and your go asks again."""
