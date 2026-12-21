@@ -18,13 +18,13 @@ from .backlog import SNAPSHOT
 from .boardlog import Record
 from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
-from .lead import left, question, suggestion
+from .lead import left, question, seen_of, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .engine_base import MERGES, MERGING, listed_prs, merge_heads
 from .pipeline import RISKS
 from .where import WHERE
 from .prs import FAILING
-from .card import parse, shaped
+from .card import Card, parse, shaped
 from .review import decisions
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
@@ -79,6 +79,9 @@ CHOOSE_REPO = "choose-repo"  # stays on the board: its answer leads to the next 
 CHOOSE_SIZE = "choose-size"  # so does this one, as the risk is asked next
 SNOOZE_NOW = "snooze"  # kept on the board: it only writes a file
 CHOOSE_STEP = "choose-step"  # and this one, asked after your change at a gate, which it then sends
+SEND_BACK = "send-back"  # a stop's card opens the card of steps, as drop it opens its own
+CHOOSE_BACK = "choose-back"  # which step the card of steps picked, sent as `retry --to`
+DROP_IT = "drop-it"
 RENEWED = ("re-review", "new commits")
 ENTERS = (10, 13, curses.KEY_ENTER)
 BACKSPACES = (8, 127, curses.KEY_BACKSPACE)
@@ -464,7 +467,7 @@ class Board:
             if key == ANSWER:
                 self.begin_series(run)
             else:
-                self.begin_note(Ask(named(run), f"Drop {run.key}?", (), (("Drop it", "drop", ""),), "Drop it, and say why", "drop"))
+                self.begin_note(self.drop_ask(run))
             return True
         if key == AI_REVIEW and (pr := self.fixable(lines)):
             self.send("fix-ci", pr)
@@ -680,6 +683,9 @@ class Board:
             return {}
         return {ANSWER: "a answer", DROP: "d drop"}
 
+    def drop_ask(self, run: Run) -> Ask:
+        return Ask(named(run), f"Drop {run.key}?", (), (("Drop it", "drop", ""),), "Drop it, and say why", "drop")
+
     def answers(self, run: Run) -> list[Ask]:
         """Each card can also open a talk about it, for when one answer isn't enough."""
         talk = (("Talk it through with Claude first", TALK, ""),)
@@ -699,10 +705,36 @@ class Board:
         if not said:
             overview, said = decisions(report)
         fits = [f"Overview: {overview}"] * bool(overview) + [*self.listed_heads(run)]
+        if not said and not (run.current or {}).get("proposals") and not question(run):
+            return [self.stop_card(run, fits, options, typed, command)]
         if not said:
             return [Ask(named(run), run.reason.splitlines()[0], (*fits, *self.plain_lines(report)), tuple(options), typed, command)]
         added = [line for line in report.splitlines() if line.startswith(PROPOSAL_LINES)] if (run.current or {}).get("proposals") else []
         return [Ask(named(run), said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
+
+    def stop_card(self, run: Run, fits: list[str], options: list[tuple[str, str, str]], typed: str, command: str) -> Ask:
+        """A stop workshop makes itself, as a card. The recommendation is the first option `Engine.choices` gives, and drop it comes last. A stop whose only option is to run it again also offers a send back."""
+        step = (run.current or {}).get("id", "")
+        reasons = [line for line in run.reason.splitlines() if line.strip()] or [f"{run.key} stopped at {step}."]
+        why = [f"Why now: {line}" for line in reasons[1:3]] or [f"Why now: It waits for you at {step}."]
+        if reading := suggestion(self.engine, run):
+            why = [*why[:2], f"Why now: The lead agent: {reading}"]
+        if options == [("Run it again", "retry", "")]:
+            options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if self.engine.targets(run) else [])]
+        mine = [(f"{label} (recommended)" if n == 0 else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
+        return Ask(named(run), reasons[0], (*fits, *why), (*mine, ("Drop it", DROP_IT, "")), typed, command, recommended=bool(options))
+
+    def back_ask(self, run: Run) -> Ask:
+        return Ask(named(run), "Send it back to which step?", ("Why now: It runs again from the step you pick.",), tuple((step, CHOOSE_BACK, step) for step in self.engine.targets(run)), "", CHOOSE_BACK)
+
+    def lead_cards(self, run: Run, found: list[Card]) -> list[Card]:
+        """The lead agent's sharper card for the question, or none where it breaks a limit, or gives other cards, option numbers or recommendation than the agent did."""
+        seen = seen_of(self.store.files(run))
+        if seen.get("question") != run.reason or seen.get("answer") or not seen.get("card"):
+            return []
+        _, mine, problems = parse(seen["card"])
+        same = len(mine) == len(found) and all(sorted(n for n, _ in a.options) == sorted(n for n, _ in b.options) and a.picked() == b.picked() for a, b in zip(mine, found))
+        return [] if problems or not same else mine
 
     def card_asks(self, run: Run, source: str, report: str, options: list[tuple[str, str, str]], typed: str, command: str) -> list[Ask]:
         """One card per decision. The agent's options come first with its recommendation picked, then the stop's own. A card that doesn't parse says so and leaves the report to read."""
@@ -710,23 +742,25 @@ class Board:
         overview, found, problems = parse(source, words=agent)
         fits = [f"Overview: {overview}"] * bool(overview) + [*self.listed_heads(run)]
         if problems:
-            question = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
-            return [Ask(named(run), question, (*fits, "The card didn't parse, so read the full report above." if report else "The card didn't parse."), tuple(options), typed, command)]
-        asks = []
+            title = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
+            return [Ask(named(run), title, (*fits, "The card didn't parse, so read the full report above." if report else "The card didn't parse."), tuple(options), typed, command)]
+        asks, lead = [], self.lead_cards(run, found) if agent and question(run) else []
         for n, card in enumerate(found, 1):
             first = card.picked()
-            order = sorted(card.options, key=lambda one: one[0] != first)
-            lines = [f"Why now: {line}" for line in card.why_now]
+            shown = lead[n - 1] if lead else card
+            sent = dict(card.options)
+            order = sorted(shown.options, key=lambda one: one[0] != first)
+            lines = [f"Why now: {line}" for line in shown.why_now]
             if agent:
-                mine = tuple((f"{words}" + (f" (recommended: {card.reason()})" if number == first else ""), command, words) for number, words in order)
+                mine = tuple((f"{words}" + (f" (recommended: {shown.reason()})" if number == first else ""), command, sent[number]) for number, words in order)
             else:
                 mine, lines = (), [*lines, *(f"Option {number}: {words}" for number, words in card.options), f"Recommendation: {card.recommendation}"]
-            question = card.ask if len(found) == 1 else f"{n} of {len(found)}: {card.ask}"
+            title = shown.ask if len(found) == 1 else f"{n} of {len(found)}: {shown.ask}"
             if len(found) == 1:
-                asks.append(Ask(named(run), question, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first)))
+                asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first)))
             else:
                 agree = (("Agree", *options[0][1:]),) if options else ()
-                asks.append(Ask(named(run), question, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first)))
+                asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first)))
         return asks
 
     def plain_lines(self, report: str) -> tuple[str, ...]:
@@ -870,6 +904,10 @@ class Board:
                 self.asking = None
                 self.snooze(self.snoozing, words)
                 return
+            if command in (SEND_BACK, DROP_IT) and (run := next((r for r in self.runs if named(r) == asking.key), None)):  # each opens a card of its own
+                self.log_answer(asking, typing, command)
+                self.begin_note(self.back_ask(run) if command == SEND_BACK else self.drop_ask(run))
+                return
             if command == TALK:  # the run stays stopped, and its card is here when you come back
                 self.log_answer(asking, typing, command)
                 self.asking, self.series = None, False
@@ -893,7 +931,9 @@ class Board:
                     command, words = (asking.command, "\n".join(notes)) if notes else (command, "")
                 run = next((r for r in self.runs if named(r) == asking.key), None)
                 flags = asking.flags
-                if command == CHOOSE_STEP:  # the options' words are the step, empty for the gate's own
+                if command == CHOOSE_BACK:
+                    command, flags, words = "retry", ("--to", words), ""
+                elif command == CHOOSE_STEP:  # the options' words are the step, empty for the gate's own
                     command, words, flags = "reject", asking.flags[0], ("--to", words) if words else ()
                 elif command == "reject" and (typing or self.series) and run and (card := self.step_ask(run, words)):
                     self.series = False

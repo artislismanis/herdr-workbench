@@ -148,7 +148,7 @@ class Keys(unittest.TestCase):
         self.assertIn("$23.10 of $20.00 budget", text.replace("It has spent $23.10 of its $20.00 budget", ""))
         self.board.engine.budget_for.return_value = 20
         [card] = self.board.cards(found)
-        self.assertEqual((card.question, card.context, card.options[0]), (found.reason, (), ("Carry on, with another $20.00", "pass", "")))
+        self.assertEqual((card.question, card.context, card.options[0]), (found.reason, ("Why now: It waits for you at plan.",), ("Carry on, with another $20.00 (recommended)", "pass", "")))
         self.assertEqual(self.board.stop_report(found), ("", ""))
 
     def notified(self, key, at):
@@ -472,7 +472,7 @@ class Keys(unittest.TestCase):
 
     def test_a_very_long_note_stops_growing_and_follows_the_cursor(self):
         shown = self.noted("word " * 200)
-        self.assertLessEqual(len(shown), NOTE_ROWS + 8)
+        self.assertLessEqual(len(shown), NOTE_ROWS + 10)
         self.assertIn("▌", "".join(shown))
         for _ in range(900):
             self.board.press(curses.KEY_LEFT)
@@ -480,7 +480,7 @@ class Keys(unittest.TestCase):
 
     def test_a_note_keeps_the_report_in_view(self):
         self.noted("short")
-        self.assertLess(len(self.board.note(100)), NOTE_ROWS + 3)
+        self.assertLess(len(self.board.note(100)), NOTE_ROWS + 5)
 
     def test_the_cursor_moves_and_typing_goes_there(self):
         self.noted("helo")
@@ -1334,7 +1334,7 @@ class Keys(unittest.TestCase):
         self.board.press(ord("a"))
         text = joined(self.board.note(100))
         self.assertNotIn("step", text)
-        self.assertIn("full report is above", text)
+        self.assertIn("Are these the right tasks?", text)
 
     MANY = "## Decision\n\nOverview: Two calls before building\n\nAsk: Call it --whisper?\nWhy now: The name shows in help.\nOption 1: Call it --whisper. Short.\nRecommendation: 1, as it is short.\nAsk: Add -w?\nWhy now: A short form is common.\nOption 1: Add -w. Quick to type.\nRecommendation: 1, as it is quick.\n\n## Tasks\n\nLong.\n"
 
@@ -1451,11 +1451,11 @@ class Keys(unittest.TestCase):
     def test_up_and_down_choose_and_typing_chooses_your_own_words(self):
         self.at_gate()
         self.board.press(ord("a"))
-        self.board.press(curses.KEY_DOWN)
-        self.board.press(curses.KEY_DOWN)
+        for _ in range(3):
+            self.board.press(curses.KEY_DOWN)
         self.assertIn("› Say what to change", joined(self.board.note(100)))
-        self.board.press(curses.KEY_UP)
-        self.board.press(curses.KEY_UP)
+        for _ in range(3):
+            self.board.press(curses.KEY_UP)
         self.assertIn("› Start building", joined(self.board.note(100)))
         self.type_in("rename it")
         self.assertIn("› Say what to change", joined(self.board.note(100)))
@@ -1463,8 +1463,8 @@ class Keys(unittest.TestCase):
     def test_your_own_words_need_words(self):
         self.at_gate()
         self.board.press(ord("a"))
-        self.board.press(curses.KEY_DOWN)
-        self.board.press(curses.KEY_DOWN)
+        for _ in range(3):
+            self.board.press(curses.KEY_DOWN)
         self.board.press(10)
         self.assertIsNotNone(self.board.asking)
 
