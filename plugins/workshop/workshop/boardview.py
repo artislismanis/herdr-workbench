@@ -1,6 +1,5 @@
 """What the board shows, as plain data. Nothing here touches curses, so tests read it directly."""
 
-import os
 import re
 import textwrap
 import time
@@ -9,12 +8,13 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import groupby, zip_longest
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
 from .engine import FAILED_CHECKS
-from .engine_base import MERGE_HEADS, MERGES, SELF_REVIEW_FILES, hidden_notes
+from .engine_base import CHECKED, MERGE_HEADS, MERGES, PLACES, PR_BODY, SELF_REVIEW_FILES, hidden_notes
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
@@ -1057,7 +1057,12 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
 
 STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security", "evidence.md": "proof"}  # written by or for that step, beside its report
 TICKET_FILES = ("brief.md", "answers.md", "context.md")  # all that sits with the ticket: the start and what people added
-RUN_FILES = ("feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "departures.md", "standards.md", "premise-implement.md", "findings.json", "finding-tests.md", "disputed.md", "release.md", "sweep.md", "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", "rubric.md")  # written mid-run: they sit with the step running at their last write
+RUN_FILES = (  # written mid-run: they sit with the step running at their last write
+    "feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "departures.md", "findings.json", "finding-tests.md", "finding-tests.json", "disputed.md", "release.md", "sweep.md",
+    "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", CHECKED, "published.md", PLACES, "links.json", "parts.json", "handoffs.json", "settings.local.changed.json",
+    "copilot-replies.json", PR_BODY, "fix-pr.json", "rounds.md", "rounds-earlier.md", "rounds.json", "follow-up.md",
+)
+NEXT_FILES = ("standards.md", "rubric.md", "glossary.md")  # written as a prompt is built, before its step logs `running`
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
 
 
@@ -1074,19 +1079,26 @@ def home_step(path: str, run: Run, events: list[dict[str, Any]]) -> int | None:
         running = next((e["step"] for e in reversed(events[:at]) if e["type"] == "step" and e.get("state") == "running"), None) if at >= 0 else None
         found = [i for i, step in enumerate(steps) if step["id"] == running]
         return found[-1] if found else min(run.step, len(steps) - 1) if steps else None
-    if name in RUN_FILES and steps:
-        return running_at(path, run, events)
+    early = name in NEXT_FILES or name.startswith("held-")
+    if steps and (early or name in RUN_FILES or name.startswith("premise")):
+        return running_at(Path(path).parent, name, run, events, early)
     return None
 
 
-def running_at(path: str, run: Run, events: list[dict[str, Any]]) -> int:
-    """The step running when a file was last written, or the current one where its time or that step is unknown."""
+def running_at(folder: Path, name: str, run: Run, events: list[dict[str, Any]], early: bool) -> int:
+    """The step running when any round of a file was last written, or the next to start for one written `early`. The current step where that's unknown."""
     try:
-        written = os.stat(path).st_mtime
+        written = max((path.stat().st_mtime for path in folder.glob("*") if latest_name(path.name) == name), default=None)
     except OSError:
         written = None
     steps = run.pipeline["steps"]
-    running = next((e["step"] for e in reversed(events) if written is not None and e["type"] == "step" and e.get("state") == "running" and stamp(e["at"]) <= written), None)
+    starts = [(stamp(e["at"]), e["step"]) for e in events if e["type"] == "step" and e.get("state") == "running"]
+    if written is None:
+        running = None
+    elif early:
+        running = next((step for at, step in starts if at >= int(written)), None)  # events hold whole seconds
+    else:
+        running = next((step for at, step in reversed(starts) if at <= written), None)
     found = [i for i, step in enumerate(steps) if step["id"] == running]
     return found[-1] if found else min(run.step, len(steps) - 1)
 

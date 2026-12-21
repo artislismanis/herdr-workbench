@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import curses
 import json
+import os
 import re
 import shlex
 import sys
@@ -814,6 +815,19 @@ class PRs(unittest.TestCase):
             ticket = lines[:next(i for i, text in enumerate(lines) if "● tasks" in text)]
             self.assertEqual([text for text in ticket if ".md" in text or ".json" in text and "brief" not in text], [text for text in ticket if "brief.md" in text])
             self.assertTrue(any("evidence.md" in text for text in lines))
+
+    def test_the_write_time_picks_the_step(self):
+        ran = run("7", "done")
+        ran.pipeline = {"name": "ticket", "steps": [{"id": step, "kind": "agent"} for step in ("tasks", "implement", "ci")]}
+        ran.step = 2
+        events = [event("step", step=step, state="running", at=f"2026-10-31T12:3{n}:00Z") for n, step in enumerate(("tasks", "implement", "ci"))]
+        start = datetime(2026, 10, 31, 12, 30, tzinfo=UTC).timestamp()
+        with tempfile.TemporaryDirectory() as folder:
+            for name, after, step in (("departures.md", 30, 0), ("disputed.md", 90, 1), ("standards.md", 30, 1), ("rubric.md", 60.5, 1), ("held-ci.md", 500, 2)):
+                path = Path(folder) / name
+                path.write_text("x")
+                os.utime(path, (start + after, start + after))
+                self.assertEqual(step, home_step(str(path), ran, events), name)
 
     def test_a_file_nothing_can_place_goes_under_other_last(self):
         lines = self.delivered("invented.md")
