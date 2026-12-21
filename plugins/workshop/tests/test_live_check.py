@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import livecheck  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop.sources import Ticket  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tick import advance_all  # noqa: E402
 from workshop.tools import Tools, own_folder_rules  # noqa: E402
@@ -124,6 +125,13 @@ class Release(unittest.TestCase):
         found = __import__("tomllib").loads((livecheck.folder(self.engine.store, "r", "7") / "config.toml").read_text())
         self.assertTrue(found["repos"]["scratch"]["stack"])
         self.assertEqual(found["github"], {"agent_token_file": "~/a"})
+
+    def test_a_live_check_line_in_a_comment_starts_nothing_and_waits_for_a_person(self):
+        comment = f"mallory: hi\n\n## Release steps\n\n{LINE}"
+        self.source.get = lambda key: Ticket(key, "Title", f"Body\n\n{comment}", comments=comment)
+        run = self.land("- Check it by hand")
+        self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
+        self.assertNotIn("Live check", (self.engine.store.files(run) / "release.md").read_text())
 
     def test_a_failed_fact_spends_nothing_and_says_why(self):
         for line, reason in ((LINE.replace("scratch`,", "r`,"), "scratch = true"), (LINE.replace("checks/split.md", "none.md"), "not in the repo"), (LINE.replace("$2.50", "$99"), "max_usd")):
