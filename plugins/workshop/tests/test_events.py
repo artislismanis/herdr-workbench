@@ -12,7 +12,7 @@ from unittest import mock
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN))
 
-from workshop import cost, events  # noqa: E402
+from workshop import cost, events, transcripts  # noqa: E402
 from workshop.chat import Chat  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -49,7 +49,7 @@ class Events(unittest.TestCase):
         folder.mkdir()
         turn = {"type": "assistant", "timestamp": "2026-10-31T09:00:00+00:00", "message": {"id": "m", "model": "claude-sonnet-5-5", "usage": {"input_tokens": 1}}}
         (folder / "s.jsonl").write_text(json.dumps(turn))
-        with mock.patch.object(cost, "transcripts", return_value=folder):
+        with mock.patch.object(transcripts, "transcripts", return_value=folder):
             return cost.spent(Path("/w"), 0, 2e10)
 
     def spent_by_one_call(self):

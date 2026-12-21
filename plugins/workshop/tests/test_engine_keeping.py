@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import answers, cost, lead, merging, rules, tick, workstreams  # noqa: E402
+from workshop import answers, lead, merging, rules, tick, transcripts, workstreams  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
@@ -1366,9 +1366,9 @@ class RetryRules(Case):
         folder.mkdir()
         refused = {"type": "assistant", "timestamp": datetime.fromtimestamp(self.now + 5, UTC).isoformat(), "message": {"content": [{"type": "text", "text": "You've hit your limit."}]}, "error": "rate_limit", "isApiErrorMessage": True, "apiError": "usage_limit_reached", "apiErrorStatus": 429, "apiErrorParams": {"rate_limit_info": {"rateLimitType": "overage", "resetsAt": self.now + 3600}}}
         (folder / "s.jsonl").write_text(json.dumps(refused), encoding="utf-8")
-        self.tools.cut_off = cost.cut_off  # the real reads, over that transcript
-        self.tools.api_error = cost.api_error
-        with mock.patch("workshop.cost.transcripts", lambda work: folder):
+        self.tools.cut_off = transcripts.cut_off  # the real reads, over that transcript
+        self.tools.api_error = transcripts.api_error
+        with mock.patch("workshop.transcripts.transcripts", lambda work: folder):
             self.parks(self.ends_turn(self.start()), "ended on an API error: You've hit your limit.")
         self.assertEqual(self.ruled(), [])
 

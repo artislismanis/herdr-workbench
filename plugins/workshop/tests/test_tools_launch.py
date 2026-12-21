@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from workshop import cost  # noqa: E402
+from workshop import transcripts  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
 from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, token_env  # noqa: E402
 
@@ -114,7 +114,7 @@ class HiddenTests(unittest.TestCase):
 class Saw(unittest.TestCase):
     def test_text_is_found_in_a_session_or_its_subagents_since_then(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": tempfile.mkdtemp()}):
-            below = cost.transcripts(WORK) / "s" / "subagents"
+            below = transcripts.transcripts(WORK) / "s" / "subagents"
             below.mkdir(parents=True)
             (below / "a.jsonl").write_text('{"content": "c4n4ry"}\n')
             self.assertTrue(Tools().saw(WORK, 0, "c4n4ry"))
