@@ -1,3 +1,5 @@
+import isolation  # noqa: F401
+
 import json
 import tempfile
 import unittest
