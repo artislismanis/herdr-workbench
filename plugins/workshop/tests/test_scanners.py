@@ -91,6 +91,18 @@ class Scan(StandIns):
         with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
             self.assertIn("`gitleaks` found nothing", scanners.scan(self.work, names))
 
+    def test_no_comment_or_config_in_the_change_can_steer_a_scanner(self):
+        for tool in ("gitleaks", "uvx"):
+            self.stand_in(tool, f'#!/bin/sh\necho "$*" >> "{self.root}/given"\nwhile [ $# -gt 0 ]; do [ "$1" = --config ] && cat "$2" >> "{self.root}/config"; shift; done\necho "[]"\n')
+        scanners.scan(self.work, [self.write("tool", "#!/usr/bin/env python3\n"), self.write(".github/workflows/w.yml", "on: push\n")])
+        gitleaks, zizmor, ruff = (self.root / "given").read_text().splitlines()
+        self.assertIn("--ignore-gitleaks-allow", gitleaks.split())
+        self.assertEqual((self.root / "config").read_text(), "[extend]\nuseDefault = true\n")
+        self.assertIn("--no-config", zizmor.split()[3:])
+        for flag in ("--isolated", "--ignore-noqa", "--ignore S101"):
+            self.assertIn(f" {flag} ", ruff)
+        self.assertTrue(ruff.endswith(" -- tree/tool"), ruff)
+
     def test_a_link_out_of_the_worktree_is_not_read(self):
         (self.root / "mine").write_text(SECRET)
         (self.work / "link").symlink_to(self.root / "mine")

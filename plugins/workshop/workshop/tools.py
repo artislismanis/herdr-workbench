@@ -1765,7 +1765,7 @@ class Tools:
     def scan(self, work: Path, since: str) -> str:
         """What the scanners find in the files changed since, uncommitted and new ones included."""
         try:
-            changed = _names(work, "diff", "--name-only", "--no-renames", "--diff-filter=d", since, self.snapshot(work), "--")
+            changed = _names(work, "diff", "--name-only", "--no-renames", "--diff-filter=d", since, self.proof_snapshot(work), "--")
         except (ToolError, OSError):
             return "- Every scanner skipped, so nothing is known: git couldn't list the changed files"
         return scanners.scan(work, changed)

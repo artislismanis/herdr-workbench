@@ -64,6 +64,10 @@ SCANNERS = (
 )
 
 
+def _safe(name: str) -> str:
+    return "".join(c if c.isprintable() and c != "`" else "?" for c in name)  # an agent chose the name, and it goes in a report
+
+
 def _copy(work: Path, tree: Path, names: list[str]) -> dict[str, str]:
     """Copies the changed files out of the worktree, so scanners leave nothing in it. Gives each copy's path, and the name it has in the change."""
     copies = {}
@@ -89,14 +93,19 @@ def _one(scanner: Scanner, tree: Path, config: Path, copies: dict[str, str], env
         files = [f"{tree.name}/{copy}" for copy in copies if scanner.takes(tree / copy)]
         if not files:
             return f"- `{scanner.name}` had no changed file to check"
-        more = files if scanner.each_file else ["--config", str(config), tree.name]
         found = []
+        if scanner.each_file:  # ruff passes over a file that isn't UTF-8, with exit 0
+            unread = [path for path in files if (data := (beside / path).read_bytes()).decode(errors="ignore").encode() != data]
+            found = [f"- `{scanner.name}` skipped `{_safe(copies[os.path.relpath(beside / path, tree)])}`, so nothing is known of it: it isn't UTF-8" for path in unread]
+            files = [path for path in files if path not in unread]
+            if not files:
+                return "\n".join(sorted(found))
+        more = files if scanner.each_file else ["--config", str(config), tree.name]
         for path, line, rule in scanner.read(json.loads(run(*scanner.argv, *more, cwd=beside, env=env, timeout=SECONDS))):
             name = copies[os.path.relpath(os.path.realpath(beside / path), os.path.realpath(tree))]
             if not re.fullmatch(r"[\w.-]{1,80}", rule):
                 raise ValueError("odd rule name")
-            safe = "".join(c if c.isprintable() and c != "`" else "?" for c in name)  # an agent chose the name, and it goes in a report
-            found.append(f"- `{scanner.name}` `{rule}`: `{safe}:{int(line)}`")
+            found.append(f"- `{scanner.name}` `{rule}`: `{_safe(name)}:{int(line)}`")
     except (ToolError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):  # its words aren't passed on, as they can quote a file
         return f"- `{scanner.name}` skipped, so nothing is known: it failed, ran past {SECONDS} seconds or printed what workshop can't read"
     return "\n".join(sorted(set(found))) or f"- `{scanner.name}` found nothing"

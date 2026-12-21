@@ -55,7 +55,7 @@ Before the agent starts, workshop runs three scanners over copies of the changed
 
 `zizmor` and `ruff` run through `uvx` at fixed versions. The agent reads the list in `scanners.md` in the folder of the run. `security.md` ends with the same list.
 
-Each finding is a rule and a place, never the text found. The list also says where a scanner found nothing or had no file to check. A scanner that is missing, fails or runs too long counts as skipped.
+Each finding is a rule and a place, never the text found. The list also says where a scanner found nothing or had no file to check. A scanner that is missing, fails or runs too long counts as skipped. So does a file for `zizmor` or `ruff` that isn't UTF-8.
 
 An ignore comment or a config file in your repo can't hide a finding. A scan can't see a secret that was added and then removed. Workshop has [its own check on commits](safety.md#safety) for some kinds of secret.
 
