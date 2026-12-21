@@ -241,7 +241,7 @@ class Ages(unittest.TestCase):
         for lines in (deliveries([stopped], events, lambda r: "", WIDE, start + 5 * 3600), now_view([stopped], [], lambda pr: None, lambda r: "", [], events, start + 5 * 3600, WIDE)):
             self.assertIn("5h", next(line for line in lines if line.run).text)
         self.assertEqual(waiting([stopped], [], lambda r: False, events)[0].since, self.stamp(start))
-        self.assertEqual([line.text.split()[-1] for line in recent(events, 5)], ["held"])
+        self.assertEqual([line.text.split(maxsplit=4)[-1] for line in recent(events, 5)], ["held, other"])
 
     def test_a_run_waiting_on_reviewers_names_you_as_its_author(self):
         line = next(line for line in deliveries([run(state="done", pr="u", opened=True)], [], lambda r: "", WIDE) if line.run)
