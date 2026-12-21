@@ -1375,12 +1375,13 @@ class Tools:
     def _clear_offer(self, name: str) -> None:
         """Closes the offer to teach auto mode, or its dialog, that Claude Code can put over an idle agent. The Enter that ends a prompt would pick `1. Yes` on it and drop the text. Keys go only to an agent that shows one of them."""
         for _ in range(2):
-            shown = on_screen(self._agent_screen(name))
-            if shown not in (AUTO_MODE, AUTO_MODE_OFFER):
+            if on_screen(self._agent_screen(name)) not in (AUTO_MODE, AUTO_MODE_OFFER):
                 return
             run("herdr", "agent", "send-keys", name, "esc")
             time.sleep(1)
-        raise ToolError(f"{name} still shows {shown} after esc")
+        shown = on_screen(self._agent_screen(name))
+        if shown in (AUTO_MODE, AUTO_MODE_OFFER):
+            raise ToolError(f"{name} still shows {shown} after esc")
 
     def _agent_screen(self, name: str) -> str:
         done = herdr_run(["herdr", "agent", "read", name, "--source", "visible", "--lines", "14"], capture_output=True, text=True)
