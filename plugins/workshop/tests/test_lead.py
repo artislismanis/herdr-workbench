@@ -192,6 +192,18 @@ class LeadOnTheLimit(Lead):
         self.assertEqual((len(self.calls), run.status), (1, "running"))
         self.assertEqual(self.tagged, [{"repo": run.repo, "ticket": run.key, "step": step}])
 
+    def test_with_resume_in_act_it_skips_a_stop_that_resume_takes(self):
+        for acts, calls in (({"resume"}, 0), (set(), 1)):
+            with self.subTest(acts=acts):
+                self.setUp()
+                self.tools.claude, self.reply = self.claude, {"retry": False, "note": "", "why": "Gone."}
+                self.engine.acts = frozenset(acts)
+                self.tools.resets = self.RESET  # the transcript says the limit cut it off
+                run = self.park_gone(self.start())
+                for self.now in (1000.0, self.RESET + RETRY_AFTER):
+                    lead.look_stopped(self.engine, run, {})
+                self.assertEqual(len(self.calls), calls)
+
     def test_a_question_it_could_not_look_at_waits_for_the_reset(self):
         self.tools.claude = self.claude
         run = self.asking()

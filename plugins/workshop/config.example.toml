@@ -240,6 +240,16 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # name = "Lead"               # the name of the session in the Lead tab, which your other Claude sessions message it by
 # mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
 # allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
+# act = ["fix", "merge", "resume"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. Default none
+
+# ── Live checks ──────────────────────────────────────────────────────────────────────────────────
+# A release step of the form: - Live check: `<recipe>` on `<repo>`, $<budget>, with `stack = true`
+# runs on a scratch repo once its PR is in prod. docs/how-to/deploy.md says how to write one.
+# [repos.scratch]
+# path = "~/src/scratch"
+# scratch = true              # the only repos a live check may run on. Keep real work out of it
+# [live_check]
+# max_usd = 10                # the most a live check may ask for. Its spend counts against no other limit
 
 # [agents]
 # allow = ["gh api"]   # deny rules every run's agents may skip, by phrase. Restart an agent to pick it up

@@ -221,6 +221,7 @@ class FindingTests(Case):
     def test_passing_the_review_by_hand_forgets_its_tests(self):
         run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 0)
         run = self.finish_agent(run, run.step_agent, "ai-review", "no verdict")
+        run = self.finish_agent(run, run.step_agent, "ai-review", "no verdict")  # the ask for one came first
         self.assertEqual((run.status, run.current["id"]), ("parked", "ai-review"))
         self.engine.accept(run)
         self.assertFalse((self.kept() / "finding-tests.json").exists())

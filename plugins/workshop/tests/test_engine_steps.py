@@ -13,12 +13,13 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost, lead, rules  # noqa: E402
+from workshop import lead, rules, tick, transcripts  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, MarkdownSource  # noqa: E402
 from workshop.store import FOCUS, Store  # noqa: E402
+from workshop.throttle import Throttle  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import CommitRefused, Tools  # noqa: E402
 from fakes import Case, FakeSource, FakeThrottle, FakeTools, TEMPLATE, to_draft  # noqa: E402
@@ -723,8 +724,8 @@ class CutOff(Case):
         if notice:
             lines.append({"type": "system", "subtype": "informational", "timestamp": at(self.now + 6), "content": f"Usage limit reached · set to continue automatically at {'1am' if weekly else '1:30am'}"})
         (folder / "s.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
-        self.tools.cut_off = lambda work, since: cost.cut_off(work, since)
-        return mock.patch("workshop.cost.transcripts", lambda work: folder)
+        self.tools.cut_off = lambda work, since: transcripts.cut_off(work, since)
+        return mock.patch("workshop.transcripts.transcripts", lambda work: folder)
 
     def test_a_cut_off_only_the_notice_shows_waits_then_prompts_once(self):
         with mock.patch.dict(os.environ, {"TZ": "UTC"}), self.transcript(True):
@@ -775,6 +776,83 @@ class CutOff(Case):
             self.tools.statuses["ws-fd420d-de-1"] = "idle"
             run = self.engine.advance(run)
             self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
+
+    def usage(self, week=0, week_resets=0.0, five=10):
+        """`resume` in `[lead] act`, and a real throttle on a real `claude-usage.json`."""
+        self.engine.acts = frozenset({"resume"})
+        path = self.root / "claude-usage.json"
+        path.write_text(json.dumps({"seven_day": {"used_percentage": week, "resets_at": week_resets}, "five_hour": {"used_percentage": five, "resets_at": self.now + 3600}}), encoding="utf-8")
+        self.engine.throttle = Throttle(path, {}, clock=lambda: self.now)
+
+    def resumed(self):
+        return [(e["act"], e["step"]) for e in self.engine.store.history() if e["type"] == "lead_acted"]
+
+    def test_with_resume_in_act_a_second_weekly_cut_off_runs_again_after_its_reset(self):
+        reset, second = 3 * 86400.0, 4 * 86400.0
+        with self.transcript(True, weekly=reset):
+            run = self.weekly_cut_off()
+            self.now = reset + RETRY_AFTER
+            run = self.engine.advance(run)
+        with self.transcript(True, weekly=second):
+            self.tools.statuses["ws-fd420d-de-1"] = "idle"
+            run = self.engine.advance(run)
+            self.assertEqual(run.status, "parked")
+            self.usage()
+            self.now = second
+            self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", []))
+            self.now = second + RETRY_AFTER
+            tick.tick(self.engine, {"max_active": 0, "lead": {"act": ["resume"]}, "repos": {}})
+            self.assertEqual((self.engine.store.find(run.key).status, self.resumed()), ("running", [("resume", "tasks")]))
+
+    def test_with_resume_in_act_a_park_resumes_at_the_weekly_reset_only_at_100(self):
+        for week, resumes in ((100, True), (99, False), (80, False)):
+            with self.subTest(week=week):
+                self.setUp()
+                self.tools.hit_limit = True  # the transcript ends on the notice, which gives no reset
+                run = self.park_gone(self.start())
+                self.usage(week, 9000.0)
+                self.assertEqual(lead.resume_at(self.engine, run), 9000.0 + RETRY_AFTER if resumes else 0.0)
+
+    def test_a_resume_waits_for_the_throttle_and_runs_once_for_each_reset(self):
+        self.tools.hit_limit = True
+        run = self.park_gone(self.start())
+        self.usage(100, 9000.0)
+        self.assertEqual(lead.resume(self.engine, run).status, "parked")  # the week at 100% holds steps too
+        self.now = 9000.0 + RETRY_AFTER
+        self.usage(five=95)
+        self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", []))
+        self.usage()
+        run = lead.resume(self.engine, run)
+        self.assertEqual((run.status, self.resumed()), ("running", [("resume", "tasks")]))
+        run = self.park_gone(run)
+        self.now += 86400
+        self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", [("resume", "tasks")]))
+
+    def test_a_look_by_the_lead_agent_keeps_the_resets_a_resume_ran_for(self):
+        self.tools.resets = 9000.0
+        run = self.park_gone(self.start())
+        self.usage()
+        self.now = 9000.0 + RETRY_AFTER
+        run = self.park_gone(lead.resume(self.engine, run))  # the limit refuses again, with that same reset
+        lead.settle_stopped(self.engine, run, {"seen": {"question": run.reason, "answer": "", "rule": "", "suggest": ""}, "retry": False, "note": "", "step": "tasks"})
+        self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", [("resume", "tasks")]))
+
+    def test_with_resume_in_act_a_park_for_your_call_stays_yours(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: BLOCKED\n")
+        self.assertTrue(run.reason.startswith("The ticket needs clarifying"), run.reason)
+        self.usage(100, 9000.0)  # the week fills up later, from other runs
+        self.assertEqual(lead.resume_at(self.engine, run), 0.0)
+        self.now = 9000.0 + RETRY_AFTER
+        self.usage()
+        self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", []))
+
+    def test_without_resume_in_act_a_park_on_the_limit_stays_yours(self):
+        self.tools.hit_limit = True
+        run = self.park_gone(self.start())
+        self.usage(100, 9000.0)
+        self.engine.acts = frozenset({"fix", "merge"})
+        self.now = 9000.0 + RETRY_AFTER
+        self.assertEqual((lead.resume_at(self.engine, run), lead.resume(self.engine, run).status), (0.0, "parked"))
 
     def test_a_reset_later_today_shows_only_the_time(self):
         with mock.patch.dict(os.environ, {"TZ": "UTC"}):

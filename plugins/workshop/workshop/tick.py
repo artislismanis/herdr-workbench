@@ -6,14 +6,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import lead, outcomes, reconcile, workstream_lead
-from .backlog import SNAPSHOT, poll
-from .boardview import waiting as runs_waiting
+from . import digest, followups, lead, outcomes, reconcile, workstream_lead
+from .backlog import poll
+from .boardview import DONE_HOURS, Standing
 from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, begin, begin_fix_ci, begin_fix_conflict, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
+from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import remind
@@ -100,6 +100,8 @@ def advance_all(engine: Engine) -> None:
     for run in engine.store.all():
         run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
         if run.status == "running":
+            engine.live_tick(run)  # a live check's own step: the runs inside move, and the check can end here
+        if run.status == "running":
             engine.advance(run)
     note_herdr(engine)
 
@@ -128,6 +130,9 @@ def check_tickets(engine: Engine) -> None:
         run = engine.store.load(found.repo, found.key)  # landing a delivery ends its fix runs, which an older copy would undo
         if run.reviewing and not run.claimed and not run.landed:
             run = engine.watch(run)
+        if run.independent and not run.landed and run.status in ("parked", "waiting") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
+            engine.drop(run, "the delivery run it reviews has restarted", person=False)  # nothing is left to read its ticket from
+            continue
         if run.blocked_at:
             engine.advance(engine.unblock(run))
         elif run.status == "done" and run.pr and not run.landed:
@@ -433,13 +438,43 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
                 engine.tools.notify(f"Workshop: {run.key}'s {what} didn't start", f"{failed} {run.pr}")
     count_watch(engine, watched, batch.calls + (earlier or Counter()) + (Counter(engine.tools.reads) - before), batch.failed)
 
+def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
+    """One independent review for each drafted PR whose cell asks for one, then a reply run for each blocking verdict. Both obey max_active and the usage limits, and neither needs the watch."""
+    for run in engine.store.all():
+        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)):
+            continue
+        if no_room(engine, cfg):
+            return
+        print(f"{run.repo}: starting the independent review of {run.pr}")
+        try:
+            begin_independent(engine, cfg, run)
+        except (Park, PipelineError, *STOPS) as failed:
+            engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
+            engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
+    for run in engine.store.all():
+        found = engine.blocking(run) if run.independent and run.landed == "reviewed" and not run.offered and not run.handed else {}
+        if not found:
+            continue
+        if no_room(engine, cfg):
+            return
+        run.handed = True  # first, so a start that fails isn't tried again every tick
+        engine.save(run)
+        print(f"{run.repo}: starting a reply on {run.pr} for the independent review's finding")
+        try:
+            begin_reply(engine, cfg, run.pr, "\n\n".join(found.values()))
+            engine.store.event(run, "independent_reply", pr=run.pr, findings=list(found))
+        except (Park, PipelineError, *STOPS) as failed:
+            engine.store.event(run, "check_failed", reason=f"The reply to the independent review didn't start: {failed}")
+            engine.tools.notify(f"Workshop: the reply to {run.key} didn't start", f"{failed} {run.pr}")
+
 def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     """Every 5 minutes, with no API calls: reminds you of what's waited, and puts each run's state back in herdr's sidebar, which forgets it on a restart."""
-    runs = engine.store.all()
-    for run in runs:
-        engine.show(run)
-    found = runs_waiting(runs, engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), engine.reviewable, engine.store.history())
-    remind(engine.store, found, time.time(), engine.tools.notify, work_of(cfg))
+    now = time.time()
+    standing = Standing.of(engine.store, engine.reviewable, now, cfg.get("done_hours", DONE_HOURS))
+    standing.keep(engine.store)
+    for run in engine.store.all():
+        engine.show(run, standing.sidebar(run))
+    remind(engine.store, standing.waiting(), now, engine.tools.notify, work_of(cfg))
 
 def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
     """The lead agent's looks, which change no run, so they run outside the lock."""
@@ -452,7 +487,10 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
             found.append((run.repo, run.key, "stop", stop))
     if proposed := lead.consult_proposals(engine, settings):
         found.append(("", "", "decisions", proposed))
+    if weekly := digest.consult(engine, work_of(cfg)):
+        found.append(("", "", "digest", weekly))
     found += [("", "", "reconcile", landing) for landing in reconcile.consult(engine, cfg)]
+    found += [("", "", "follow-ups", drafted) for drafted in followups.consult(engine, cfg)]
     return found
 
 def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None) -> None:
@@ -461,8 +499,14 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
         if kind == "decisions":
             lead.settle_proposals(engine, found)
             continue
+        if kind == "digest":
+            digest.settle(engine, found)
+            continue
         if kind == "reconcile":
             reconcile.settle(engine, found)
+            continue
+        if kind == "follow-ups":
+            followups.settle(engine, found)
             continue
         run = engine.store.load(repo, key)
         if kind == "question" and lead.question(run) == found["question"]:
@@ -512,8 +556,11 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
 
 def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None, batch: Batch | None = None) -> None:
     """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""
+    engine.acts = acts_of(cfg)
     engine.retry_writes()
     advance_all(engine)
+    for run in engine.store.all():
+        lead.resume(engine, run)
     ask_lead(engine, cfg, consulted)
     check_tickets(engine)
     before = Counter(engine.tools.reads)
@@ -524,6 +571,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     restack_all(engine)
     watch_prs(engine, cfg, batch, approvals)
     check_outcomes(engine, cfg, looked)
+    start_reviews(engine, cfg)
     if consulted is None:
         check_chat(engine, cfg)
     start_ready(engine, cfg)

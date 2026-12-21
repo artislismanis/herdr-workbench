@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop import shell  # noqa: E402
+from workshop import shell, transcripts  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
@@ -130,6 +130,9 @@ class FakeThrottle:
     def snapshot(self):
         return {"5h": 10, "7d": 20}
 
+    def pace(self):
+        return {"5h": (10, 3600.0), "7d": (20, 86400.0)}
+
 def to_draft(*kept):
     """The ticket pipeline up to its draft PR, plus any of the steps named that it leaves out. TicketCi, TicketCopilot and PrText cover those."""
     pipeline = load("ticket")
@@ -182,6 +185,7 @@ class FakeTools:
         self.edited_checks, self.test_diffs = {}, {}  # by the commit compared against
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.prompt_fails = ""  # the error herdr gives for a prompt it couldn't hand over
         self.blocked_start = ""  # the error herdr gives for an agent blocked as it starts
         self.busy = 0  # how many starts herdr refuses because the pane isn't a free shell yet
         self.reruns = []
@@ -254,6 +258,10 @@ class FakeTools:
 
     def stop_command(self, pid):
         self.stopped.append(pid)
+
+    def live_workshop(self, env, *argv):
+        self.inner_calls = [*getattr(self, "inner_calls", []), (env, argv)]
+        return ""
 
     def edits(self, work, since, path):
         return path in self.edited_files
@@ -463,6 +471,13 @@ class FakeTools:
     def stale_below(self, url):
         return None
 
+    stacked = False  # whether GitHub lists the PR in an open stack, or the error its read raises
+
+    def in_stack(self, url):
+        if isinstance(self.stacked, Exception):
+            raise self.stacked
+        return self.stacked
+
     def update_branch(self, url, expected):
         self.updated = [*getattr(self, "updated", []), (url, expected)]
 
@@ -496,6 +511,11 @@ class FakeTools:
 
     def cut_off(self, work, since):
         return self.resets
+
+    hit_limit = False  # the last turn ended on a limit notice that gives no reset
+
+    def limited(self, work, since):
+        return self.hit_limit or bool(self.resets) or transcripts.limited(work, since)  # a test that writes a transcript reads it
 
     api_failed = ("", False)  # the API error the last turn ended on, and whether its cause passes
 
@@ -590,6 +610,8 @@ class FakeTools:
         self.statuses[name] = "idle"
 
     def prompt(self, name, text):
+        if self.prompt_fails:
+            raise ToolError(self.prompt_fails)
         # A step sends a line pointing at its prompt file: keep the line and what it points at, as the agent reads both.
         pointed = re.search(r"read `([^`]+)` and follow it\.$", text, re.IGNORECASE)
         self.lines.append(text)

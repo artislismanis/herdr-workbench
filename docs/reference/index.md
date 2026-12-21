@@ -6,7 +6,7 @@
 * [Events](events.md) - Each event workshop logs to events.jsonl, with what it means, when it's logged and what it holds.
 * [Field stats](field-stats.md) - `workshop stats --share` writes the file this page explains, so numbers from a work instance can come here, where the trials cite them.
 * [Glossary and ADRs](glossary-and-adrs.md) - A repo can keep what its design talks settle in two reviewed files: `docs/GLOSSARY.md` for terms, and short architecture decision records (ADRs) in `docs/adr/`.
-* [The lead agent](lead-agent.md) - The lead agent, what it keeps and proposes, reconcile on merge, and talking to it.
+* [The lead agent](lead-agent.md) - The lead agent, what it keeps and proposes, reconcile on merge, follow-up tickets, and talking to it.
 * [Pipelines](pipelines.md) - The pipelines, their steps and what each step hands on.
 * [Run files](run-files.md) - Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree.
 * [Safety](safety.md) - What workshop checks, what an agent is kept from, the token that can't act as you, and the limits.

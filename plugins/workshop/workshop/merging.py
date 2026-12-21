@@ -14,7 +14,7 @@ from . import tools
 from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
 from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
-from .launch import repo_of, unlocked
+from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
 from .store import Run
 
@@ -93,7 +93,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             wait_for(engine, url, {"approved": head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": [c["name"] for c in started], "since": engine.clock(), "rounds": 0, "run": run or (held or {}).get("run", ""), "ready": True})
             return Updating(f"Marked #{url.rsplit('/', 1)[-1]} ready, which started checks. It merges once they pass.")
     if gap["behind"]:
-        return update(engine, repo, url, head, checks, gap, pending, run or (held or {}).get("run", ""))
+        return update(engine, repo, url, head, checks, gap, pending, run or (held or {}).get("run", ""), cfg)
     try:
         engine.tools.merge(url, admin, head)
     except tools.HeadMoved as refusal:
@@ -146,6 +146,8 @@ def carries(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, An
 
     GitHub's update for workshop has the base's head recorded for it. Another merge of the base, such as yours, has its files checked against a clean merge in a local clone.
     """
+    if head == pending.get("fixed"):  # workshop's own conflict fix, which passed its checks
+        return True
     parents = engine.tools.parents(url, head)
     if parents == [pending["from"], pending["base"]]:
         return True
@@ -174,11 +176,14 @@ def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks
     return required <= present
 
 
-def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any], pending: dict[str, Any] | None, run: str) -> Updating:
-    """Merges the base into the PR's branch on GitHub, never rebasing, and leaves the merge for later."""
+def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any], pending: dict[str, Any] | None, run: str, cfg: dict[str, Any] | None = None) -> Updating:
+    """Merges the base into the PR's branch on GitHub, never rebasing, and leaves the merge for later. Given cfg with `fix` and `merge` in `[lead] act`, a conflict starts workshop's fix."""
     branch = gap["branch"]
+    fixes = cfg is not None and {"fix", "merge"} <= acts_of(cfg)
     conflict = f"{url} conflicts with {branch}: run workshop fix-conflict {url}; where watch is on, the next tick starts it itself."
     if gap["mergeable"] == "CONFLICTING":
+        if fixes:
+            return fix_first(engine, cfg, url, head, checks, gap, pending, run)
         raise ToolError(conflict)
     rounds = pending["rounds"] if pending else 0
     if rounds >= MERGE_ROUNDS:
@@ -189,6 +194,8 @@ def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str
         log_refusal(engine, repo, refusal)
         raise
     except tools.MergeConflict:
+        if fixes:
+            return fix_first(engine, cfg, url, head, checks, gap, pending, run)
         raise ToolError(conflict) from None
     made = engine.store.read(UPDATES)
     engine.store.write(UPDATES, made | {url: [*made.get(url, []), [head, gap["base"]]]})
@@ -197,6 +204,26 @@ def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str
     wait_for(engine, url, {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run})
     engine.store.note(repo, key_of(engine, url), "merge_updated", pr=url, approved=approved, base=gap["base"])
     return Updating(f"Brought #{url.rsplit('/', 1)[-1]} up to date with {branch}. It merges once its checks pass.")
+
+
+def fix_first(engine: Engine, cfg: dict[str, Any], url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any], pending: dict[str, Any] | None, run: str) -> Updating:
+    """With `fix` and `merge` in `[lead] act`, a conflict starts workshop's own fix, and your go waits for it."""
+    name, number = repo_of(cfg, url)
+    key = f"conflict-{number}"
+    before = engine.store.read(MERGING).get(url)
+    wait_for(engine, url, {"approved": pending["approved"] if pending else head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": pending["checks"] if pending else [c["name"] for c in checks], "since": engine.clock(), "rounds": pending["rounds"] if pending else 0, "run": run, "fixing": key, "fixed": ""})
+    if not (engine.store.exists(name, key) and (fixer := engine.store.load(name, key)).status != "done" and not fixer.landed):
+        try:
+            begin_fix_conflict(engine, cfg, url)  # its checkout ends the go written above where it holds a commit you didn't see
+        except BaseException:
+            if before:
+                wait_for(engine, url, before)
+            else:
+                drop(engine, url)
+            raise
+    if url not in engine.store.read(MERGING):
+        return Updating(f"#{number} conflicts with {gap['branch']}, so {key} fixes it. Your go ended, as {key} started from a commit you didn't see.")
+    return Updating(f"#{number} conflicts with {gap['branch']}, so {key} fixes it first. It merges once the fix passes its checks.")
 
 
 def wait_for(engine: Engine, url: str, entry: dict[str, Any]) -> None:
@@ -228,7 +255,7 @@ def drop(engine: Engine, url: str) -> None:
 def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "") -> str:
     """The PRs a run listed, approved and merged on your go. The agent never does it, so auto mode has nothing to refuse.
 
-    Each merges only at the head recorded when you were asked. One that has moved, or has none, is asked about again, once.
+    Each merges only at the head recorded when you were asked. One that has moved, or has none, is asked about again, once. An independent review's offer isn't: a moved head ends it.
     One being brought up to date is waited for, and the agent is answered once none is. ready is the one whose checks the tick has seen pass.
     """
     folder = engine.store.files(run)
@@ -265,6 +292,8 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                 if isinstance(said, Updating):
                     waiting.append(url)
                     continue
+                if pending and pending.get("fixed"):
+                    engine.store.note(run.repo, run.key, "lead_acted", act="merge", pr=url)
             done.append(url)
         except tools.HeadMoved as refusal:
             moved[url] = refusal.head, str(refusal)
@@ -280,7 +309,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
         (folder / MERGE_HEADS).write_text(json.dumps(heads | {"held": stopped}, indent=2), encoding="utf-8")
         return "\n".join([f"Approved and merged: {', '.join(done) or 'none'}.", f"Waiting on checks: {', '.join(waiting)}. {run.key}'s agent is answered once they're done."])
     failed += [f"{url}: {why}" for url, why in stopped.items()]
-    if moved and not heads.get("reasked"):
+    if moved and not heads.get("reasked") and not run.independent:  # an independent review's offer is for the commit it read, so a moved head ends it
         (folder / MERGES).write_text("".join(f"{url}\n" for url in moved), encoding="utf-8")
         record = {url: head for url, (head, _) in moved.items()} | {"reasked": True, "done": done, "failed": failed}
         (folder / MERGE_HEADS).write_text(json.dumps(record, indent=2), encoding="utf-8")
@@ -367,21 +396,24 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         drop(engine, url)
         if listed:
             tell_run(engine, cfg, url, listed)
-    elif why := went_back(engine, pr, url, listed):
+    elif pending.get("fixing") and "merge" not in acts_of(cfg):
+        give_up(engine, cfg, url, pending, "Your go ended, as `[lead] act` leaves out merge.")
+    elif why := went_back(engine, pr, url, listed, pending.get("fixing", "")):
         give_up(engine, cfg, url, pending, why)
+    elif pending.get("fixing") and not pending["fixed"]:
+        fixer = engine.store.load(repo_of(cfg, url)[0], pending["fixing"])
+        if fixer.landed or fixer.status == "done":
+            give_up(engine, cfg, url, pending, f"{fixer.key} ended with no fix that passed its checks.")
+        elif head not in (pending["from"], fixer.pushed) and not updated:
+            pushed_over(engine, cfg, url, pending, head)
     elif head == pending["from"] and not pending.get("ready"):
         if waited >= CI_SETTLE:
             give_up(engine, cfg, url, pending, f"GitHub didn't bring its branch up to date with {pending['branch']}.")
     elif head != pending["from"] and not updated:
-        drop(engine, url)
-        engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"Someone pushed to it while it waited for its checks: {url}")
-        if listed:
-            tell_run(engine, cfg, url, listed)  # which refuses the new head, and asks again
-        else:
-            log_refusal(engine, repo_of(cfg, url)[0], tools.HeadMoved(url, pending["approved"], head))
+        pushed_over(engine, cfg, url, pending, head)
     elif ci_state(checks) == "failed":
         red = ", ".join(c["name"] for c in checks if c["state"] in FAILED_CHECKS)
-        when = "after it was marked ready" if pending.get("ready") else f"once it was up to date with {pending['branch']}"
+        when = "after workshop's conflict fix" if pending.get("fixed") else "after it was marked ready" if pending.get("ready") else f"once it was up to date with {pending['branch']}"
         give_up(engine, cfg, url, pending, f"Checks failed {when}: {red}.")
     elif not settled(engine, repo_of(cfg, url)[0], url, pending, checks):
         if waited >= CI_MINUTES * 60:
@@ -389,15 +421,24 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
             give_up(engine, cfg, url, pending, f"Its checks hadn't finished {CI_MINUTES} minutes after it was {since}.")
     elif listed:
         tell_run(engine, cfg, url, listed)
+    elif not isinstance(merge(engine, cfg, url, head), Updating) and pending.get("fixed"):
+        engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "lead_acted", act="merge", pr=url)
+
+
+def pushed_over(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], head: str) -> None:
+    drop(engine, url)
+    engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"Someone pushed to it while it waited for its checks: {url}")
+    if pending["run"]:
+        tell_run(engine, cfg, url, pending["run"])  # which refuses the new head, and asks again
     else:
-        merge(engine, cfg, url, head)
+        log_refusal(engine, repo_of(cfg, url)[0], tools.HeadMoved(url, pending["approved"], head))
 
 
-def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str) -> str:
-    """Why your go ended, where the PR is a draft again or a run of its own is working on it. The run that listed it never stops it."""
+def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str, fixing: str) -> str:
+    """Why your go ended, where the PR is a draft again or a run of its own is working on it. The run that listed it never stops it, nor the conflict fix the go waits for."""
     if pr["isDraft"]:
         return "Your go ended, as the PR is a draft again."
-    if worker := next((r for r in engine.store.all() if r.pr == url and r.status == "running" and not r.reviewing and listed not in (r.key, f"{r.repo}/{r.key}")), None):
+    if worker := next((r for r in engine.store.all() if r.pr == url and r.status == "running" and not r.reviewing and r.key != fixing and listed not in (r.key, f"{r.repo}/{r.key}")), None):
         return f"Your go ended, as {worker.key} is working on the PR."
     return ""
 

@@ -19,7 +19,7 @@ HERDR_SKILL="$CLAUDE_DIR/skills/herdr/SKILL.md"
 WORKSHOP_SKILL="$CLAUDE_DIR/skills/workshop-config/SKILL.md"
 OPERATE_SKILL="$CLAUDE_DIR/skills/operate-workshop/SKILL.md"
 HERDR_BIN="$HOME/.config/herdr/bin"
-HERDR_SCRIPTS=(wt-remove-current wt-prune send-to-agent hunk-review-open pane-at-end hunk-pr-notes hunk-pr-push open-link notify-send win-bridge win-bridge-listener.ps1 win-bridge-go.ps1)
+HERDR_SCRIPTS=(herdr-lib.sh wt-remove-current wt-prune send-to-agent hunk-review-open pane-at-end hunk-pr-notes hunk-pr-push open-link notify-send win-bridge win-bridge-listener.ps1 win-bridge-go.ps1)
 XDG_OPEN="$HOME/.local/bin/xdg-open"
 NOTIFY_SEND="$HOME/.local/bin/notify-send"
 WIN_BRIDGE="$HOME/.local/bin/win-bridge"
@@ -87,6 +87,7 @@ case "${1:-}" in
 esac
 [ "$#" -le 1 ] || { usage >&2; exit 2; }
 [ "$(id -u)" != 0 ] || die "Run as your own user, not root: everything installs under \$HOME."
+check_tools
 
 for hook in "${WT_HOOKS[@]}"; do
   install_file "$REPO_ROOT/worktrunk/hooks/$hook" "$WT_DIR/hooks/$hook" 755

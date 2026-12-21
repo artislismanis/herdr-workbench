@@ -315,6 +315,13 @@ class Interventions(Case):
         self.engine.self_review(run)
         self.assertEqual(acted(self.engine), [("self-review", "")] * 2)
 
+    def test_a_rework_or_a_send_back_from_self_review_counts_one_round(self):
+        for act in (lambda run: self.engine.rework(run), lambda run: self.engine.reject(run, "No", to="implement")):
+            self.setUp()
+            run = self.delivered()
+            (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
+            self.assertEqual(act(run).rounds, 1)
+
     def test_a_push_or_a_rework_is_a_self_review_you_opened_another_way(self):
         for method in ("push_fixes", "rework"):
             self.setUp()
@@ -324,6 +331,35 @@ class Interventions(Case):
             self.assertEqual(acted(self.engine), [("self-review", "")])
 
 FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "step", "files", "why", "next", "report", "choices", "left_alone", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
+
+
+class DialogOnPrompt(Interventions):
+    BLOCKED = 'herdr agent failed: {"error":{"code":"agent_blocked"}}'
+    DIALOG = "You already have | auto-mode | entries | 1. Add to them | (keeps | 2. Start fresh | (replaces | the | environment | section) | 3. Cancel"
+
+    def test_a_failed_answer_at_the_dialog_parks_naming_it(self):
+        run = self.asked()
+        self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, self.DIALOG
+        run = self.engine.answer(run, "v2")
+        self.assertEqual(run.status, "parked")
+        self.assertIn("auto-mode settings dialog", run.reason)
+        self.assertIn("esc", run.reason)
+
+    def test_a_failed_retry_at_the_dialog_parks_naming_it(self):
+        run = self.parked()
+        self.tools.prompt_fails, self.tools.screens[run.pane] = "herdr agent failed: timeout", self.DIALOG
+        self.tools.statuses["ws-fd420d-de-1"] = "gone"
+        run = self.engine.retry(run)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("auto-mode settings dialog", run.reason)
+
+    def test_another_failed_prompt_keeps_the_error_and_adds_the_pane(self):
+        run = self.asked()
+        self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, "Allow edit? | 1. Yes 2. No"
+        run = self.engine.answer(run, "v2")
+        self.assertIn("agent_blocked", run.reason)
+        self.assertIn("Allow edit? | 1. Yes 2. No", run.reason)
+        self.assertNotIn("auto-mode", run.reason)
 
 
 class Facts(Case):

@@ -8,12 +8,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, findings as ledger, hidden, learn, rules, workstreams
+from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, prompt_text, shipped, standards, workflow_source, write_standards
+from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
-from .shell import TRUST, ToolError, Unanswered, on_screen
+from .shell import AUTO_MODE, TRUST, ToolError, Unanswered, on_screen
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
@@ -29,7 +29,7 @@ def _kept_verdict(step: dict[str, Any]) -> str:
 
 def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
     """Step last: a handed-over worktree's local settings swap it for self-review."""
-    return {"repo": run.repo, "ticket": run.key, "step": step.get("id", "")}
+    return {"repo": run.repo, "ticket": run.key, "cell": run.cell or "none", "round": str(run.rounds), "role": "run", "step": step.get("id", "")}
 
 
 class Steps:
@@ -39,7 +39,7 @@ class Steps:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark, tags=_tags(run, step))
+        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark, tags=_tags(run, step), env=livecheck.env_of(livecheck.folder(self.store, run.repo, run.key)) if step.get("id") == "live-check" else None)
         self._guard_pane(run, pane)
         run.launched_at = self.clock()
         self._wrote_kind(run, self.tools.kind(bool(step.get("read_only"))), name == run.agent)
@@ -57,6 +57,16 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _prompt_failed(self, run: Run, step: dict[str, Any], stop: Exception) -> str:
+        """The reason for a step that failed, with what the pane shows where herdr couldn't hand over a prompt."""
+        reason = f"{step['id']} failed: {stop}"
+        if not re.search(r"\bagent_blocked\b|\btimeout\b|timed out", str(stop), re.IGNORECASE):
+            return reason
+        shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
+        if on_screen(shown) == AUTO_MODE:
+            return f"{reason}. The agent sits at {AUTO_MODE}. Press esc in its pane, then retry."
+        return f"{reason}. The pane shows: {shown}" if shown else reason
 
     def _flag(self, agent: str) -> Path:
         return self.store.root / "agent-settings" / f"{agent}.json"
@@ -148,7 +158,7 @@ class Steps:
             except PipelineError:  # the run parks on it when it's sent
                 return False
 
-        return any(s.get("skills") for s in ours) or any((work / ".claude" / folder).is_dir() for folder in ("skills", "commands")) or workflow_source(repo, run.repo) is not None or any(map(opens_with_skill, dict.fromkeys(names)))
+        return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names)))
 
     def _write_brief(self, run: Run) -> None:
         source = self.source_for(run)
@@ -557,6 +567,7 @@ class Steps:
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
         run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
+        run.loops.pop(f"{step['id']}^", None)  # and a missing verdict line is asked for once more
         if step["id"] == hidden.STEP and (earlier := self.store.files(run) / hidden.FOLDER).exists():
             shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
         if _sorts_findings(step):
@@ -625,7 +636,7 @@ class Steps:
         if run.sent_back and not step.get("read_only") and _sorts_findings(sender):
             text += self._told_tests(run)
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
-        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}
+        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
             fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
@@ -768,6 +779,11 @@ class Steps:
                 return
             self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's {self._verdict_rule(step)}. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
+        if self._verdict_missing(run, step) and not run.loops.get(f"{step['id']}^"):
+            run.loops[f"{step['id']}^"] = 1
+            run.started_at = self.clock()
+            self.tools.prompt(run.step_agent or run.agent, f"`{self._report(run, step)}` has no valid verdict line. Add only its last line, `VERDICT:` and one of {', '.join(f'`{v}`' for v in step['verdict'])}, and change nothing else.")
+            return
         wrong, told, _ = self._left_problems(run, step)
         if wrong and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1
@@ -778,8 +794,16 @@ class Steps:
         run.phase = ""
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
-        if not run.reviewing:  # a reviewer stays beside hunk to answer for its review, until that's posted
+        if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
             self._let_go_of_step(run)
+
+    def _verdict_missing(self, run: Run, step: dict[str, Any]) -> bool:
+        """A report whose last verdict line is absent or not one the step allows. A step with rows that decide has no line to ask for."""
+        report = self._report(run, step)
+        if not step.get("verdict") or step["id"] == app_evidence.STEP or not report.exists():
+            return False
+        found = verdicts(report.read_text(encoding="utf-8"))
+        return not found or found[-1] not in step["verdict"]
 
     def _record_heads(self, run: Run) -> None:
         """Here, as the board only reads. One that can't be read is left empty, and your go asks again."""
@@ -825,6 +849,9 @@ class Steps:
 
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
         run.cut_step, run.deadline_from = "", 0.0
+        if step["id"] == "live-check":
+            self._live_done(run, step)  # the runs inside decide the verdict, not the agent
+            return
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too

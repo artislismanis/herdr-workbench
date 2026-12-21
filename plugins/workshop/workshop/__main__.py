@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | retry <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | workstream on|off|open <[repo/]key> [<usd>]"""
+"""Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | digest [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | workstream on|off|open <[repo/]key> [<usd>]"""
 
 import fcntl
 import json
@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
+from . import answers, autoapprove, causes, digest, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
-from .boardview import Work, full_pile, heading, waiting
+from .boardview import DONE_HOURS, Standing, Work, heading
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine_base import DATA_WAIT, DROPPED
@@ -26,7 +26,7 @@ from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUI
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
-from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, flaky_for, follow_up, lead_token, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
+from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, flaky_for, follow_up, lead_token, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
 from .launch import waited as take_turn
 from .merging import cancel, merge, merge_listed
 from .pipeline import RISKS, PipelineError, load
@@ -47,11 +47,11 @@ from .usage import sample
 
 
 # Commands that print JSON on --json. Only these take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
-JSON_COMMANDS = {"status", "needs-you", "explain", "list", "stats"}
+JSON_COMMANDS = {"status", "needs-you", "explain", "list", "stats", "follow-ups"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "workstream": 2}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "digest": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "workstream": 2}
 
 
 def merge_asks(words: list[str]) -> list[tuple[str, str]]:
@@ -117,6 +117,22 @@ def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> 
     waited(root, lambda: engine.store.write(SIZING, engine.store.read(SIZING) | {asked: entry}), saving=True)
 
 
+def suggest_cause(engine: Engine, root: Path, run: Run) -> str:
+    """A cheap read of your latest note, to suggest why the work came back. With no suggestion you still choose."""
+    files = engine.store.files(run)
+    notes = [path for path in (files / "feedback.md", files / "rework-plan.md") if path.exists()]
+    if not notes:
+        raise ToolError(f"{run.key} has no note from you to read.")
+    try:
+        answer = engine.tools.claude(causes.prompt(max(notes, key=lambda path: path.stat().st_mtime).read_text(encoding="utf-8")), sizing.MODEL, [], tags={"repo": run.repo, "ticket": run.key, "step": "cause"})
+    except STOPS as failed:
+        return f"No suggestion: {failed}"
+    waited(root, lambda: engine.store.event(run, "spent", step="cause", **{k: v for k, v in answer.items() if k != "result"}), saving=True)
+    if found := causes.parse(answer["result"]):
+        return f"Suggested: {found}. Confirm with: workshop cause {run.key} \"{found}\""
+    return "No suggestion."
+
+
 def repo_commands(cfg: dict[str, Any], run: Run) -> dict[str, Any]:
     """Read from the config now, so a command added after the run started still counts."""
     return cfg.get("repos", {}).get(run.repo, {}).get("commands", {})
@@ -156,13 +172,16 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         print(f"proposed standing decisions: {len(proposed)}, see workshop decisions")
     if proposed := reconcile.pending(engine):
         print(f"proposed notes for siblings: {len(proposed)}, see workshop reconcile")
+    if drafted := followups.waiting(engine):
+        print(f"drafted follow-up tickets: {len(drafted)}, see workshop follow-ups")
     for ticket, reason in skipped.items():
         print(f"skipped  {ticket} {reason}")
 
 
-def show_needs_you(engine: Engine, as_json: bool = False) -> None:
-    """The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. Then each go on a merge that ended without you asking."""
-    runs = [run for run in engine.store.all() if heading(run) == "Needs you" and not run.landed]
+def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> None:
+    """The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
+    standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
+    runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
     dropped = engine.store.read(DROPPED)
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
@@ -217,7 +236,7 @@ def run_update(engine: Engine, root: Path) -> None:
 
 
 ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look included
-NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "reject", "answer", "keep", "retry", "pass", "drop", "tidy", "sweep"}  # their first word is a ticket or a PR, never text a person wrote
+NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "reject", "cause", "answer", "keep", "retry", "pass", "drop", "tidy", "sweep"}  # their first word is a ticket or a PR, never text a person wrote
 
 
 def main(argv: list[str]) -> int:
@@ -227,10 +246,10 @@ def main(argv: list[str]) -> int:
     if as_json:
         argv = [argv[0], *(word for word in argv[1:] if word != "--json")]
     to = ""
-    if command == "reject" and "--to" in argv[:-1]:
+    if command in ("reject", "retry") and "--to" in argv[:-1]:
         at = argv.index("--to")
         to, argv = argv[at + 1], [*argv[:at], *argv[at + 2 :]]
-    if command not in COMMANDS or len(argv) <= COMMANDS[command] or command == "reject" and "--to" in argv:
+    if command not in COMMANDS or len(argv) <= COMMANDS[command] or command in ("reject", "retry") and "--to" in argv:
         print(__doc__, file=sys.stderr)
         return 2
     sharing, since = False, ""
@@ -288,6 +307,7 @@ def main(argv: list[str]) -> int:
     waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0])
+    engine.acts = acts_of(cfg)
     try:
         match command:
             case "tick":
@@ -299,7 +319,7 @@ def main(argv: list[str]) -> int:
             case "status":
                 show_status(engine, cfg, as_json)
             case "needs-you":
-                show_needs_you(engine, as_json)
+                show_needs_you(engine, cfg, as_json)
             case "explain":
                 run = engine.store.find(argv[1])
                 print(json.dumps(engine.facts(run), indent=2) if as_json else engine.explain(run))
@@ -329,6 +349,12 @@ def main(argv: list[str]) -> int:
                 waited(root, lambda: (run := begin_prepare(engine, cfg, argv[1], size, level)) and take_me_to(engine, run))
             case "size":
                 size_ticket(engine, cfg, argv[1], root)
+            case "cause":
+                run = engine.store.find(argv[1])
+                if len(argv) > 2:
+                    waited(root, lambda: engine.cause(run, " ".join(argv[2:])))
+                else:
+                    print(suggest_cause(engine, root, run))
             case "sample":
                 read_limits(engine)
                 sample(root, engine.throttle.snapshot(), agents_open(), Meter())
@@ -387,13 +413,23 @@ def main(argv: list[str]) -> int:
                     print(lead.cards(engine))
                 else:
                     waited(root, lambda: print(lead.decide(engine, argv[1], argv[2] if len(argv) > 2 else "")))
+            case "digest":
+                if len(argv) == 1:
+                    print(digest.cards(engine))
+                else:
+                    waited(root, lambda: print(digest.decide(engine, argv[1], argv[2] if len(argv) > 2 else "")))
             case "reconcile":
                 if len(argv) == 1:
                     print(reconcile.cards(engine))
                 else:
                     waited(root, lambda: print(reconcile.decide(engine, cfg, argv[1], argv[2] if len(argv) > 2 else "")))
+            case "follow-ups":
+                if len(argv) == 1:
+                    print(followups.show(engine, as_json))
+                else:
+                    waited(root, lambda: print(followups.decide(engine, cfg, argv[1], argv[2:])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True, where="on the board" if via == "board" else "by retry"))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True, where="on the board" if via == "board" else "by retry", to=to))))
             case "pass":
                 waited(root, lambda: print(engine.explain(engine.accept(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "drop":
