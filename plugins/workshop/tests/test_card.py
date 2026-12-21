@@ -3,13 +3,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.card import parse  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.merging import asked_again  # noqa: E402
-from workshop.pipeline import contract_text, load  # noqa: E402
+from workshop.launch import bad_prose_skill  # noqa: E402
+from workshop.pipeline import PROSE_SKILLS, contract_text, load, prose_skill  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
 
@@ -24,9 +26,25 @@ class Prompts(unittest.TestCase):
             for old in ("What:", "Background:", "Bottom line:"):
                 self.assertNotIn(old, text, f"{path.name} still asks for {old}")
 
-    def test_each_card_prompt_points_at_the_prose_style(self):
-        for name in ("decision.md", "asking.md", "reply-pr.md"):
-            self.assertIn("prose-style", contract_text(name), name)
+    def test_each_prompt_names_the_prose_skill_by_default_and_by_choice(self):
+        for name in ("decision.md", "asking.md", "reply-pr.md", "pr-text.md"):
+            text = contract_text(name)
+            self.assertIn("`say-less:prose`", text, name)
+            self.assertIn("write short, plain sentences and say so in your report", text, name)
+            self.assertNotIn("{prose_skill}", text, name)
+            with mock.patch.dict(PROSE_SKILLS, {"": "mine:style"}):
+                self.assertIn("`mine:style`", contract_text(name), name)
+                self.assertNotIn("say-less:prose", contract_text(name), name)
+
+    def test_a_repos_prose_skill_beats_the_top_levels_and_that_beats_the_default(self):
+        self.assertEqual(prose_skill("a"), "say-less:prose")
+        with mock.patch.dict(PROSE_SKILLS, {"": "top:x", "a": "repo:y"}):
+            self.assertEqual((prose_skill("a"), prose_skill("b"), prose_skill()), ("repo:y", "top:x", "top:x"))
+
+    def test_an_empty_or_non_string_prose_skill_is_refused(self):
+        self.assertFalse(bad_prose_skill({"prose_skill": "a:b", "repos": {"r": {}}}))
+        for cfg in ({"prose_skill": ""}, {"prose_skill": " "}, {"prose_skill": 3}, {"repos": {"r": {"prose_skill": ""}}}):
+            self.assertTrue(bad_prose_skill(cfg), cfg)
 
     def test_what_a_stopping_step_is_told_names_every_line_and_both_limits(self):
         for name in ("decision.md", "asking.md"):

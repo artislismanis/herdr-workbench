@@ -145,6 +145,15 @@ def budget_stops_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
     """A repo's budget_stop beats the top level's. False keeps the notices and never stops the run."""
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("budget_stop", cfg.get("budget_stop", True))
 
+def prose_skills(cfg: dict[str, Any]) -> dict[str, str]:
+    """The top level's prose_skill under "" and each repo's own under its name."""
+    return {name: table["prose_skill"] for name, table in {"": cfg, **cfg.get("repos", {})}.items() if "prose_skill" in table}
+
+
+def bad_prose_skill(cfg: dict[str, Any]) -> bool:
+    return any(not isinstance(value, str) or not value.strip() for value in prose_skills(cfg).values())
+
+
 def bad_budget_stop(cfg: dict[str, Any]) -> bool:
     """Checked at startup, as bad_budget is."""
     return any(not isinstance(table["budget_stop"], bool) for table in (cfg, *cfg.get("repos", {}).values()) if "budget_stop" in table)
