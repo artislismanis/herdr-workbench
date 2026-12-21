@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop import shell  # noqa: E402
+from workshop import cost, shell  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
@@ -499,6 +499,11 @@ class FakeTools:
 
     def cut_off(self, work, since):
         return self.resets
+
+    hit_limit = False  # the last turn ended on a limit notice that gives no reset
+
+    def limited(self, work, since):
+        return self.hit_limit or bool(self.resets) or cost.limited(work, since)  # a test that writes a transcript reads it
 
     api_failed = ("", False)  # the API error the last turn ended on, and whether its cause passes
 

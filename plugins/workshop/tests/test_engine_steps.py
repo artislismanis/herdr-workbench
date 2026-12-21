@@ -807,11 +807,13 @@ class CutOff(Case):
         for week, resumes in ((100, True), (99, False), (80, False)):
             with self.subTest(week=week):
                 self.setUp()
+                self.tools.hit_limit = True  # the transcript ends on the notice, which gives no reset
                 run = self.park_gone(self.start())
                 self.usage(week, 9000.0)
                 self.assertEqual(lead.resume_at(self.engine, run), 9000.0 + RETRY_AFTER if resumes else 0.0)
 
     def test_a_resume_waits_for_the_throttle_and_runs_once_for_each_reset(self):
+        self.tools.hit_limit = True
         run = self.park_gone(self.start())
         self.usage(100, 9000.0)
         self.assertEqual(lead.resume(self.engine, run).status, "parked")  # the week at 100% holds steps too
@@ -826,6 +828,7 @@ class CutOff(Case):
         self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", [("resume", "tasks")]))
 
     def test_without_resume_in_act_a_park_on_the_limit_stays_yours(self):
+        self.tools.hit_limit = True
         run = self.park_gone(self.start())
         self.usage(100, 9000.0)
         self.engine.acts = frozenset({"fix", "merge"})

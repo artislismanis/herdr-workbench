@@ -795,6 +795,9 @@ class Tools:
     def cut_off(self, work: Path, since: float) -> float:
         return cost.cut_off(work, since)
 
+    def limited(self, work: Path, since: float) -> bool:
+        return cost.limited(work, since)
+
     def api_error(self, work: Path, since: float) -> tuple[str, bool]:
         return cost.api_error(work, since)
 

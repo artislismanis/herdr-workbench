@@ -268,6 +268,12 @@ class CutOffByNotice(CutOff):
         for text in ("Usage limit reached", "Usage limit reached · set to continue automatically at noon", "Usage limit reached · at 25:99am"):
             self.assertEqual(self.found(told(2, text)), 0, text)
 
+    def test_the_notice_says_the_limit_was_reached_whatever_its_time(self):
+        with unittest.mock.patch("workshop.cost.transcripts", lambda work: self.folder):
+            for lines, reached in (((told(2, "Usage limit reached"),), True), ((refused(2),), True), ((told(2), entry("m2", 3, {})), False), (quoting(1), False)):
+                (self.folder / "a.jsonl").write_text("\n".join(lines), encoding="utf-8")
+                self.assertEqual(cost.limited(Path("/w"), START), reached, lines)
+
     def test_a_time_more_than_the_window_off_gives_nothing(self):
         self.assertEqual(self.found(told(2, "Usage limit reached · set to continue automatically at 4:00pm")), 0)  # 6h58m on, as a weekly limit's would be
 

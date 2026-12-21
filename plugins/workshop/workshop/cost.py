@@ -262,10 +262,10 @@ def said_since(work: Path, since: float) -> Iterator[tuple[float, dict[str, Any]
                 yield at, entry
 
 
-def cut_off(work: Path, since: float) -> float:
-    """When the 5h or weekly limit resets, if the last thing since then was Claude Code saying it's used up, otherwise 0."""
+def last_said(work: Path, since: float) -> tuple[float, dict[str, Any], dict[str, Any]]:
+    """The last reply or limit notice since then, with its time, and the last reply."""
     last: tuple[float, dict[str, Any]] = (since, {})
-    reply: dict[str, Any] = {}  # the last assistant line
+    reply: dict[str, Any] = {}
     for at, entry in said_since(work, since):
         if entry.get("type") != "assistant" and not limit_notice(entry):
             continue
@@ -273,7 +273,18 @@ def cut_off(work: Path, since: float) -> float:
             last = (at, entry)
             if entry.get("type") == "assistant":
                 reply = entry
-    at, found = last
+    return *last, reply
+
+
+def limited(work: Path, since: float) -> bool:
+    """Whether the last thing since then was Claude Code saying a limit is used up, by its notice or a refusal."""
+    _, found, _ = last_said(work, since)
+    return limit_notice(found) == REACHED or found.get("apiError") == USAGE_LIMIT
+
+
+def cut_off(work: Path, since: float) -> float:
+    """When the 5h or weekly limit resets, if the last thing since then was Claude Code saying it's used up, otherwise 0."""
+    at, found, reply = last_said(work, since)
     if limit_notice(found) != REACHED:
         return refusal(found)
     if reply.get("apiError") == USAGE_LIMIT:  # the refusal before the notice says which limit, and when

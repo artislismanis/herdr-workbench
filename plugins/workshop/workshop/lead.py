@@ -197,7 +197,7 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
 
 
 def resume_at(engine: Engine, run: Run) -> float:
-    """When `resume` in `[lead] act` runs a stopped step again, by a fixed rule: after the reset its transcript gives, or the weekly one while the week reads 100%. 0 where it leaves the stop alone, as it does once it has run for that reset."""
+    """When `resume` in `[lead] act` runs a stopped step again, by a fixed rule: after the reset its transcript gives, or the weekly one where the transcript ends on the limit and the week reads 100%. 0 where it leaves the stop alone, as it does once it has run for that reset."""
     if "resume" not in engine.acts or not stopped(run) or run.current is None or run.current["kind"] != "agent" or not run.worktree:
         return 0.0
     seen = seen_of(engine.store.files(run))
@@ -205,8 +205,9 @@ def resume_at(engine: Engine, run: Run) -> float:
     if held.get("since") == run.started_at:
         at = held["at"]
     else:
-        used, left = engine.throttle.pace()["7d"]
-        reset = max(engine.tools.cut_off(Path(run.worktree), run.started_at), engine.clock() + left if used >= 100 else 0.0)
+        work, (used, left) = Path(run.worktree), engine.throttle.pace()["7d"]
+        week = engine.clock() + left if used >= 100 and engine.tools.limited(work, run.started_at) else 0.0
+        reset = max(engine.tools.cut_off(work, run.started_at), week)
         at = reset + RETRY_AFTER if reset else 0.0
     return 0.0 if at in seen.get("resumed", []) else at
 

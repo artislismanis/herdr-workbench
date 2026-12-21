@@ -61,7 +61,7 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 - `fix`: a conflict fix on an open PR pushes once `qa` passes. It skips "Push it". A fix that changes check config still waits for you. A fix on a stacked PR waits too. Someone else's push and three spent pushes stop it as before.
 - `merge`: your go on a PR lasts through workshop's own conflict fix. The tick merges the PR at the head of the fix once it is green. Every rule of `M` holds.
 - `fix` and `merge` together: `M` on a PR that conflicts starts the conflict fix. Your go waits for it, with or without `watch`.
-- `resume`: a step that parked on the usage limit runs again a minute after the reset. The reset comes from the refusal in its transcript. Or it comes from the week in `claude-usage.json`, while that reads 100%. It waits while the throttle holds steps, and runs once for each reset. The lead agent leaves such a stop alone.
+- `resume`: a step that parked on the usage limit runs again a minute after the reset. The reset comes from the refusal in its transcript. Where the transcript ends on the notice of the limit alone, it comes from the week in `claude-usage.json` at 100%. A step parked for any other reason stays yours. It waits while the throttle holds steps, and runs once for each reset. The lead agent leaves such a stop alone.
 
 ### Reconcile on merge
 
