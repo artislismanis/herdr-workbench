@@ -230,6 +230,22 @@ class Interventions(Case):
         self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, override=True, restart=True)
         self.assertEqual(acted(self.engine), [("override", ""), ("restart", "")])
 
+    def test_a_restart_mid_step_stops_its_agent_and_clears_the_old_attempt(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.assertTrue(run.step_pane)
+        (self.kept() / "ask.md").write_text("Ask: Stale?\n", encoding="utf-8")
+        (self.kept() / "hidden-tests").mkdir()
+        (self.kept() / "hidden-tests" / "manifest.json").write_text("{}", encoding="utf-8")
+        (self.kept() / "answers.md").write_text("A: keep", encoding="utf-8")
+        again = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
+        self.assertIn(run.step_pane, self.tools.closed)
+        self.assertNotIn(again.step_pane, (run.step_pane,))
+        for gone in ("ask.md", "tasks.md", "hidden-tests"):
+            self.assertFalse((self.kept() / gone).exists(), gone)
+        self.assertTrue((self.kept() / "tasks-1.md").exists())
+        self.assertTrue((self.kept() / "answers.md").exists())
+        self.assertEqual((again.status, again.current["id"]), ("running", "tasks"))
+
     def test_each_gate_answer_names_the_gate_it_was_given_at(self):
         for what, args in (("approve", ()), ("reject", ("No",)), ("drop", ())):
             self.setUp()
