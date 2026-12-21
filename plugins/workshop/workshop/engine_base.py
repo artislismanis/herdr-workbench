@@ -31,7 +31,6 @@ CHECK_LINE = re.compile(r"(F\d+) \| (KEEP|DROP) \| (\S.*)")
 CHECKED = "checked.json"  # the findings this round's check dropped, and why. Read through _review_files, as each reviewer has its own
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
 CHANGED = "changed files, which would land in the PR"  # a stop for it takes a word ending in -changed, which the lead agent leaves alone
-WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
 PROPOSAL_FIELDS = {"create": ("title", "body", "why"), "close": ("key", "why"), "comment": ("key", "text", "why"), "decision": ("line", "why"), "skip": ()}
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
@@ -45,7 +44,6 @@ UPDATES_POLL = 3600
 DATA_WAIT = "Waiting on data"  # the answer at a gate after the merge that leaves it with people, not on you
 DATA_GATES = ("release", "after-merge-by-hand")  # by id, as each run keeps its steps as they were made
 TALKS = {"TALK": "grill-plan", "TALK_LARGE": "requirements"}  # a draft's verdict when you ask for a talk instead, and the talk it becomes
-MOVED = "someone else has pushed"  # the PR has a head workshop didn't put there, so only a person goes on
 UNMERGED = "into the fix failed"  # the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
 DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
@@ -337,9 +335,6 @@ def word_of(stop: Exception) -> str:
     return stop.reason if isinstance(stop, Held) else "tool" if isinstance(stop, ToolError) else "other"
 
 
-REFUSED = "The settings refused the agent"
-
-
 def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
     """A sentence for each step whose agent reached the hidden acceptance tests, or was refused them, from the events alone. Never a line of a test."""
     reached: dict[str, int] = {}
@@ -354,7 +349,7 @@ def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
 def refused_note(denied: list[str], worktree: str) -> str:
     """A yes can't lift a deny rule, so the person runs it or names another way."""
     shown = "\n".join(f"- `{command}`" for command in denied[:3])
-    return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nRun what you agree to yourself in `{worktree}`, then answer that it's done. Or answer with another way."
+    return f"\n\nThe settings refused the agent before it asked, and a yes won't lift that:\n{shown}\nRun what you agree to yourself in `{worktree}`, then answer that it's done. Or answer with another way."
 
 
 PLACES = "places.md"  # where you confirmed an analysis report goes, one place a line

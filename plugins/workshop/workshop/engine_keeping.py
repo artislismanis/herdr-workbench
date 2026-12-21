@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import workstreams
-from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MERGING, MOVED, PUSHES, Held, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
+from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MERGING, PUSHES, Held, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
 from .review import section
 from .rules import FLAKY
 from .shell import Offline, ToolError
@@ -172,7 +172,7 @@ class Keeping:
         self._note_checks(run, checks)
         if head != (ours := self.tools.head(work)):
             if not self._workshops_update(run.pr, head, lambda sha: sha == ours):
-                raise Held("pushed", f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.")
+                raise Held("pushed", f"The PR's head is {head[:7]}, not the fix workshop pushed, so someone else has pushed. Look before going on.")
             self._move_to(run, work, head)
             return
         state = ci_state(checks)
@@ -262,7 +262,7 @@ class Keeping:
         if not (theirs or self._workshops_update(run.pr, tip, partial(self.tools.contains, work))):
             if tip == run.pushed or self.tools.made_here(work, tip):
                 return  # the fix rewrote its own history, which _push settles
-            raise Held("pushed", f"The PR's head is {tip[:7]}, which workshop didn't put there, so {MOVED}. Nothing was pushed. Look before going on.")
+            raise Held("pushed", f"The PR's head is {tip[:7]}, which workshop didn't put there, so someone else has pushed. Nothing was pushed. Look before going on.")
         try:
             self.tools.merge_in(work, tip)
         except Conflict as failed:

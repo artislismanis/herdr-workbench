@@ -75,6 +75,14 @@ class EveryStop(unittest.TestCase):
         for rule in parks:
             self.assertEqual(FAILURE, REASONS[rule["reason"]].type, rule)
 
+    def test_no_list_the_lead_or_stats_read_holds_stop_text(self):
+        from workshop import engine, engine_base, lead, learn
+
+        for module in (engine, engine_base, lead, learn):
+            for name in ("PERSON", "MOVED", "WAITING", "REVIEW_CALL", "REFUSED", "ASKED", "BUDGET"):
+                with self.subTest(name=f"{module.__name__}.{name}"):
+                    self.assertFalse(hasattr(module, name))
+
 
 if __name__ == "__main__":
     unittest.main()
