@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .events import check
-from .reasons import PLANNED, TALK, of
+from .reasons import PLANNED, TALK, WORKING, of
 
 ACTIVE = ("working", "held")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
@@ -181,7 +181,7 @@ class Run:
     @property
     def failing(self) -> bool:
         """Held because something went wrong."""
-        return self.state == "held" and of(self.reason).type not in (PLANNED, TALK)
+        return self.state == "held" and of(self.reason).type not in (PLANNED, TALK, WORKING)
 
     @property
     def planned(self) -> bool:

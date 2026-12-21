@@ -64,6 +64,11 @@ class Sidebar(unittest.TestCase):
         self.assertEqual("yellow", boardview.colour(run(state="held", reason="gate")))
         self.assertEqual("yellow", boardview.colour(run(state="held", reason="queued")))
         self.assertEqual("green", boardview.colour(run()))
+        for word, reason in REASONS.items():
+            with self.subTest(word=word):
+                held = run(state="held", reason=word)
+                self.assertEqual("red" if reason.type == "failure" else "yellow", boardview.colour(held))
+                self.assertEqual(f"held{'!' if reason.type == 'failure' else ':'} {word}", held.shown)
 
     def test_the_detail_view_shows_held_the_word_and_the_detail_for_every_stop(self):
         for word, reason in REASONS.items():
