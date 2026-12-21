@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import app_evidence, shadow
+from . import app_evidence, causes, shadow
 from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
 from .pipeline import approvals_source
 from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
@@ -307,6 +307,13 @@ class Reviews:
         run.next_prompt, run.sent_back = "rework.md", ""
         self.save(run)
         return self.advance(run)
+
+    def cause(self, run: Run, words: str) -> None:
+        """The causes you chose for your latest self-review send-back that has none yet. It adds to the log only, so a send-back never waits on it."""
+        sent = self.store.events(run)
+        if sum(e["type"] == "rework" for e in sent) <= sum(e["type"] == "send_back_cause" and e["source"] == "self-review" for e in sent):
+            raise KeyError(f"{run.key} has no send-back from your self-review that lacks a cause")
+        self.store.event(run, "send_back_cause", source="self-review", causes=causes.chosen(words) or ["other"])
 
     def _cost_self_review(self, run: Run) -> None:
         if not run.handed_at:
