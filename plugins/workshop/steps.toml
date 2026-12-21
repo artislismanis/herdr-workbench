@@ -206,6 +206,59 @@ section = "Design"
 label = "designed"
 queues = true
 
+# prepare-staged: a short talk splits the ticket into sub-topics, each with a depth. Workshop adds a light-<n> draft
+# or an explore-<n> talk after it for each one not settled, and join puts the design together. Only join writes the ticket.
+[step.outline]
+stage = "Design"
+kind = "agent"
+prompt = "staged-outline.md"
+interactive = true
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop", "AskUserQuestion"]
+model = "sonnet"
+effort = "medium"
+verdict = ["READY"]
+
+[step.light]
+stage = "Design"
+kind = "agent"
+prompt = "staged-light.md"
+interactive = true
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "sonnet"
+effort = "medium"
+verdict = ["READY"]
+
+[step.explore]
+stage = "Design"
+kind = "agent"
+prompt = "staged-explore.md"
+interactive = true
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop", "AskUserQuestion"]
+model = "opus"
+effort = "medium"
+verdict = ["READY"]
+
+[step.join]
+stage = "Design"
+kind = "agent"
+prompt = "staged-join.md"
+interactive = true
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop", "AskUserQuestion"]
+model = "opus"
+effort = "medium"
+verdict = ["READY"]
+section = "Design"
+label = "designed"
+queues = true
+
 [step.queue]
 stage = "Queue"
 kind = "agent"
