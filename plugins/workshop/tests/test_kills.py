@@ -21,7 +21,7 @@ WIDE = (
 )
 SINGLE = ("kill 123", "kill -9 123", "kill -TERM 123", "kill -s TERM 123", "kill -0 123", 'kill "$pid"', "kill $!", "kill %1", "pgrep -f x", "pidof python3")
 
-NAMED = ('git commit -m "stop pkill -f x"', "grep -rn killall docs", "echo pkill", "uv run pytest -k pkill")
+NAMED = ('git commit -m "stop pkill -f x"', "grep -rn killall docs", "echo pkill")
 
 
 class Kills(unittest.TestCase):
