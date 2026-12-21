@@ -118,6 +118,9 @@ EVENTS = {
     ),
     "kept_worktree": Event("2026-11-01", "A finished run's worktree couldn't be removed, or holds work, so it stays.", {"reason": REASON}),
     "landed": Event("2026-10-31", "A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod.", {"state": Field("`merged` or `closed`")}),
+    "independent_review": Event("2026-12-20", "A fresh review of a delivery's draft PR started, which reads its ticket and diff alone.", {"delivery": Field("the key of the run that built the PR"), "pr": Field("the PR's URL")}),
+    "independent_verdict": Event("2026-12-20", "An independent review ended. A clean one was offered for merge at the commit it read.", {"verdict": Field("`PASS` or `CHANGES_NEEDED`"), "blocking": Field("the ids of its blocking findings"), "head": Field("the commit it read")}),
+    "independent_reply": Event("2026-12-20", "A reply run started on a PR, with a blocking finding of its independent review as its brief.", {"pr": Field("the PR's URL"), "findings": Field("the ids of the findings it was given")}),
     "later": Event("2026-11-23", "A step asked to run again after a wait.", {"step": STEP, "until": Field("when it runs again, in seconds since 1970")}),
     "lead_answered": Event("2026-11-22", "The lead agent answered a run's question from your standing decisions.", {"rule": Field("the line the answer came from")}),
     "lead_left": Event("2026-11-22", "The lead agent looked at a stopped run and left it for you.", {"suggest": Field("what it suggests, which may be empty")}),
@@ -229,6 +232,7 @@ EVENTS = {
         {"step": STEP, "rule": Field("the rule's name"), "reason": Field("the stop's words, or the names of the flaky checks")},
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check")},
     ),
+    "send_back_cause": Event("2026-12-20", "Why work came back: the causes you chose for a self-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back.", {"source": Field("`self-review`, `ai-review` or `copilot`"), "causes": Field("a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`")}),
     "sent_back": Event("2026-11-08", "A step's verdict, or your `reject --to`, sent the work back to an earlier step.", {"step": Field("the step it went back to"), "by": Field("the step that sent it, the gate you rejected at, or `self-review`"), "verdict": Field("what that step said, `REJECTED` for your no")}),
     "scored": Event(
         "2026-12-14",

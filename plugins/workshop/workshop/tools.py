@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, livecheck, prs, system, workstreams
+from . import cost, hidden, leaks, livecheck, prs, system, transcripts, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -786,6 +786,7 @@ class Tools:
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
         settings = agent_settings(home, servers, issues=issues)
+        settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
@@ -820,13 +821,13 @@ class Tools:
         return made["result"]["pane"]["pane_id"]
 
     def background(self, work: Path, since: float) -> set[str]:
-        return cost.background(work, since)
+        return transcripts.background(work, since)
 
     def cut_off(self, work: Path, since: float) -> float:
-        return cost.cut_off(work, since)
+        return transcripts.cut_off(work, since)
 
     def api_error(self, work: Path, since: float) -> tuple[str, bool]:
-        return cost.api_error(work, since)
+        return transcripts.api_error(work, since)
 
     def spent(self, work: Path, since: float, until: float) -> dict[str, Any]:
         return cost.spent(work, since, until)
@@ -1281,7 +1282,7 @@ class Tools:
 
     def offered_tools(self, work: Path, since: float) -> list[str] | None:
         """The deferred and MCP tool names an agent's session in this checkout was told about, or None without a session to read."""
-        sessions = [p for p in cost.transcripts(work).glob("*.jsonl") if p.stat().st_mtime >= since]
+        sessions = [p for p in transcripts.transcripts(work).glob("*.jsonl") if p.stat().st_mtime >= since]
         names: set[str] = set()
         for path in sessions:
             for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -1293,14 +1294,14 @@ class Tools:
         return sorted(names) if sessions else None
 
     def refused(self, work: Path, since: float) -> list[str]:
-        return cost.refused(cost.transcripts(work), since)
+        return transcripts.refused(transcripts.transcripts(work), since)
 
     def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
         """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
         home = str(Path.home())
         spots = [str(folder), *(str(folder).replace(home, mark, 1) for mark in ("~", "$HOME", "${HOME}") if str(folder).startswith(home))]
         codes = {code for path in (folder / hidden.TREE).rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
-        return cost.touched(cost.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
+        return transcripts.touched(transcripts.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
 
     def _at_base(self, work: Path, base: str, lines: set[str]) -> set[str]:
         """The lines, of these, that a file at the run's fork point holds."""
@@ -1311,20 +1312,20 @@ class Tools:
 
     def saw(self, work: Path, since: float, text: str) -> bool:
         """Whether this text is anywhere in what an agent's sessions in this checkout hold since then."""
-        return any(text in path.read_text(encoding="utf-8", errors="replace") for path in cost.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)
+        return any(text in path.read_text(encoding="utf-8", errors="replace") for path in transcripts.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)
 
     def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
-        missing, unseen = cost.unread(cost.transcripts(work), since)
-        return [*missing, *cost.unread_sessions(work, since)], unseen
+        missing, unseen = transcripts.unread(transcripts.transcripts(work), since)
+        return [*missing, *transcripts.unread_sessions(work, since)], unseen
 
     def scratchpads(self, work: Path, files: Path) -> list[str]:
         """The scratchpads of the sessions in this checkout that were given the run's folder."""
-        return cost.scratchpads(cost.transcripts(work), files)
+        return transcripts.scratchpads(transcripts.transcripts(work), files)
 
     def scratchpads_in_use(self, files: Path) -> set[str]:
         """The scratchpads of the sessions running now that weren't given the run's folder."""
-        return cost.in_use(files)
+        return transcripts.in_use(files)
 
     def remove_scratchpad(self, where: str) -> subprocess.Popen[bytes] | None:
         """Moves a scratchpad aside, so it's gone at once, and deletes it in the background: one can hold 300,000 files, and a tick holds the lock."""

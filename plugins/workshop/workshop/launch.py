@@ -21,7 +21,7 @@ from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, EditableSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, bad_sources, failures, for_key, make_source
+from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source
 from .store import SIZING, Run, Store
 from .throttle import hours_of
 from .tools import Tools
@@ -80,6 +80,9 @@ def read_only_token(cfg: dict[str, Any]) -> str:
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
     return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg), read_only_token(cfg)).claude) if "chat" in cfg else None
 
+def _gone(run: Run) -> Ticket:
+    raise KeyError(f"{run.key} has no delivery run to read the ticket from")
+
 def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
     def find(run: Run) -> Source:
         repo = cfg["repos"][run.repo]
@@ -89,6 +92,9 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
         if run.sweeping:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
             return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""))
+        if run.independent:
+            delivery = next((r for r in Store(state_root()).all() if r.repo == run.repo and r.reviewed_by == run.key), None)
+            return IndependentSource(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
         if run.replying:
             return ReplySource(path, repo.get("bots", []))
         if run.fixing:
@@ -252,6 +258,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
+    wants_review = False
     analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
     try:
         floor = "" if analysing else floor_of(engine, cfg, name, key) if floor is None else floor
@@ -276,17 +283,21 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         risk, rated_by = risk_of(engine, cfg, name, key)
         cell, settings, pipeline, replaced = choose(repo, size, risk, path, name, floor)
         decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
+        wants_review = settings.get("independent_review", False)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
     if below is None and repo.get("stack") and not analysing and (reason := source.guard(key)):
         below = stack_on(engine, repo, name, reason, key)
     base = below.branch if below else repo.get("base", "main")
     try:
-        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
+        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell)
     except Park as parked:
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise
         raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
+    if wants_review:
+        run.wants_review = True
+        engine.save(run)
     engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
     return run
 
@@ -326,11 +337,24 @@ def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") 
     again = engine.store.exists(name, key) and engine.review_ready(engine.store.load(name, key))
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), claimed=claimed)
 
-def begin_reply(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
+def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run:
+    """The one fresh review of a delivery's draft PR. Its ticket comes from the delivery's own source, and the run is the delivery's to name."""
+    name, number = repo_of(cfg, delivery.pr)
+    repo = cfg["repos"][name]
+    path = Path(repo["path"]).expanduser()
+    key = f"rev-{number}"
+    delivery.reviewed_by = key  # before the start, so one that fails isn't tried again every tick
+    engine.save(delivery)
+    source = IndependentSource(path, lambda: make_source(name, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
+    run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), independent=True)
+    engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)
+    return run
+
+def begin_reply(engine: Engine, cfg: dict[str, Any], url: str, found: str = "") -> Run:
     name, number = repo_of(cfg, url)
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
-    source = ReplySource(path, repo.get("bots", []))
+    source = ReplySource(path, repo.get("bots", []), found)
     key = f"reply-{number}"
     old = engine.store.load(name, key) if engine.store.exists(name, key) else None
     again = old is not None and (engine.review_ready(old) or old.landed == "dropped")
