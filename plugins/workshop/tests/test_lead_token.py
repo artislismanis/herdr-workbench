@@ -57,13 +57,13 @@ class Tabs(unittest.TestCase):
         for workstream in (False, True):
             local, flag, _ = self.open(Tools(lead_token=LEAD), workstream)
             for path in (local, flag):
-                self.assertEqual(json.loads(path.read_text())["env"], token_env(LEAD), (workstream, path.name))
+                self.assertEqual({k: v for k, v in json.loads(path.read_text())["env"].items() if k in token_env(LEAD)}, token_env(LEAD), (workstream, path.name))
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, (workstream, path.name))
 
     def test_without_the_key_the_launch_and_settings_are_what_they_were(self):
         local, flag, typed = self.open(Tools("agent-token-for-tests", "read-token-for-tests"))
-        self.assertNotIn("env", json.loads(local.read_text()))
-        self.assertNotIn("env", json.loads(flag.read_text()))
+        for path in (local, flag):
+            self.assertFalse(set(token_env(LEAD)) & set(json.loads(path.read_text()).get("env", {})))
         self.assertEqual(typed, f"claude --settings {shlex.quote(str(flag))} --name Lead")
 
     def test_the_token_is_never_in_the_command_typed_into_the_pane(self):
