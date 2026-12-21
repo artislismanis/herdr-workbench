@@ -64,6 +64,9 @@ def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
         folder = guard.parent
         if folder.is_dir() and not os.access(folder, os.W_OK | os.X_OK) and refuses_acting(command, ()):
             return "Refused: the record of run agents can't be written, so this session can't be told from a run agent."
+        cwd = Path(str(event.get("cwd") or "/")).resolve()  # a run agent can move its record, so a session with none in a run worktree is read as one
+        if cwd.is_relative_to(Path.home() / ".herdr" / "worktrees") and refuses_acting(command, ()):
+            return "Refused: no record says this session is yours, and it sits in a run worktree, so it is read as a run agent."
         return ""
     except OSError:  # a record that can't be read is not a record that isn't there
         return "Refused: the record of run agents can't be read, so this session can't be told from a run agent." if refuses_acting(command, ()) else ""
