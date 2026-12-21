@@ -270,9 +270,9 @@ def tasks(key, verdict):
 
 
 class PrepareBySize(unittest.TestCase):
-    def block(self, events):
+    def block(self, events, title="Prepare cost by size:"):
         lines = stats(events).splitlines()
-        start = lines.index("Prepare cost by size:") + 1
+        start = lines.index(title) + 1
         return [line.strip() for line in lines[start : start + next((n for n, line in enumerate(lines[start:]) if not line.startswith("  ")), len(lines))]]
 
     def test_each_size_has_its_tickets_cost_and_blocked_count(self):
@@ -309,6 +309,14 @@ class PrepareBySize(unittest.TestCase):
             "L: 1 tickets, $8.00 each, 0 with tasks BLOCKED",
             "L, staged: 1 tickets, $6.00 each, 0 with tasks BLOCKED",
         ])
+
+    def test_each_sub_topic_depth_has_its_cost_and_minutes_per_sub_topic(self):
+        events = [sized("1", "L"), spent("prep-1", "outline"), spent("prep-1", "explore-2", usd=2.0), spent("prep-1", "explore-2", usd=1.0), spent("prep-1", "light-3", usd=1.0), sized("2", "L"), spent("prep-2", "light-1", usd=3.0), spent("prep-2", "join")]
+        self.assertEqual(self.block(events, "Prepare cost by sub-topic depth:"), [
+            "light: 2 sub-topics, $2.00 each, 1.0 min each",
+            "explore: 1 sub-topics, $3.00 each, 2.0 min each",
+        ])
+        self.assertNotIn("by sub-topic depth", stats([sized("1", "L"), spent("prep-1", "design")]))
 
     def test_an_unpriced_round_is_said(self):
         self.assertIn("plus unpriced", self.block([sized("1", "L"), spent("prep-1", "design", usd=None)])[0])
