@@ -1,0 +1,42 @@
+import isolation  # noqa: F401
+import unittest
+
+from workshop.shell import AUTO_MODE, TRUST, on_screen  # noqa: E402
+
+PANE = """
+  You already have
+  auto-mode
+  entries — add to
+  them, or start
+  fresh?
+
+  ❯ 1. Add to them
+       (keeps
+       your
+       existing
+       entries)
+    2. Start fresh
+       (replaces
+       the
+       environment
+       section)
+    3. Cancel
+
+  enter to confirm
+  · esc to cancel
+"""
+
+
+class OnScreen(unittest.TestCase):
+    def test_the_auto_mode_dialog_in_a_narrow_pane_is_named(self):
+        joined = " | ".join(line.strip() for line in PANE.splitlines() if line.strip())[-300:]
+        self.assertEqual(on_screen(joined), AUTO_MODE)
+
+    def test_the_other_kinds_are_as_they_were(self):
+        self.assertEqual(on_screen("Do you trust this folder?"), TRUST)
+        self.assertEqual(on_screen("plan mode on"), "plan mode")
+        self.assertEqual(on_screen("Allow edit?"), "a prompt")
+
+
+if __name__ == "__main__":
+    unittest.main()

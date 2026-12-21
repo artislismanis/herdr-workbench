@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "The lead agent"
-description: "The lead agent, what it keeps and proposes, reconcile on merge, and talking to it."
+description: "The lead agent, what it keeps and proposes, reconcile on merge, follow-up tickets, and talking to it."
 tags: ["lead", "decisions", "reconcile"]
 status: draft
 ---
@@ -54,6 +54,15 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
 
+### Chores the lead does alone
+
+`act` under `[lead]` lists the chores the tick does for you. It makes no model call for them. The words are `fix`, `merge` and `resume`. The list is empty by default. Any other word stops each command at startup. Each chore logs a `lead_acted` event with its PR or step.
+
+- `fix`: a conflict fix on an open PR pushes once `qa` passes. It skips "Push it". A fix that changes check config still waits for you. A fix on a stacked PR waits too. That is a stack workshop built or one GitHub lists. Where workshop can't read GitHub, it waits. Someone else's push and three spent pushes stop it as before.
+- `merge`: your go on a PR lasts through workshop's own conflict fix. The tick merges the PR at the head of the fix once it is green. Every rule of `M` holds. The go ends where the fix starts from a commit you didn't see. It also ends where someone else pushes while it waits. Take `merge` out of the list, and a go held for a fix ends.
+- `fix` and `merge` together: `M` on a PR that conflicts starts the conflict fix. Your go waits for it, with or without `watch`.
+- `resume`: a step that parked on the usage limit runs again a minute after the reset. The reset comes from the refusal in its transcript. Where the transcript ends on the notice of the limit alone, it comes from the week in `claude-usage.json` at 100%. A step parked for any other reason stays yours. It waits while the throttle holds steps, and runs once for each reset. The lead agent leaves such a stop alone.
+
 ### Reconcile on merge
 
 A build whose ticket is in a workstream (a split design, or a stack) is asked to add `## Others rely on` to `implement.md`: the names, shapes and behaviours a sibling could rely on. When such a part first merges, the next `tick` makes one model call about it, outside the lock, unless no sibling is left open, which costs no call. It reads the design, what the build wrote (`## Decisions I made`, `## Departures`, `## Others rely on`), the PR's changed files and, where there's no `## Others rely on`, its diff cut to a cap, and the text of each open sibling: its `brief.md` where its run has one, else its ticket on its tracker. A ticket's brief also lists the `interface` entries logged for the parts below it, and logging one writes the brief again for each open ticket above that part. What the tickets before it agreed is left out of the text a sibling is judged by, and so is the design unless the sibling builds on the part that landed. It is also shown each other part's state: merged (with its PR), open and stacked on which ticket, or not started and planned after which. A part is open unless its run has merged, and a merged part's text is never read or proposed for.
@@ -67,6 +76,19 @@ A build whose ticket is in a workstream (a split design, or a stack) is asked to
 - **A layer closed or dropped.** The record gets one `scope` entry saying that part was dropped, with no call. Only a close or drop after the pass first ran counts, as with a merge. The layer above stops under Needs you as before.
 - **Where the layer above starts.** Once the layer below merges and the layer above moves onto the base, its brief is written again without an `apply`, as only the branch it starts from changed, and its next prompt says the brief changed. A fresh agent, such as the one that resolves a conflict, leaves that line for the agent that read the old brief. If the ticket can't be read, the move stands and the failure is logged.
 - `[reconcile]` in `config.toml`: `enabled = false` turns it off, `model` (default `claude-sonnet-5-5`) and `daily_usd` (default 5, as `[lead]`'s) cap it.
+
+### Follow-up tickets
+
+When a run merges, the next `tick` makes one model call about its findings, and drafts a ticket for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. It reads the findings, the review reports and the open tickets of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test` and `size` (`S`, `M` or `L`), and the key of an open ticket it repeats.
+
+- A draft that repeats an open ticket is left out. A key that names no open ticket changes nothing, so the draft stays.
+- Nothing is drafted for a repo while any of its ticket sources can't be read. A finding gets one draft.
+- Only a merge after the feature first ran counts. The first `tick` marks the start.
+- `workshop follow-ups` lists the drafts that wait, and `--json` lists every draft with its `state`: `waiting`, `filed`, `skipped` or `refused`, with `ticket` or `why`. `workshop status` counts the waiting ones.
+- `file <number>...` files each pick like the ticket of its run, but never with the delivery label and never queued. A Markdown inbox gets the file in `held/`. Filing a number twice files one ticket.
+- On a public repo, a draft that holds a secret, a path under the home folder or an email address is never filed. Its state is `refused` and `why` says what it held.
+- The Lead tab asks about the drafts of each run in one multi-select question, then runs `file` for the picks.
+- Drafts are in `follow-ups.json` in the state folder. The spend is logged as `lead`, so `[lead] daily_usd` caps it and `[lead] enabled = false` turns it off.
 
 Escalation, which asks you to reopen the design after enough deviations, is a later layer.
 

@@ -433,7 +433,7 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
-    settings: dict[str, Any] = {"autoMemoryEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
+    settings: dict[str, Any] = {"autoMemoryEnabled": False, "promptSuggestionEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
     # Edit rules cover every tool that writes a file, so Write still reaches the run's folder and not the checkout.
     deny = [worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else []
     deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
@@ -827,6 +827,9 @@ class Tools:
     def cut_off(self, work: Path, since: float) -> float:
         return transcripts.cut_off(work, since)
 
+    def limited(self, work: Path, since: float) -> bool:
+        return transcripts.limited(work, since)
+
     def api_error(self, work: Path, since: float) -> tuple[str, bool]:
         return transcripts.api_error(work, since)
 
@@ -954,12 +957,20 @@ class Tools:
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         return run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(base)}...{head}")
 
-    def stale_below(self, url: str) -> dict[str, Any] | None:
-        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+    def _stack(self, url: str) -> dict[str, Any] | None:
+        """The open GitHub stack that holds the PR, from one read of the repo's stacks."""
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
         # A PR's own record has no stack field, so its stack is found in the repo's list, whose layers are only numbers and states.
         stacks = [stack for page in run_json("gh", "api", f"repos/{owner}/{repo}/stacks", "--paginate", "--slurp") for stack in page]
-        stack = next((stack for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), None)
+        return next((stack for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), None)
+
+    def in_stack(self, url: str) -> bool:
+        return self._stack(url) is not None
+
+    def stale_below(self, url: str) -> dict[str, Any] | None:
+        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        stack = self._stack(url)
         if stack is None or stack["pull_requests"][0]["number"] == int(number):
             return None
         for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first

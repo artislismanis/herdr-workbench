@@ -53,6 +53,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
+        self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
 
     def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0, cell: str = "", independent: bool = False) -> Run:
         if self.store.exists(repo, key) and not restart:
@@ -102,8 +103,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
-        self._lose_go(run, "has a new run on it")
-        if old:
+        carried = run.resolving and "merge" in self.acts
+        if carried:
+            self._carry_go(run)
+        else:
+            self._lose_go(run, "has a new run on it")
+        if old and not (carried and old.pr == run.pr):
             self._lose_go(old, "was restarted")
         if below:
             workstreams.stacked(self.store, run)  # before its first brief
@@ -199,7 +204,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 else:
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
             except STOPS as stop:
-                self._stopped(run, step, f"{step['id']} failed: {stop}")
+                self._stopped(run, step, self._prompt_failed(run, step, stop))
             if (run.step, run.phase) != before or run.status != "running":
                 run.open_checked = -1  # a step that starts again asks again
             self.save(run)

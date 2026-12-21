@@ -268,6 +268,14 @@ class GitHubSource:
             run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{key}/dependencies/blocked_by", "-F", f"issue_id={blocking}", cwd=self.repo)
         return key
 
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
+        """An issue for work no ticket held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
+        kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
+        for name in dict.fromkeys(kept):
+            run("gh", "label", "create", name, "--force", cwd=self.repo)
+        body = f"Taken over from #{origin}.\n\n{what}"
+        return run("gh", "issue", "create", "--title", title, "--body", body, *[arg for name in dict.fromkeys(kept) for arg in ("--label", name)], cwd=self.repo).strip().rsplit("/", 1)[-1]
+
     def close(self, key: str, why: str) -> None:
         run("gh", "issue", "close", key, "--reason", "not planned", "--comment", why, cwd=self.repo)
 
@@ -783,6 +791,10 @@ class MarkdownSource:
         where.mkdir(exist_ok=True)
         (where / f"{key}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
         return key
+
+    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], **_: Any) -> str:
+        """A proposal in held/, which nothing builds until you move it up."""
+        return self.create(title, f"Taken over from {origin}.\n\n{what}", hold=True)
 
     def close(self, key: str, why: str) -> None:
         (self.folder / "closed").mkdir(exist_ok=True)
