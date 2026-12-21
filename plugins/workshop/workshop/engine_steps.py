@@ -610,7 +610,7 @@ class Steps:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
-        prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and step.get("again")) or step["prompt"]
+        prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and self._round(run, step) and step.get("again")) or step["prompt"]
         if prompt == RED_CI:
             self._list_red(run)
         if step["id"] == "after-merge":

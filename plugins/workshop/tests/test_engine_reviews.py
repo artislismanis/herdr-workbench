@@ -818,6 +818,13 @@ class SecurityFindings(unittest.TestCase):
     def ledger(self):
         return json.loads((self.files() / "findings.json").read_text())
 
+    def test_a_second_security_round_reads_the_diff_since_the_last(self):
+        self.to_security()
+        self.assertNotIn("git diff tree", self.tools.prompts[-1][1])
+        self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish("implement", "Done\n")
+        self.assertIn(f"git diff {self.run.reviewed} {self.run.checking}", self.tools.prompts[-1][1])
+
     def test_only_workshops_security_step_has_its_findings_handled(self):
         self.assertTrue(_sorts_findings({"id": "security"} | blocks()["security"]))
         self.assertFalse(_sorts_findings({"id": "security"} | blocks()["security"] | {"own": True}))
