@@ -7,6 +7,7 @@ from typing import Any
 from . import cost, reconcile, workstreams
 from .cost import WORKSTREAM_LEAD
 from .engine import Engine
+from .launch import running
 from .shell import ToolError
 
 DEFAULT_USD = 5.0  # as the lead agent's daily cap
@@ -95,8 +96,7 @@ def open_session(engine: Engine, cfg: dict[str, Any], asked: str) -> str:
     collect(engine)  # what it spent since the last logging counts in the cap
     if (spent := logged(engine, record)) >= lead.get("max_usd", DEFAULT_USD):
         raise ToolError(f"The workstream lead for {name} has spent ${spent:.2f} of its ${lead.get('max_usd', DEFAULT_USD):.2f}. `workshop workstream on {ref} <usd>` raises the cap.")
-    active = sum(run.status == "running" for run in engine.store.all())
-    if held := engine.throttle.hold_new(active) or engine.throttle.hold_steps():
+    if held := engine.throttle.hold_new(len(running(engine))) or engine.throttle.hold_steps():
         raise ToolError(held)
     settings = cfg.get("lead", {})
     pane = engine.tools.open_workstream_lead(_home(engine, name), briefing(engine, cfg, name, record), settings.get("mcp", []), settings.get("allow", []), f"Lead {name}")
