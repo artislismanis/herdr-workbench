@@ -2,7 +2,7 @@ import isolation  # noqa: F401
 import unittest
 
 from test_basewatch import CFG, ONE, TWO, Base
-from workshop.engine_base import BASES, CI_MINUTES
+from workshop.engine_base import BASES, CI_MINUTES, CI_SETTLE
 from workshop.merging import finish_merges
 from workshop.shell import ToolError
 
@@ -44,6 +44,35 @@ class LiftStates(Base):
         self.assertEqual(self.engine.store.read(BASES)[ONE]["red"], ["lint", "test"])
         self.assertEqual([e["checks"] for e in self.engine.store.history() if e["type"] == "base_red"], [["lint"], ["lint", "test"]])
         self.engine.tools.notify.assert_called_once()
+
+    def test_no_newer_merge_lifts_the_stop_while_the_red_one_still_runs(self):
+        self.red(lint="FAILURE", test="IN_PROGRESS")
+        self.engine.tools.behind.return_value = 0
+        self.now += 1
+        self.merge(TWO)
+        self.ci["merge2"] = checks(lint="SUCCESS")
+        self.now += CI_SETTLE
+        finish_merges(self.engine, CFG)
+        self.assertEqual(self.engine.store.read(BASES)[ONE]["red"], ["lint"])
+
+    def test_a_merge_lifted_by_its_rerun_is_still_read(self):
+        self.red(test="FAILURE")
+        self.ci["merge1"] = checks(test="SUCCESS")
+        finish_merges(self.engine, CFG)
+        self.ci["merge1"] = checks(test="SUCCESS", late="FAILURE")
+        with self.assertRaisesRegex(ToolError, "as late failed"):
+            self.merge(TWO)
+
+    def test_a_newer_commit_with_another_check_failed_or_running_lifts_nothing(self):
+        for state in ("FAILURE", "IN_PROGRESS"):
+            with self.subTest(state):
+                self.engine.store.write(BASES, {})
+                self.merged.clear()
+                self.engine.tools.commit_sha.side_effect = lambda slug, ref: "merge1"
+                self.red(test="FAILURE")
+                self.newer(test="SUCCESS", lint=state)
+                with self.assertRaisesRegex(ToolError, "red after"):
+                    self.merge(TWO)
 
 
 if __name__ == "__main__":
