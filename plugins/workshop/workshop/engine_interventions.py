@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -84,14 +84,14 @@ class Interventions:
 
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
-        timed = word != "retry" and run.status == "running" and run.wake_at > self.clock()  # a step waiting to try again, which a person can call off
+        timed = word != "retry" and run.status == "running" and (run.wake_at > self.clock() or awaits_files(run) and bool(run.wake_at))  # a step waiting to try again, or on shared files, which a person can call off
         queued = word != "pass" and bool(run.queued_at)  # an answer waiting for a free slot, which a person can call off
         if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
-        if word == "pass" and kind not in ("agent", "command", "proof") and not self._watching_stopped(run):
+        if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and awaits_files(run)) and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
     def _lose_go(self, run: Run, why: str) -> None:
@@ -208,6 +208,9 @@ class Interventions:
         step = run.current
         assert step is not None  # _check made sure of it
         self._intervened(run, "pass", said=note or "pass")
+        if awaits_files(run) and run.wake_at:  # the pass ends the wait on shared files, not the step after it
+            run.files_due, run.reason, run.wake_at = False, "", 0.0
+            return self.advance(run)
         if run.over_budget:
             return self._carry_on(run, step, note)
         self._note_plan(run, step)  # a tasks step passed by hand says it too
@@ -430,7 +433,7 @@ class Interventions:
         self.save(run)
         return self.advance(run)
 
-    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False) -> Run:
+    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False, prompt: str = "", what: str = "retry") -> Run:
         """A rejection to a step you chose, at a gate or in self-review, or a retry of a stopped run to an earlier step. What the steps after it wrote is set aside, so nothing takes it as current."""
         gate = None if stopped or self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
@@ -442,7 +445,7 @@ class Interventions:
         if stopped:
             self._write_brief(run)  # before anything changes, so a ticket that can't be read leaves the run as it was
             self._let_go(run)
-            self._intervened(run, "retry", said=note or "retry")
+            self._intervened(run, what, said=note or what)
             if accept_hooks and run.hooks_pending:
                 self._accept_hooks(run)
             self._post(run, f"Sent back to {to}. {note}".strip())
@@ -476,9 +479,10 @@ class Interventions:
             run.passed.pop(s["id"], None)
         if any(s.get("again") for s in later):
             run.reviewed = run.checking = ""
+            run.seen_by.clear()
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
-        run.next_prompt = next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
+        run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note = "", True
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
@@ -637,7 +641,19 @@ class Interventions:
             return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
         if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
             return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
+        if _at_cap(run):  # the same fix again is what failed
+            return [("Rethink the approach", "rethink", ""), ("Run it again", "retry", "")], "Say what to change first", "retry"
         return [("Run it again", "retry", "")], "Say what to change first", "retry"
+
+    def rethink(self, run: Run, note: str = "") -> Run:
+        """Sends a run stopped at a review's round cap back to implement, to build another way. The open findings and what was tried on them go in its prompt, as the send-back sets the reports aside."""
+        self._check(run, "rethink")
+        if not _at_cap(run):
+            raise KeyError(f"{run.key} didn't stop at a review's round cap")
+        step = run.current
+        listed = self._tried(run, step)[0] if self._report(run, step).exists() else []
+        (self.store.files(run) / RETHINK_OPEN).write_text("\n".join(listed) or "None is left open.", encoding="utf-8")
+        return self._send_back(run, note, "implement", stopped=True, prompt=RETHINK, what="rethink")
 
     def next_action(self, run: Run) -> str:
         """What a person does now, for a run that's waiting on one."""
