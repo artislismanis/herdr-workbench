@@ -181,7 +181,7 @@ def holds_old(value: Any) -> bool:
 
 
 def leftovers(root: Path, done: set[Path]) -> tuple[list[Path], list[Path]]:
-    """Other files in the state folder that hold an old key or value, then those it can't read, for a person to look at."""
+    """The other state files that hold an old key or value, then those it can't read."""
     found, unread = [], []
     for path in sorted(root.rglob("*")):
         if path in done or not path.is_file() or path.suffix not in (".json", ".jsonl") or any(part.name.startswith("held-backup-") for part in path.parents):
