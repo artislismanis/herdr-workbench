@@ -1,4 +1,4 @@
-"""Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | digest [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | workstream on|off|open <[repo/]key> [<usd>]"""
+"""Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | digest [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | workstream on|off|open <[repo/]key> [<usd>]"""
 
 import fcntl
 import json
@@ -51,7 +51,7 @@ JSON_COMMANDS = {"status", "needs-you", "explain", "list", "stats", "follow-ups"
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "digest": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "workstream": 2}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "digest": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "acting-guard": 0, "workstream": 2}
 
 
 def merge_asks(words: list[str]) -> list[tuple[str, str]]:
@@ -258,6 +258,20 @@ def main(argv: list[str]) -> int:
         if bad:
             print(f"workshop: {bad}", file=sys.stderr)
             return 2
+    if command == "acting-guard":
+        try:
+            allow = config().get("agents", {}).get("allow", [])
+        except (OSError, ValueError, AttributeError):
+            allow = []  # a broken config must not lift the guard
+        tools.AGENT_ALLOW[:] = allow if isinstance(allow, list) else []
+        return session_token.guard_main(state_root())
+    if command == "session-token":
+        try:
+            cfg = config()
+            token, read = agent_token(cfg), read_only_token(cfg)
+        except (OSError, ValueError, AttributeError):
+            token = read = ""  # the record of a run agent is written even where the config is broken, as the guard needs it
+        return session_token.main(state_root(), token, read)
     if command in ("advance", "sample") and not config_path().exists():
         return 0  # herdr fires this for everyone who has the plugin, configured or not
     if "TMPDIR" not in os.environ and (folder := temp_folder()):
@@ -306,8 +320,6 @@ def main(argv: list[str]) -> int:
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    if command == "session-token":
-        return session_token.main(root, token, read)
     waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg))

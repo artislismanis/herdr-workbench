@@ -24,7 +24,7 @@ from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -238,9 +238,10 @@ def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "", local
 
 def unguarded(work: Path, pane: str, since: float, base: str, env: dict[str, str] | None = None, launch: Launch | None = None, other: str = "") -> str:
     """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
-    wanted = set(agent_settings(work, base=base)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
+    in_file = set(agent_settings(work, base=base, acting=False)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
+    in_process = set(agent_settings(work, base=base, grant=launch.grant if launch else ())["permissions"]["deny"]) | in_file
     kept = json.loads(Tools().local_settings(work) or "{}")
-    for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
+    for where, settings, wanted in (("its process", Tools().launched_settings(pane), in_process), (LOCAL_SETTINGS, kept, in_file)):
         if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):
             return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
         if launch and settings.get("autoMemoryEnabled") is not False:
@@ -292,9 +293,9 @@ def prose_skill_check(name: str, config: Path | None = None) -> Result:
 
 
 def workflow(name: str, path: Path) -> Result:
-    """Which workflow.md the repo's agents get, so a file in the wrong folder shows by its absence."""
-    file = workflow_source(path, name)
-    return Result(f"{name} workflow", True, note=str(file) if file else "workshop's own")
+    """Which workflow.md files the repo's agents get, the shared one first, so a file in the wrong folder shows by its absence."""
+    files = workflow_files(path, name)
+    return Result(f"{name} workflow", True, note=", ".join(map(str, files)) if files else "workshop's own")
 
 
 def standards_in_use(name: str, path: Path, base: str) -> Result:

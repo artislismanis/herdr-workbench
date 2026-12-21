@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# wt-open <branch|pr:N> makes or reuses a worktree through wt, then files it under
+# its repo in the herdr sidebar. wt-open --rm <branch> removes it and its workspace.
+set -uo pipefail
+PATH="$HOME/.local/bin:$PATH"
+# shellcheck source=bin/herdr-lib.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/herdr-lib.sh"
+
+root_of() { herdr worktree list --cwd "$1" --json | jq -r '.result.source.repo_root'; }
+
+if [ "${1:-}" = --rm ] && [ $# -eq 2 ]; then
+  if [ -z "${HERDR_ENV:-}" ]; then exec wt remove --foreground "$2"; fi
+  list="$(herdr worktree list --cwd "$PWD" --json)" || exit 1
+  wsid="$(jq -r --arg b "$2" '.result.worktrees[] | select(.branch == $b) | .open_workspace_id // empty' <<<"$list")"
+  # From the main checkout, so wt doesn't try to move this shell.
+  wt remove --foreground -C "$(jq -r '.result.source.repo_root' <<<"$list")" "$2" || exit $?
+  [ -z "$wsid" ] || herdr workspace close "$wsid" >/dev/null
+  exit
+fi
+
+[ $# -eq 1 ] && [ "${1:0:1}" != - ] || { echo "Usage: wt-open <branch|pr:N> | wt-open --rm <branch>" >&2; exit 2; }
+
+create=(--create)
+case "$1" in pr:*) create=() ;; esac
+# wt refuses --create for a branch that exists, so a rerun switches to it.
+git show-ref --verify --quiet "refs/heads/$1" && create=()
+
+result="$(wt switch "${create[@]}" "$1" --no-cd --format=json)" || exit $?
+[ -n "${HERDR_ENV:-}" ] || exit 0
+
+path="$(jq -r '.path // empty' <<<"$result")"
+[ -n "$path" ] || { echo "wt returned no worktree path for $1." >&2; exit 1; }
+branch="$(jq -r '.branch // empty' <<<"$result")"
+herdr worktree open --cwd "$(root_of "$path")" --path "$path" --label "${branch:-$1}" --no-focus >/dev/null
+printf '%s\n' "$path"

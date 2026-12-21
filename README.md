@@ -17,6 +17,7 @@ Its workshop plugin for herdr takes tickets from the backlog to draft PRs that a
 | `~/.config/herdr/config.toml` | A marked block at the bottom: `[update] version_check = false`, so the starter's pin is the only thing that moves herdr, plus the keys below. Checked with `herdr config check` before it's written; a clash with your settings (a table can't appear twice) stops the install | Block rewritten; everything above it is yours and stays |
 | `~/.claude/skills/herdr/SKILL.md` | herdr's agent skill, from `herdr --skill`, so it matches the installed binary | Refreshed if it drifts |
 | herdr's Claude integration | `herdr integration install claude`: a hook that lets herdr resume Claude sessions after a server restart | Installed if missing or not current |
+| `~/.config/herdr/bin/wt-open` | Makes or reuses a worktree through `wt`, then files it under its repo in the herdr sidebar. `--rm <branch>` removes it and closes its workspace | Refreshed if it drifts |
 | `~/.config/herdr/bin/wt-remove-current` | Removes the focused pane's worktree after a Y/n, and closes its workspace | Refreshed if it drifts |
 | `~/.config/herdr/bin/win-bridge` | Opens links and shows toasts on Windows with interop off, with `~/.local/bin/notify-send` linked to its stand-in unless a real one exists. Off until you run its setup: see [below](#links-and-toasts-on-windows) | Refreshed if it drifts |
 | herdr's worktrunk plugin | [herdr-worktrunk](https://github.com/devashish2203/herdr-worktrunk) at the commit in `pins` | Installed if missing or at another commit |
