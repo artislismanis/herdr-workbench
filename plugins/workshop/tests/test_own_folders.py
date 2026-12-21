@@ -103,6 +103,9 @@ class Rules(Folders):
     def test_no_wording_rates_a_ticket(self):
         self.assert_refused(self.deny(), *(f"{before} prepare r/5 --small --low-risk" for before in ("workshop", "uv run workshop", "env X=1 workshop", "./bin/workshop", "PYTHONPATH=. python3 -m workshop.__main__")))
 
+    def test_a_grep_or_a_commit_message_that_names_them_still_runs(self):
+        self.assert_allowed(self.deny(), 'grep -rn "workshop prepare" .', "rg 'workshop reset-auto' docs", 'git commit -m "Deny agents workshop prepare"', "git commit -m 'Deny agents workshop reset-auto'", 'grep -rn "workshop.__main__ prepare" plugins')
+
     def test_your_allow_phrases_lift_them(self):
         with mock.patch("workshop.tools.AGENT_ALLOW", [".config/workshop"]):
             deny = self.deny()
@@ -151,13 +154,14 @@ class HiddenTestsShell(Folders):
 
 
 class EveryLaunch(Folders):
-    def assert_guarded(self, *settings):
+    def assert_guarded(self, *settings, prepare=False):
         for found in settings:
             deny = found["permissions"]["deny"]
             for path in (self.config / "config.toml", self.state / "events.jsonl"):
                 self.assertTrue(refused(deny, "Write", str(path)), path)
                 self.assert_refused(deny, f"echo x >> {path}")
-            self.assert_refused(deny, "uv run workshop reset-auto r ticket", "uv run workshop prepare r/5 --small --low-risk")
+            self.assert_refused(deny, "uv run workshop reset-auto r ticket")
+            (self.assert_allowed if prepare else self.assert_refused)(deny, "workshop prepare r/5 --small --low-risk", "uv run workshop prepare r/5 --small --low-risk")
 
     def test_a_run_agent_and_its_resume(self):
         self.work.mkdir(parents=True)
@@ -178,7 +182,7 @@ class EveryLaunch(Folders):
         replies = {"workspace": {"result": {"workspaces": [{"label": "workshop", "workspace_id": "w"}]}}, "tab": {"result": {"tabs": [], "root_pane": {"pane_id": "p"}}}}
         with mock.patch("workshop.tools.run"), mock.patch("workshop.tools.run_json", side_effect=lambda *a: replies[a[1]]), mock.patch.object(Tools, "open_board"):
             Tools().open_lead(lead)
-        self.assert_guarded(*(json.loads((lead / ".claude" / name).read_text()) for name in ("settings.flag.json", "settings.local.json")))
+        self.assert_guarded(*(json.loads((lead / ".claude" / name).read_text()) for name in ("settings.flag.json", "settings.local.json")), prepare=True)
 
     def test_a_single_call_with_or_without_a_connector(self):
         done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
