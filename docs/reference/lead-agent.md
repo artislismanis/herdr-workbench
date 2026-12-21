@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "The lead agent"
-description: "The lead agent, what it keeps and proposes, reconcile on merge, and talking to it."
+description: "The lead agent, what it keeps and proposes, reconcile on merge, follow-up tickets, and talking to it."
 tags: ["lead", "decisions", "reconcile"]
 status: draft
 ---
@@ -76,6 +76,19 @@ A build whose ticket is in a workstream (a split design, or a stack) is asked to
 - **A layer closed or dropped.** The record gets one `scope` entry saying that part was dropped, with no call. Only a close or drop after the pass first ran counts, as with a merge. The layer above stops under Needs you as before.
 - **Where the layer above starts.** Once the layer below merges and the layer above moves onto the base, its brief is written again without an `apply`, as only the branch it starts from changed, and its next prompt says the brief changed. A fresh agent, such as the one that resolves a conflict, leaves that line for the agent that read the old brief. If the ticket can't be read, the move stands and the failure is logged.
 - `[reconcile]` in `config.toml`: `enabled = false` turns it off, `model` (default `claude-sonnet-5-5`) and `daily_usd` (default 5, as `[lead]`'s) cap it.
+
+### Follow-up tickets
+
+When a run merges, the next `tick` makes one model call about its findings, and drafts a ticket for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. It reads the findings, the review reports and the open tickets of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test` and `size` (`S`, `M` or `L`), and the key of an open ticket it repeats.
+
+- A draft that repeats an open ticket is left out. A key that names no open ticket changes nothing, so the draft stays.
+- Nothing is drafted for a repo while any of its ticket sources can't be read. A finding gets one draft.
+- Only a merge after the feature first ran counts. The first `tick` marks the start.
+- `workshop follow-ups` lists the drafts that wait, and `--json` lists every draft with its `state`: `waiting`, `filed`, `skipped` or `refused`, with `ticket` or `why`. `workshop status` counts the waiting ones.
+- `file <number>...` files each pick like the ticket of its run, but never with the delivery label and never queued. A Markdown inbox gets the file in `held/`. Filing a number twice files one ticket.
+- On a public repo, a draft that holds a secret, a path under the home folder or an email address is never filed. Its state is `refused` and `why` says what it held.
+- The Lead tab asks about the drafts of each run in one multi-select question, then runs `file` for the picks.
+- Drafts are in `follow-ups.json` in the state folder. The spend is logged as `lead`, so `[lead] daily_usd` caps it and `[lead] enabled = false` turns it off.
 
 Escalation, which asks you to reopen the design after enough deviations, is a later layer.
 

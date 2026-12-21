@@ -236,7 +236,7 @@ A run delivered its PR, or an analysis run posted its report. Since 2026-10-31.
 
 ## `follow_up_filed`
 
-A follow-up ticket was filed in Jira for work the person left out of the run. Since 2026-12-02.
+A follow-up ticket was filed for work the person left out of the run, or for a finding the person picked. Since 2026-12-02.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
