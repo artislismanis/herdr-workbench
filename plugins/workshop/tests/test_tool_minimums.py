@@ -311,22 +311,81 @@ class CheckListsEachTool(Bench):
                 self.assertTrue(lines, f"--check doesn't say {tool} is missing:\n{said}")
 
 
-class UnparsedVersionStops(Bench):
-    """Done line 6."""
+class UnreadVersionWarns(Bench):
+    """Done line 6. A line with no number in it can't be read."""
 
-    def test_an_unread_version_line_warns_and_shows_it_without_stopping_the_install(self):
+    ODD = "build-unknown-xyz"
+
+    def odd(self, tool):
+        return f"{tool} {self.ODD}"
+
+    def test_install_and_check_warn_show_the_line_and_go_on(self):
         for tool in TOOLS:
             with self.subTest(tool=tool):
-                odd = f"{tool} build-unknown-xyz"
-                self.stub(self.all_at(lambda t: HIGH, **{tool: odd}))
+                shutil.rmtree(self.home)
+                self.home.mkdir()
+                self.stub(self.all_at(lambda t: HIGH, **{tool: self.odd(tool)}))
                 code, said = self.install()
                 self.assertEqual(code, 0, said)
-                self.assertIn("build-unknown-xyz", said)
-                self.assertNotIn("too old", said)
+                self.assertIn(self.ODD, said)
+                self.assertTrue((self.home / ".local/bin/workshop").is_symlink(), said)
+                code, said = self.install("--check")
+                self.assertEqual(code, 0, said)
+                self.assertIn(self.ODD, said)
+
+    def test_doctor_passes_and_shows_the_line(self):
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                self.stub(self.all_at(lambda t: HIGH, **{tool: self.odd(tool)}))
+                result = self.result_for(self.doctor_results(), tool)
+                self.assertTrue(result.ok, self.text(result))
+                self.assertIn(self.ODD, self.text(result))
+
+    def test_an_old_tool_still_stops_beside_an_unread_one(self):
+        self.stub(self.all_at(lambda t: HIGH, herdr=self.odd("herdr"), gh=version_line("gh", LOW)))
+        code, said = self.install()
+        self.assert_refused(code, said, "gh", LOW)
+        results = self.doctor_results()
+        self.assertFalse(self.result_for(results, "gh").ok)
+        self.assertTrue(self.result_for(results, "herdr").ok, self.text(self.result_for(results, "herdr")))
 
 
-class ReadsEachVersionLine(Bench):
-    """Done line 7."""
+class RepoCopy(Bench):
+    """A copy of the repo whose pins can change, and the doctor run against it."""
+
+    def setUp(self):
+        super().setUp()
+        self.copy = self.base / "repo"
+        shutil.copytree(ROOT, self.copy, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "node_modules"))
+
+    def set_minimums(self, **versions):
+        for tool, version in versions.items():
+            set_minimum(self.copy, tool, version)
+        self.minimum = pinned(self.copy)
+
+    def doctor_in_copy(self):
+        script = "import json, os, sys; sys.path.insert(0, sys.argv[1]); from workshop import doctor; os.environ['PATH'] = sys.argv[2]; print(json.dumps([vars(r) for r in doctor._tools()]))"
+        env = {**self.env(), "PATH": isolation.REAL_ENV.get("PATH", os.defpath)}
+        done = subprocess.run([sys.executable, "-c", script, str(self.copy / "plugins" / "workshop"), f"{self.stubs}:{self.shadow}"], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [doctor.Result(**r) for r in json.loads(done.stdout)]
+
+    def check(self, tool, output, accepted, found):
+        """Install and doctor in the copy, with one tool printing this output and the rest far above their minimums."""
+        shutil.rmtree(self.home)
+        self.home.mkdir()
+        self.stub(self.all_at(lambda t: HIGH, **{tool: output}))
+        code, said = self.install(root=self.copy)
+        if accepted:
+            self.assertEqual(code, 0, said)
+        else:
+            self.assert_refused(code, said, tool, found)
+        result = self.result_for(self.doctor_in_copy(), tool)
+        self.assertEqual(result.ok, accepted, self.text(result))
+
+
+class ReadsEachVersionLine(RepoCopy):
+    """Done line 7. The number after the tool name wins, else the first x.y.z, and x.y reads as x.y.0."""
 
     PLAN = {"herdr": "herdr 0.9.5", "wt": "wt v0.85.1", "hunk": "0.26.0", "gh": "gh version 2.108.0 (2026-12-16)\nhttps://github.com/cli/cli/releases/tag/v2.108.0"}
     FOUND = {"herdr": "0.9.5", "wt": "0.85.1", "hunk": "0.26.0", "gh": "2.108.0"}
@@ -360,44 +419,45 @@ class ReadsEachVersionLine(Bench):
                 self.stub(self.all_at(lambda t: HIGH, **{tool: self.PLAN[tool]}))
                 self.assertIn(self.FOUND[tool], self.text(self.result_for(self.doctor_results(), tool)))
 
+    NAMED_TOOLS = ("herdr", "wt", "gh")
+    NOISE = "warning: cache {} is stale"
 
-class ComparesByNumber(Bench):
+    def test_the_number_after_the_tool_name_beats_an_earlier_number(self):
+        for tool in self.NAMED_TOOLS:
+            with self.subTest(tool=tool, wins="named"):
+                self.check(tool, self.NOISE.format(LOW) + "\n" + version_line(tool, HIGH), True, HIGH)
+            with self.subTest(tool=tool, wins="named, low"):
+                self.check(tool, self.NOISE.format(HIGH) + "\n" + version_line(tool, LOW), False, LOW)
+
+    def test_with_no_tool_name_the_first_number_counts(self):
+        for tool in TOOLS:
+            with self.subTest(tool=tool, version="high"):
+                self.check(tool, f"{HIGH} (stable)\nbuilt with lib 0.0.1", True, HIGH)
+            with self.subTest(tool=tool, version="low"):
+                self.check(tool, f"{LOW} (stable)\nbuilt with lib 999.0.0", False, LOW)
+
+    def test_two_parts_read_as_a_third_part_of_zero(self):
+        self.set_minimums(herdr="1.2.0")
+        self.check("herdr", "herdr 1.1", False, "1.1")
+        self.check("herdr", "herdr 1.2", True, "1.2")
+        self.check("herdr", "herdr 1.10", True, "1.10")
+        self.check("hunk", "0.0", False, "0.0")
+
+
+class ComparesByNumber(RepoCopy):
     """Done line 8. A copy of the repo has its pins set to the plan's minimums for herdr and gh."""
 
     def setUp(self):
         super().setUp()
-        self.copy = self.base / "repo"
-        shutil.copytree(ROOT, self.copy, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "node_modules"))
-        set_minimum(self.copy, "herdr", "0.9.5")
-        set_minimum(self.copy, "gh", "2.48.0")
-        self.minimum = pinned(self.copy)
-
-    def doctor_in_copy(self):
-        script = "import json, os, sys; sys.path.insert(0, sys.argv[1]); from workshop import doctor; os.environ['PATH'] = sys.argv[2]; print(json.dumps([vars(r) for r in doctor._tools()]))"
-        env = {**self.env(), "PATH": isolation.REAL_ENV.get("PATH", os.defpath)}
-        done = subprocess.run([sys.executable, "-c", script, str(self.copy / "plugins" / "workshop"), f"{self.stubs}:{self.shadow}"], env=env, capture_output=True, text=True, timeout=120)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return [doctor.Result(**r) for r in json.loads(done.stdout)]
-
-    def check(self, tool, version, accepted):
-        shutil.rmtree(self.home)
-        self.home.mkdir()
-        self.stub(self.all_at(lambda t: HIGH, **{tool: version_line(tool, version)}))
-        code, said = self.install(root=self.copy)
-        if accepted:
-            self.assertEqual(code, 0, said)
-        else:
-            self.assert_refused(code, said, tool, version)
-        result = self.result_for(self.doctor_in_copy(), tool)
-        self.assertEqual(result.ok, accepted, self.text(result))
+        self.set_minimums(herdr="0.9.5", gh="2.48.0")
 
     def test_herdr_0_10_0_beats_0_9_5(self):
-        self.check("herdr", "0.10.0", True)
-        self.check("herdr", "0.9.4", False)
+        self.check("herdr", version_line("herdr", "0.10.0"), True, "0.10.0")
+        self.check("herdr", version_line("herdr", "0.9.4"), False, "0.9.4")
 
     def test_gh_2_108_0_beats_2_48_0(self):
-        self.check("gh", "2.108.0", True)
-        self.check("gh", "2.9.0", False)
+        self.check("gh", version_line("gh", "2.108.0"), True, "2.108.0")
+        self.check("gh", version_line("gh", "2.9.0"), False, "2.9.0")
 
 
 class DoctorShowsEachTool(Bench):
@@ -423,14 +483,30 @@ class DoctorShowsEachTool(Bench):
                 self.assertTrue(all(r.ok for r in others), [self.text(r) for r in others])
 
 
-class DoctorFailsAMissingTool(Bench):
-    """Done line 10."""
+class MissingTool(Bench):
+    """Done line 10, with the ticket's settled rule: a missing hunk warns that reviews cannot open, in doctor and install."""
 
-    def test_each_missing_tool_fails(self):
-        for tool in TOOLS:
+    def test_doctor_names_each_missing_tool(self):
+        for tool in ("herdr", "wt", "gh"):
             with self.subTest(tool=tool):
                 self.stub({t: version_line(t, HIGH) for t in TOOLS if t != tool})
-                self.assertEqual(self.result_for(self.doctor_results(), tool).ok, tool == "hunk")
+                result = self.result_for(self.doctor_results(), tool)
+                self.assertRegex(self.text(result), SAID_MISSING)
+
+    def test_doctor_passes_a_missing_hunk_with_a_warning_on_reviews(self):
+        self.stub({t: version_line(t, HIGH) for t in TOOLS if t != "hunk"})
+        result = self.result_for(self.doctor_results(), "hunk")
+        self.assertTrue(result.ok, self.text(result))
+        self.assertRegex(self.text(result), re.compile(r"review", re.I))
+
+    def test_install_warns_on_a_missing_hunk_and_goes_on(self):
+        self.stub({t: version_line(t, HIGH) for t in TOOLS if t != "hunk"})
+        code, said = self.install()
+        self.assertEqual(code, 0, said)
+        warned = [line for line in said.splitlines() if re.search(r"\bhunk\b", line, re.I) and re.search(r"review", line, re.I) and re.search(r"cannot|can't|can not|won't|unable", line, re.I)]
+        self.assertTrue(warned, f"the install gave no warning that reviews cannot open:\n{said}")
+        code, said = self.install("--check")
+        self.assertEqual(code, 0, said)
 
 
 class DocsAskForTheMinimums(unittest.TestCase):
