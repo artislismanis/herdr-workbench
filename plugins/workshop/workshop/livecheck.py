@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .pipeline import config_path
+from .pipeline import config_path, state_root
 from .store import Store
 
 LINE = re.compile(r"^\s*[-*+] Live check: `(?P<recipe>[^`]+)` on `(?P<repo>[^`]+)`, \$(?P<budget>\d+(?:\.\d+)?)(?P<spans>(?:, with(?: `[^`]+`(?:,| and)?)+)?)\s*$")
@@ -88,8 +88,12 @@ def inner(where: Path) -> Store:
     return Store(state_home(where) / "workshop")
 
 
+OUTER_CONFIG, OUTER_STATE = "WORKSHOP_OUTER_CONFIG", "WORKSHOP_OUTER_STATE_ROOT"
+
+
 def env_of(where: Path) -> dict[str, str]:
-    return {"WORKSHOP_CONFIG": str(where / "config.toml"), "XDG_STATE_HOME": str(state_home(where))}
+    """The inside workshop also gets the config and state it runs in, so the deny list of its agents covers them."""
+    return {"WORKSHOP_CONFIG": str(where / "config.toml"), "XDG_STATE_HOME": str(state_home(where)), OUTER_CONFIG: str(config_path()), OUTER_STATE: str(state_root())}
 
 
 def _toml(path: str, table: dict[str, Any]) -> list[str]:

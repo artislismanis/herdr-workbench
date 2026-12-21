@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, prs, system, workstreams
+from . import cost, hidden, leaks, livecheck, prs, system, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -350,28 +350,32 @@ def _bash_writes(target: str, folder: bool) -> list[str]:
 def own_folder_rules(work: Path | None = None) -> list[str]:
     """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
 
-    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders.
+    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it.
     """
-    state = Path(os.path.abspath(state_root()))
-    keep = [state, Path.home(), *([work] if work else [])]
-    folders, files = [], []
-    for number, found in enumerate(config_folders()):
-        folder = Path(os.path.abspath(found))
-        if not any(kept.is_relative_to(folder) for kept in keep):
-            folders.append(folder)
-        elif not number:  # config.toml sits in a folder that holds more than your settings
-            files.append(Path(os.path.abspath(config_path())))
+    outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
+    homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
+    folders, files, states = [], [], []
+    for seen, (config, state) in enumerate(homes):
+        state = Path(os.path.abspath(state))
+        keep = [state, Path.home(), *([work] if work else [])]
+        for number, found in enumerate(config_folders() if not seen else [Path(config).parent]):
+            folder = Path(os.path.abspath(found))
+            if not any(kept.is_relative_to(folder) for kept in keep):
+                folders.append(folder)
+            elif not number:  # config.toml sits in a folder that holds more than your settings
+                files.append(Path(os.path.abspath(config)))
+        folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER, state / "live-checks"]
+        files.append(state / "events.jsonl")
+        states.append(state)
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
-    folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER, state / "live-checks"]
-    files.append(state / "events.jsonl")
     return list(dict.fromkeys([
         *(f"Edit(/{folder}/**)" for folder in folders),
         *(f"Edit(/{file})" for file in files),
         # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
-        *(f"Edit(/{state}/{name})" for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
+        *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
         *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
         *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
-        *(f"Bash({verb} *{spelled}{end})" for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
+        *(f"Bash({verb} *{spelled}{end})" for state in states for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
     ]))
 
 

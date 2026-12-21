@@ -74,6 +74,18 @@ class Folder(unittest.TestCase):
             rules = own_folder_rules()
         self.assertIn(f"Edit(/{state / 'workshop' / 'live-checks'}/**)", rules)
 
+    def test_agents_inside_a_check_still_cannot_edit_the_real_config_or_the_check_files(self):
+        base = Path(os.path.abspath(tempfile.mkdtemp()))
+        real_config, real_state = base / "cfg" / "config.toml", base / "state" / "workshop"
+        where = real_state / "live-checks" / "r--7"
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(real_config), "XDG_STATE_HOME": str(base / "state"), "HOME": str(base / "home")}):
+            outside = livecheck.env_of(where)
+        with mock.patch.dict(os.environ, outside):
+            rules = own_folder_rules()
+        for rule in (f"Edit(/{real_config.parent}/**)", f"Edit(/{real_state}/live-checks/**)", f"Edit(/{real_state}/events.jsonl)", f"Edit(/{real_state}/*.json)", f"Edit(/{real_state}/lock)"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, rules)
+
 
 class Release(unittest.TestCase):
     URL = "https://example.test/o/r/pull/9"
