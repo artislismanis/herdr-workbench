@@ -80,25 +80,25 @@ class Tools(unittest.TestCase):
                 self.assertIn("older than the minimum", found[f"tool {tool}"].detail)
                 self.assertEqual([n for n, r in found.items() if not r.ok and n.split()[1] in OUTPUTS], [f"tool {tool}"])
 
-    def test_an_unreadable_version_fails_and_shows_what_it_printed(self):
+    def test_an_unreadable_version_warns_and_shows_what_it_printed(self):
         r = self.results(herdr="hello there")["tool herdr"]
-        self.assertFalse(r.ok)
-        self.assertIn("hello there", r.detail)
+        self.assertTrue(r.ok)
+        self.assertIn("hello there", r.note)
 
     def test_a_tool_that_hangs_is_read_as_unreadable(self):
         with mock.patch("workshop.doctor.shutil.which", return_value="/x/herdr"), \
              mock.patch("workshop.doctor.subprocess.run", side_effect=subprocess.TimeoutExpired("x", 5)):
             r = doctor._versioned("herdr", "0.9.5")
-        self.assertFalse(r.ok)
-        self.assertIn("no version I can read", r.detail)
+        self.assertTrue(r.ok)
+        self.assertIn("no version I can read", r.note)
 
-    def test_a_missing_hunk_fails_and_says_reviews_cannot_open(self):
+    def test_a_missing_hunk_warns_that_reviews_cannot_open(self):
         with mock.patch("workshop.doctor.shutil.which", side_effect=lambda t: None if t == "hunk" else "/x/" + t), \
              mock.patch("workshop.doctor.subprocess.run") as ran:
             ran.return_value.stdout = "9.9.9"
             found = {r.name: r for r in _tools()}
-        self.assertFalse(found["tool hunk"].ok)
-        self.assertIn("reviews cannot open", found["tool hunk"].detail)
+        self.assertTrue(found["tool hunk"].ok)
+        self.assertIn("reviews cannot open", found["tool hunk"].note)
 
     def test_a_missing_tool_fails(self):
         for tool in ("herdr", "wt", "gh"):

@@ -61,21 +61,22 @@ install() { run --separate-stderr "$REPO_ROOT/install.sh" "$@"; }
   done
 }
 
-@test "a version line it cannot read stops the install and names the line" {
+@test "a version line it cannot read warns, names the line and does not stop the install" {
   rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
   stub_version wt "no numbers here"
   install
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 0 ]
   grep -q 'no numbers here' <<<"$stderr"
+  ! grep -q "too old" <<<"$stderr"
 }
 
-@test "an unreadable line and an old tool both count" {
+@test "an unreadable line next to an old tool counts only the old one" {
   rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
   stub_version wt "no numbers here"
   stub_version gh "gh version 2.9.0 (2024-01-01)"
   install
   [ "$status" -ne 0 ]
-  grep -q "2 tool(s) too old or unreadable" <<<"$stderr"
+  grep -q "1 tool(s) too old" <<<"$stderr"
 }
 
 @test "the number after the tool's name wins over an earlier one" {
@@ -108,11 +109,11 @@ herdr 0.9.5"
   [ "$(tool_version "$BATS_TEST_TMPDIR/bin/herdr")" = 1.0.0 ]
 }
 
-@test "a tool that hangs on --version is read as unreadable and stops the install" {
+@test "a tool that hangs on --version is read as unreadable" {
   rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
   printf '#!/bin/sh\n[ "$1" = --version ] && sleep 30\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/wt"
   run --separate-stderr timeout 20 "$REPO_ROOT/install.sh"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 0 ]
   grep -q "wt at .* printed no version" <<<"$stderr"
 }
 

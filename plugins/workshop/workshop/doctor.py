@@ -78,7 +78,9 @@ def _versioned(tool: str, minimum: str) -> Result:
     title = f"tool {tool}"
     path = shutil.which(tool)
     if not path:
-        return Result(title, False, "not on PATH, so reviews cannot open" if tool == "hunk" else "not on PATH")
+        if tool == "hunk":
+            return Result(title, True, note="hunk is not on PATH, so reviews cannot open")
+        return Result(title, False, "not on PATH")
     try:
         printed = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=VERSION_SECONDS).stdout.strip()
     except (subprocess.TimeoutExpired, OSError):
@@ -86,7 +88,7 @@ def _versioned(tool: str, minimum: str) -> Result:
     found = parse_version(printed, tool)
     releases = f"https://github.com/{RELEASES[tool]}/releases"
     if not found:
-        return Result(title, False, f"{tool} at {path} printed no version I can read: \"{printed.splitlines()[0] if printed else ''}\". The minimum is {minimum}. Releases: {releases}")
+        return Result(title, True, note=f"{tool} at {path} printed no version I can read: \"{printed.splitlines()[0] if printed else ''}\". The minimum is {minimum}. Releases: {releases}")
     shown = ".".join(map(str, found))
     if found < parse_version(minimum):
         return Result(title, False, f"{tool} {shown} at {path} is older than the minimum {minimum}. Upgrade from {releases}")
