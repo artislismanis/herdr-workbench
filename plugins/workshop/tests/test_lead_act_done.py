@@ -521,7 +521,7 @@ class ExampleConfig(unittest.TestCase):
         block = text.partition("# [lead]\n")[2].partition("\n\n")[0]
         lead = tomllib.loads("\n".join(line.removeprefix("# ") for line in block.splitlines()))
         self.assertIn("act", lead)
-        self.assertEqual(set(lead["act"]), {"fix", "merge", "resume"})
+        self.assertEqual(set(lead["act"]), {"fix", "merge", "resume", "tickets"})
         tmp = tempfile_dir(self)
         config = tmp / "config.toml"
         config.write_text("[lead]\n" + "\n".join(f"{k} = {json.dumps(v)}" for k, v in lead.items()) + "\n[repos]\n", encoding="utf-8")

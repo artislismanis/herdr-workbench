@@ -20,6 +20,7 @@
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
 # max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. docs/reference/cost-and-trust.md, Cost
 # budget_stop = true          # false: a notice at 100% instead of the stop. A repo's table can set it too
+# prose_skill = "say-less:prose"  # the skill the prompts tell agents to load for cards, PR text and replies. A repo's table can set it too. Doctor warns where it isn't installed
 # update_checkouts = true    # false: the tick fetches each repo but never moves its main checkout. See the how-to: Run on a schedule
 # quiet_minutes = 20          # a working agent whose pane and branch show nothing new this long is told to carry on, once
 # herdr_socket = "~/.config/herdr/herdr.sock"  # the herdr server workshop lives on: `herdr session list` prints a named session's path. Change it only with no run in progress, as the new server doesn't know their agents. Never taken from HERDR_SOCKET_PATH, and doctor warns when it differs from the shell's
@@ -240,7 +241,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # name = "Lead"               # the name of the session in the Lead tab, which your other Claude sessions message it by
 # mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
 # allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
-# act = ["fix", "merge", "resume"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. Default none
+# act = ["fix", "merge", "resume", "tickets"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. "tickets" lets the Lead tab close and comment, with your AI tag, and logs nothing. Default none
 
 # ── Live checks ──────────────────────────────────────────────────────────────────────────────────
 # A release step of the form: - Live check: `<recipe>` on `<repo>`, $<budget>, with `stack = true`
