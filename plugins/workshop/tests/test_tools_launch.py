@@ -29,7 +29,7 @@ def repo():
 
 class Profile(unittest.TestCase):
     def test_a_review_gets_its_tools_and_nothing_else(self):
-        args, settings = launch_profile(blocks()["ai-review"], WORK, skills=False)
+        args, settings, _ = launch_profile(blocks()["ai-review"], WORK, skills=False)
         tools = next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(",")
         self.assertIn("Edit", tools)
         self.assertEqual(args[0], "--strict-mcp-config")
@@ -39,20 +39,20 @@ class Profile(unittest.TestCase):
         self.assertNotIn("permissions", settings)  # a reviewer tries a finding by changing the code for a moment
 
     def test_a_read_only_step_without_edit_cannot_write_in_the_checkout(self):
-        args, settings = launch_profile(blocks()["tasks"], WORK, skills=True)
+        args, settings, _ = launch_profile(blocks()["tasks"], WORK, skills=True)
         self.assertNotIn("Edit", next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(","))
         self.assertIn("Write", next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(","))
         self.assertEqual(settings["permissions"], {"deny": [DENY]})
         self.assertNotIn("--disable-slash-commands", args)
 
     def test_a_builder_keeps_the_default_tools(self):
-        args, settings = launch_profile(blocks()["implement"], WORK, skills=False)
+        args, settings, _ = launch_profile(blocks()["implement"], WORK, skills=False)
         self.assertFalse(any(a.startswith("--tools") for a in args))
         self.assertIn("--strict-mcp-config", args)
         self.assertEqual((settings["autoMemoryEnabled"], "permissions" in settings), (False, False))
 
     def test_a_step_that_names_a_server_leaves_connectors_to_the_allowlist(self):
-        args, _ = launch_profile(blocks()["implement"] | {"mcp": ["slack"]}, WORK, skills=True)
+        args, *_ = launch_profile(blocks()["implement"] | {"mcp": ["slack"]}, WORK, skills=True)
         self.assertNotIn("--strict-mcp-config", args)
         self.assertEqual(agent_settings(WORK, ["slack"])["allowedMcpServers"], [{"serverName": "slack"}])
 

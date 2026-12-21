@@ -16,7 +16,7 @@ from typing import Any, NamedTuple, Protocol
 from . import hidden
 from .backlog import SNAPSHOT
 from .boardlog import Record
-from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .lead import left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
@@ -29,7 +29,7 @@ from .review import decisions
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
 from .shell import ToolError
-from .store import FOCUS, HERDR, SIZING, Run
+from .store import FOCUS, HERDR, SIZING, Log, Run
 from .system import Meter
 from .throttle import hours_of
 from .tools import HeadMoved
@@ -121,6 +121,8 @@ class Board:
     def __init__(self, engine: Engine, cfg: dict[str, Any], clock: Callable[[], float] = time.time) -> None:
         self.engine, self.store, self.cfg, self.clock = engine, engine.store, cfg, clock
         self.framed: dict[int, list[Line]] | None = None  # the lines for each width, kept only while a frame draws
+        self.stood: Standing | None = None  # the standing for the same frame
+        self.log = Log(self.store.root / "events.jsonl")
         self.meter = Meter()
         self.caught = 0.0
         self.hold = Hold()
@@ -170,9 +172,11 @@ class Board:
 
     def reload(self) -> None:
         if (stamp := self.stamp()) != self.seen:
+            runs_moved = not self.seen or stamp[0] != self.seen[0]  # saving a run renames a file in its folder, so a log that only grew leaves the runs as they were
             self.seen = stamp
             waiting = self.picked and self.picked in self.your_pile()
-            self.runs, self.events = self.store.all(), self.store.history()
+            self.runs, self.events = self.store.all() if runs_moved else self.runs, self.log.read()
+            self.last = moved_at(self.events)
             self.snapshot, self.skipped = self.store.read(SNAPSHOT), self.store.read(SKIPPED)
             self.approvals = self.store.read(APPROVALS)
             self.merging = self.store.read(MERGING)
@@ -201,12 +205,16 @@ class Board:
 
     def standing(self) -> Standing:
         """What waits on you, settled and put aside, as of now. A settle it finds is kept, so it stays settled when the PR leaves the snapshot."""
-        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS)
+        if self.stood and self.framed is not None:
+            return self.stood
+        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last)
         if found.fresh or found.lapsed or found.woke:
             unchanged = self.stamp() == self.seen
             found.keep(self.store)
             self.hold = settle.load(self.store)
             self.seen = self.stamp() if unchanged else self.seen
+        if self.framed is not None:
+            self.stood = found
         return found
 
     def waiting(self) -> list[Any]:
@@ -272,7 +280,7 @@ class Board:
         run = next((r for r in self.runs if (r.repo, r.key) == ref), None)
         if run is None:
             return []
-        events = [e for e in self.events if (e["repo"], e["key"]) == ref]
+        events = list(self.log.by_run.get(ref, ()))
         return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run, events) if run.status == "done" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run, events), self.merging.get(run.pr))
 
     def budget(self, run: Run, events: list[dict[str, Any]]) -> str:
@@ -341,7 +349,7 @@ class Board:
         return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run, events), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [], watch_notes(pushed, width), self.lost(pr))
 
     def events_of(self, run: Run) -> list[dict[str, Any]]:
-        return [e for e in self.events if (e["repo"], e["key"]) == (run.repo, run.key)]
+        return list(self.log.by_run.get((run.repo, run.key), ()))
 
     def panel(self, width: int) -> list[Line]:
         """The selected item beside the list. Its actions are on the bottom row, as everywhere."""
@@ -1248,7 +1256,7 @@ class Board:
         try:
             self.paint(screen, styles)
         finally:
-            self.framed = None
+            self.framed, self.stood = None, None
 
     def paint(self, screen: curses.window, styles: dict[str, int]) -> None:
         rows, width = self.size(screen)

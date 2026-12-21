@@ -47,9 +47,21 @@ def _parsed(text: str) -> list[dict[str, Any]]:
     return found
 
 
+_read: dict[Path, tuple[tuple[int, int, int], list[dict[str, Any]]]] = {}  # by path, the file's identity when it was parsed
+
+
 def samples(root: Path) -> list[dict[str, Any]]:
+    """Parsed again only when the file's time, size or identity changes, as the board asks on every draw."""
     path = root / SAMPLES
-    return _parsed(path.read_text(encoding="utf-8")) if path.exists() else []
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        _read.pop(path, None)
+        return []
+    mark = (info.st_mtime_ns, info.st_size, info.st_ino)
+    if path not in _read or _read[path][0] != mark:
+        _read[path] = (mark, _parsed(path.read_text(encoding="utf-8")))
+    return _read[path][1]
 
 
 def recent(root: Path, since: float) -> list[dict[str, Any]]:
