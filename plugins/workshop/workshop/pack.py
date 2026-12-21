@@ -20,6 +20,7 @@ SECONDS = 10
 CUT_ROOM = 2_500
 LONG = 3_000  # a longer caller or test is shown around the line that matters
 NEAR = 10
+READ = (60, 40)  # the files parsed for callers, outside the tests and in them
 DEFINITIONS = 5  # of one name, past which a callee is likely another's
 BIG_FILE = 1_000_000
 # Each section's share of the room, in the order spare room goes round.
@@ -113,12 +114,17 @@ class Tree:
         return {path: self.parsed[path] for path in paths if path in self.parsed}
 
 
+def statements(node: ast.AST) -> list[ast.AST]:
+    """A node's children that can hold a `def` or an `import`, as walking every expression too takes far longer."""
+    return [child for child in ast.iter_child_nodes(node) if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))]
+
+
 def functions(path: str, module: ast.AST) -> list[Function]:
     found: list[Function] = []
     queue: list[tuple[ast.AST, str, str]] = [(module, "", "")]
     while queue:
         node, prefix, owner = queue.pop()
-        for child in ast.iter_child_nodes(node):
+        for child in statements(node):
             if isinstance(child, ast.ClassDef):
                 queue.append((child, f"{prefix}{child.name}.", child.name))
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -187,7 +193,10 @@ def searched(name: str) -> bool:
 def imported(module: ast.AST) -> set[str]:
     """Every part of every name a module imports."""
     found: set[str] = set()
-    for node in ast.walk(module):
+    queue = [module]
+    while queue:
+        node = queue.pop()
+        queue += statements(node)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for name in (getattr(node, "module", None) or "", *(alias.name for alias in node.names)):
                 found.update(name.split("."))
@@ -271,7 +280,12 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
         return
     words = [arg for word in (*names, *basenames) for arg in ("-e", word)]
     hits = new.grep("-n", "-w", "-F", *words)
-    parsed = new.python(dict.fromkeys(path for path, *_ in hits if path.endswith(".py")))
+    named = sorted(dict.fromkeys(path for path, *_ in hits if path.endswith(".py")), key=lambda path: (path not in near, path))
+    tests = [path for path in named if TEST_PATH.search(path)]
+    others = [path for path in named if not TEST_PATH.search(path)]
+    sections["Callers"] += [Block("files that name one and weren't read for callers", path, "") for path in others[READ[0] :]]
+    sections["Tests that name a changed function"] += [Block("test files that name one and weren't read", path, "") for path in tests[READ[1] :]]
+    parsed = new.python([*others[: READ[0]], *tests[: READ[1]]])
     stems = {PurePosixPath(path).stem for path in near}
     found: list[tuple[tuple[int, str, int], str, Block]] = []
     wanted = re.compile(rf"\b({'|'.join(map(re.escape, names))})\b") if names else None
