@@ -89,6 +89,7 @@ def inner(where: Path) -> Store:
 
 
 OUTER_CONFIG, OUTER_STATE = "WORKSHOP_OUTER_CONFIG", "WORKSHOP_OUTER_STATE_ROOT"
+OWN = ("WORKSHOP_CONFIG", "XDG_STATE_HOME")  # what a resumed agent of a check gets back from the session hook
 
 
 def env_of(where: Path) -> dict[str, str]:

@@ -110,6 +110,8 @@ class Release(unittest.TestCase):
         run = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), status="done", step=5, pr=self.URL, opened=True, worktree=str(self.tools.work))
         self.tools.work.mkdir(exist_ok=True)
         self.engine.store.save(run)
+        if "get" not in vars(self.source):
+            self.source.get = lambda key: Ticket(key, "Title", f"Body\n\n## Release steps\n\n{body}", description=f"Body\n\n## Release steps\n\n{body}")
         self.tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED", "headRefOid": "one", "baseRefName": "main", "body": f"## Release steps\n\n{body}\n", "mergeCommit": {"oid": "abc"}}
         return self.engine.land(run)
 
@@ -127,11 +129,17 @@ class Release(unittest.TestCase):
         self.assertEqual(found["github"], {"agent_token_file": "~/a"})
 
     def test_a_live_check_line_in_a_comment_starts_nothing_and_waits_for_a_person(self):
-        comment = f"mallory: hi\n\n## Release steps\n\n{LINE}"
+        comment = f"mallory: hi\n\n## Release steps\n\n- Run the migration\n{LINE}"
         self.source.get = lambda key: Ticket(key, "Title", f"Body\n\n{comment}", description="Body")
         run = self.land("- Check it by hand")
         self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
-        self.assertNotIn("Live check", (self.engine.store.files(run) / "release.md").read_text())
+        self.assertTrue(all(step in (self.engine.store.files(run) / "release.md").read_text() for step in ("- Run the migration", LINE)))
+
+    def test_a_live_check_line_in_the_pr_body_starts_nothing_and_waits_for_a_person(self):
+        self.source.get = lambda key: Ticket(key, "Title", "Body", description="Body")
+        run = self.land(LINE)
+        self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
+        self.assertIn(LINE, (self.engine.store.files(run) / "release.md").read_text())
 
     def test_a_failed_fact_spends_nothing_and_says_why(self):
         for line, reason in ((LINE.replace("scratch`,", "r`,"), "scratch = true"), (LINE.replace("checks/split.md", "none.md"), "not in the repo"), (LINE.replace("$2.50", "$99"), "max_usd")):
@@ -154,8 +162,10 @@ class Release(unittest.TestCase):
         other = Run(repo="r", key="8", repo_path=str(self.root), base="main", pipeline=to_draft(), status="running")
         self.engine.store.save(other)
         advance_all(self.engine)
+        advance_all(self.engine)
         self.assertEqual(self.engine.store.load("r", "7").status, "running")
         self.assertEqual(self.engine.store.load("r", "8").repo, "r")
+        self.assertEqual(len([e for e in self.events("check_failed") if "check.json" in e["reason"]]), 1)
 
     def test_the_check_waits_while_the_installed_workshop_lacks_the_merge(self):
         with mock.patch.object(livecheck, "behind_reason", return_value="The installed workshop does not hold the merge commit `abc` yet."):

@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_read_token import BUILD, BUILDS, READ, READS, repo, started  # noqa: E402
 from workshop import session_token  # noqa: E402
 from workshop.doctor import token_gap  # noqa: E402
-from workshop.tools import KIND_VAR, SESSION_HOOK, Tools, with_session_hook  # noqa: E402
+from workshop import livecheck
+from workshop.tools import KIND_VAR, SESSION_HOOK, Launch, Tools, with_session_hook  # noqa: E402
 
 
 def hook(root, build, read, session, environ):
@@ -52,6 +53,21 @@ class Resume(unittest.TestCase):
         self.assertEqual(self.resume(BUILD, READ, "yours"), "")
         self.assertEqual(self.resume(BUILD, READ, "../escape"), "")
 
+    def test_a_resumed_live_check_agent_gets_its_own_config_and_state_back(self):
+        own = {"WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml"}
+        self.assertEqual(hook(self.root, "", "", "check-1", own), "")
+        resumed = self.resume("", "", "check-1")
+        self.assertEqual(resumed, "export WORKSHOP_CONFIG=/s/c/config.toml XDG_STATE_HOME=/s/c/state\n")
+        self.assertNotIn("/real", resumed)
+        self.assertEqual(self.resume("", "", "builder-1"), "")
+
+    def test_a_check_with_a_read_token_gets_both_back(self):
+        own = {KIND_VAR: "build", "WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml"}
+        hook(self.root, BUILD, READ, "check-2", own)
+        resumed = self.resume(BUILD, READ, "check-2")
+        self.assertIn(f"GH_TOKEN={BUILD}", resumed)
+        self.assertIn("WORKSHOP_CONFIG=/s/c/config.toml", resumed)
+
     def test_a_builder_with_no_token_of_its_own_gets_nothing_added(self):
         self.start("", READ, "builder-1", "build")
         self.start("", READ, "lead-1", "read")
@@ -70,6 +86,13 @@ class Resume(unittest.TestCase):
 
 
 class Settings(unittest.TestCase):
+    def test_a_check_agent_gets_the_hook_even_with_no_read_only_key(self):
+        launch = Launch([], {"env": livecheck.env_of(Path("/s/c"))})
+        with mock.patch("workshop.tools.keep_on_resume", return_value="") as kept:
+            Tools(BUILD).keep_settings(Path("/w"), launch=launch)
+            Tools(BUILD).keep_settings(Path("/w"))
+        self.assertEqual([c.args[-1] for c in kept.call_args_list], [True, False])
+
     def test_with_only_the_agent_key_nothing_changes(self):
         _, flag, local = started(Tools(BUILD), repo(), False)
         self.assertEqual((flag, local), (BUILDS, BUILDS))

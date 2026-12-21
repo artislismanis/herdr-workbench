@@ -1251,7 +1251,8 @@ class Tools:
         """What an agent in this checkout resumes with, written without starting one."""
         # With both keys the file holds the read-only token for every agent, and the hook gives a builder its own on a resume. A resume of a reading agent gets its token from the hook, so a builder's start no longer takes it.
         env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
-        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, bool(self.read_token))
+        hook = bool(self.read_token or launch and livecheck.OUTER_CONFIG in launch.settings.get("env", {}))  # a check's agent needs it for its own config and state
+        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, hook)
 
     def _unleashed(self, before: str | None) -> str | None:
         """What the local settings held, less any token of workshop's. One a person put there stays."""

@@ -1,5 +1,6 @@
 """After the PR: following it through merge and each environment to prod, checks after the merge, and tidying up."""
 
+import itertools
 import json
 import os
 import re
@@ -132,8 +133,8 @@ class Landing:
         if place:
             self._reach(run, "prod")
         self.save(run)
-        if place and not any(s["id"] == "release" for s in run.pipeline["steps"]) and (steps := self._release_steps(run, pr)):
-            if (steps := self._live_check(run, pr, steps)) is None:
+        if place and not any(s["id"] == "release" for s in run.pipeline["steps"]) and (found := self._release_steps(run, pr))[0]:
+            if (steps := self._live_check(run, pr, *found)) is None:
                 return
             (self.store.files(run) / "release.md").write_text("\n".join(["# Release steps", "", *steps, ""]), encoding="utf-8")
             run.pipeline["steps"].append({"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"})
@@ -191,25 +192,25 @@ class Landing:
         self.save(run)
         return True
 
-    def _release_steps(self, run: Run, pr: dict[str, Any]) -> list[str]:
-        """What the PR and the signed-off design say must be done by hand."""
+    def _release_steps(self, run: Run, pr: dict[str, Any]) -> tuple[list[str], set[str]]:
+        """What the PR and the signed-off design say must be done by hand, and which of those lines the description of the ticket holds."""
         ticket = self.source_for(run).get(run.key)
-        # Comments and attached files are anyone's words, and a live check spends money, so only the description can start one.
-        description = ticket.body if ticket.description is None else ticket.description
-        mine = section(description, "release steps")
-        found = section(pr.get("body", ""), "release steps") + mine
+        # A live check spends money, so only the description can start one. Comments and attached files are anyone's words.
+        mine = section(ticket.body if ticket.description is None else ticket.description, "release steps")
+        found = section(pr.get("body", ""), "release steps") + section(ticket.body, "release steps")
         # Agents write "None." under the heading, which isn't a step for anyone.
-        return list(dict.fromkeys(line for line in found if line.strip(" -*+.").lower() not in NO_STEPS))
+        return list(dict.fromkeys(line for line in found if line.strip(" -*+.").lower() not in NO_STEPS)), set(mine)
 
-    def _live_check(self, run: Run, pr: dict[str, Any], steps: list[str]) -> list[str] | None:
+    def _live_check(self, run: Run, pr: dict[str, Any], steps: list[str], mine: set[str]) -> list[str] | None:
         """The release lines left for a person. A live check among them runs first on its scratch repo, so the lines are None where the run went on to make it, or waits for the installed workshop to hold the merge."""
         cfg = livecheck.person_config()
         if cfg.get("live_check", {}).get("inside") or any(s["id"] == LIVE_CHECK_STEP["id"] for s in run.pipeline["steps"]):
             return steps  # a run inside a check never starts one, and a check that ended keeps what it said
-        checks, by_hand = livecheck.split(steps)
+        found, by_hand = livecheck.split(steps)
+        checks = [c for c in found if c["line"] in mine]
         if not checks:
             return steps
-        check, by_hand = checks[0], by_hand + [c["line"] for c in checks[1:]]  # one check a run, so the rest wait for a person
+        check, by_hand = checks[0], by_hand + [c["line"] for c in found if c is not checks[0]]  # one check a run, and a live-check line from outside the description is no check, so the rest wait for a person
         repo, commit = Path(run.repo_path), (pr.get("mergeCommit") or {}).get("oid", "")
         if why := livecheck.problem(cfg, check, self.tools.file_at(repo, commit, check["recipe"]) is not None):
             return [f"The live check did not start: {why} Nothing was spent.", *steps]
@@ -248,7 +249,10 @@ class Landing:
         inside = livecheck.inner(where)
         check = livecheck.read_check(where)
         if check is None:
-            self.store.event(run, "check_failed", reason="live check: check.json is missing or can't be read")
+            reason = "live check: check.json is missing or can't be read"
+            since_start = itertools.takewhile(lambda e: e["type"] != "live_check", reversed(self.store.events(run)))
+            if not any(e["type"] == "check_failed" and e.get("reason") == reason for e in since_start):  # once, as each tick would log it again
+                self.store.event(run, "check_failed", reason=reason)
             return run
         if not (where / livecheck.OVER).exists() and self.live_spent(run) >= check["budget"]:
             (where / livecheck.OVER).write_text("", encoding="utf-8")
