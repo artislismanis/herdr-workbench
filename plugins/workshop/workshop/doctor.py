@@ -24,7 +24,7 @@ from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -238,9 +238,10 @@ def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "", local
 
 def unguarded(work: Path, pane: str, since: float, base: str, env: dict[str, str] | None = None, launch: Launch | None = None, other: str = "") -> str:
     """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
-    wanted = set(agent_settings(work, base=base)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
+    in_file = set(agent_settings(work, base=base, acting=False)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
+    in_process = set(agent_settings(work, base=base, grant=launch.grant if launch else ())["permissions"]["deny"]) | in_file
     kept = json.loads(Tools().local_settings(work) or "{}")
-    for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
+    for where, settings, wanted in (("its process", Tools().launched_settings(pane), in_process), (LOCAL_SETTINGS, kept, in_file)):
         if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):
             return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
         if launch and settings.get("autoMemoryEnabled") is not False:
@@ -277,9 +278,9 @@ def prompts(name: str, path: Path, pipelines: list[dict[str, Any]] | None = None
 
 
 def workflow(name: str, path: Path) -> Result:
-    """Which workflow.md the repo's agents get, so a file in the wrong folder shows by its absence."""
-    file = workflow_source(path, name)
-    return Result(f"{name} workflow", True, note=str(file) if file else "workshop's own")
+    """Which workflow.md files the repo's agents get, the shared one first, so a file in the wrong folder shows by its absence."""
+    files = workflow_files(path, name)
+    return Result(f"{name} workflow", True, note=", ".join(map(str, files)) if files else "workshop's own")
 
 
 def standards_in_use(name: str, path: Path, base: str) -> Result:
@@ -604,6 +605,39 @@ def ready_merges(name: str, found: str, base: str) -> Result:
     return Result(title, True, note=f"warning: marking a draft ready may merge it in {found}, as auto_approve is on and doctor can't show that auto-merge is off or {base} needs two approvals")
 
 
+def red_blocks(name: str, found: str, path: Path, base: str, merge: str) -> Result:
+    """Asked with your login, as the token may lack the right to read protection. A base with no required check lets a red PR merge."""
+    title, branch = f"{name} required checks", quote(base, safe="")
+    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    unsure = _said(rules) if rules.returncode else ""
+    try:
+        listed = json.loads(rules.stdout) if not unsure else []
+        if not isinstance(listed, list):
+            raise ValueError
+        if any(rule["type"] in ("required_status_checks", "workflows") for rule in listed):
+            return Result(title, True)
+    except (ValueError, TypeError, KeyError):
+        unsure = "GitHub's answer about its rulesets wasn't understood"
+    classic = _call(["gh", "api", f"repos/{found}/branches/{branch}"])
+    try:
+        if classic.returncode == 0:
+            body = json.loads(classic.stdout)
+            checks = body["protection"]["required_status_checks"] if body["protected"] else {}
+            if checks and (checks.get("contexts") or checks.get("checks")):
+                return Result(title, True)
+        else:
+            unsure = unsure or _said(classic)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        unsure = unsure or "GitHub's answer about its branch protection wasn't understood"
+    if unsure:
+        return Result(title, True, note=f"warning: can't tell whether {base} in {found} requires a check, asked with your login: {unsure}")
+    if not any((path / ".github" / "workflows").glob("*.y*ml")):
+        return Result(title, True, note=f"{found} has no workflow files, so no check can run on {base}")
+    if merge == "admin":
+        return Result(title, False, f"{base} in {found} requires no check, so merge = \"admin\" would merge a red PR. Require a check on {base}, or drop merge = \"admin\"")
+    return Result(title, True, note=f"warning: {base} in {found} requires no check, so a red PR could merge. Require a check on {base}")
+
+
 def classic_gaps(rule: dict[str, Any]) -> list[str]:
     """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
     kept = {
@@ -697,6 +731,12 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
             results.append(ready_merges(name, slugged, base))
         else:
             results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
+    if GITHUB_HOST in missing:
+        results.append(_skip(f"{name} required checks", GITHUB_HOST))
+    elif slugged := github_repo(path):
+        results.append(red_blocks(name, slugged, path, base, repo.get("merge", "")))
+    else:
+        results.append(Result(f"{name} required checks", True, note=f"warning: can't tell whether {base} requires a check, as {path} has no GitHub origin"))
     if token:
         results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
     if read:
