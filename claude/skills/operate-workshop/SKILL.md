@@ -25,6 +25,8 @@ Always pass `--json`: the text changes its wording, the JSON's field names are s
 - `workshop list --json`: what is ready to start, with an `error` for a repo whose source failed.
 - `workshop stats --json`: the headline figures: first pass, cost per ticket, send-backs, stops and interventions, and what became of the review's findings.
 
+A run has a `state`: `working`, `held` or `done`. A held run has a `reason`, one word such as `asks`, `gate` or `failed`. Its `detail` is the sentence a person reads.
+
 Read the files `explain` names before you say why a run stopped. Never guess.
 
 PRs waiting for the person's review are not runs, so `needs-you` doesn't list them. They are under `prs.items` in `~/.local/state/workshop/board.json`, where `move == "you"`.

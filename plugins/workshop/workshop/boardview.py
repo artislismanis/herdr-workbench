@@ -722,7 +722,7 @@ class Standing:
         if any(row.group == "Snoozed" for row in mine):
             return "snoozed"
         asking = heading(run) == "Needs you" and any(row.group == "Needs you" for row in mine)
-        if run.state != "held":
+        if run.label != "held":
             return run.label
         return run.shown if asking or run.talking else "waiting"
 
