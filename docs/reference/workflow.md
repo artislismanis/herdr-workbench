@@ -149,7 +149,7 @@ On a `fix` or an agent's question, a plain comment of your own on the ticket cou
 | Key | Terminal | On the ticket |
 |---|---|---|
 | Enter on `a` | `workshop retry <key>`, or `workshop approve <key>` at a gate | `/ai retry` |
-| Words on `a` | `workshop retry <key> <note>`, or `workshop reject <key> <note>` at a gate, which can name an earlier step with `--to` | Any comment |
+| Words on `a` | `workshop retry <key> <note>`, or `workshop reject <key> <note>` at a gate, which can name an earlier step with `--to`. A stopped run takes `--to` on `retry` in the terminal only | Any comment |
 | Not on the board, unless a fix stopped on someone else's push | `workshop pass <key>` | `/ai pass` |
 | `d` | `workshop drop <key> [reason]` | `/ai drop`, or close the ticket |
 

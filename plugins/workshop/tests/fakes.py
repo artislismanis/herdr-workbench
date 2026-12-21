@@ -182,6 +182,7 @@ class FakeTools:
         self.edited_checks, self.test_diffs = {}, {}  # by the commit compared against
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.prompt_fails = ""  # the error herdr gives for a prompt it couldn't hand over
         self.blocked_start = ""  # the error herdr gives for an agent blocked as it starts
         self.busy = 0  # how many starts herdr refuses because the pane isn't a free shell yet
         self.reruns = []
@@ -590,6 +591,8 @@ class FakeTools:
         self.statuses[name] = "idle"
 
     def prompt(self, name, text):
+        if self.prompt_fails:
+            raise ToolError(self.prompt_fails)
         # A step sends a line pointing at its prompt file: keep the line and what it points at, as the agent reads both.
         pointed = re.search(r"read `([^`]+)` and follow it\.$", text, re.IGNORECASE)
         self.lines.append(text)

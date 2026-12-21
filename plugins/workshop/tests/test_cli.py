@@ -859,7 +859,7 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         engine.explain.return_value = ""
         self.run_main("retry", "r/9", "do", "--json", "later", engine=engine)
-        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=True, where="by retry")
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=True, where="by retry", to="")
 
 
 class Counting(unittest.TestCase):
@@ -918,8 +918,14 @@ class Counting(unittest.TestCase):
                 inherited = []
                 engine.retry.side_effect = lambda *_, **__: inherited.append("WORKSHOP_VIA" in os.environ)
                 self.run_main(engine, ["retry", "7", "Use", "v2"])
-                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=True, where=where)
+                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=True, where=where, to="")
                 self.assertEqual(inherited, [False])
+
+    def test_retry_to_names_the_step_and_keeps_the_note(self):
+        engine = mock.Mock()
+        engine.explain.return_value = ""
+        self.run_main(engine, ["retry", "7", "Rule", "changed", "--to", "acceptance-tests"])
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "Rule changed", accept_hooks=True, where="by retry", to="acceptance-tests")
 
     def test_stats_counts_waits_in_your_hours(self):
         with cli_patch("stats", return_value="") as shown:

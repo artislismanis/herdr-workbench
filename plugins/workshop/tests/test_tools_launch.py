@@ -59,8 +59,8 @@ class Profile(unittest.TestCase):
     def test_a_tagged_agent_tells_telemetry_its_repo_ticket_and_step(self):
         with mock.patch("workshop.tools.claude_settings", return_value={}), mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("OTEL_RESOURCE_ATTRIBUTES", None)
-            settings = launch_profile(blocks()["implement"], WORK, skills=False, tags={"repo": "my repo", "ticket": "DE-1", "step": "implement"}).settings
-        self.assertEqual(settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=my%20repo,ticket=DE-1,step=implement")
+            settings = launch_profile(blocks()["implement"], WORK, skills=False, tags={"repo": "my repo", "ticket": "DE-1", "cell": "S-low", "round": "2", "role": "run", "step": "implement"}).settings
+        self.assertEqual(settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=my%20repo,ticket=DE-1,cell=S-low,round=2,role=run,step=implement")
 
     def test_your_own_telemetry_tags_stay_ahead_of_ours(self):
         with mock.patch("workshop.tools.claude_settings", return_value={"env": {"OTEL_RESOURCE_ATTRIBUTES": "host=dev"}}):
@@ -75,6 +75,12 @@ class Profile(unittest.TestCase):
             launch = launch_profile(blocks()["tasks"], WORK, skills=False, tags={"repo": "r", "ticket": "DE-1", "step": "tasks"})
         self.assertEqual(launch.handed_over().settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=r,ticket=DE-1,step=self-review")
         self.assertEqual(launch.settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=r,ticket=DE-1,step=tasks")
+
+    def test_prompt_suggestions_are_off_at_launch_and_in_a_handed_over_worktree(self):
+        with mock.patch("workshop.tools.claude_settings", return_value={}):
+            launch = launch_profile(blocks()["tasks"], WORK, skills=False)
+        self.assertIs(launch.settings["promptSuggestionEnabled"], False)
+        self.assertIs(launch.handed_over().settings["promptSuggestionEnabled"], False)
 
     def test_a_step_picks_its_sub_agent_model(self):
         self.assertEqual(launch_profile({"subagent_model": "haiku"}, WORK, skills=True).settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")

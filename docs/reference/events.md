@@ -778,9 +778,18 @@ A scorer graded a sampled delivery. Nothing acts on it. Since 2026-12-14.
 | `step_model` | always |  | the model of the graded step's last round, `implement`'s for a whole run, empty if not recorded |
 | `week` | always |  | the ISO week the delivery finished, such as `2026-W50` |
 
+## `send_back_cause`
+
+Why work came back: the causes you chose for a self-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `source` | always |  | `self-review`, `ai-review` or `copilot` |
+| `causes` | always |  | a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other` |
+
 ## `sent_back`
 
-A step's verdict, or your `reject --to`, sent the work back to an earlier step. Since 2026-11-08.
+A step's verdict, or your `reject --to` or `retry --to`, sent the work back to an earlier step. Since 2026-11-08.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

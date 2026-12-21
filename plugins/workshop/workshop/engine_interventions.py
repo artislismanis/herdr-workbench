@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import answers
+from . import answers, hidden
 from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
 from .engine_proof import DEPARTURES, DISPUTED
@@ -142,9 +142,11 @@ class Interventions:
             run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
-    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry") -> Run:
-        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't."""
+    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "") -> Run:
+        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead."""
         self._check(run, "retry")
+        if to:
+            return self._send_back(run, note, to, stopped=True, accept_hooks=accept_hooks)
         self._lose_go(run, "was retried")
         question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
@@ -399,25 +401,45 @@ class Interventions:
         self.save(run)
         return self.advance(run)
 
-    def _send_back(self, run: Run, note: str, to: str) -> Run:
-        """A rejection to a step you chose, at a gate or in self-review. What the steps after it wrote is set aside, so nothing takes it as current."""
-        gate = None if self.delivered(run) else self._at_gate(run)
+    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False) -> Run:
+        """A rejection to a step you chose, at a gate or in self-review, or a retry of a stopped run to an earlier step. What the steps after it wrote is set aside, so nothing takes it as current."""
+        gate = None if stopped or self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
             raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no --to")
         if to not in (valid := self.targets(run)):
             raise KeyError(f"{run.key} can't be sent back to {to}. Choose from: {', '.join(valid) or 'none'}")
         at = run.index_of(to)
-        if gate:
+        by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
+        if stopped:
+            self._write_brief(run)  # before anything changes, so a ticket that can't be read leaves the run as it was
+            self._let_go(run)
+            self._intervened(run, "retry", said=note or "retry")
+            if accept_hooks and run.hooks_pending:
+                self._accept_hooks(run)
+            self._post(run, f"Sent back to {to}. {note}".strip())
+            self.store.event(run, "retried", note=note)
+            self._lose_go(run, f"was sent back to {to}")
+            self._rearm(run)
+            self._fresh_rounds(run)
+            self._new_guidance(run)
+            run.brief_changed = True
+        elif gate:
             self._intervened(run, "reject", said=note)
             self._post(run, f"Rejected. {note}")
             self.store.event(run, "rejected", note=note)
             self._lose_go(run, f"was rejected back to {to}")
+            run.rounds += 1
             self._fresh_rounds(run)
             self._new_guidance(run)
         else:
             self._take_back(run, f"Sent back to {to}. {note}")
-        self._note(run, "feedback.md", note)
+        if note:
+            self._note(run, "feedback.md", note)
         later = run.pipeline["steps"][at:]
+        if any(s["id"] == hidden.STEP for s in later):  # the new tests may go to other paths, and the old copies would run in the next proof
+            for name in run.hidden_laid:
+                (Path(run.worktree) / name).unlink(missing_ok=True)
+            run.hidden_laid = []
         if any(_sorts_findings(s) for s in later):  # a new round's F1 isn't the old one, so the ledger starts over
             self._close_findings(run, f"sent back to {to}")
             self._set_aside(run, at, self.store.files(run) / FINDINGS)
@@ -432,7 +454,7 @@ class Interventions:
         run.next_prompt = next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note = "", True
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
-        self.store.event(run, "sent_back", step=to, by=gate["id"] if gate else "self-review", verdict="REJECTED")
+        self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         self.save(run)
         return self.advance(run)
 
@@ -500,7 +522,7 @@ class Interventions:
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
             run.phase = ""
         except STOPS as stop:
-            self._park(run, f"{step['id']} failed: {stop}")
+            self._park(run, self._prompt_failed(run, step, stop))
         self.save(run)
         return self.advance(run)
 
