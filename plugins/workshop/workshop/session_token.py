@@ -78,7 +78,7 @@ def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
 def guard_main(root: Path) -> int:
     try:
         refusal = acting_guard(root, sys.stdin.read(), dict(os.environ))
-    except (OSError, ValueError, AttributeError, TypeError) as failed:
+    except (OSError, ValueError, AttributeError, TypeError, RuntimeError) as failed:
         refusal = f"Refused: the guard can't read this call ({failed})."  # only exit 2 stops a command
     if refusal:
         print(refusal, file=sys.stderr)
