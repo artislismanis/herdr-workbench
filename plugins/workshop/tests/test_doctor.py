@@ -392,8 +392,8 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto, so only theirs do.
-        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)"}
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto or prepare, so only theirs do.
+        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)", "Bash(*workshop prepare*)"}
         self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):

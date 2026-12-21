@@ -99,6 +99,9 @@ class Rules(Folders):
         self.assert_refused(self.deny(), *(f"{before}workshop reset-auto r ticket{after}" for before, after in (
             ("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'))))
 
+    def test_no_wording_rates_a_ticket(self):
+        self.assert_refused(self.deny(), *(f"{before}workshop prepare r/5 --small --low-risk" for before in ("", "uv run ", "env X=1 ", "./bin/")))
+
     def test_your_allow_phrases_lift_them(self):
         with mock.patch("workshop.tools.AGENT_ALLOW", [".config/workshop"]):
             deny = self.deny()
@@ -153,7 +156,7 @@ class EveryLaunch(Folders):
             for path in (self.config / "config.toml", self.state / "events.jsonl"):
                 self.assertTrue(refused(deny, "Write", str(path)), path)
                 self.assert_refused(deny, f"echo x >> {path}")
-            self.assert_refused(deny, "uv run workshop reset-auto r ticket")
+            self.assert_refused(deny, "uv run workshop reset-auto r ticket", "uv run workshop prepare r/5 --small --low-risk")
 
     def test_a_run_agent_and_its_resume(self):
         self.work.mkdir(parents=True)
