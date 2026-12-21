@@ -208,12 +208,12 @@ def stage_state(run: Run, indexes: list[int]) -> tuple[str, str, str]:
 
 def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
     """When each run last moved, which its age counts from. What you did is left out, as a talk leaves it stopped."""
-    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
+    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped", "board_ask") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
 
 
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
     lines = []
-    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored")][-count:]):
+    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored", "board_ask", "board_session")][-count:]):
         style = "red" if e["type"] in BAD_EVENTS else "green" if e["type"] in GOOD_EVENTS or e.get("state") == "done" else "dim"
         what = " ".join(part for part in (e["type"] if e["type"] != "step" else "", e.get("step", ""), e.get("state", "")) if part)
         what += f" by {e['by']}, not approved" if e["type"] == "merged" and not e.get("approved") else ""
