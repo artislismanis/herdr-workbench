@@ -26,6 +26,7 @@ class ToolError(RuntimeError):
 
 TRUST = "a folder-trust prompt"
 AUTO_MODE = "the auto-mode settings dialog"
+AUTO_MODE_OFFER = "the offer to teach auto mode"
 
 
 def on_screen(text: str) -> str:
@@ -35,6 +36,8 @@ def on_screen(text: str) -> str:
     squeezed = re.sub(r"\s|\|", "", lowered)
     if "startfresh" in squeezed or "environmentsection" in squeezed:
         return AUTO_MODE
+    if "teachautomodeaboutyourenvironment" in squeezed:
+        return AUTO_MODE_OFFER
     if "trust" in lowered:
         return TRUST
     return "plan mode" if "plan mode" in lowered else "a prompt"

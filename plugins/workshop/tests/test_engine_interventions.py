@@ -353,6 +353,20 @@ class DialogOnPrompt(Interventions):
         self.assertEqual(run.status, "parked")
         self.assertIn("auto-mode settings dialog", run.reason)
 
+    def test_a_dialog_esc_could_not_close_parks_naming_it(self):
+        run = self.asked()
+        self.tools.prompt_fails, self.tools.screens[run.pane] = "agent still shows the auto-mode settings dialog after esc", self.DIALOG
+        run = self.engine.answer(run, "v2")
+        self.assertEqual(run.status, "parked")
+        self.assertIn("auto-mode settings dialog", run.reason)
+
+    def test_the_offer_esc_could_not_close_parks_naming_it(self):
+        run = self.asked()
+        self.tools.prompt_fails, self.tools.screens[run.pane] = "agent still shows the offer to teach auto mode after esc", "Teach auto mode about your environment? | 1. Yes | 2. Not now"
+        run = self.engine.answer(run, "v2")
+        self.assertIn("offer to teach auto mode", run.reason)
+        self.assertIn("esc", run.reason)
+
     def test_another_failed_prompt_keeps_the_error_and_adds_the_pane(self):
         run = self.asked()
         self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, "Allow edit? | 1. Yes 2. No"
