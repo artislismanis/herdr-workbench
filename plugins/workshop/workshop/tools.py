@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, prs, system, transcripts, workstreams
+from . import cost, hidden, leaks, livecheck, prs, system, transcripts, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -350,28 +350,42 @@ def _bash_writes(target: str, folder: bool) -> list[str]:
 def own_folder_rules(work: Path | None = None) -> list[str]:
     """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
 
-    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders.
+    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it.
     """
-    state = Path(os.path.abspath(state_root()))
-    keep = [state, Path.home(), *([work] if work else [])]
-    folders, files = [], []
-    for number, found in enumerate(config_folders()):
-        folder = Path(os.path.abspath(found))
-        if not any(kept.is_relative_to(folder) for kept in keep):
-            folders.append(folder)
-        elif not number:  # config.toml sits in a folder that holds more than your settings
-            files.append(Path(os.path.abspath(config_path())))
+    outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
+    homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
+    folders, files, states, moves = [], [], [], []
+    for seen, (config, state) in enumerate(homes):
+        state = Path(os.path.abspath(state))
+        keep = [state, Path.home(), *([work] if work else [])]
+        for number, found in enumerate(config_folders() if not seen else [Path(config).parent]):
+            folder = Path(os.path.abspath(found))
+            if not any(kept.is_relative_to(folder) for kept in keep):
+                folders.append(folder)
+            elif not number:  # config.toml sits in a folder that holds more than your settings
+                files.append(Path(os.path.abspath(config)))
+        folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER]
+        files.append(state / "events.jsonl")
+        if not seen:
+            folders.append(state / "live-checks")
+        else:  # the runs inside a check live under live-checks, so only its own files are denied
+            here = Path(os.path.abspath(state_root())).parent.parent
+            files += [here / name for name in livecheck.GUARDED] + [state / "live-checks" / "*" / name for name in livecheck.GUARDED]
+            other = state / "live-checks" / "*" / "state" / "workshop"  # the state of every check, which a check beside this one must not edit
+            folders += [other / "agent-settings", other / "lead", other / workstreams.FOLDER]
+            files += [other / "events.jsonl", other / "lock"]
+            states.append(other)
+            moves += [state / "live-checks", state / "live-checks" / "*"]  # a check folder moved out is under no deny, so it can't be moved or removed
+        states.append(state)
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
-    folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER]
-    files.append(state / "events.jsonl")
     return list(dict.fromkeys([
         *(f"Edit(/{folder}/**)" for folder in folders),
         *(f"Edit(/{file})" for file in files),
         # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
-        *(f"Edit(/{state}/{name})" for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
+        *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
         *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
         *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
-        *(f"Bash({verb} *{spelled}{end})" for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
+        *(f"Bash({verb} *{spelled}{end})" for state in [*states, *moves] for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
     ]))
 
 
@@ -415,7 +429,7 @@ def otel_tags(tags: dict[str, str]) -> str:
     return f"{yours},{ours}" if yours else ours
 
 
-def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None) -> Launch:
+def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None, env: dict[str, str] | None = None) -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
@@ -428,6 +442,7 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
         settings["permissions"] = {"deny": deny}
     if mark:
         settings["env"][system.MARK] = mark
+    settings["env"] |= env or {}
     if tags:
         settings["env"][OTEL_TAGS] = otel_tags(tags)
     return Launch(args, settings)
@@ -573,14 +588,20 @@ class Tools:
     def env_for(self, read_only: bool) -> dict[str, str]:
         return token_vars(self.agent_token, self.read_token, read_only)
 
-    def record_session(self, read_only: bool) -> list[str]:
-        """The flag that gives a start its own session id, after writing the record of its kind under that id for the hook of a resume to read. Nothing where there is no read-only key."""
-        if not (kind := self.kind(read_only)):
+    def record_session(self, read_only: bool, launch: "Launch | None" = None) -> list[str]:
+        """The flag that gives a start its own session id, after writing under that id what the hook of a resume reads: the record of its kind, and for a live check the four paths of its own config and state. Nothing where there is neither."""
+        env = launch.settings.get("env", {}) if launch else {}
+        own = {key: env[key] for key in livecheck.OWN if key in env} if livecheck.OUTER_CONFIG in env else {}
+        kind = self.kind(read_only)
+        if not kind and not own:
             return []
         session = str(uuid.uuid4())
-        record = state_root() / "agent-settings" / "sessions" / session
-        record.parent.mkdir(parents=True, exist_ok=True)
-        write_private(record, kind)
+        folder = state_root() / "agent-settings" / "sessions"
+        folder.mkdir(parents=True, exist_ok=True)
+        if kind:
+            write_private(folder / session, kind)
+        if own:
+            write_private(folder / f"{session}.env", json.dumps(own))
         return ["--session-id", session]
 
     def kind(self, read_only: bool) -> str:
@@ -817,6 +838,9 @@ class Tools:
     def cut_off(self, work: Path, since: float) -> float:
         return transcripts.cut_off(work, since)
 
+    def limited(self, work: Path, since: float) -> bool:
+        return transcripts.limited(work, since)
+
     def api_error(self, work: Path, since: float) -> tuple[str, bool]:
         return transcripts.api_error(work, since)
 
@@ -944,12 +968,20 @@ class Tools:
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         return run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(base)}...{head}")
 
-    def stale_below(self, url: str) -> dict[str, Any] | None:
-        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+    def _stack(self, url: str) -> dict[str, Any] | None:
+        """The open GitHub stack that holds the PR, from one read of the repo's stacks."""
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
         # A PR's own record has no stack field, so its stack is found in the repo's list, whose layers are only numbers and states.
         stacks = [stack for page in run_json("gh", "api", f"repos/{owner}/{repo}/stacks", "--paginate", "--slurp") for stack in page]
-        stack = next((stack for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), None)
+        return next((stack for stack in stacks if stack.get("open") and any(pr["number"] == int(number) for pr in stack["pull_requests"])), None)
+
+    def in_stack(self, url: str) -> bool:
+        return self._stack(url) is not None
+
+    def stale_below(self, url: str) -> dict[str, Any] | None:
+        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        stack = self._stack(url)
         if stack is None or stack["pull_requests"][0]["number"] == int(number):
             return None
         for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
@@ -1235,13 +1267,14 @@ class Tools:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only)
             if wrote:
                 wrote(written)
-        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []), *self.record_session(read_only))
+        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []), *self.record_session(read_only, launch))
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
         # With both keys the file holds the read-only token for every agent, and the hook gives a builder its own on a resume. A resume of a reading agent gets its token from the hook, so a builder's start no longer takes it.
         env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
-        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, bool(self.read_token))
+        hook = bool(self.read_token or launch and livecheck.OUTER_CONFIG in launch.settings.get("env", {}))  # a check's agent needs it for its own config and state
+        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, hook)
 
     def _unleashed(self, before: str | None) -> str | None:
         """What the local settings held, less any token of workshop's. One a person put there stays."""
@@ -1535,6 +1568,10 @@ class Tools:
         except PermissionError:
             pass
         return True
+
+    def live_workshop(self, env: dict[str, str], *argv: str) -> str:
+        """Runs workshop with another config and state, as a live check keeps its own."""
+        return run(str(Path(__file__).resolve().parent.parent / "bin" / "workshop"), *argv, env=os.environ | env, timeout=600)
 
     def stop_command(self, pid: int, grace: float = KILL_GRACE) -> None:
         """Asks the command to stop, and kills whatever of it is left after the grace, which gives a trap time to clean up."""

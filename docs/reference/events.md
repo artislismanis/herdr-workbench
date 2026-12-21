@@ -352,6 +352,16 @@ A step asked to run again after a wait. Since 2026-11-23.
 | `step` | always |  | the step's id |
 | `until` | always |  | when it runs again, in seconds since 1970 |
 
+## `lead_acted`
+
+The lead did a chore that `[lead] act` hands it. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `act` | always |  | `fix`, `merge` or `resume` |
+| `pr` | sometimes |  | the PR's URL, for a fix or a merge |
+| `step` | sometimes |  | the step it ran again, for a resume |
+
 ## `lead_answered`
 
 The lead agent answered a run's question from your standing decisions. Since 2026-11-22.
@@ -385,6 +395,16 @@ A sweep's proposal named a ticket that has a run or isn't open to it, or was a s
 |---|---|---|---|
 | `ticket` | always |  | the ticket's key, empty for a standing decision |
 | `why` | always | 2026-11-29 | its reason |
+
+## `live_check`
+
+A merged run in prod had a live check among its release steps, so it started one on a scratch repo. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `scratch` | always |  | the scratch repo it runs on |
+| `recipe` | always |  | the path of its recipe in the merged repo |
+| `budget` | always |  | the most it may spend, in dollars |
 
 ## `merge_held`
 

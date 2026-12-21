@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import workstreams
-from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
+from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MERGING, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
 from .review import section
 from .rules import FLAKY
 from .shell import Offline, ToolError
@@ -152,7 +152,9 @@ class Keeping:
             self._commit(run, work, message)
             unpushed = self.tools.unpushed(work, run.branch)
             config = self._fix_checks(run, work) if unpushed and run.fixing else []  # a delivery's handover names its own
-            if config or unpushed and not self.tools.pr_state(run.pr)["isDraft"]:  # a draft too, as a fix has no handover to carry it
+            shown = bool(unpushed) and not config and not self.tools.pr_state(run.pr)["isDraft"]
+            alone = shown and run.resolving and "fix" in self.acts and not self._stacked(run)
+            if config or shown and not alone:  # a draft too, as a fix has no handover to carry it
                 why = f"changes check config: {', '.join(config)}" if config else "is ready, and the PR is open to your team"
                 self._wait(run, f"The {what} fix {why}. Check it, then push it or say what to change.")
                 try:
@@ -161,6 +163,8 @@ class Keeping:
                     self.store.event(run, "review_failed", reason=str(failed))
                 return
             self._push_ci(run)
+            if alone:
+                self.store.event(run, "lead_acted", act="fix", pr=run.pr)
             return
         if self.clock() - run.started_at < CI_SETTLE:
             return
@@ -179,6 +183,7 @@ class Keeping:
             return
         # A CI fix has checks to wait for. A conflict's may be in a repo with none.
         if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
+            self._fixed(run, head)  # first, so a failed read of GitHub leaves the step to run again
             self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
             self._check_passed(run, step["id"])
@@ -189,6 +194,8 @@ class Keeping:
                 raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes." if state == "pending" else "No checks ran on the fix.")
             return
         verdict = "PASS" if state == "passed" else "FAILED"
+        if verdict == "PASS":
+            self._fixed(run, head)
         report = self._report(run, step)
         report.write_text(f"{check_lines(checks)}\n\nVERDICT: {verdict}\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
@@ -201,6 +208,42 @@ class Keeping:
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
             raise Park(f"CI still fails. See {report}.")
+
+    def _carry_go(self, run: Run) -> None:
+        """With `merge` in `[lead] act`, your go on the PR waits through this conflict fix."""
+        if entry := self.store.read(MERGING).get(run.pr):
+            self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"fixing": run.key, "fixed": ""}})
+
+    def _checked_out(self, run: Run, work: Path) -> None:
+        """Records where the fix starts. Your go waits for this fix only where you saw that commit, or one workshop's own updates tie to it. Later pushes stop the fix at its push."""
+        start, entry = self.tools.head(work), self.store.read(MERGING).get(run.pr)
+        if entry and entry.get("fixing") == run.key and not self._seen(run, start, entry["from"]):
+            self._lose_go(run, "started from a commit you didn't see")
+        run.start = start
+
+    def _seen(self, run: Run, start: str, seen: str) -> bool:
+        return bool(start) and (self._workshops_update(run.pr, start, lambda sha: sha == seen) or self._workshops_update(run.pr, seen, lambda sha: sha == start))
+
+    def _fixed(self, run: Run, head: str) -> None:
+        """The go that waited for this fix moves to the head it pushed, once that head passed its checks. The tick merges it from there. A go given after the fix began ends where you didn't see its start."""
+        entry = self.store.read(MERGING).get(run.pr)
+        if run.resolving and entry and entry.get("fixing") == run.key:
+            if not self._seen(run, run.start, entry["from"]):
+                self._lose_go(run, "started from a commit you didn't see")
+                return
+            self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"from": head, "fixed": head, "ready": True, "since": run.started_at}})
+
+    def _stacked(self, run: Run) -> bool:
+        """Whether the PR is a layer of a stack: a run on it sits on another, another sits on it, or GitHub lists it in a stack. A failed read counts as a stack."""
+        keys = {r.key for r in self.store.all() if r.pr == run.pr}
+        if any(r.repo == run.repo and (r.key in keys and r.below or r.below in keys) for r in self.store.all()):
+            return True
+        try:
+            return self.tools.in_stack(run.pr)
+        except Offline:
+            raise
+        except STOPS:
+            return True
 
     def _workshops_update(self, url: str, head: str, reached: Callable[[str], bool]) -> bool:
         """Whether only workshop's own updates sit between head and a commit reached accepts: each commit between has as parents exactly the head workshop updated and the base it merged in."""

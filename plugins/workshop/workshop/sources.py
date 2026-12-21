@@ -39,6 +39,7 @@ class Ticket:
     context: str = ""  # other people's words, as background that never steers the agent
     bug: bool = False  # the tracker marks it one
     design_file: str = ""  # the attached design.md alone, as nothing in the body marks where it ends
+    description: str | None = None  # the description field alone, as the body holds comments and attached files too
 
 
 @dataclass
@@ -292,7 +293,7 @@ class GitHubSource:
         i = run_json("gh", "issue", "view", key, "--json", "title,body,url,comments,labels", cwd=self.repo)
         comments = [f"{c['author']['login']}: {c['body']}" for c in i["comments"]]
         body = "\n\n".join([i["body"], *comments])
-        return Ticket(key, i["title"], body, i["url"], bug=any(n["name"].lower() == "bug" for n in i.get("labels", [])))
+        return Ticket(key, i["title"], body, i["url"], bug=any(n["name"].lower() == "bug" for n in i.get("labels", [])), description=i["body"])
 
     def claim(self, key: str) -> None:
         # The claimed label is what stops the next tick picking it up again.
@@ -538,7 +539,7 @@ class JiraSource:
         attached = self._attached(f.get("attachment") or [])
         body = "\n\n".join([f.get("description") or "", *self._sections(attached), *comments])
         bug = (f.get("issuetype") or {}).get("name", "").lower() == "bug"
-        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""))
+        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""), description=f.get("description") or "")
 
     def _sections(self, attached: dict[str, str]) -> list[str]:
         """A section too long for the description is attached in full, and the agent needs all of it. The newest copy of each wins."""

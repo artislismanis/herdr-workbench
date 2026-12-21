@@ -13,7 +13,7 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
+from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import remind
@@ -99,6 +99,8 @@ def advance_all(engine: Engine) -> None:
     engine.tools.begin_tick()
     for run in engine.store.all():
         run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
+        if run.status == "running":
+            engine.live_tick(run)  # a live check's own step: the runs inside move, and the check can end here
         if run.status == "running":
             engine.advance(run)
     note_herdr(engine)
@@ -553,8 +555,11 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
 
 def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None, batch: Batch | None = None) -> None:
     """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""
+    engine.acts = acts_of(cfg)
     engine.retry_writes()
     advance_all(engine)
+    for run in engine.store.all():
+        lead.resume(engine, run)
     ask_lead(engine, cfg, consulted)
     check_tickets(engine)
     before = Counter(engine.tools.reads)

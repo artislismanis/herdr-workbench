@@ -16,14 +16,18 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
     if not re.fullmatch(r"[\w-]+", session):
         return
     record = root / "agent-settings" / "sessions" / session
-    if not record.is_file() or not (target := environ.get("CLAUDE_ENV_FILE")):
+    if not (target := environ.get("CLAUDE_ENV_FILE")):
         return
-    if not (token := read if record.read_text(encoding="utf-8").strip() == "read" else build):
-        return  # a builder with no token of its own holds what the local settings give it, as it did before
-    line = f"export {' '.join(f'{key}={shlex.quote(token)}' for key in TOKEN_KEYS)}"
-    with os.fdopen(os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as out:
-        os.fchmod(out.fileno(), 0o600)  # a file made earlier at 0644 keeps its mode
-        out.write(line + "\n")
+    lines = []
+    kind = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
+    if kind in ("read", "build") and (token := read if kind == "read" else build):  # a builder with no token of its own holds what the local settings give it, as it did before
+        lines.append(f"export {' '.join(f'{key}={shlex.quote(token)}' for key in TOKEN_KEYS)}")
+    if (extra := record.with_name(f"{session}.env")).is_file():
+        lines.append(f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}")
+    if lines:
+        with os.fdopen(os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as out:
+            os.fchmod(out.fileno(), 0o600)  # a file made earlier at 0644 keeps its mode
+            out.write("\n".join(lines) + "\n")
 
 
 def main(root: Path, build: str, read: str) -> int:
