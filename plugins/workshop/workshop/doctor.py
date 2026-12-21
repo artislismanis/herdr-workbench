@@ -79,7 +79,7 @@ def _versioned(tool: str, minimum: str) -> Result:
         return Result(title, False, "not on PATH", note="hunk is not on PATH, so reviews cannot open" if tool == "hunk" else "")
     try:
         printed = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=VERSION_SECONDS).stdout.strip()
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, OSError):
         printed = ""
     found = parse_version(printed)
     releases = f"https://github.com/{RELEASES[tool]}/releases"
