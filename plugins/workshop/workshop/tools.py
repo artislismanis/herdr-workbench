@@ -442,7 +442,7 @@ GH_READ_ONLY = {
 def read_only_rules() -> list[str]:
     """The writes a run agent may make and a session that only reads may not."""
     return [
-        *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", "herdr agent send-keys", "herdr agent start") for wrap in WORKSHOP_WRAPS),
+        *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", "herdr agent send-keys", "herdr agent start", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
     ]
