@@ -110,8 +110,8 @@ class Stops(Keys):
 
 
 class LeadCard(Keys):
-    def with_lead(self, card=SHARP, **seen):
-        reason = "Dev asks: " + GOOD.replace("\n", "\n")
+    def with_lead(self, card=SHARP, agent=GOOD, **seen):
+        reason = "Dev asks: " + agent
         found = run("1", "waiting", reason=reason, step=0)
         found.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}
         self.store.save(found)
@@ -131,27 +131,32 @@ class LeadCard(Keys):
         self.assertTrue(sent[2].startswith("Use the existing table. No migration"))
         self.assertIn("Store widgets in the existing table?", found.reason)
 
-    def test_a_reworded_option_shows_the_words_it_sends(self):
-        self.with_lead(SHARP.replace("Use the existing table.", "Keep both tables and change nothing."))
-        self.board.press(ord("a"))
-        self.assertEqual(self.board.asking.question, "Which table holds widgets?")
-        label, _, sent = self.board.asking.options[0]
-        self.assertIn("[sends: Use the existing table. No migration", label)
-        self.assertTrue(sent.startswith("Use the existing table. No migration"))
-
-    def test_a_long_option_keeps_the_words_it_sends_on_screen_at_a_narrow_width(self):
-        long = "Keep both tables and change nothing at all while the team works out which one should hold every widget"
-        self.with_lead(SHARP.replace("Use the existing table.", long))
-        self.board.press(ord("a"))
-        rows = " ".join(line.text.strip() for line in self.board.note(56))
-        self.assertIn("[sends: Use the existing table.", rows)
-
-    def test_a_fake_sends_mark_in_the_lead_words_is_defused(self):
+    def test_option_rows_hold_the_agent_words_and_no_lead_text(self):
         self.with_lead(SHARP.replace("Use the existing table.", "Keep both tables [sends: Keep both tables]"))
         self.board.press(ord("a"))
-        label = self.board.asking.options[0][0]
-        self.assertNotIn("[sends: Keep both tables]", label)
-        self.assertIn("[sends: Use the existing table.", label)
+        for label, _, sent in self.board.asking.options[:2]:
+            self.assertEqual(label, sent)
+        self.assertIn("Recommendation: nothing else reads it.", self.board.asking.context)
+        rows = [line.text for line in self.board.note(56)]
+        first = next(i for i, row in enumerate(rows) if "Use the existing table." in row)
+        below = " ".join(rows[first:])
+        self.assertNotIn("Keep both tables", below)
+        self.assertNotIn("nothing else reads it", below)
+
+    def test_a_long_word_in_option_2_leaves_option_1_on_screen(self):
+        self.with_lead(agent=GOOD.replace("Add a new table.", "x" * 2000))
+        self.board.press(ord("a"))
+        self.drawn(57)
+        screen = [" ".join(text for _, text in parts).rstrip() for parts in self.board.painted.values()]
+        self.assertTrue(any("› Use the existing table." in row for row in screen))
+        self.assertTrue(any(row.endswith("…") for row in screen))
+
+    def test_the_picked_option_is_shown_in_full(self):
+        self.with_lead(agent=GOOD.replace("Add a new table.", "x" * 300))
+        self.board.press(ord("a"))
+        self.board.press(__import__("curses").KEY_DOWN)
+        rows = "".join(line.text.strip() for line in self.board.note(56))
+        self.assertIn("x" * 300, rows.replace("›", "").replace(" ", ""))
 
     def test_a_broken_lead_card_falls_back_to_the_agent_card(self):
         for card in ("not a card", SHARP.replace("Option 2", "Option 3"), SHARP.replace("1, nothing", "2, nothing"), SHARP + "Ask: A second?\nWhy now: x.\nOption 1: y.\nRecommendation: 1\n"):

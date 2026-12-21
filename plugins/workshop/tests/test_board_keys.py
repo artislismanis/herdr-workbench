@@ -1391,7 +1391,8 @@ class Keys(unittest.TestCase):
         for part in ("Why now: Two APIs exist.", "Why now: Only v2 is kept.", "Use v1. Old, but it works."):
             self.assertIn(part, text)
         self.assertLess(text.index("Use v2"), text.index("Use v1"))
-        self.assertIn("› Use v2. New, so it needs a port. (recommended: as v1 is going.)", text)
+        self.assertIn("› Use v2. New, so it needs a port.\n", text)
+        self.assertIn("Recommendation: as v1 is going.", text)
         self.assertTrue(self.board.asking.recommended)
         self.assertEqual(self.sent(), ("retry", "r/1", "Use v2. New, so it needs a port."))
 

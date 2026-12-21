@@ -52,6 +52,7 @@ NOTE_ROWS = 6
 BRIEF = ("What", "Why", "Background", "Bottom line")
 PROPOSAL_LINES = ("From:", "Into:")  # what workshop adds to a proposal's brief, which its card shows too
 BRIEF_ROWS = 2  # a line that runs longer is cut, as the report above has it in full
+OPTION_ROWS = 3  # an option that isn't picked is cut here, so it can't push the picked one off screen
 CURSOR = "▌"
 CTRL_U, CTRL_W = 21, 23
 JITTER = 2  # a press that moves less than this along a row is still a click
@@ -748,11 +749,10 @@ class Board:
         for n, card in enumerate(found, 1):
             first = card.picked()
             shown = lead[n - 1] if lead else card
-            sent = dict(card.options)
-            order = sorted(shown.options, key=lambda one: one[0] != first)
             lines = [f"Why now: {line}" for line in shown.why_now]
             if agent:
-                mine = tuple((words.replace("[sends:", "(sends:") + (f" [sends: {sent[number]}]" if words != sent[number] else "") + (f" (recommended: {shown.reason()})" if number == first else ""), command, sent[number]) for number, words in order)
+                lines += [f"Recommendation: {reason}"] if (reason := shown.reason()) else []
+                mine = tuple((words, command, words) for _, words in sorted(card.options, key=lambda one: one[0] != first))
             else:
                 mine, lines = (), [*lines, *(f"Option {number}: {words}" for number, words in card.options), f"Recommendation: {card.recommendation}"]
             title = shown.ask if len(found) == 1 else f"{n} of {len(found)}: {shown.ask}"
@@ -1136,7 +1136,11 @@ class Board:
         lines = [rule(cell(asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
         lines += [plain(f" {text}") for text in context]
         lines += [plain()]
-        lines += [plain(f" {'›' if i == self.choice and not j else ' '} {part.text}", "bold" if i == self.choice else "") for i, (label, _, _) in enumerate(asking.options) for j, part in enumerate(wrapped(label, room))]
+        for i, (label, _, _) in enumerate(asking.options):
+            parts = [part.text for part in wrapped(label, room)]
+            if i != self.choice and len(parts) > OPTION_ROWS:
+                parts = [*parts[: OPTION_ROWS - 1], f"{parts[OPTION_ROWS - 1][: room - 1]}…"]
+            lines += [plain(f" {'›' if i == self.choice and not j else ' '} {part}", "bold" if i == self.choice else "") for j, part in enumerate(parts)]
         lines += [plain(f" {'›' if typing else ' '} {asking.typed}:", "bold" if typing else "")] if asking.typed else []  # a plain yes or no has no words of your own
         marked = self.typed[: self.cursor] + (CURSOR if typing else "") + self.typed[self.cursor :]
         rows = [part for line in marked.split("\n") for part in textwrap.wrap(clean(line), room, drop_whitespace=False, replace_whitespace=False, break_on_hyphens=False) or [""]]
