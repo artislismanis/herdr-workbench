@@ -258,7 +258,7 @@ def main(argv: list[str]) -> int:
     if command == "acting-guard":
         try:
             allow = config().get("agents", {}).get("allow", [])
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError):
             allow = []  # a broken config must not lift the guard
         tools.AGENT_ALLOW[:] = allow if isinstance(allow, list) else []
         return session_token.guard_main(state_root())
