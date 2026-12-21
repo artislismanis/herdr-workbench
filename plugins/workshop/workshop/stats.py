@@ -213,7 +213,7 @@ def _board_figures(events: list[dict[str, Any]]) -> dict[str, Any]:
         "answers_with_a_wait": len(waits),
         "median_seconds_waited": median(waits) if waits else None,
         "answers_offering_options": len(offered),
-        "took_first": sum(e["chose"] == "first" for e in offered),
+        "took_first": sum(e["chose"] in ("first", "recommended") for e in offered),
         "reports_per_answer": sum(e["reports"] for e in answers) / len(answers) if answers else None,
         "sessions": opened,
         "first_actions": len(firsts),

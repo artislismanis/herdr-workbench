@@ -1392,6 +1392,7 @@ class Keys(unittest.TestCase):
             self.assertIn(part, text)
         self.assertLess(text.index("Use v2"), text.index("Use v1"))
         self.assertIn("› Use v2. New, so it needs a port. (recommended: as v1 is going.)", text)
+        self.assertTrue(self.board.asking.recommended)
         self.assertEqual(self.sent(), ("retry", "r/1", "Use v2. New, so it needs a port."))
 
     def test_at_a_gate_the_agents_options_come_before_the_gates(self):

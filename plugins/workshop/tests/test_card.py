@@ -24,6 +24,10 @@ class Prompts(unittest.TestCase):
             for old in ("What:", "Background:", "Bottom line:"):
                 self.assertNotIn(old, text, f"{path.name} still asks for {old}")
 
+    def test_each_card_prompt_points_at_the_prose_style(self):
+        for name in ("decision.md", "asking.md", "reply-pr.md"):
+            self.assertIn("prose-style", contract_text(name), name)
+
     def test_what_a_stopping_step_is_told_names_every_line_and_both_limits(self):
         for name in ("decision.md", "asking.md"):
             text = contract_text(name)

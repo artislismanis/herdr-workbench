@@ -21,7 +21,7 @@ Write `{run}/replies.json`, a JSON array with one entry per comment that needs a
 
 Write your report to `{run}/reply.md`:
 
-- First, under a `## Decision` heading, a card for the author, who hasn't seen the code, in plain words: `Ask:` (at most 15 words), one to three `Why now:` lines (15 words each), one to three options as `Option 1:` to `Option 3:` (a choice and its cost, 20 words each) and `Recommendation:` (the number of one option, then its reason, 15 words). The ask is whether to post the replies, or with a rework plan, whether to build it.
+- First, under a `## Decision` heading, a card for the author, who hasn't seen the code, in plain words: `Ask:` (at most 15 words), one to three `Why now:` lines (15 words each), one to three options as `Option 1:` to `Option 3:` (a choice and its cost, 20 words each) and `Recommendation:` (the number of one option, then its reason, 15 words). The ask is whether to post the replies, or with a rework plan, whether to build it. Write the card in the prose style: use your own first. That is a skill named `prose-style` from your user skills or a plugin, such as `de-prose:prose-style`. Load it. Only where you have none, follow the repo's `.claude/skills/prose-style`. Where neither exists, write short, plain sentences.
 - For each comment, what you decided and why.
 - With rework, a `## Rework plan` section: what to change and why, file by file, and the test that proves each change. The agent who builds it hasn't seen the comments, so it has to stand alone.
 - A `## Needs you` section with anything only the author can decide, or nothing under it.

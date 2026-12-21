@@ -70,7 +70,7 @@ What you did about a run's question on the board. It is logged under the run, an
 | `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered |
 | `waited` | sometimes |  | on `answered`, the seconds from the run's stop to the answer, null where no stop was logged |
 | `took` | sometimes |  | on `answered`, the seconds from the card opening to the answer |
-| `chose` | sometimes |  | on `answered`, `first` for the first option, `other` for another, `own` for your own words or `talk` for a talk |
+| `chose` | sometimes |  | on `answered`, `recommended` for the option the card recommends, `first` for the first option of a card with no recommendation, `other` for another, `own` for your own words or `talk` for a talk |
 | `options` | sometimes |  | on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share |
 | `reports` | sometimes |  | on `answered`, the reports you opened from the run since its stop, counted on the first card of a series |
 | `diffs` | sometimes |  | on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop |

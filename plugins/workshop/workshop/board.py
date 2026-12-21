@@ -107,6 +107,7 @@ class Ask(NamedTuple):
     within: str = ""  # the repo already chosen, which the command needs in front of your words
     flags: tuple[str, ...] = ()  # chosen on an earlier card, and passed with this one's answer
     counted: bool = False  # a card for a run's own question, which the log counts
+    recommended: bool = False  # the first option is the one the card recommends
 
 
 # What each size means, and the flag that prepares a ticket that way.
@@ -722,10 +723,10 @@ class Board:
                 mine, lines = (), [*lines, *(f"Option {number}: {words}" for number, words in card.options), f"Recommendation: {card.recommendation}"]
             question = card.ask if len(found) == 1 else f"{n} of {len(found)}: {card.ask}"
             if len(found) == 1:
-                asks.append(Ask(named(run), question, (*fits, *lines), (*mine, *options), typed, command))
+                asks.append(Ask(named(run), question, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first)))
             else:
                 agree = (("Agree", *options[0][1:]),) if options else ()
-                asks.append(Ask(named(run), question, (*fits, *lines), (*mine, *agree), "Say what to do instead", command))
+                asks.append(Ask(named(run), question, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first)))
         return asks
 
     def plain_lines(self, report: str) -> tuple[str, ...]:
@@ -935,7 +936,7 @@ class Board:
 
     def log_answer(self, asking: Ask, typing: bool, command: str) -> None:
         if run := self.counted(asking):
-            chose = "talk" if command == TALK else "own" if typing else "first" if self.choice == 0 else "other"
+            chose = "talk" if command == TALK else "own" if typing else ("recommended" if asking.recommended else "first") if self.choice == 0 else "other"
             self.record.answered(run, self.events_of(run), chose, sum(found != TALK for _, found, _ in asking.options))
 
     def paste(self, screen: Keys) -> int:
