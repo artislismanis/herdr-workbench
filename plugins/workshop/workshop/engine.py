@@ -299,7 +299,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str, changed: bool = False) -> None:
         if "park" in rule:
-            raise Held(rule.get("reason", "failed-changed" if changed else "other"), f"{rule['park']} {where}")
+            raise Held("failed-changed" if changed else rule.get("reason", "other"), f"{rule['park']} {where}")
         if "hand" in rule:  # no agent can do what is left, so it waits on your list and holds no checkout
             run.pipeline["steps"].append({"id": f"{step['id']}-by-hand", "stage": step["stage"], "kind": "gate", "report": step["id"], "go": "They hold", "change": "Say what failed", "ask": rule["hand"]})
             run.step, run.phase = len(run.pipeline["steps"]) - 1, ""

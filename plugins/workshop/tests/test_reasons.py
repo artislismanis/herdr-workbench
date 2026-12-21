@@ -12,7 +12,7 @@ from workshop.reasons import ANSWER, FAILURE, PLANNED, REASONS, RETRY, TALK, WOR
 
 CODE = Path(__file__).resolve().parents[1] / "workshop"
 # Where the word is worked out as the run stops, rather than written in.
-WORKED_OUT = {"word", "word_of(stop)", "stop.reason", "rule.get('reason', 'failed-changed' if changed else 'other')", "tool_word(step['id'])", "('died' if gone else 'time-limit') + ('-changed' if also else '')", "'failed-changed' if changed else 'failed'", "'refused' if denied else 'asks'", "'release' if verdict == 'PASS' else 'live'", "reason"}
+WORKED_OUT = {"word", "word_of(stop)", "stop.reason", "'failed-changed' if changed else rule.get('reason', 'other')", "tool_word(step['id'])", "('died' if gone else 'time-limit') + ('-changed' if also else '')", "'failed-changed' if changed else 'failed'", "'refused' if denied else 'asks'", "'release' if verdict == 'PASS' else 'live'", "reason"}
 
 
 def stop_words() -> list[tuple[str, int, str | None, str]]:
