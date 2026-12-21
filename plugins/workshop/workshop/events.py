@@ -27,7 +27,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
-    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, or `checkout` for a repo's main checkout"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -44,6 +44,26 @@ EVENTS = {
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
     "auto_reset": Event("2026-12-15", "You reset a source's auto-approve record, so its eligibility counts from here.", {"source": Field("`ticket`, or a sweep's name")}),
+    "board_ask": Event(
+        "2026-12-21",
+        "What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words.",
+        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, or `answered` for each card you answered")},
+        {
+            "waited": Field("on `answered`, the seconds from the run's stop to the answer, null where no stop was logged"),
+            "took": Field("on `answered`, the seconds from the card opening to the answer"),
+            "chose": Field("on `answered`, `first` for the first option, `other` for another, `own` for your own words or `talk` for a talk"),
+            "options": Field("on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share"),
+            "reports": Field("on `answered`, the reports you opened from the run since its stop, counted on the first card of a series"),
+            "diffs": Field("on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop"),
+            "tickets": Field("on `answered`, the times you pressed `o` on its ticket link since its stop"),
+        },
+    ),
+    "board_session": Event(
+        "2026-12-21",
+        "What one run of the board did, logged under `workshop` and `board`. A board left open for days is one session.",
+        {"what": Field("`opened` when it started, `acted` at your first key or click, or `tab` when you first went to a tab")},
+        {"seconds": Field("on `acted`, the seconds from opening to that first key or click"), "tab": Field("on `tab`, its name")},
+    ),
     "budget": Event(
         "2026-11-29",
         "A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other three.",
