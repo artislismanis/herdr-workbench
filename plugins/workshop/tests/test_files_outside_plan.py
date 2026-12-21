@@ -71,6 +71,17 @@ class Opening(Case):
         self.tools.diff = [("b.py", 1, 0)]
         self.assertEqual((self.opened().status, self.counts()), ("done", []))
 
+    def test_a_list_from_tasks_or_a_one_pr_design_logs_nothing_and_asks_nothing_of_others(self):
+        workstreams.keep_one(self.engine.store, "repo", "DE-1", ["a.py"])
+        self.tools.diff = [("b.py", 1, 0)]
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "FILES: a.py\nVERDICT: READY\n")
+        self.assertEqual(run.files_planned, ["a.py"])
+        self.assertIn("implement.md", self.tools.prompts[-1][1])
+        self.assertNotIn("Others rely on", self.tools.prompts[-1][1])
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertEqual((run.status, self.counts()), ("done", []))
+
     def test_a_count_that_cant_be_read_still_opens_the_pr_and_says_why(self):
         self.plan(["a.py"])
         self.tools.diff = ToolError("git diff failed: bad revision")

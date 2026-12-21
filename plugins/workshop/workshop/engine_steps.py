@@ -10,13 +10,15 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, commit_rules, listed_prs, refused_note, step_prompt
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, holding, listed, listed_prs, refused_note, step_prompt, waits_for
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
+
+HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 
 
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
@@ -921,6 +923,29 @@ class Steps:
             tasks = report.read_text(encoding="utf-8", errors="replace")
             run.bug = run.bug or bug_flag(tasks)
             run.no_visible_part = app_evidence.no_visible_part(tasks)  # a revised plan can take it back
+            run.files_planned = []
+            if found := re.findall(r"^FILES:(.*)$", tasks, re.MULTILINE):
+                try:
+                    run.files_planned = listed([found[-1]])
+                except ValueError as wrong:  # only a guess, so it never stops the run
+                    self.store.event(run, "check_failed", reason=f"files planned: the `FILES:` line {wrong}")
+            run.files_due = delivers(run) and not workstreams.talked(self.store, run.repo, run.key)
+            run.files_at = run.files_at or (self.clock() if run.files_due else 0.0)  # a run with a talk list had it from its start
+
+    def _held_for_files(self, run: Run) -> bool:
+        """A run with no talk learns its files at tasks, so it waits there for a run that is building one, or planned to first. It goes on by itself once that one lets go."""
+        if not awaits_files(run):
+            return False
+        until = self.overlap_waits_for(run)
+        others = holding(self.store, run.repo, until)
+        stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
+        if reason := waits_for(self.store, others, run.files_planned, until, stack, run.files_at):
+            if reason != run.reason:
+                self.store.event(run, "files_held", reason=reason)
+            run.reason, run.wake_at = reason, self.clock() + HELD_CHECK
+            return True
+        run.files_due, run.reason = False, ""
+        return False
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> str:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do. Says what to put right, or nothing."""

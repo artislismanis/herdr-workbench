@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
 from workshop.__main__ import budget_for, budget_stops_for, main, quarantine_after_for  # noqa: E402
+from workshop.launch import bad_queue  # noqa: E402
 from workshop.doctor import Result  # noqa: E402
 from workshop.engine_base import CI_SETTLE  # noqa: E402
 from workshop.merging import Updating  # noqa: E402
@@ -1078,6 +1079,15 @@ class Cli(unittest.TestCase):
                 code, err = self.run_main("status")
                 self.assertEqual(code, 1)
                 self.assertIn(f"repos.r.{name}", err)
+
+    def test_an_overlap_waits_for_other_than_merge_or_pr_is_refused_and_named(self):
+        for value in ('"open"', "true", '""'):
+            with self.subTest(value=value):
+                self.config.write_text(f'[repos.r]\npath = "/"\noverlap_waits_for = {value}\n', encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 1)
+                self.assertIn("repos.r.overlap_waits_for", err)
+        self.assertEqual([bad_queue({"repos": {"r": table}}) for table in ({"overlap_waits_for": "merge"}, {"overlap_waits_for": "pr"}, {})], ["", "", ""])
 
     def test_a_repo_quarantines_after_3_unless_it_says_otherwise(self):
         find = quarantine_after_for({"repos": {"a": {}, "b": {"quarantine_after": 5}, "c": {"quarantine_after": 0}}})
