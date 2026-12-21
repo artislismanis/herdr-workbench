@@ -44,7 +44,7 @@ class Everything(World):
         self.pr(723, move="done", mine=True, state="merged")
         self.add("727", state="held", pr=url(727), opened=True, reason="gate", detail="Pick one.")
         self.pr(727, move="done", mine=True, state="merged")
-        self.words = {run.key: run.shown if run.label == "held" else run.label for run in self.store.all()}
+        self.words = {run.key: run.shown for run in self.store.all()}
 
 
 class OneSource(Everything):

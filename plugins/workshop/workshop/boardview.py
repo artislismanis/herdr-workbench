@@ -730,7 +730,7 @@ class Standing:
         if any(row.group == "Snoozed" for row in mine):
             return "snoozed"
         asking = heading(run) == "Needs you" and any(row.group == "Needs you" for row in mine)
-        if run.label != "held":
+        if run.state != "held" or run.landed:
             return run.label
         return run.shown if asking or run.talking else "waiting"
 
@@ -857,7 +857,8 @@ class Item:
 
 def held_note(run: Run) -> str:
     first = (run.detail.splitlines() or [""])[0].removesuffix(".")
-    return f", {run.reason}: {first[:1].lower() + first[1:] if first[1:2].islower() else first}"
+    word = first.partition(" ")[0]
+    return f", {run.reason}: {first[:1].lower() + first[1:] if word[1:].islower() else first}"
 
 
 def pull_item(pr: dict[str, Any], run: Run | None) -> Item:

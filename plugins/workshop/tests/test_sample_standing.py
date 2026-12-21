@@ -36,7 +36,7 @@ class Sample(unittest.TestCase):
     def test_the_sample_puts_one_word_in_the_sidebar_for_each_run(self):
         tick.look_after(self.engine, {"repos": {}})
         self.assertEqual(self.tools.marked["p1"], "settled")
-        self.assertEqual(self.tools.marked["p2"], "preprod")
+        self.assertEqual(self.tools.marked["p2"], "held: gate")
         self.assertNotIn(self.tools.marked["p3"].split()[0], ("held:", "held!"))
         self.assertEqual(self.tools.marked["p4"], "held! other")
         self.assertEqual(set(self.store.read(SETTLED)), {"r/reply-723"})
