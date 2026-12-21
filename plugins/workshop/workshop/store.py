@@ -102,6 +102,8 @@ class Run:
     decided: dict[str, str] = field(default_factory=dict)  # your answer to each proposal: do, skip or guide
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
+    cell: str = ""  # the profile cell it was sized into, for telemetry tags
+    rounds: int = 0  # times the work went back, which a person stepping in does not clear
     cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
     wants_review: bool = False  # a delivery whose cell asks for an independent review
     reviewed_by: str = ""  # the key of that review run, once it has started, so a delivery gets one
