@@ -194,9 +194,9 @@ class Landing:
     def _release_steps(self, run: Run, pr: dict[str, Any]) -> list[str]:
         """What the PR and the signed-off design say must be done by hand."""
         ticket = self.source_for(run).get(run.key)
-        # A comment is anyone's words, and a live check spends money, so only the ticket itself can start one.
-        said = set(section(ticket.comments, "release steps"))
-        mine = [line for line in section(ticket.body, "release steps") if line not in said or not livecheck.LINE.match(line)]
+        # A comment is anyone's words, and a live check spends money, so only the description can start one.
+        description = ticket.body.removesuffix(ticket.comments) if ticket.comments else ticket.body
+        mine = section(description, "release steps")
         found = section(pr.get("body", ""), "release steps") + mine
         # Agents write "None." under the heading, which isn't a step for anyone.
         return list(dict.fromkeys(line for line in found if line.strip(" -*+.").lower() not in NO_STEPS))
