@@ -20,7 +20,7 @@ REPORT, TICKETS = 12_000, 200  # characters of a review report, and open tickets
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 HOME = re.compile(
     rf"{re.escape(str(Path.home()))}"
-    r"|(?i:(?:(?<![\w~+\\/])|(?<=-[a-z]))[\\/]++(?:[^\s\"']{0,300}[\\/])?(?:(?:home|users)[\\/]+[\w.$-]|root[\\/])|%userprofile%)"
+    r"|(?i:(?:(?<![\w~+\\/])|(?<=-[a-z]))[\\/]++(?:[^\s\"']{0,300}[\\/])?(?:(?:home|users)[\\/]+[\w.$-]|root[\\/])|%userprofile%|\$home[\\/])"
     r"|(?<![\w~])~[\w.-]*/"
 )
 

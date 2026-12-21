@@ -10,7 +10,7 @@ def draft(where: str) -> dict[str, str]:
 
 class HomePath(unittest.TestCase):
     def test_a_path_that_names_a_home_folder_in_any_form_is_private(self) -> None:
-        for where in ("c:/users/bob/x.py", "/mnt/c/users/bob/x", "../../home/bob/.ssh", "\\Users\\bob\\x", "\\/home\\/bob\\/x", "~bob/x", "~/x", "%USERPROFILE%\\x", "/root/x", "see /root/"):
+        for where in ("c:/users/bob/x.py", "/mnt/c/users/bob/x", "../../home/bob/.ssh", "\\Users\\bob\\x", "\\/home\\/bob\\/x", "~bob/x", "~/x", "$HOME/.config/x", "%USERPROFILE%\\x", "/root/x", "see /root/"):
             with self.subTest(where=where):
                 self.assertEqual(followups.private(draft(where)), "a path under the home folder")
 
