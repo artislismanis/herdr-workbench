@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import __main__ as cli, tools  # noqa: E402
+from workshop import __main__ as cli, tools, workstreams  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
@@ -22,7 +22,7 @@ from workshop.merging import cancel, finish_merges, fix_first, forget_updates, m
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
-from workshop.store import Store  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
 from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
 
 
@@ -1356,6 +1356,151 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(self.skipped, {"r/1": "first"})
         sweeps.assert_called_once()
         polled.assert_called_once()
+
+class SharedFiles(unittest.TestCase):
+    """A queued ticket waits while a started delivery in its repo plans to change one of its files."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Store(Path(tmp.name))
+        self.engine = mock.Mock(store=self.store)
+        self.engine.in_order.side_effect = lambda repo, keys: keys
+        self.engine.throttle.hold_new.return_value = ""
+        self.ready, self.guards = ["1", "2"], {}
+
+    def queued(self, key, *files):
+        workstreams.keep_one(self.store, "r", key, list(files))
+
+    def started(self, key, talk=(), tasks=(), repo="r", **fields):
+        if talk:
+            workstreams.keep_one(self.store, repo, key, list(talk))
+        run = Run(repo, key, "/x", "main", fields.pop("pipeline", {"name": "ticket", "steps": []}), files_planned=list(tasks), **fields)
+        self.store.save(run)
+        return run
+
+    def tick(self, **table):
+        """The keys one start_ready started, as a real run each, and the reasons in skipped.json."""
+        begun, skipped = [], {}
+
+        def begin(_engine, _cfg, name, key, below=None, floor=""):
+            begun.append(key if below is None else f"{key} on {below.key}")
+            self.store.save(Run(name, key, "/x", "main", {"name": "ticket", "steps": []}, below=below.key if below else ""))
+
+        source = mock.Mock()
+        source.ready.return_value, source.held.return_value, source.body.return_value, source.labels.return_value = self.ready, [], "", []
+        source.guard.side_effect = lambda key: self.guards.get(key, "")
+        with cli_patch_multiple(make_source=mock.Mock(return_value=source), begin=mock.Mock(side_effect=begin), save_skipped=mock.Mock(side_effect=skipped.update), running=mock.Mock(return_value=[])), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
+            cli.start_ready(self.engine, {"repos": {"r": {"path": "/x", **table}}, "max_active": 9})
+        return begun, skipped
+
+    def test_two_tickets_on_one_file_start_one_at_a_time(self):
+        self.queued("1", "src/a.py")
+        self.queued("2", "lib/", "src/a.py")
+        begun, skipped = self.tick()
+        self.assertEqual(begun, ["1"])
+        self.assertEqual(skipped, {"r/2": "Waits for 1, which plans to change `src/a.py` too, until its PR merges."})
+        self.assertEqual(self.tick(), ([], skipped))
+
+    def test_tickets_that_share_no_path_start_together(self):
+        self.ready = ["1", "2", "3"]
+        self.queued("1", "src/a.py")
+        self.queued("2", "src/b.py", "docs/")
+        self.queued("3", "docs/x.md")
+        self.assertEqual(self.tick(), (["1", "2"], {"r/3": "Waits for 2, which plans to change `docs/x.md` too, until its PR merges."}))
+
+    def test_by_default_a_ticket_waits_until_the_pr_merges(self):
+        self.ready = ["1"]
+        self.queued("1", "src/a.py")
+        for table in ({}, {"overlap_waits_for": "merge"}):
+            with self.subTest(table=table):
+                run = self.started("9", talk=["src/a.py"], pr="https://x/pull/9", status="done")
+                self.assertEqual(self.tick(**table)[0], [])
+                run.landed, run.merged_by = "merged", "me"
+                self.store.save(run)
+                self.assertEqual(self.tick(**table)[0], ["1"])
+                self.store.path("r", "1").unlink()
+
+    def test_with_pr_a_ticket_waits_until_the_pr_opens(self):
+        self.ready = ["1"]
+        self.queued("1", "src/a.py")
+        run = self.started("9", talk=["src/a.py"])
+        begun, skipped = self.tick(overlap_waits_for="pr")
+        self.assertEqual((begun, skipped), ([], {"r/1": "Waits for 9, which plans to change `src/a.py` too, until its PR opens."}))
+        run.pr = "https://x/pull/9"
+        self.store.save(run)
+        self.assertEqual(self.tick(overlap_waits_for="pr")[0], ["1"])
+
+    def test_a_dropped_or_closed_run_holds_nothing_and_a_parked_one_holds(self):
+        self.ready = ["1"]
+        self.queued("1", "src/a.py")
+        for fields, begun in (({"status": "parked"}, []), ({"status": "done", "landed": "dropped"}, ["1"]), ({"status": "done", "landed": "closed", "pr": "u"}, ["1"])):
+            for until in ("merge", "pr"):
+                with self.subTest(fields=fields, until=until):
+                    self.started("9", talk=["src/a.py"], **fields)
+                    self.assertEqual(self.tick(overlap_waits_for=until)[0], begun)
+                    self.store.path("r", "1").unlink(missing_ok=True)
+
+    def test_a_folder_holds_the_files_under_it_and_not_a_name_that_starts_alike(self):
+        self.ready = ["1"]
+        for ours, theirs, begun in (("src/a.py", "src/", []), ("src/", "src/a.py", []), ("src/ab.py", "src/a", ["1"]), ("srcx/a.py", "src/", ["1"])):
+            with self.subTest(ours=ours, theirs=theirs):
+                self.queued("1", ours)
+                self.started("9", talk=[theirs])
+                self.assertEqual(self.tick()[0], begun)
+                self.store.path("r", "1").unlink(missing_ok=True)
+
+    def test_a_list_on_one_side_alone_holds_nothing(self):
+        self.ready = ["1", "2"]
+        self.queued("2", "src/a.py")
+        self.started("9", talk=["src/a.py"])
+        self.started("8")
+        self.assertEqual(self.tick(), (["1"], {"r/2": "Waits for 9, which plans to change `src/a.py` too, until its PR merges."}))
+
+    def test_only_a_delivery_in_the_same_repo_holds_files(self):
+        self.ready = ["1"]
+        self.queued("1", "src/a.py")
+        for fields in ({"repo": "other"}, {"preparing": True}, {"reviewing": True}, {"replying": True}, {"fixing": True, "resolving": True}, {"sweeping": "docs"}, {"independent": True}, {"pipeline": {"name": "analysis", "steps": []}}):
+            with self.subTest(fields=fields):
+                self.started("9", talk=["src/a.py"], **fields)
+                self.assertEqual(self.tick()[0], ["1"])
+                self.store.path("r", "1").unlink()
+                self.store.path(fields.get("repo", "r"), "9").unlink()
+        self.started("9", talk=["src/a.py"])
+        self.assertEqual(self.tick()[0], [])
+
+    def test_a_ticket_never_waits_on_the_layers_below_it(self):
+        self.ready = ["1", "2"]
+        self.queued("1", "src/a.py")
+        self.queued("2", "src/a.py")
+        self.started("9", talk=["src/a.py"], pr="https://x/pull/9")
+        self.started("10", talk=["src/b.py"], pr="https://x/pull/10", below="9")
+        self.guards = {"1": "blocked by #10."}
+        for until in ("merge", "pr"):
+            with self.subTest(until=until):
+                begun, skipped = self.tick(stack=True, overlap_waits_for=until)
+                self.assertEqual(begun, ["1 on 10"])
+                self.assertEqual(skipped, {"r/2": f"Waits for 1, which plans to change `src/a.py` too, until its PR {'opens' if until == 'pr' else 'merges'}."})
+                self.store.path("r", "1").unlink()
+                self.store.path("r", "2").unlink(missing_ok=True)
+
+    def test_a_run_with_no_talk_holds_its_tasks_list_once_that_step_ends(self):
+        self.ready = ["1"]
+        self.queued("1", "src/a.py")
+        run = self.started("9")
+        self.assertEqual(self.tick()[0], ["1"])
+        self.store.path("r", "1").unlink()
+        run.files_planned = ["src/a.py"]
+        self.store.save(run)
+        self.assertEqual(self.tick()[0], [])
+
+    def test_a_run_with_both_lists_holds_the_talks_alone(self):
+        self.ready = ["1", "2"]
+        self.queued("1", "src/a.py")
+        self.queued("2", "src/b.py")
+        self.started("9", talk=["src/b.py"], tasks=["src/a.py"])
+        self.assertEqual(self.tick(), (["1"], {"r/2": "Waits for 9, which plans to change `src/b.py` too, until its PR merges."}))
+
 
 class NameCheck(unittest.TestCase):
     CFG = {"repos": {}, "jira": {"base_url": "https://x.test"}}

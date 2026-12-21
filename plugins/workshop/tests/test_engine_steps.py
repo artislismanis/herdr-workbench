@@ -976,6 +976,29 @@ class CutOff(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.status, run.over_budget, len(self.spends(run))), ("waiting", True, 2))
 
+class PlannedFiles(Case):
+    def tasks(self, run, line):
+        (self.kept() / "tasks.md").write_text(f"{line}\nVERDICT: READY\n", encoding="utf-8")
+        self.engine._note_plan(run, run.pipeline["steps"][run.index_of("tasks")])
+        return [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+
+    def test_the_tasks_step_keeps_its_files_line_and_a_later_round_replaces_it(self):
+        run = self.start()
+        self.assertIn("a line of its own that starts `FILES:`", self.tools.prompts[-1][1])
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py, `tests/`\nVERDICT: READY\n")
+        self.assertEqual((run.status, run.files_planned), ("running", ["src/a.py", "tests/"]))
+        self.assertEqual((self.tasks(run, "FILES: b.py"), run.files_planned), ([], ["b.py"]))
+        self.assertEqual((self.tasks(run, "No line."), run.files_planned), ([], []))
+
+    def test_a_bad_files_line_gives_no_list_and_says_why(self):
+        run = self.start()
+        for line, why in (("FILES: src/*.py", "has a glob"), ("FILES:", "names no path")):
+            with self.subTest(line=line):
+                run.files_planned = ["old.py"]
+                self.assertIn(why, self.tasks(run, line)[-1])
+                self.assertEqual(run.files_planned, [])
+
+
 class AgentNames(Case):
     def names(self, repo, key):
         run = self.engine.start(repo, key, self.root, "main", expand({"steps": ["sweep", "decide"], "step": {"sweep": {"prompt": "sweep-backlog.md"}}}, "sweep-backlog"), self.source)

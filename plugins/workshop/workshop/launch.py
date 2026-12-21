@@ -13,11 +13,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
-from . import autoapprove
+from . import autoapprove, workstreams
 from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
+from .engine_base import shared
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
@@ -34,6 +35,7 @@ TICKET_KEY = re.compile(r"\d+|[A-Z][A-Z0-9]*-\d+")
 
 TITLE = 72
 
+OVERLAP_WAITS = ("merge", "pr")  # what a ticket waits for when a started run plans to change one of its files
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 ACTS = ("fix", "merge", "resume")  # the chores `[lead] act` may hand the lead
 
@@ -167,6 +169,8 @@ def bad_queue(cfg: dict[str, Any]) -> str:
             count = repo.get(key, 0)
             if not whole(count, 0):
                 return f"repos.{name}.{key} must be a whole number, 0 or more"
+        if repo.get("overlap_waits_for", "merge") not in OVERLAP_WAITS:
+            return f"repos.{name}.overlap_waits_for must be \"merge\" or \"pr\""
     return ""
 
 def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
@@ -564,6 +568,18 @@ def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
         return ""
     count = sum(bool(r.repo == name and r.pr and not r.on_a_pr and not r.landed and not r.merged_by) for r in engine.store.all())
     return f"{count} open PRs, at max_open_prs" if count >= limit else ""
+
+def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None) -> str:
+    """Why a ticket waits, if a started delivery in its repo plans to change one of its files. The runs below it in its stack hold nothing, as it builds on them."""
+    until = cfg["repos"][name].get("overlap_waits_for", "merge")
+    holding = [r for r in engine.store.all() if r.repo == name and not (r.on_a_pr or r.preparing or r.sweeping or r.analysing or r.independent or r.landed or r.merged_by or (until == "pr" and r.pr))]
+    if not holding or not (ours := workstreams.talked(engine.store, name, key)):
+        return ""
+    under = {below.key, *(layer.key for layer in engine.store.stacked_on(below))} if below else set()
+    for run in holding:
+        if run.key not in under and (both := shared(ours, workstreams.talked(engine.store, name, run.key) or run.files_planned)):
+            return f"Waits for {run.key}, which plans to change `{both}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+    return ""
 
 def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
     """Makes the move q makes, for a ticket labelled in Jira itself. One it can't move says why under status."""

@@ -10,7 +10,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -903,6 +903,12 @@ class Steps:
             tasks = report.read_text(encoding="utf-8", errors="replace")
             run.bug = run.bug or bug_flag(tasks)
             run.no_visible_part = app_evidence.no_visible_part(tasks)  # a revised plan can take it back
+            run.files_planned = []
+            if found := re.findall(r"^FILES:(.*)$", tasks, re.MULTILINE):
+                try:
+                    run.files_planned = listed([found[-1]])
+                except ValueError as wrong:  # only a guess, so it never stops the run
+                    self.store.event(run, "check_failed", reason=f"files planned: the `FILES:` line {wrong}")
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> str:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do. Says what to put right, or nothing."""
