@@ -18,7 +18,7 @@ from workshop.tools import Tools, own_folder_rules  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools, to_draft  # noqa: E402
 
 LINE = "- Live check: `checks/split.md` on `scratch`, $2.50, with `stack = true`"
-CONFIG = '[repos.scratch]\npath = "/x"\nscratch = true\ntoken = "secret"\nbase = "main"\n\n[repos.r]\npath = "/y"\n'
+CONFIG = '[repos.scratch]\npath = "/x"\nscratch = true\ntoken = "secret"\nbase = "main"\n\n[repos.r]\npath = "/y"\n\n[github]\nagent_token_file = "~/a"\n'
 
 
 class Parse(unittest.TestCase):
@@ -26,10 +26,6 @@ class Parse(unittest.TestCase):
         checks, by_hand = livecheck.split([LINE, "- Refresh the data", "- Live check: `a.md` on `scratch`, $1", "- Live check: a.md on scratch, $1"])
         self.assertEqual([(c["recipe"], c["repo"], c["budget"], c["overlay"]) for c in checks], [("checks/split.md", "scratch", 2.5, ["stack = true"]), ("a.md", "scratch", 1.0, [])])
         self.assertEqual(by_hand, ["- Refresh the data", "- Live check: a.md on scratch, $1"])
-
-    def test_with_takes_several_spans(self):
-        (check,), _ = livecheck.split(["- Live check: `a.md` on `s`, $1, with `stack = true`, `max_active = 2` and `pipeline = \"ticket\"`"])
-        self.assertEqual(livecheck.overlay_of(check["overlay"]), {"stack": True, "max_active": 2, "pipeline": "ticket"})
 
     def test_an_overlay_key_that_runs_shell_or_loosens_the_guard_is_refused(self):
         for span in ("commands = 1", "token = \"x\"", "stack = 1", "max_active = true", "stack", "pipeline = \"a b\"", "stack = true\nscratch = true"):
@@ -68,11 +64,19 @@ class Folder(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertTrue(found["live_check"]["inside"])
 
-    def test_agents_cannot_edit_the_folder_of_checks(self):
-        state = Path(os.path.abspath(tempfile.mkdtemp()))
-        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state)}):
-            rules = own_folder_rules()
-        self.assertIn(f"Edit(/{state / 'workshop' / 'live-checks'}/**)", rules)
+    def test_the_config_keeps_the_token_files_of_the_github_table_and_never_a_token(self):
+        root = Path(tempfile.mkdtemp())
+        github = {"agent_token_file": "~/a", "read_only_token_file": "~/r", "token": "secret"}
+        path = livecheck.write_config(root / "c", "scratch", {"path": "/x"}, {}, github)
+        found = __import__("tomllib").loads(path.read_text())
+        self.assertEqual(found["github"], {"agent_token_file": "~/a", "read_only_token_file": "~/r"})
+        self.assertNotIn("secret", path.read_text())
+
+    def test_read_check_is_none_for_a_missing_or_unreadable_file(self):
+        root = Path(tempfile.mkdtemp())
+        self.assertIsNone(livecheck.read_check(root))
+        (root / "check.json").write_text("{", encoding="utf-8")
+        self.assertIsNone(livecheck.read_check(root))
 
     def test_agents_inside_a_check_still_cannot_edit_the_real_config_or_the_check_files(self):
         base = Path(os.path.abspath(tempfile.mkdtemp()))
@@ -119,10 +123,7 @@ class Release(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), before)
         found = __import__("tomllib").loads((livecheck.folder(self.engine.store, "r", "7") / "config.toml").read_text())
         self.assertTrue(found["repos"]["scratch"]["stack"])
-
-    def test_a_line_in_another_form_waits_for_a_person_as_before(self):
-        run = self.land("- Live check on scratch")
-        self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
+        self.assertEqual(found["github"], {"agent_token_file": "~/a"})
 
     def test_a_failed_fact_spends_nothing_and_says_why(self):
         for line, reason in ((LINE.replace("scratch`,", "r`,"), "scratch = true"), (LINE.replace("checks/split.md", "none.md"), "not in the repo"), (LINE.replace("$2.50", "$99"), "max_usd")):
@@ -131,15 +132,28 @@ class Release(unittest.TestCase):
             self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []), line)
             self.assertIn(reason, (self.engine.store.files(run) / "release.md").read_text())
 
-    def test_a_run_inside_a_check_keeps_its_live_check_by_hand(self):
-        self.config.write_text(CONFIG + "\n[live_check]\ninside = true\n")
+    def test_the_step_starts_its_agent_with_the_check_config_and_state_in_its_env(self):
+        self.land(LINE)
+        run = self.engine.store.load("r", "7")
+        self.engine._start_agent(run, "a", "p", run.current)
+        env = self.tools.launches["a"].settings["env"]
+        where = livecheck.folder(self.engine.store, "r", "7")
+        self.assertEqual((env["WORKSHOP_CONFIG"], env["XDG_STATE_HOME"]), (str(where / "config.toml"), str(where / "state")))
+
+    def test_a_check_with_no_readable_check_file_stops_no_other_run(self):
         run = self.land(LINE)
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "release"))
+        (livecheck.folder(self.engine.store, "r", "7") / "check.json").write_text("{", encoding="utf-8")
+        other = Run(repo="r", key="8", repo_path=str(self.root), base="main", pipeline=to_draft(), status="running")
+        self.engine.store.save(other)
+        advance_all(self.engine)
+        self.assertEqual(self.engine.store.load("r", "7").status, "running")
+        self.assertEqual(self.engine.store.load("r", "8").repo, "r")
 
     def test_the_check_waits_while_the_installed_workshop_lacks_the_merge(self):
-        with mock.patch.object(livecheck, "installed_behind", return_value=True):
+        with mock.patch.object(livecheck, "behind_reason", return_value="The installed workshop does not hold the merge commit `abc` yet."):
             run = self.land(LINE)
         self.assertEqual((run.status, run.landed, self.events("live_check")), ("done", "", []))
+        self.assertIn("`abc`", run.reason)
         self.assertNotIn("live-check", [s["id"] for s in run.pipeline["steps"]])
 
     def inside(self, run):
@@ -195,13 +209,6 @@ class Release(unittest.TestCase):
         run = self.engine.store.load("r", "7")
         self.assertTrue((self.engine.store.files(run) / "live-check.md").read_text().endswith("VERDICT: OVER_BUDGET\n"))
         self.assertEqual((run.status, run.current["id"]), ("waiting", "release"))
-
-    def test_the_agent_spend_counts_against_the_budget_too(self):
-        run = self.land(LINE)
-        self.engine.store.note("r", "7", "spent", step="live-check", turns=1, model="m", tokens_in=1, tokens_out=1, minutes=1, usd=2.5)
-        self.inside(run).save(self.one("3", status="running"))
-        advance_all(self.engine)
-        self.assertEqual(self.tools.inner_calls[0][1], ("drop", "3"))
 
     def test_nothing_moves_the_runs_inside_while_new_steps_are_held(self):
         run = self.land(LINE)

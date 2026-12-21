@@ -209,10 +209,12 @@ class Landing:
         repo, commit = Path(run.repo_path), (pr.get("mergeCommit") or {}).get("oid", "")
         if why := livecheck.problem(cfg, check, self.tools.file_at(repo, commit, check["recipe"]) is not None):
             return [f"The live check did not start: {why} Nothing was spent.", *steps]
-        if livecheck.installed_behind(repo, commit):
+        if why := livecheck.behind_reason(repo, commit):
+            run.reason = why  # the run stays as it is and lands again on a later tick
+            self.save(run)
             return None
         where = livecheck.folder(self.store, run.repo, run.key)
-        livecheck.write_config(where, check["repo"], cfg["repos"][check["repo"]], livecheck.overlay_of(check["overlay"]))
+        livecheck.write_config(where, check["repo"], cfg["repos"][check["repo"]], livecheck.overlay_of(check["overlay"]), cfg.get("github"))
         (where / "check.json").write_text(json.dumps({**check, "by_hand": by_hand, "commit": commit, "installed": livecheck.installed_commit()}), encoding="utf-8")
         run.pipeline["steps"].append(dict(LIVE_CHECK_STEP))
         run.step, run.status, run.phase, run.landed = len(run.pipeline["steps"]) - 1, "running", "", ""
@@ -223,9 +225,8 @@ class Landing:
     def live_fills(self, run: Run) -> dict[str, str]:
         """What the prompt of a live check says of its recipe, its scratch repo and where its workshop keeps its own config and state."""
         where = livecheck.folder(self.store, run.repo, run.key)
-        check = json.loads((where / "check.json").read_text(encoding="utf-8"))
-        env = " ".join(f"{k}={v}" for k, v in livecheck.env_of(where).items())
-        return {"{recipe}": check["recipe"], "{scratch}": check["repo"], "{budget}": f"{check['budget']:g}", "{check_env}": env, "{commit}": check["commit"]}
+        check = livecheck.read_check(where) or {"recipe": "", "repo": "", "budget": 0, "commit": ""}
+        return {"{recipe}": check["recipe"], "{scratch}": check["repo"], "{budget}": f"{check['budget']:g}", "{commit}": check["commit"]}
 
     def live_spent(self, run: Run) -> float:
         """The agent of the check and each `spent` event of the check's own state. The limits of the person never count it."""
@@ -240,7 +241,10 @@ class Landing:
             return run
         where = livecheck.folder(self.store, run.repo, run.key)
         inside = livecheck.inner(where)
-        check = json.loads((where / "check.json").read_text(encoding="utf-8"))
+        check = livecheck.read_check(where)
+        if check is None:
+            self.store.event(run, "check_failed", reason="live check: check.json is missing or can't be read")
+            return run
         if not (where / livecheck.OVER).exists() and self.live_spent(run) >= check["budget"]:
             (where / livecheck.OVER).write_text("", encoding="utf-8")
             for one in inside.all():
@@ -267,7 +271,11 @@ class Landing:
     def _live_done(self, run: Run, step: dict[str, Any]) -> None:
         """Ends the check: workshop reads the runs inside and decides the verdict, writes `live-check.md`, says it on the ticket, and ends the run or keeps its `release` gate."""
         where = livecheck.folder(self.store, run.repo, run.key)
-        check = json.loads((where / "check.json").read_text(encoding="utf-8"))
+        check = livecheck.read_check(where)
+        if check is None:
+            self._wait(run, "The live check lost its `check.json`, so workshop can't read the runs inside.")
+            self.save(run)
+            return
         runs, spent = livecheck.inner(where).all(), self.live_spent(run)
         stopped = [r for r in runs if self._live_stopped(r)]
         for one in runs:

@@ -429,7 +429,7 @@ def otel_tags(tags: dict[str, str]) -> str:
     return f"{yours},{ours}" if yours else ours
 
 
-def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None) -> Launch:
+def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None, env: dict[str, str] | None = None) -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
@@ -442,6 +442,7 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
         settings["permissions"] = {"deny": deny}
     if mark:
         settings["env"][system.MARK] = mark
+    settings["env"] |= env or {}
     if tags:
         settings["env"][OTEL_TAGS] = otel_tags(tags)
     return Launch(args, settings)

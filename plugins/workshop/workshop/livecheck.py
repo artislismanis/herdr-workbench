@@ -18,7 +18,6 @@ MAX_USD = 10.0
 FOLDER = "live-checks"
 OVER = "over-budget"  # in the check's folder once its runs were dropped for spending the budget
 GUARDED = ("check.json", OVER, "config.toml")  # the files of a check that agents inside it must not edit
-POLL = 300  # seconds between looks at a check's runs
 
 
 def person_config() -> dict[str, Any]:
@@ -110,11 +109,15 @@ def _toml(path: str, table: dict[str, Any]) -> list[str]:
     return out
 
 
-def write_config(where: Path, name: str, table: dict[str, Any], overlay: dict[str, Any]) -> Path:
-    """The config of a check: one repo table, the scratch repo's, with no token, the `ticket` pipeline and one run at a time unless the overlay says more. Mode 600."""
+GITHUB_KEYS = ("agent_token_file", "read_only_token_file")  # paths only, so agents in a check never fall back to the gh login of the person
+
+
+def write_config(where: Path, name: str, table: dict[str, Any], overlay: dict[str, Any], github: dict[str, Any] | None = None) -> Path:
+    """The config of a check: one repo table, the scratch repo's, with no token, the `ticket` pipeline and one run at a time unless the overlay says more. It keeps the token file paths of `[github]`. Mode 600."""
     kept = {k: v for k, v in table.items() if k not in ("token", "scratch")}
     made = {**kept, "pipeline": "ticket", "max_active": 1, **overlay}
-    text = "\n".join(["max_active = 1", "", "[live_check]", "inside = true", "", *_toml(f"repos.{name}", made)])
+    files = {k: v for k, v in (github or {}).items() if k in GITHUB_KEYS}
+    text = "\n".join(["max_active = 1", "", "[live_check]", "inside = true", "", *(_toml("github", files) if files else []), *_toml(f"repos.{name}", made)])
     where.mkdir(parents=True, exist_ok=True)
     path = where / "config.toml"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -124,8 +127,17 @@ def write_config(where: Path, name: str, table: dict[str, Any], overlay: dict[st
     return path
 
 
-def installed_behind(repo: Path, commit: str) -> bool:
-    """Whether workshop is installed from this checkout, and that checkout doesn't yet hold the commit."""
+def read_check(where: Path) -> dict[str, Any] | None:
+    """The `check.json` of a check, or None where it is missing or unreadable, so one bad check stops no other run."""
+    try:
+        found = json.loads((where / "check.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def behind_reason(repo: Path, commit: str) -> str:
+    """Why the check must wait: workshop is installed from this checkout and it doesn't yet hold the commit. Empty otherwise."""
     here = Path(__file__).resolve().parent
 
     def git(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -133,8 +145,10 @@ def installed_behind(repo: Path, commit: str) -> bool:
 
     top = git("rev-parse", "--show-toplevel", cwd=here)
     if top.returncode != 0 or Path(top.stdout.strip()).resolve() != repo.resolve():
-        return False
-    return git("merge-base", "--is-ancestor", commit, "HEAD", cwd=repo).returncode != 0
+        return ""
+    if git("merge-base", "--is-ancestor", commit, "HEAD", cwd=repo).returncode == 0:
+        return ""
+    return f"The installed workshop does not hold the merge commit `{commit}` yet."
 
 
 def installed_commit() -> str:
