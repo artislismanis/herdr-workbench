@@ -395,7 +395,10 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false, and `workshop prepare` unless `prepare` is."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
-    resets = [f"Bash({wrap}{name} {verb}*)" for verb in ("reset-auto", *(["prepare"] if prepare else [])) for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS]  # a script or python3 -c still gets past
+    resets = [
+        *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
+        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a script or python3 -c still gets past
+    ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     refs = (base, f"HEAD:{base}") if base else ()
     pushes = [

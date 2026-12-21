@@ -99,12 +99,15 @@ class Rules(Folders):
         self.assert_refused(self.deny(), *(f"{before}workshop reset-auto r ticket{after}" for before, after in (
             ("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'))))
         self.assert_refused(self.deny(), "PYTHONPATH=. python3 -m workshop.__main__ reset-auto r ticket")
+        self.assert_refused(self.deny(), *(f"{before}workshop reset-auto r ticket{after}" for before, after in (
+            ("nohup ", ""), ("timeout 60 ", ""), ("echo r ticket | xargs ", ""), ("(", ")"), ("echo $(", ")"), ("if true; then ", "; fi"))))
 
     def test_no_wording_rates_a_ticket(self):
         self.assert_refused(self.deny(), *(f"{before} prepare r/5 --small --low-risk" for before in ("workshop", "uv run workshop", "env X=1 workshop", "./bin/workshop", "PYTHONPATH=. python3 -m workshop.__main__")))
 
-    def test_a_grep_or_a_commit_message_that_names_them_still_runs(self):
-        self.assert_allowed(self.deny(), 'grep -rn "workshop prepare" .', "rg 'workshop reset-auto' docs", 'git commit -m "Deny agents workshop prepare"', "git commit -m 'Deny agents workshop reset-auto'", 'grep -rn "workshop.__main__ prepare" plugins')
+    def test_a_grep_or_a_commit_message_that_names_prepare_still_runs(self):
+        self.assert_allowed(self.deny(), 'grep -rn "workshop prepare" .', 'git commit -m "Deny agents workshop prepare"', 'grep -rn "workshop.__main__ prepare" plugins')
+        self.assert_refused(self.deny(), "rg 'workshop reset-auto' docs", "git commit -m 'Deny agents workshop reset-auto'")
 
     def test_your_allow_phrases_lift_them(self):
         with mock.patch("workshop.tools.AGENT_ALLOW", [".config/workshop"]):
