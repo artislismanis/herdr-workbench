@@ -389,7 +389,24 @@ def refuses_acting(command: str) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule. A * takes any text."""
     parts = [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
     patterns = [rule[len("Bash("):-1] for rule in acting_rules() if not any(phrase in rule for phrase in AGENT_ALLOW)]
-    return any(re.fullmatch(".*".join(map(re.escape, pattern.split("*"))), part) for pattern in patterns for part in parts)
+    return any(_glob(pattern, part) for pattern in patterns for part in parts)
+
+
+def _glob(pattern: str, text: str) -> bool:
+    """Whether `text` fits `pattern`, where a * takes any text. It takes the first place each piece fits, so the time grows with the text and not with its cube, as a regex with many `.*` does."""
+    first, *rest = pattern.split("*")
+    if not rest:
+        return text == first
+    last = rest.pop()
+    if not text.startswith(first) or len(text) - len(first) < len(last) or not text.endswith(last):
+        return False
+    at, end = len(first), len(text) - len(last)
+    for piece in rest:
+        found = text.find(piece, at, end)
+        if found < 0:
+            return False
+        at = found + len(piece)
+    return True
 
 
 def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, acting: bool = True, grant: Iterable[str] = ()) -> dict[str, Any]:
