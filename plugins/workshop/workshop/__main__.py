@@ -26,7 +26,7 @@ from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUI
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
-from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
+from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, auto_approve_for, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, flaky_for, follow_up, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile
 from .launch import waited as take_turn
 from .merging import cancel, merge, merge_listed
 from .pipeline import RISKS, PipelineError, load
@@ -306,7 +306,7 @@ def main(argv: list[str]) -> int:
         return session_token.main(root, token, read)
     waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
-    engine = Engine(Tools(token, read), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0])
+    engine = Engine(Tools(token, read), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg))
     engine.acts = acts_of(cfg)
     try:
         match command:
