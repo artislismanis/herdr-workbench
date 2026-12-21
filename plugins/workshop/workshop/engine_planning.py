@@ -60,13 +60,15 @@ class Planning:
     def _add_topics(self, run: Run) -> None:
         """A step for each sub-topic not settled, after the outline in its order, with the stage's end moved past them."""
         steps = run.pipeline["steps"]
-        if any(TOPIC_STEP.fullmatch(step["id"]) for step in steps):  # added before a stop
-            return
         added = [{"id": f"{depth}-{n}"} | blocks()[depth] for n, (depth, _, _) in enumerate(self._topics(run), 1) if depth != "settled"]
+        old = [step for step in steps if TOPIC_STEP.fullmatch(step["id"])]
+        if [step["id"] for step in old] == [step["id"] for step in added]:  # added before a stop
+            return
+        steps[:] = [step for step in steps if step not in old]  # an outline made again drops the steps of the last one
         at = run.index_of(OUTLINE) + 1
         steps[at:at] = added
         if run.until:
-            run.until += len(added)
+            run.until += len(added) - len(old)
 
     def _topic_fills(self, run: Run, step: dict[str, Any]) -> dict[str, str]:
         """Each sub-topic for the join, with the report its step wrote, and a sub-topic step's own."""
