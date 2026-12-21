@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop import shell  # noqa: E402
+from workshop import shell, transcripts  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
@@ -129,6 +129,9 @@ class FakeThrottle:
 
     def snapshot(self):
         return {"5h": 10, "7d": 20}
+
+    def pace(self):
+        return {"5h": (10, 3600.0), "7d": (20, 86400.0)}
 
 def to_draft(*kept):
     """The ticket pipeline up to its draft PR, plus any of the steps named that it leaves out. TicketCi, TicketCopilot and PrText cover those."""
@@ -464,6 +467,13 @@ class FakeTools:
     def stale_below(self, url):
         return None
 
+    stacked = False  # whether GitHub lists the PR in an open stack, or the error its read raises
+
+    def in_stack(self, url):
+        if isinstance(self.stacked, Exception):
+            raise self.stacked
+        return self.stacked
+
     def update_branch(self, url, expected):
         self.updated = [*getattr(self, "updated", []), (url, expected)]
 
@@ -497,6 +507,11 @@ class FakeTools:
 
     def cut_off(self, work, since):
         return self.resets
+
+    hit_limit = False  # the last turn ended on a limit notice that gives no reset
+
+    def limited(self, work, since):
+        return self.hit_limit or bool(self.resets) or transcripts.limited(work, since)  # a test that writes a transcript reads it
 
     api_failed = ("", False)  # the API error the last turn ended on, and whether its cause passes
 

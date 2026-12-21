@@ -122,6 +122,7 @@ EVENTS = {
     "independent_verdict": Event("2026-12-20", "An independent review ended. A clean one was offered for merge at the commit it read.", {"verdict": Field("`PASS` or `CHANGES_NEEDED`"), "blocking": Field("the ids of its blocking findings"), "head": Field("the commit it read")}),
     "independent_reply": Event("2026-12-20", "A reply run started on a PR, with a blocking finding of its independent review as its brief.", {"pr": Field("the PR's URL"), "findings": Field("the ids of the findings it was given")}),
     "later": Event("2026-11-23", "A step asked to run again after a wait.", {"step": STEP, "until": Field("when it runs again, in seconds since 1970")}),
+    "lead_acted": Event("2026-12-20", "The lead did a chore that `[lead] act` hands it.", {"act": Field("`fix`, `merge` or `resume`")}, {"pr": Field("the PR's URL, for a fix or a merge"), "step": Field("the step it ran again, for a resume")}),
     "lead_answered": Event("2026-11-22", "The lead agent answered a run's question from your standing decisions.", {"rule": Field("the line the answer came from")}),
     "lead_left": Event("2026-11-22", "The lead agent looked at a stopped run and left it for you.", {"suggest": Field("what it suggests, which may be empty")}),
     "lead_retried": Event("2026-11-24", "The lead agent retried a stopped step.", {"step": STEP, "why": Field("its reason")}),
