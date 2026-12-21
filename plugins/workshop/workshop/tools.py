@@ -79,6 +79,8 @@ GIT_DENIED = (
 GIT_PATH = "/*/git *"
 SHELLS = ("sh -c", "bash -c", "bash -lc", "zsh -c")
 GIT_SHELLS = tuple(f"{shell} *git *" for shell in SHELLS)
+# Each wording that runs `workshop`, anchored at its start so a grep or a commit message that names a command still runs. A compound command is matched part by part.
+WORKSHOP_WRAPS = ("", "uv run *", "uvx *", "pipx run *", "env *", "*=* *", "python* -m ", "*/", *(f"{shell} *" for shell in SHELLS))
 # One * takes in what GIT_DENIED needs two rules for, which keeps the list short.
 GIT_WRAPPED = (
     "push* --force*", "push* -f*", "push* --mirror*", "push* --delete*", "push* -d*", "push* :**", "branch* -D*", "commit* --no-verify*", "commit -n*",
@@ -389,11 +391,14 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
     ]))
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True) -> dict[str, Any]:
-    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false."""
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True) -> dict[str, Any]:
+    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false, and `workshop prepare` unless `prepare` is."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
-    # Clearing a revert is yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
-    resets = ["Bash(*workshop reset-auto*)"]  # whatever runs it: uv run, env, a path or a shell
+    # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
+    resets = [
+        *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
+        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a script or python3 -c still gets past
+    ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     refs = (base, f"HEAD:{base}") if base else ()
     pushes = [
@@ -791,7 +796,7 @@ class Tools:
             if tab["label"] == LEAD_TAB:
                 run("herdr", "tab", "focus", tab["tab_id"])
                 return
-        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, name, resume=True, issues=False)
+        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, name, resume=True, issues=False, prepare=False)
 
     def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
         """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start."""
@@ -799,12 +804,12 @@ class Tools:
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
         return self._lead_tab(space, home, brief, servers, allow, label, label, resume=False)
 
-    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True) -> str:
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = with_token(agent_settings(home, servers, issues=issues), token_env(self.lead_token))
+        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
@@ -1457,9 +1462,42 @@ class Tools:
                 found.update(at for file in inside if (at := file.relative_to(work).as_posix()) not in held)
         return sorted(found)
 
-    def ignored(self, work: Path, paths: list[str]) -> list[str]:
-        """Which of these files git ignores, so they're never committed."""
-        return _names(work, "ls-files", "-o", "-i", "--exclude-standard", "--", *(f":(literal){path}" for path in paths))
+    def committed(self, work: Path, folder: Path, paths: list[str]) -> tuple[list[str], list[str]]:
+        """Of these paths, the ones HEAD holds, as two lists: those the file in the folder matches byte for byte and the disk has untouched, and those it differs from."""
+        held = {}
+        for entry in _names(work, "ls-tree", "-r", "HEAD"):
+            facts, _, path = entry.partition("\t")
+            held[path] = facts.split()[2]
+        same, differs = [], []
+        for name in (name for name in paths if name in held):
+            if held[name] != run("git", "hash-object", "--no-filters", str(folder / name), cwd=work).strip():
+                differs.append(name)
+            elif (path := work / name).is_file() and not path.is_symlink() and run("git", "hash-object", "--no-filters", str(path), cwd=work).strip() == held[name]:
+                same.append(name)
+        return same, differs
+
+    def unlay(self, work: Path, folder: Path, names: list[str]) -> list[str]:
+        """Takes out the copies laid at these paths: a file HEAD holds goes back as committed, any other goes. Returns the paths it left, as the disk holds a folder there, or neither HEAD's file nor the copy, and an agent's work would be lost."""
+        held = {}
+        for entry in _names(work, "ls-tree", "-r", "HEAD"):
+            facts, _, path = entry.partition("\t")
+            held[path] = facts.split()[2]
+
+        def blob(path: Path) -> str:
+            return run("git", "hash-object", "--no-filters", str(path), cwd=work).strip()
+
+        left = []
+        for name in names:
+            path = work / name
+            if path.is_dir() and not path.is_symlink():
+                left.append(name)
+            elif path.is_file() and not path.is_symlink() and blob(path) not in {held.get(name), blob(folder / name)}:
+                left.append(name)
+            elif name in held:
+                run("git", "checkout", "HEAD", "--", f":(literal){name}", cwd=work)
+            else:
+                path.unlink(missing_ok=True)
+        return left
 
     def lay_tree(self, work: Path, before: str, after: str) -> None:
         """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""

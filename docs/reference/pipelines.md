@@ -28,6 +28,7 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L, or a high-risk M |
 | `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M, or a high-risk S |
 | `prepare-draft` | `draft-plan`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
+| `prepare-staged` | `outline`, then a `light-<n>` draft or an `explore-<n>` talk for each sub-topic not settled, then `join`, in `prepare`'s place where a repo names it |
 | `analysis` | `tasks` plans the questions, `investigate` reads the sources in a fresh read-only agent, and `write-up` writes `report.md`. `report-review`, another fresh agent, checks each claim against its source. Then your go at `approve`. A ticket with the `analysis` label runs it, and gets no PR. See [Analysis tickets](#analysis-tickets) |
 
 A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size and risk pick, raised to its [floor](#a-floor-for-one-ticket) if it has one, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review`, `security` or a failing CI can send the work back to `implement` (`rounds`), the run's budget (`max_usd`), and whether each drafted PR gets an [independent review](workflow.md#the-path-of-a-ticket) (`independent_review`, on from M, and from medium risk). The copilot round, CI reruns and the approve gate's revisions keep their own limits. Both are chosen when the ticket is [prepared](tickets.md#backlog). Risk is how much could go wrong: changes to auth, data, migrations, rule files and public interfaces raise it. A ticket never rated is low:
@@ -147,8 +148,8 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `tools`, `skills`, `sub
 | `ai-review` | `sonnet` | `high` | | fresh |
 | `security` | `opus` | `high` | | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
-| `requirements`, `design`, `queue` | `opus` | `medium` | | fresh |
-| `grill-plan`, `draft-plan` | `sonnet` | `medium` | | fresh |
+| `requirements`, `design`, `queue`, `explore`, `join` | `opus` | `medium` | | fresh |
+| `grill-plan`, `draft-plan`, `outline`, `light` | `sonnet` | `medium` | | fresh |
 | `reply` | `opus` | `medium` | | shared |
 | `fix-ci`, `fix-conflict` | `sonnet` | `medium` | `opus` | shared |
 
