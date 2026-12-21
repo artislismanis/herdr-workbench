@@ -56,7 +56,7 @@ EVENTS = {
         {
             "waited": Field("on `answered`, the seconds from the run's stop to the answer, null where no stop was logged"),
             "took": Field("on `answered`, the seconds from the card opening to the answer"),
-            "chose": Field("on `answered`, `first` for the first option, `other` for another, `own` for your own words or `talk` for a talk"),
+            "chose": Field("on `answered`, `recommended` for the option the card recommends, `first` for the first option of a card with no recommendation, `other` for another, `own` for your own words or `talk` for a talk"),
             "options": Field("on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share"),
             "reports": Field("on `answered`, the reports you opened from the run since its stop, counted on the first card of a series"),
             "diffs": Field("on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop"),

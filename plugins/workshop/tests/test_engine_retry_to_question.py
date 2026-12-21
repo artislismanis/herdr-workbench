@@ -11,7 +11,7 @@ from test_engine_proof_hidden import ENTRIES, Hidden  # noqa: E402
 class RetryToFromAQuestion(Hidden):
     def test_a_question_the_old_step_asked_isnt_asked_again_by_the_step_it_went_back_to(self):
         run = self.to_implement()
-        (self.kept() / "ask.md").write_text("Which way?\n", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which way?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")

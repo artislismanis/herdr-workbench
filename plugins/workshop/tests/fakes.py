@@ -768,7 +768,7 @@ class Case(unittest.TestCase):
         return self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
 
     def finish_agent(self, run, agent, step, text="done"):
-        (self.kept() / f"{step}.md").write_text(f"## Decision\n\nWhat: A\nAsk: B?\n\n{text}", encoding="utf-8")
+        (self.kept() / f"{step}.md").write_text(f"## Decision\n\nAsk: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n{text}", encoding="utf-8")
         self.tools.statuses[agent] = "idle"
         return self.engine.advance(run)
 

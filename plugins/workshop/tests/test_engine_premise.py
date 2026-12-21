@@ -199,7 +199,7 @@ class RedThreeTimes(OnAPr):
     def asked(self, who="A person"):
         """A question answered in the second fix round, after one failed premise is on record."""
         run = self.fix(self.start(), "a stale cache")
-        (self.files(run) / "ask.md").write_text("Ask: which cache?")
+        (self.files(run) / "ask.md").write_text("Ask: which cache?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
         return self.engine.answer(run, "The build one", who=who, person=who == "A person")
@@ -211,7 +211,7 @@ class RedThreeTimes(OnAPr):
 
     def test_your_answer_to_a_diagnostics_question_sends_the_fix_prompt(self):
         run = self.gated()
-        (self.files(run) / "ask.md").write_text("Ask: which clock?")
+        (self.files(run) / "ask.md").write_text("Ask: which clock?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
         self.tools.statuses[run.agent] = "idle"
         self.engine.answer(self.engine.advance(run), "The server's")
         self.assertIn(FIX_CI, self.sent())

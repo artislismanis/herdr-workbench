@@ -128,6 +128,12 @@ class Logged(unittest.TestCase):
             self.board.press(10)
         self.assertEqual(self.logged("board_ask")[-1]["chose"], "other")
 
+    def test_the_option_a_card_recommends_logs_recommended(self):
+        self.board.begin_note(Ask("r/1", "Which?", (), (("A", "retry", ""), ("B", "retry", "b"), ("Talk", "talk", "")), "Say", "retry", counted=True, recommended=True))
+        with mock.patch("workshop.board.threading.Thread"):
+            self.board.press(10)
+        self.assertEqual(self.logged("board_ask")[-1]["chose"], "recommended")
+
     def test_a_card_that_offers_only_a_talk_logs_talk_and_no_options(self):
         self.board.begin_note(Ask("r/1", "Which?", (), (("Talk", "talk", ""),), "Answer", "answer", counted=True))
         self.board.press(curses.KEY_UP)
@@ -216,7 +222,7 @@ class Figures(unittest.TestCase):
             {**event("board_session"), **session, "what": "tab", "tab": "Backlog"},
             {**event("board_session"), **session, "what": "tab", "tab": "Review"},
             {**event("board_session"), **session, "what": "tab", "tab": "Usage"},
-            ask("1", took=10.0, waited=100.0, chose="first", reports=2),
+            ask("1", took=10.0, waited=100.0, chose="recommended", reports=2),
             ask("2", took=30.0, waited=300.0, chose="other"),
             ask("3", took=20.0, waited=None, chose="own"),
             ask("4", took=50.0, waited=None, chose="talk", options=0),

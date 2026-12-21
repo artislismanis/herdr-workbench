@@ -81,7 +81,7 @@ class Briefs(unittest.TestCase):
         self.assertEqual(run.current["id"], "approve")
 
     def test_a_report_with_a_brief_goes_straight_on(self):
-        self.assertEqual(self.finish("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n").current["id"], "approve")
+        self.assertEqual(self.finish("## Decision\n\nAsk: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\nVERDICT: READY\n").current["id"], "approve")
 
     def test_a_step_with_no_gate_needs_no_brief(self):
         pipeline = {"name": "x", "steps": [{"id": "tasks", "kind": "agent", "prompt": "tasks.md"}]}
@@ -97,7 +97,7 @@ class TicketRecord(unittest.TestCase):
         tools, source = FakeTools(root), FakeSource()
         engine = Engine(tools, Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
         run = engine.start("r", "7", root, "main", to_draft(), source)
-        (engine.store.files(run) / "ask.md").write_text("Overview: Two calls\nWhat: The name\nWhy: It shows\nAsk: Call it whisper?\nWhat: Short form\nAsk: Add -w?\n")
+        (engine.store.files(run) / "ask.md").write_text("Overview: Two calls\nAsk: Call it whisper?\nWhy now: It shows.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\nAsk: Add -w?\nWhy now: It is short.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
         tools.statuses[run.agent] = "idle"
         engine.advance(run)
         self.assertEqual(source.reports[-1], f"{PREFIX} Workshop needs a decision: Call it whisper? Add -w?")
@@ -148,7 +148,7 @@ class DeliveryRounds(unittest.TestCase):
         self.assertIn("Run /our-review.", sent)
         self.assertNotIn("Approve everything", sent)
         self.assertIn("VERDICT: PASS", sent)
-        self.assertIn("Bottom line:", sent)
+        self.assertIn("Recommendation:", sent)
 
     def test_the_agent_gets_one_typed_line_and_its_prompt_in_a_file(self):
         self.built()
@@ -501,7 +501,7 @@ class Recovers(Case):
         notes = len(self.tools.notes)
         advance_all(self.engine)
         self.assertEqual((self.engine.store.find("DE-1").status, len(self.tools.notes)), ("parked", notes))
-        (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n", encoding="utf-8")
+        (self.kept() / "tasks.md").write_text("## Decision\n\nAsk: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\nVERDICT: READY\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         advance_all(self.engine)
         run = self.engine.store.find("DE-1")
@@ -689,7 +689,7 @@ class Steps(Case):
         self.tools.spent = lambda *window: {**spent(*window), "peak_context": next(peaks)}
         run = self.start_with(self.pipeline())
         ask = self.engine.store.files(run) / "ask.md"
-        ask.write_text("Which?")
+        ask.write_text("Ask: Which?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "")
         ask.unlink()
         run = self.engine.answer(run, "That one.")

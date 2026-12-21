@@ -6,7 +6,7 @@
       "agent": {
         "tasks": [
           {
-            "ask.md": "## Decision\n\nWhat: Where widgets are stored.\nWhy: The ticket names two places.\nBackground: Only one of them exists today.\nBottom line: Use the existing table.\nAsk: Store widgets in the existing table?\n"
+            "ask.md": "## Decision\n\nAsk: Store widgets in the existing table?\nWhy now: The ticket names two places to store widgets.\nWhy now: Only one of them exists today.\nOption 1: Use the existing table. No migration, but two kinds of row share it.\nOption 2: Add a new table. Cleaner, but it needs a migration first.\nRecommendation: 1, as nothing else reads that table yet.\n"
           },
           null
         ]

@@ -24,6 +24,7 @@ from .engine_base import MERGES, MERGING, listed_prs, merge_heads
 from .pipeline import RISKS
 from .where import WHERE
 from .prs import FAILING
+from .card import parse, shaped
 from .review import decisions
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
@@ -106,6 +107,7 @@ class Ask(NamedTuple):
     within: str = ""  # the repo already chosen, which the command needs in front of your words
     flags: tuple[str, ...] = ()  # chosen on an earlier card, and passed with this one's answer
     counted: bool = False  # a card for a run's own question, which the log counts
+    recommended: bool = False  # the first option is the one the card recommends
 
 
 # What each size means, and the flag that prepares a ticket that way.
@@ -690,19 +692,42 @@ class Board:
             count = len(listed_prs(self.store.files(run)))
             options = [(f"Approve and merge the {count} PR{'s' * (count != 1)} listed", "merge-listed", ""), *options]
         report = self.stop_report(run)[1]
+        source = run.reason if shaped(run.reason) else report
+        if shaped(source) and not (run.current or {}).get("proposals"):
+            return self.card_asks(run, source, report, options, typed, command)
         overview, said = decisions(run.reason)
         if not said:
             overview, said = decisions(report)
         fits = [f"Overview: {overview}"] * bool(overview) + [*self.listed_heads(run)]
-        if not options and any("Bottom line" in item for item in said):  # a recommendation can be taken with a key, not only typed back
-            options = [("Agree", command, "Agreed, go with your recommendation")]
         if not said:
             return [Ask(named(run), run.reason.splitlines()[0], (*fits, *self.plain_lines(report)), tuple(options), typed, command)]
-        if len(said) == 1:
-            added = [line for line in report.splitlines() if line.startswith(PROPOSAL_LINES)] if (run.current or {}).get("proposals") else []
-            return [Ask(named(run), said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
-        agree = (("Agree", *options[0][1:]),) if options else ()
-        return [Ask(named(run), f"{n} of {len(said)}: {item.get('Ask', '')}", (*fits, *(f"{label}: {item[label]}" for label in BRIEF if label in item)), agree, "Say what to do instead", command) for n, item in enumerate(said, 1)]
+        added = [line for line in report.splitlines() if line.startswith(PROPOSAL_LINES)] if (run.current or {}).get("proposals") else []
+        return [Ask(named(run), said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
+
+    def card_asks(self, run: Run, source: str, report: str, options: list[tuple[str, str, str]], typed: str, command: str) -> list[Ask]:
+        """One card per decision. The agent's options come first with its recommendation picked, then the stop's own. A card that doesn't parse says so and leaves the report to read."""
+        agent = bool(re.match(r"\S+ asks: ", run.reason)) or source is not run.reason  # a question workshop puts itself has lists that run on
+        overview, found, problems = parse(source, words=agent)
+        fits = [f"Overview: {overview}"] * bool(overview) + [*self.listed_heads(run)]
+        if problems:
+            question = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
+            return [Ask(named(run), question, (*fits, "The card didn't parse, so read the full report above." if report else "The card didn't parse."), tuple(options), typed, command)]
+        asks = []
+        for n, card in enumerate(found, 1):
+            first = card.picked()
+            order = sorted(card.options, key=lambda one: one[0] != first)
+            lines = [f"Why now: {line}" for line in card.why_now]
+            if agent:
+                mine = tuple((f"{words}" + (f" (recommended: {card.reason()})" if number == first else ""), command, words) for number, words in order)
+            else:
+                mine, lines = (), [*lines, *(f"Option {number}: {words}" for number, words in card.options), f"Recommendation: {card.recommendation}"]
+            question = card.ask if len(found) == 1 else f"{n} of {len(found)}: {card.ask}"
+            if len(found) == 1:
+                asks.append(Ask(named(run), question, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first)))
+            else:
+                agree = (("Agree", *options[0][1:]),) if options else ()
+                asks.append(Ask(named(run), question, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first)))
+        return asks
 
     def plain_lines(self, report: str) -> tuple[str, ...]:
         """A proposal's own lines are a brief already, and anything else stays in the panel above."""
@@ -911,7 +936,7 @@ class Board:
 
     def log_answer(self, asking: Ask, typing: bool, command: str) -> None:
         if run := self.counted(asking):
-            chose = "talk" if command == TALK else "own" if typing else "first" if self.choice == 0 else "other"
+            chose = "talk" if command == TALK else "own" if typing else ("recommended" if asking.recommended else "first") if self.choice == 0 else "other"
             self.record.answered(run, self.events_of(run), chose, sum(found != TALK for _, found, _ in asking.options))
 
     def paste(self, screen: Keys) -> int:

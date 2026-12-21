@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import launch, lead, profiles  # noqa: E402
+from workshop.card import parse  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
@@ -111,6 +112,8 @@ class Review(Case):
         self.assertEqual(MERGES and (folder / MERGES).read_text(encoding="utf-8").split(), [URL])
         self.assertEqual(json.loads((folder / MERGE_HEADS).read_text(encoding="utf-8")), {URL: run.read_head})
         self.assertIn("a name could be clearer", run.reason)
+        _, cards, problems = parse(run.reason, words=False)
+        self.assertEqual((len(cards), problems, cards[0].picked()), (1, [], 1))
         verdict = [e for e in self.engine.store.history() if e["type"] == "independent_verdict"]
         self.assertEqual([(e["verdict"], e["blocking"], e["head"]) for e in verdict], [("PASS", [], run.read_head)])
         self.assertEqual(self.replies, [])

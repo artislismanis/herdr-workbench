@@ -41,7 +41,7 @@ Write your report to `{run}/ai-review.md`:
 - Probe a suspected fault before you file it. If it reproduces, it's `blocking`. If you can't confirm it, it's no finding and never `blocking`: add one sentence under what you checked, starting `Unconfirmed:`, saying what you tried.
 - A finding names the class of bug and every place in the diff where it occurs, each as `path:line`, not only the first, so that one round of fixes clears it.
 - A `blocking` finding still open keeps its id, kind and heading, and gets one line starting `Tried:`, saying what this round did about it and why that isn't enough, or that nothing changed. Give only this round's, not an earlier one.
-- A `needs you` finding that `{run}/answers.md` settles becomes `blocking` until that's built, with no `Tried:` line in the round it changes. It's closed if the person accepted the code as it is. An answer that agrees with your recommendation means the `Bottom line:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
+- A `needs you` finding that `{run}/answers.md` settles becomes `blocking` until that's built, with no `Tried:` line in the round it changes. It's closed if the person accepted the code as it is. An answer that agrees with your recommendation means the `Recommendation:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
 - An `## Addressed` section with a bullet for each finding fixed or closed since the last review, written exactly as `- F1 fixed: what and where`, with one of these words. None of those goes under `## Findings`.
   - `fixed`: code now fixes it.
   - `withdrawn`: on a second look, you were wrong to raise it.
@@ -55,7 +55,7 @@ Write your report to `{run}/ai-review.md`:
   - `Confidence:` in that rating, a whole number from 1 to 10.
 - A last line that is exactly `VERDICT: NEEDS_YOU` where any finding is `needs you`, else `VERDICT: CHANGES_NEEDED` where any is `blocking`, else `VERDICT: PASS`.
 
-On `NEEDS_YOU`, put the `## Decision` brief first in the report, with your recommendation, and put the question under `## Needs you` too.{tests}
+On `NEEDS_YOU`, put the `## Decision` card first in the report, with your recommendation, and put the question under `## Needs you` too.{tests}
 
 Also write `{run}/notes.json`, for the person who reviews this after you: a JSON array of `{"file": "path", "line": 12, "note": "text"}`, using line numbers in the new version of a changed file. Start from the highest numbered `{run}/notes-*.json`: keep what still applies, at its line now, drop what's settled, and add no notes. Then each open `blocking` or `needs you` finding, and each new `pre-existing` one, is in it, its text starting with its kind, as in `blocking: text`, in case a person passes the step as it is. Write `[]` if there's nothing.
 

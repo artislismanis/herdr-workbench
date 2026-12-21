@@ -1480,7 +1480,7 @@ class RetryRules(Case):
             with self.subTest(how):
                 self.setUp()
                 run = self.reviewing()
-                (self.kept() / "ask.md").write_text("Which one?", encoding="utf-8")
+                (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
                 if how == "gone":
                     run = self.gone(run)
                 else:
@@ -1660,13 +1660,13 @@ class RetryRules(Case):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"] = "unknown"
         self.assertEqual((self.later(run, 60).status, run.current["id"]), ("running", "tasks"))
-        (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n", encoding="utf-8")
+        (self.kept() / "tasks.md").write_text("## Decision\n\nAsk: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\nVERDICT: READY\n", encoding="utf-8")
         self.assertEqual(self.later(run, 60).current["id"], "implement")
 
     def test_unknown_with_a_question_asks_it(self):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"] = "unknown"
-        (self.kept() / "ask.md").write_text("Which one?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.assertEqual(self.later(run, 60).status, "waiting")
 
     def test_a_wedged_step_stops_at_its_deadline_with_the_pane_tail(self):

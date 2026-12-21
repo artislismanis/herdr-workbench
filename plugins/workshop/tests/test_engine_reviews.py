@@ -836,7 +836,7 @@ class Replies(unittest.TestCase):
         self.tools.behind = 1
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
 
-    BRIEF = "## Decision\nWhat: replies\nWhy: comments\nBackground: none\nBottom line: post\nAsk: post them?\n\n"
+    BRIEF = "## Decision\nAsk: post them?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n"
 
     def start(self, restart=False, commands=None):
         return self.engine.start("r", "reply-7", self.root, "main", load("reply"), self.source, restart=restart, commands=commands, pr=self.URL, replying=True)
@@ -1458,7 +1458,7 @@ class Rework(Case):
 
     def asked(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which API?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
@@ -1654,7 +1654,7 @@ class Hunk(Case):
 
     def test_a_stopped_run_says_where_to_answer(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which profile?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which profile?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")

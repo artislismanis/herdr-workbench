@@ -103,11 +103,12 @@ class Reviews:
         (folder / MERGE_HEADS).write_text(json.dumps({run.pr: run.read_head}, indent=2), encoding="utf-8")
         run.offered = True
         self.ask_again(run, "\n".join([
-            f"What: an independent review of {run.pr} found nothing blocking.",
-            "Why: it read the ticket and the diff alone, and it is clean.",
-            f"Background: it read {run.read_head[:7]}. {'Notes: ' + '; '.join(notes) + '.' if notes else 'It has no notes.'} A push after that ends this offer.",
-            "Bottom line: approve and merge it.",
             f"Ask: Approve and merge {run.pr} at {run.read_head[:7]}?",
+            f"Why now: An independent review read {run.read_head[:7]} and found nothing blocking.",
+            f"Why now: {'Notes: ' + '; '.join(notes) + '.' if notes else 'It has no notes.'} A push after that ends this offer.",
+            f"Option 1: Approve and merge it at {run.read_head[:7]}.",
+            "Option 2: Leave it unmerged, and say what to change.",
+            "Recommendation: 1, as the review is clean.",
         ]))
 
     def close_offer(self, run: Run, text: str) -> Run:
