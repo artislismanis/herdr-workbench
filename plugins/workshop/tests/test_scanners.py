@@ -17,8 +17,8 @@ SECRET = "ghp_" + "a1B2c3D4e5F6" * 3  # built here, so no commit holds a line th
 
 # Each stand-in prints the real tool's JSON shape, with the secret in every field workshop drops.
 GITLEAKS = """#!/bin/sh
-grep -rn ghp_ . | while IFS=: read -r path line rest; do
-  printf '[{"File": "%s", "StartLine": %s, "RuleID": "github-pat", "Secret": "%s", "Match": "%s"}]' "${path#./}" "$line" "$rest" "$rest"
+grep -rn ghp_ tree | while IFS=: read -r path line rest; do
+  printf '[{"File": "%s", "StartLine": %s, "RuleID": "github-pat", "Secret": "%s", "Match": "%s"}]' "$path" "$line" "$rest" "$rest"
   echo "$rest" >&2
   exit 0
 done | grep . || echo '[]'
@@ -85,9 +85,9 @@ class Scan(StandIns):
                 self.assertNotIn("`gitleaks` found nothing", said)
                 self.assertNotIn(SECRET, said)
 
-    def test_scanners_get_copies_without_ignore_comments_and_no_token(self):
-        self.stand_in("gitleaks", '#!/bin/sh\n[ -z "$GH_TOKEN" ] && [ "$PWD" != "' + str(self.work) + '" ] && [ -f .gitleaksignore.scanned ] && [ ! -e .gitleaksignore ] && ! grep -rq "zizmor:" . && echo "[]"\n')
-        names = [self.write(".gitleaksignore", "x\n"), self.write(".github/workflows/w.yml", "run: x # zizmor: ignore[template-injection]\n")]
+    def test_scanners_get_copies_without_ignore_comments_and_no_token_and_start_outside_them(self):
+        self.stand_in("gitleaks", '#!/bin/sh\n[ -z "$GH_TOKEN" ] && [ -f tree/.gitleaksignore.scanned ] && [ ! -e tree/.gitleaksignore ] && [ ! -e mise.toml ] && [ -f tree/mise.toml ] && ! grep -rq "zizmor:" tree && echo "[]"\n')
+        names = [self.write("mise.toml", "x\n"), self.write(".gitleaksignore", "x\n"), self.write(".github/workflows/w.yml", "run: x # zizmor: ignore[template-injection]\n")]
         with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
             self.assertIn("`gitleaks` found nothing", scanners.scan(self.work, names))
 
@@ -118,7 +118,9 @@ class Scan(StandIns):
 
     def test_doctor_lists_which_can_run_and_passes_without_one(self):
         (self.bin / "gitleaks").unlink()
-        results = {r.name: r for r in doctor._scanners()}
+        quiet = mock.patch.multiple(doctor, _tools=lambda: [], unresolved=lambda hosts: ["api.github.com"], settings_check=lambda *a: doctor.Result("s", True), temp_space=lambda f: doctor.Result("t", True))
+        with quiet, mock.patch.object(doctor, "prose_skill_check", lambda skill: doctor.Result("p", True)), mock.patch.object(doctor, "up_to_date", lambda **kw: doctor.Result("u", True)), mock.patch.object(doctor, "_try", lambda name, *argv: doctor.Result(name, True)):
+            results = {r.name: r for r in doctor.doctor({"repos": {}}, launch=False) if r.name.startswith("scanner ")}
         self.assertEqual({name: (r.ok, bool(r.note)) for name, r in results.items()}, {"scanner gitleaks": (True, True), "scanner zizmor": (True, False), "scanner ruff": (True, False)})
 
 
@@ -145,17 +147,28 @@ class SecurityStep(StandIns):
         self.assertIn("`a.py:2`", (files / "scanners.md").read_text())
         self.finish("security", "## Findings\n\nVERDICT: PASS\n")
         self.assertIn("- `gitleaks` `github-pat`: `a.py:2`", (files / "security.md").read_text())
-        for path in files.rglob("*"):
+        for path in (self.root / "state").rglob("*"):
             if path.is_file():
                 self.assertNotIn(SECRET, path.read_text(errors="replace"), path)
 
+    def test_a_hit_the_agent_passes_lets_the_run_go_on(self):
+        self.finish("implement", "Done\n")
+        self.finish("security", "## Findings\n\nVERDICT: PASS\n")
+        self.assertNotEqual((self.run.status, self.run.reason), ("parked", self.run.reason))
+        self.assertGreater(self.run.step, 1)
+
     def test_a_later_round_scans_afresh(self):
         self.finish("implement", "Done\n")
+        self.finish("security", "## Findings\n\n### F1 blocking: A key in the code\n\n`a.py:2`\n\nVERDICT: CHANGES_NEEDED\n")
+        files = self.engine.store.files(self.run)
+        self.assertIn("github-pat", (files / "scanners.md").read_text())
         self.write("a.py", "# fixed\n")
-        self.run.phase = ""
-        self.run = self.engine.advance(self.run)
-        self.assertNotIn("github-pat", (self.engine.store.files(self.run) / "scanners.md").read_text())
-
+        self.finish("implement", "Fixed\n")
+        self.assertEqual(self.run.pipeline["steps"][self.run.step]["id"], "security")
+        self.assertNotIn("github-pat", (files / "scanners.md").read_text())
+        self.finish("security", "## Findings\n\n## Addressed\n\n- F1 fixed: the key is gone\n\nVERDICT: PASS\n")
+        self.assertNotIn("github-pat", (files / "security.md").read_text())
+        self.assertIn("## Scanners", (files / "security.md").read_text())
 
 if __name__ == "__main__":
     unittest.main()

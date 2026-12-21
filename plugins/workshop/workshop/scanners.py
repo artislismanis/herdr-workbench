@@ -82,16 +82,17 @@ def _copy(work: Path, tree: Path, names: list[str]) -> dict[str, str]:
 
 
 def _one(scanner: Scanner, tree: Path, config: Path, copies: dict[str, str], env: dict[str, str]) -> str:
+    beside = tree.parent  # where they run, so a file in the change, such as one for mise, can't steer what starts
     if not shutil.which(scanner.tool):
         return f"- `{scanner.name}` skipped: `{scanner.tool}` is not on PATH"
     try:
-        files = [copy for copy, name in copies.items() if scanner.takes(tree / copy)]
+        files = [f"{tree.name}/{copy}" for copy in copies if scanner.takes(tree / copy)]
         if not files:
             return f"- `{scanner.name}` had no changed file to check"
-        more = files if scanner.each_file else ["--config", str(config), "."]
+        more = files if scanner.each_file else ["--config", str(config), tree.name]
         found = []
-        for path, line, rule in scanner.read(json.loads(run(*scanner.argv, *more, cwd=tree, env=env, timeout=SECONDS))):
-            name = copies[os.path.relpath(os.path.realpath(tree / path), os.path.realpath(tree))]
+        for path, line, rule in scanner.read(json.loads(run(*scanner.argv, *more, cwd=beside, env=env, timeout=SECONDS))):
+            name = copies[os.path.relpath(os.path.realpath(beside / path), os.path.realpath(tree))]
             if not re.fullmatch(r"[\w.-]{1,80}", rule):
                 raise ValueError("odd rule name")
             safe = "".join(c if c.isprintable() and c != "`" else "?" for c in name)  # an agent chose the name, and it goes in a report
@@ -104,12 +105,16 @@ def _one(scanner: Scanner, tree: Path, config: Path, copies: dict[str, str], env
 def scan(work: Path, names: list[str]) -> str:
     """A line for each finding in these files, and for each scanner with none."""
     env = {key: value for key, value in os.environ.items() if key in KEPT_ENV}
+    try:
+        return _scan(work, names, env)
+    except OSError:  # such as a full disk, which mustn't stop the run
+        return "- Every scanner skipped, so nothing is known: workshop couldn't copy the changed files"
+
+
+def _scan(work: Path, names: list[str], env: dict[str, str]) -> str:
     with tempfile.TemporaryDirectory() as folder:
         tree, config = Path(folder) / "tree", Path(folder) / "gitleaks.toml"
         tree.mkdir()
         config.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
-        try:
-            copies = _copy(work, tree, names)
-        except OSError:
-            return "- Every scanner skipped, so nothing is known: workshop couldn't copy the changed files"
+        copies = _copy(work, tree, names)
         return "\n".join(_one(scanner, tree, config, copies, env) for scanner in SCANNERS)

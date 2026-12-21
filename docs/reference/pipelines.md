@@ -47,9 +47,17 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 
 `security` is a second reviewer, run after `ai-review` in every medium and high cell, on `opus` at `high`. It looks for security faults alone, marks each finding `blocking`, `note` or `pre-existing`, and sends the work back to `implement` for a `blocking` one. Its findings are handled like [`ai-review`'s](#pipelines): a new `blocking` one is checked, each gets its outcome in `findings.json`, hunk shows its notes marked `security:`, and the handover lists its `pre-existing` and `note` findings. Its report is `security.md` in the run's folder. In the high cells, it and `ai-review` are also held to the [high-risk rubric](../how-to/change-a-pipeline.md#changing-how-a-step-works), and `ai-review` runs on `opus`: elsewhere it runs on `sonnet`, which found as much as `opus` in the `ai-review` evals at a third of the cost, though those evals can't yet tell them apart on harder bugs.
 
-Before the agent starts, workshop runs three scanners over copies of the changed files, uncommitted and new ones included. They are `gitleaks` for secrets, `zizmor` for GitHub Actions workflows and the `S` rules of `ruff` for Python, without `S101`. `zizmor` and `ruff` run through `uvx` at fixed versions. `gitleaks` is the copy on your `PATH`, which workshop doesn't install.
+Before the agent starts, workshop runs three scanners over copies of the changed files. That takes in uncommitted and new files.
 
-The agent reads the findings in `scanners.md` in the run's folder, and `security.md` ends with the same list. Each is a rule and a place, never the text found. A scanner that's missing, fails or runs too long is listed as skipped. Ignore comments and the config files in your repo don't hide a finding. A secret added and then removed is outside the scan, though a [commit that holds one](safety.md#safety) still stops the run.
+- `gitleaks` looks for secrets. You install it and put it on your `PATH`.
+- `zizmor` checks GitHub Actions workflows.
+- `ruff` runs its `S` rules on Python, without `S101`.
+
+`zizmor` and `ruff` run through `uvx` at fixed versions. The agent reads the list in `scanners.md` in the folder of the run. `security.md` ends with the same list.
+
+Each finding is a rule and a place, never the text found. The list also says where a scanner found nothing or had no file to check. A scanner that is missing, fails or runs too long counts as skipped.
+
+An ignore comment or a config file in your repo can't hide a finding. A scan can't see a secret that was added and then removed. Workshop has [its own check on commits](safety.md#safety) for some kinds of secret.
 
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
