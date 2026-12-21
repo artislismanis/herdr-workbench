@@ -10,8 +10,8 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
+from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
@@ -40,7 +40,7 @@ class Steps:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
-        launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark, tags=_tags(run, step), env=livecheck.env_of(livecheck.folder(self.store, run.repo, run.key)) if step.get("id") == "live-check" else None)
+        launch = launch_profile(step | {"workshop_commands": LIVE_CHECK_STEP["workshop_commands"]} if step.get("id") == LIVE_CHECK_STEP["id"] else step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark, tags=_tags(run, step), env=livecheck.env_of(livecheck.folder(self.store, run.repo, run.key)) if step.get("id") == "live-check" else None)
         self._guard_pane(run, pane)
         run.launched_at = self.clock()
         self._wrote_kind(run, self.tools.kind(bool(step.get("read_only"))), name == run.agent)
@@ -161,7 +161,13 @@ class Steps:
             except PipelineError:  # the run parks on it when it's sent
                 return False
 
-        return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names)))
+        def names_the_prose_skill(name: str) -> bool:
+            try:
+                return prose_skill(run.repo) in prompt_text(name, repo, run.repo)
+            except PipelineError:
+                return False
+
+        return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names))) or any(map(names_the_prose_skill, dict.fromkeys(names)))
 
     def _write_brief(self, run: Run) -> None:
         source = self.source_for(run)
@@ -238,7 +244,9 @@ class Steps:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             if said == "working":  # one waiting on its own background work holds still by design
                 self._quiet(run, agent)
+                self._stall(run, step)
             return
+        run.stalled = False
         if status == "blocked":
             # herdr reads blocked off the screen, so a pane that still moves isn't at a prompt.
             if self._moved(run):
@@ -255,6 +263,18 @@ class Steps:
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
+
+    def _stall(self, run: Run, step: dict[str, Any]) -> None:
+        """The board marks a build step with no new commit for stall_minutes. It never stops the run, and a read-only step never commits."""
+        if step.get("read_only") or self._reported(run, step):
+            run.stalled = False
+            return
+        head = self.tools.head(Path(run.worktree))
+        if head != run.stall_head:
+            run.stall_head, run.stall_since, run.stalled = head, self.clock(), False
+        if not run.stalled and self.clock() - max(run.stall_since, run.started_at) > self.stall_minutes * 60:
+            run.stalled = True
+            self.store.event(run, "stalled", step=step["id"], minutes=self.stall_minutes)
 
     def _quiet(self, run: Run, agent: str) -> None:
         """herdr reads Claude's state off the screen, so a turn frozen mid-tool, as after a dropped connection, still says working. Its spinner's timer stops, so a pane and branch head that hold still for quiet_minutes mean it has stopped."""
@@ -629,7 +649,7 @@ class Steps:
         if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
             method += f"\n\n{contract_text('visible.md').strip()}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
-        text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
+        text = method + (contract_text(extra, run.repo) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             text += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
         if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
@@ -788,7 +808,7 @@ class Steps:
             return
         if told := self._brief_missing(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"{told}{contract_text('decision.md').replace('{run}', str(self.store.files(run)))}")
+            self.tools.prompt(run.step_agent or run.agent, f"{told}{contract_text('decision.md', run.repo).replace('{run}', str(self.store.files(run)))}")
             return
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
@@ -932,7 +952,7 @@ class Steps:
         if run.loops.get(asked) or not (problems := parse(ask.read_text(encoding="utf-8"))[2]):
             return ""
         run.loops[asked] = 1
-        return f"A person decides from the card in `{ask}`, and it breaks these limits: {' '.join(problems)} Write the whole card again in that file.{contract_text('asking.md').replace('{run}', str(self.store.files(run)))}"
+        return f"A person decides from the card in `{ask}`, and it breaks these limits: {' '.join(problems)} Write the whole card again in that file.{contract_text('asking.md', run.repo).replace('{run}', str(self.store.files(run)))}"
 
     def _verdict_disagrees(self, run: Run, step: dict[str, Any]) -> str:
         """The verdict a review's findings call for, where it gave another. The agent is told once a round, and after that its verdict stands."""
