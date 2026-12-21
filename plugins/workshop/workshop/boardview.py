@@ -849,16 +849,22 @@ class Item:
     tone: str = ""  # the title's colour: yellow when someone reviewed first, or a sweep left something alone
 
 
+def held_note(run: Run) -> str:
+    return f", {run.reason}: {(run.detail.splitlines() or [''])[0]}"
+
+
 def pull_item(pr: dict[str, Any], run: Run | None) -> Item:
     waiting = pull_group(pr, run) == "Needs you"
     stamp = pr.get("since") or pr["updated"] if waiting else pr["updated"]
-    return Item(pull_rank(pr, run), OWNER[pr["mine"]], pull_status(pr, run), pr_name(pr), pr["title"], author(pr), stamp, Span("●", CI_DOTS.get(pr["checks"], "dim")), pr=pr, waiting=waiting, tone="yellow" if pr["beaten"] else "")
+    return Item(pull_rank(pr, run), OWNER[pr["mine"]], pull_status(pr, run), pr_name(pr), pr["title"] + (held_note(run) if live(run) and run.state == "held" else ""), author(pr), stamp, Span("●", CI_DOTS.get(pr["checks"], "dim")), pr=pr, waiting=waiting, tone="yellow" if pr["beaten"] else "")
 
 
 def run_item(run: Run, title: str, stamp: str, checks: str = "", kind: str = "", word: str = "") -> Item:
     """`word` is what a settled run says, as what it waited on has gone."""
     tint = "dim" if run.landed or word else "yellow" if run.with_you else colour(run)
     dot = Span("●", CI_DOTS.get(checks, "dim")) if run.pr else Span(" ")
+    if run.state == "held" and not word:
+        title += held_note(run)
     if run.left_alone:
         title += f", left {len(run.left_alone)} alone"
     return Item((rank(word or doing(run)), stamp), OWNER[True], (word or doing(run), tint), name(run), title, "you" if run.with_you or doing(run) == "waiting" and run.pr else "" if run.state == "done" else step_id(run), stamp, dot, kind or home(run), run=run, waiting=heading(run) == "Needs you" and not run.landed and not word, tone="yellow" if run.left_alone else "")

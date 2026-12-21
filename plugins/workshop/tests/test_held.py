@@ -89,6 +89,18 @@ class Sidebar(unittest.TestCase):
                 self.assertIn(f"held plan, {word}: Stopped for {word}.", line.text)
                 self.assertEqual({"failure": "red", "working": "dim"}.get(reason.type, "yellow"), line.spans[0].style)
 
+    def test_the_row_shows_held_the_word_and_the_detail_for_every_stop(self):
+        for word, reason in REASONS.items():
+            if reason.type == "working":
+                continue
+            held = run(state="held", reason=word, detail=f"Stopped for {word}.\nMore.")
+            for lines in (boardview.deliveries([held], [], lambda r: "T", 200), boardview.now_view([held], [], lambda pr: None, lambda r: "T", [], [], 0.0, 200)):
+                with self.subTest(word=word):
+                    row = next(line for line in lines if line.run)
+                    self.assertIn(f"{word}: Stopped for {word}.", row.text)
+                    self.assertNotIn("More.", row.text)
+                    self.assertIn(("held", "red" if reason.type == "failure" else "yellow"), [(span.text.strip(), span.style) for span in row.spans])
+
     def test_a_pr_shows_held_the_word_and_the_detail_for_every_stop(self):
         pr = {"repo": "r", "number": 1, "title": "T", "url": "u", "mine": True, "state": "draft", "checks": "", "move": "you", "beaten": False}
         for word, reason in REASONS.items():
