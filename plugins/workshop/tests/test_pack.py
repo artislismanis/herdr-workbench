@@ -119,8 +119,12 @@ class Odd(Repo):
 
 
 class Capped(Repo):
+    def test_files_past_the_reading_limit_are_listed(self):
+        self.base = self.commit({f"use/u{n}.py": "def use(items):\n    return total(items)\n" for n in range(pack.READ[0] + 5)})
+        self.assertIn("files that name one and weren't read for callers: 7 left out", self.built({"app/money.py": CHANGE["app/money.py"]}))
+
     def test_what_the_cap_cuts_is_listed_and_counts_towards_it(self):
-        self.base = self.commit({f"use/u{n}.py": f"def use_{n}(items):\n    return total(items) + {n}\n" for n in range(300)})
+        self.base = self.commit({f"use/u{n}.py": "".join(f"def use_{n}_{m}(items):\n    return total(items)\n\n\n" for m in range(10)) for n in range(30)})
         text = self.built({"app/money.py": CHANGE["app/money.py"]}, cap=12_000)
         self.assertLessEqual(len(text), 12_000)
         self.assertIn("## Cut by the cap", text)
