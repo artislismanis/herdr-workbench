@@ -101,6 +101,13 @@ class Logged(unittest.TestCase):
         self.board.press(27)
         self.assertEqual([e["what"] for e in self.logged("board_ask")], ["shown", "peeked"])
 
+    def test_a_snooze_is_logged_by_kind_alone(self):
+        self.board.press(ord("z"))
+        self.board.press(10)
+        found = self.logged("board_ask")[-1]
+        self.assertEqual((found["what"], found["repo"], found["key"]), ("snoozed", "r", "1"))
+        self.assertEqual(set(found) - {"at", "type", "repo", "key", "what"}, set())
+
     def test_answering_logs_both_times_from_the_clock(self):
         self.board.press(ANSWER)
         self.now += 25.0

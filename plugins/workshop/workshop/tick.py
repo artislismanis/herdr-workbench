@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from . import digest, followups, lead, outcomes, reconcile, workstream_lead
-from .backlog import SNAPSHOT, poll
-from .boardview import waiting as runs_waiting
+from .backlog import poll
+from .boardview import DONE_HOURS, Standing
 from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
@@ -469,11 +469,12 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
 
 def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     """Every 5 minutes, with no API calls: reminds you of what's waited, and puts each run's state back in herdr's sidebar, which forgets it on a restart."""
-    runs = engine.store.all()
-    for run in runs:
-        engine.show(run)
-    found = runs_waiting(runs, engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), engine.reviewable, engine.store.history())
-    remind(engine.store, found, time.time(), engine.tools.notify, work_of(cfg))
+    now = time.time()
+    standing = Standing.of(engine.store, engine.reviewable, now, cfg.get("done_hours", DONE_HOURS))
+    standing.keep(engine.store)
+    for run in engine.store.all():
+        engine.show(run, standing.sidebar(run))
+    remind(engine.store, standing.waiting(), now, engine.tools.notify, work_of(cfg))
 
 def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
     """The lead agent's looks, which change no run, so they run outside the lock."""
