@@ -166,7 +166,7 @@ Agents work inside the team's repos, so they meet the repo's own guidance too: i
 - **The repo decides its conventions:** code style, tests, its commands, domain rules.
 - **Workshop decides how work moves:** steps, branches, stacks, reviews, PRs, what gets posted, replies to threads, ticket moves. A repo flow that would do these on its own, such as a ticket-to-PR plugin, is declined, so one ticket never runs through two pipelines.
 - **Where workshop has no rule,** such as prose style or commit messages, the repo's guidance applies.
-- **Your exceptions** go in one `workflow.md` per repo, or one for all repos: keep a repo's stack tool, use your own review or prose skill. Workshop runs and your own sessions both follow it, and `workshop doctor` names the file in use.
+- **Your exceptions** go in a `workflow.md` for all repos, and one for a repo that differs: keep a repo's stack tool, use your own review or prose skill. Workshop runs and your own sessions both follow it, and `workshop doctor` names the files in use.
 
 The workshop README's [Changing how a step works](../how-to/change-a-pipeline.md#changing-how-a-step-works) has the file's locations, an example, and how your own skills relate to a repo's.
 

@@ -52,16 +52,18 @@ Every agent runs in the repo, so it sees the repo's `AGENTS.md` or `CLAUDE.md`, 
 - **How the work moves is workshop's:** the steps, branches, stacks, reviews, PRs, anything posted, replies to threads and ticket moves. A repo skill, plugin or hook that offers its own flow for these, such as a ticket-to-PR plugin, is declined.
 - **Where workshop says nothing,** such as prose style or commit messages, the repo's guidance applies.
 
-**Your workflow choices** change any of that, in one `workflow.md` beside the `prompts/` folders above: `~/.config/workshop/repos/<repo>/workflow.md`, `<repo>/.workshop/workflow.md` or `~/.config/workshop/workflow.md`. The first found applies, never a merge, so a repo's whole rule set reads in one file. Plain lines, one per area:
+**Your workflow choices** change any of that, in a `workflow.md` beside the `prompts/` folders above: `~/.config/workshop/workflow.md` for every repo, and for one repo `~/.config/workshop/repos/<repo>/workflow.md` or else `<repo>/.workshop/workflow.md`. A step reads the shared file first, then the repo's own. Each stays whole under a heading that names it, and where they clash the repo's wins. Plain lines, one per area:
 
 ```markdown
 - Stacks: use git-spice, as CLAUDE.md says.
 - Reviews: analyse with /my-pr-review. Findings still go to hunk.
-- Prose: prose-style is my user-level version, which replaces the repo's.
+- Prose: my-prose is my user-level version, which replaces the repo's.
 - Copilot threads on my own PRs: reply and resolve, as CLAUDE.md says.
 ```
 
 Workshop adds the file to every step, under its contract and above the step's own rules, so a choice can't change where the agent writes, the verdict, what it may commit and push, or that it doesn't post. Herdr-workbench's agent rules point your own sessions at the same file, so a choice is made once for both. `workshop doctor` names the file each repo uses.
+
+**Your prose skill.** Agents load `say-less:prose` for decision cards, PR text and replies. Set `prose_skill = "your-plugin:your-skill"` in the config to use another, at the top level or in one repo's table, where the repo's value wins. Where it isn't installed, the agent writes plain and says so in its report, and `workshop doctor` warns.
 
 **Your own skills.** Give them their own names and choose them in `workflow.md`. A user-level skill with the same name as a repo's replaces it in every repo ([Claude Code: skills that share a name](https://code.claude.com/docs/en/skills.md)). Use that only when a repo hook insists on a skill by name, and say so in `workflow.md`, since nothing else shows which one ran. Plugin skills are namespaced and can't be replaced this way. A hook can't be switched off on its own: a repo's hooks go with its `.claude/settings.json`, a plugin's with the plugin, which you can turn off for yourself in the repo's `.claude/settings.local.json`.
 

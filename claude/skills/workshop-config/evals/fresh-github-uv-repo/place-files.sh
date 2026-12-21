@@ -17,5 +17,7 @@ repo orders-api master "uv.lock=# lock" "pyproject.toml=[project]
 name = \"orders-api\""
 # The sandbox hides the installed plugin, so the case brings the shipped files the skill reads.
 plugin="$(dirname "${BASH_SOURCE[0]}")/../../../../../plugins/workshop"
-mkdir -p plugin
-cp -r "$plugin/pipelines" "$plugin/steps.toml" "$plugin/config.example.toml" "$plugin/README.md" plugin/
+mkdir -p plugins/workshop
+cp -r "$plugin/pipelines" "$plugin/steps.toml" "$plugin/config.example.toml" "$plugin/README.md" plugins/workshop/
+ln -s plugins/workshop plugin
+cp -r "$plugin/../../docs" docs

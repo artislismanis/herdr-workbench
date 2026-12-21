@@ -84,6 +84,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if old:
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
+            if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
+                self._cut_off_attempt(old, run)
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
             run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree

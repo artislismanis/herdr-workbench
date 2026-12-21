@@ -124,6 +124,19 @@ class Interventions:
         self._ask_file(run).unlink(missing_ok=True)
         self._let_go_of_step(run, keep)
 
+    def _cut_off_attempt(self, old: Run, run: Run) -> None:
+        """A restart stops the old step agent first, so nothing it writes can reach the new attempt, then sets the old files aside. answers.md stays, as it holds what people said."""
+        self._let_go_of_step(old, keep=False)
+        self._take_out_hidden(old)  # before the folder holding its copies moves
+        files = self.store.files(run)
+        self._ask_file(run).unlink(missing_ok=True)
+        for step in run.pipeline["steps"]:
+            report = self._report(run, step)
+            self._keep_earlier(report)
+            for suffix in (".exit", ".preflight"):
+                report.with_suffix(suffix).unlink(missing_ok=True)
+        self._keep_earlier(files / hidden.FOLDER)
+
     def _let_go_of_step(self, run: Run, keep: bool = True) -> None:
         if run.step_pane:
             self.tools.close_pane(run.step_pane)

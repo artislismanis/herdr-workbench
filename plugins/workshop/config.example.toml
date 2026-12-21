@@ -18,8 +18,9 @@
 # max_waiting = 0             # 0 is off. At this many items waiting on you, no new tickets or sweeps start
 # done_hours = 24             # how long finished work stays on Delivery and Review
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
-# max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. README: Cost
+# max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. docs/reference/cost-and-trust.md, Cost
 # budget_stop = true          # false: a notice at 100% instead of the stop. A repo's table can set it too
+# prose_skill = "say-less:prose"  # the skill the prompts tell agents to load for cards, PR text and replies. A repo's table can set it too. Doctor warns where it isn't installed
 # update_checkouts = true    # false: the tick fetches each repo but never moves its main checkout. See the how-to: Run on a schedule
 # quiet_minutes = 20          # a working agent whose pane and branch show nothing new this long is told to carry on, once
 # herdr_socket = "~/.config/herdr/herdr.sock"  # the herdr server workshop lives on: `herdr session list` prints a named session's path. Change it only with no run in progress, as the new server doesn't know their agents. Never taken from HERDR_SOCKET_PATH, and doctor warns when it differs from the shell's
@@ -70,7 +71,7 @@ source = "markdown"
 intents = "~/intents/my-notes"   # required for markdown. *.md here are queued; done ones move to done/
 
 # A repo whose work comes from several places lists `sources` instead of `source`. Each ticket's key then starts with its source's
-# prefix, such as gh:301 or md:dark-mode, so finish a repo's live runs before you switch it. README: Several sources
+# prefix, such as gh:301 or md:dark-mode, so finish a repo's live runs before you switch it. docs/reference/tickets.md, Several sources
 # [repos.my-tool]
 # path = "~/src/my-tool"
 # sweep_into = "md"           # a source's prefix. Sweeps file their proposals there; default: the first source listed. A Markdown inbox holds them in held/ until you move one up to build it
@@ -150,12 +151,12 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # Agents get your gh login unless you name a token here. Make a fine-grained one for these repos with
 # Contents read and write; Pull requests, Issues, Actions, Commit statuses and Dependabot alerts
 # read-only; nothing else. Save it in a file and chmod 600 it. Workshop's own steps keep your login.
-# README: A token that can't act as you
+# docs/reference/safety.md, A token that can't act as you
 # [github]
 # agent_token_file = "~/.config/workshop/agent-token"   # a path, never the token itself
 # Steps that only read (read_only = true), talks and single calls can hold a second token that can't write: the
 # same permissions, all read-only. Without agent_token_file, builders use your gh login and the doctor warns.
-# README: A token that can't act as you
+# docs/reference/safety.md, A token that can't act as you
 # read_only_token_file = "~/.config/workshop/read-only-token"   # a path, never the token itself
 # The Lead tab and workstream leads can hold a token of their own, in place of your gh login. So can the
 # workshop commands they run. Pick its permissions in docs/reference/safety.md.
@@ -205,7 +206,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 
 # ── Publishers ───────────────────────────────────────────────────────────────────────────────────
 # Where an approved analysis report goes besides its ticket. A place `<name>: <where>` uses the publisher of
-# that name. Off until you add one. README: Analysis tickets
+# that name. Off until you add one. docs/reference/pipelines.md, Analysis tickets
 # [[publishers]]
 # name = "wiki"
 # command = ["~/bin/post-wiki"]   # gets the report's path on stdin and the place in WORKSHOP_PLACE, and prints the link last
@@ -218,7 +219,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 
 # ── Scorers ──────────────────────────────────────────────────────────────────────────────────────
 # Grades a sample of real deliveries against a rubric, and shows the scores in workshop stats.
-# Off until you add one. It never acts on a run. README: Scorers
+# Off until you add one. It never acts on a run. docs/reference/cost-and-trust.md, Scorers
 # [[scorers]]
 # name = "standards"
 # labels = { good = 1.0, fair = 0.5, poor = 0.0 }   # at least one passes and one fails
@@ -232,7 +233,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # ── Lead agent ───────────────────────────────────────────────────────────────────────────────────
 # Answers a run's question from the Standing decisions in workflow.md before it reaches you,
 # and runs a step that stopped once more when the cause looks passing. Stops that need no
-# judgement are retried by rule first, at no cost: README, The lead agent.
+# judgement are retried by rule first, at no cost: docs/reference/lead-agent.md, The lead agent.
 # It also proposes standing decisions from your answers (workshop decisions), from the same daily_usd.
 # [lead]
 # enabled = true
@@ -266,7 +267,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # low_risk = "risk-low"       # the risk labels. A ticket's size and risk pick its profile cell
 # medium_risk = "risk-medium"
 # high_risk = "risk-high"
-# analysis = "analysis"      # a ticket that ends in a report, not a PR. README: Analysis tickets
+# analysis = "analysis"      # a ticket that ends in a report, not a PR. docs/reference/pipelines.md, Analysis tickets
 
 # ── Per-repo extras ──────────────────────────────────────────────────────────────────────────────
 # These go in a repo's own [repos.<name>] table, above its sub-tables such as .commands.
@@ -277,7 +278,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # environments = { main = "prod", dev = "preprod" }
 #                             # replaces the default: main and master are prod, dev and preprod are preprod
 # max_usd = 30                # default: the top-level max_usd, else the budget of the ticket's profile cell. This repo's budget per run, and 0 turns it off
-# quarantine_after = 3        # failed runs of a ticket in a row before it's labelled <label>-quarantined and won't start. 0 is off. README: A ticket that keeps failing
+# quarantine_after = 3        # failed runs of a ticket in a row before it's labelled <label>-quarantined and won't start. 0 is off. docs/how-to/send-work-back.md, A ticket that keeps failing
 # max_open_prs = 0            # 0 is off. At this many delivery PRs open and unmerged, the timer starts no new ticket here
 # qa_minutes = 90             # default: the qa step's minutes, else 45. Past it qa is stopped and runs once more,
 #                             # then the run waits for you. A qa that changed files waits at once
@@ -287,9 +288,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
 # decisions = true            # default: false. Design talks propose a glossary and ADRs, committed in the PR and read by
-#                             # tasks and ai-review. Not workflow.md's standing decisions. README: Glossary and ADRs
+#                             # tasks and ai-review. Not workflow.md's standing decisions. docs/reference/glossary-and-adrs.md, Glossary and ADRs
 # watch = true                # default: off. Each tick fixes conflicts and failing CI on PRs workshop delivered,
-#                             # and starts a reply to new comments. It runs base's code on your machine. Needs the tick timer on. README: Keeping a PR green
+#                             # and starts a reply to new comments. It runs base's code on your machine. Needs the tick timer on. docs/how-to/review-a-pr.md, Keeping a PR green
 # watch_days = 7              # how long each PR is watched
 # bots = ["copilot-pull-request-reviewer"]
 #                             # default: none. Bots whose PR comments count for a reply, as those of people with write access do
@@ -300,8 +301,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # on top of the blocker's open PR, up to five layers deep
 # auto_approve = ["ticket"]   # default: none. Sources whose S-low drafts workshop marks ready, once eligible, when the
 #                             # shadow verdict passes: ticket, or a sweep such as deps, docs or backlog. It never merges.
-#                             # README: Auto-approve eligibility
-# pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size and risk pick, or its profile-floor line raises. Set it to skip the table, or "gated", for your approval after planning. README: Your own pipelines
+#                             # docs/reference/cost-and-trust.md, Auto-approve eligibility
+# pipeline = "ticket"         # default: none, and a ticket runs the profile cell its size and risk pick, or its profile-floor line raises. Set it to skip the table, or "gated", for your approval after planning. docs/how-to/change-a-pipeline.md, Your own pipelines and step files
 # review_pipeline = "review"  # AI review of someone's PR
 # reply_pipeline = "reply"    # answering comments on your own PR
 # ci_pipeline = "fix-ci"      # fixing your PR's failing CI
@@ -312,7 +313,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # [repos.my-app.review]       # this repo's own [review] settings, same keys as above
 # claim = "github-reviewer"
 #
-# [repos.my-app.profiles.S-low]   # replaces a whole cell of the profile table: S, M or L, then -low, -medium or -high. README: Pipelines
+# [repos.my-app.profiles.S-low]   # replaces a whole cell of the profile table: S, M or L, then -low, -medium or -high. docs/reference/pipelines.md, Pipelines
 # rounds = 1                      # times qa, proof, ai-review or a failing CI can send the work back to implement
 # max_usd = 5                     # the run's budget, which a max_usd above beats
 # step.implement = { model = "sonnet", effort = "medium", advisor = "" }
