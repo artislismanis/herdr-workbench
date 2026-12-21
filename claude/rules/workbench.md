@@ -11,10 +11,10 @@
 
 ## Worktrees
 
-- One task, one worktree: `wt switch -c <branch>` from the main checkout. It opens at `~/.herdr/worktrees/<repo>/<branch>` with dependencies installed and `.env` copied, so don't set it up by hand.
-- To work on or review an existing PR, open its own branch: `wt switch pr:<N>`. Never `-c` a branch for a PR: it starts from the default branch, and `gh` can't find the PR from it.
+- One task, one worktree: `~/.config/herdr/bin/wt-open <branch>` from the main checkout, never a bare `wt switch`. It runs `wt switch -c` and files the worktree under its repo in the herdr sidebar. It opens at `~/.herdr/worktrees/<repo>/<branch>` with dependencies installed and `.env` copied, so don't set it up by hand.
+- To work on or review an existing PR, open its own branch: `wt-open pr:<N>`. Never `wt-open <branch>` for a PR: it starts from the default branch, and `gh` can't find the PR from it.
 - Leave the main checkout on the default branch and never commit there.
-- When the branch is merged, run `wt rm` from its worktree.
+- When the branch is merged, run `wt-open --rm <branch>`. A bare `wt rm` leaves its sidebar entry open.
 
 ## Running commands
 
@@ -80,7 +80,7 @@ Strong guidelines, not hard limits. When you go over, say so and why.
 GitHub's native stacked PRs, through `gh stack`, unless my workflow choices name another stack tool; then follow that tool's own guidance instead of this section. Its `gh-stack` skill has the commands and the non-interactive flags; follow it. On top of it:
 
 - A stack is dependent PRs, each on the one below. Aim for 3, never deeper than 5. Needing more means the work needs re-planning, not another layer.
-- Plan the layers before writing code, and start the stack at the beginning: `wt switch -c <first-branch>`, then `gh stack init <first-branch>` to adopt it. Add each next layer with `gh stack add <branch>`.
+- Plan the layers before writing code, and start the stack at the beginning: `wt-open <first-branch>`, then `gh stack init <first-branch>` to adopt it. Add each next layer with `gh stack add <branch>`.
 - Everything that shapes the stack goes through `gh stack`: creating, moving between, rebasing, reordering, pushing and syncing stack branches, and opening or updating their PRs. Plain git or gh leaves GitHub's record of the stack wrong. If `gh stack` has no command for what you need, stop and ask.
 - Work inside one layer is ordinary: `git add`, `git commit`, `git diff`, `git status`, and `gh` for viewing PRs, checks and review comments. After committing to a layer with others above it, run `gh stack rebase --upstack`.
 - Drafts and merges follow the PR rule above: `gh stack submit --auto` opens drafts, `gh stack submit --auto --open` marks them ready when I ask, and `gh stack merge <target> --yes` merges when I ask. `gh pr merge` can't merge a stack.
