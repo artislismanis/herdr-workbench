@@ -633,7 +633,7 @@ class Steps:
         if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
             method += f"\n\n{contract_text('visible.md').strip()}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
-        text = method + (contract_text(extra) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
+        text = method + (contract_text(extra, run.repo) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             text += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
         if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
