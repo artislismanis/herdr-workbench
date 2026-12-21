@@ -607,6 +607,14 @@ class StackLayers(unittest.TestCase):
         self.assertEqual(found, {"url": "https://github.com/o/r/pull/2", "branch": "layer1", "behind": 2})
         self.assertEqual(self.below(3, behind={"sha1": 1, "sha2": 2})[0]["url"], "https://github.com/o/r/pull/1")
 
+    def test_a_pr_in_an_open_stack_is_in_one_whichever_its_layer(self):
+        from workshop.tools import Tools
+        for position, stacked in ((1, True), (3, True), (None, False)):
+            with self.subTest(position=position):
+                stacks = [{"number": 7, "open": True, "pull_requests": [{"number": 3, "state": "open"}]}] if position else []
+                with mock.patch("workshop.tools.run_json", return_value=[stacks]):
+                    self.assertIs(Tools.__new__(Tools).in_stack(self.URL), stacked)
+
     def test_a_merged_layer_is_skipped(self):
         found, asked = self.below(3, behind={"sha1": 5, "sha2": 1}, merged=(1,))
         self.assertEqual(found, {"url": "https://github.com/o/r/pull/2", "branch": "main", "behind": 1})

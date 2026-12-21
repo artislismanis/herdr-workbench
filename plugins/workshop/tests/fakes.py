@@ -466,6 +466,13 @@ class FakeTools:
     def stale_below(self, url):
         return None
 
+    stacked = False  # whether GitHub lists the PR in an open stack, or the error its read raises
+
+    def in_stack(self, url):
+        if isinstance(self.stacked, Exception):
+            raise self.stacked
+        return self.stacked
+
     def update_branch(self, url, expected):
         self.updated = [*getattr(self, "updated", []), (url, expected)]
 

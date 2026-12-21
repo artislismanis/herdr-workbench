@@ -478,6 +478,7 @@ class Planning:
         if not run.worktree:
             if run.on_a_pr:
                 path, run.branch = self._pr_checkout(run)
+                self._checked_out(run, path)
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
                 path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)

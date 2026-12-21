@@ -731,11 +731,12 @@ class FixingConflicts(OnAPr):
         self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("fix", self.URL)])
 
     def test_with_fix_in_act_these_conflict_fixes_still_wait_for_your_go(self):
-        for why, acts in (("config", {"fix"}), ("stacked", {"fix"}), ("no fix", {"merge", "resume"})):
+        for why, acts in (("config", {"fix"}), ("stacked", {"fix"}), ("stacked on GitHub", {"fix"}), ("stack unread", {"fix"}), ("no fix", {"merge", "resume"})):
             with self.subTest(why=why):
                 self.setUp()
                 if why == "stacked":
                     self.engine.start("r", "DE-8", self.root, "main", load("fix-ci"), self.source, pr=self.URL, below="DE-6")
+                self.tools.stacked = {"stacked on GitHub": True, "stack unread": ToolError("gh: HTTP 502")}.get(why, False)
                 run = self.fixed_alone(acts, config=why == "config")
                 self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
                 self.assertNotIn("lead_acted", [e["type"] for e in self.engine.store.history()])

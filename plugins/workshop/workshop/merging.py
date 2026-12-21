@@ -390,16 +390,13 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         fixer = engine.store.load(repo_of(cfg, url)[0], pending["fixing"])
         if fixer.landed or fixer.status == "done":
             give_up(engine, cfg, url, pending, f"{fixer.key} ended with no fix that passed its checks.")
+        elif head not in (pending["from"], fixer.pushed) and not updated:
+            pushed_over(engine, cfg, url, pending, head)
     elif head == pending["from"] and not pending.get("ready"):
         if waited >= CI_SETTLE:
             give_up(engine, cfg, url, pending, f"GitHub didn't bring its branch up to date with {pending['branch']}.")
     elif head != pending["from"] and not updated:
-        drop(engine, url)
-        engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"Someone pushed to it while it waited for its checks: {url}")
-        if listed:
-            tell_run(engine, cfg, url, listed)  # which refuses the new head, and asks again
-        else:
-            log_refusal(engine, repo_of(cfg, url)[0], tools.HeadMoved(url, pending["approved"], head))
+        pushed_over(engine, cfg, url, pending, head)
     elif ci_state(checks) == "failed":
         red = ", ".join(c["name"] for c in checks if c["state"] in FAILED_CHECKS)
         when = "after workshop's conflict fix" if pending.get("fixed") else "after it was marked ready" if pending.get("ready") else f"once it was up to date with {pending['branch']}"
@@ -412,6 +409,15 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         tell_run(engine, cfg, url, listed)
     elif not isinstance(merge(engine, cfg, url, head), Updating) and pending.get("fixed"):
         engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "lead_acted", act="merge", pr=url)
+
+
+def pushed_over(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], head: str) -> None:
+    drop(engine, url)
+    engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"Someone pushed to it while it waited for its checks: {url}")
+    if pending["run"]:
+        tell_run(engine, cfg, url, pending["run"])  # which refuses the new head, and asks again
+    else:
+        log_refusal(engine, repo_of(cfg, url)[0], tools.HeadMoved(url, pending["approved"], head))
 
 
 def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str, fixing: str) -> str:

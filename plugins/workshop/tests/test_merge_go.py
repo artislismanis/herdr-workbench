@@ -84,10 +84,12 @@ class GoEnds(Case):
                 self.engine.start("repo", key, self.root, "main", load("fix-ci"), self.source, pr=URL, **flags)
                 self.ended(f"{key} has a new run on it")
 
-    def fixing(self):
-        """`merge` in `[lead] act`, your go on the PR, and workshop's conflict fix on it, waiting for "Push it"."""
+    def fixing(self, seen=""):
+        """`merge` in `[lead] act`, your go on the PR at seen, and workshop's conflict fix on it, waiting for "Push it". By default you saw the commit the fix starts from."""
         self.engine.acts = frozenset({"merge"})
         self.go(self.delivered())
+        seen = seen or self.tools.head(self.root)
+        self.engine.store.write(MERGING, {URL: self.engine.store.read(MERGING)[URL] | {"approved": seen, "from": seen}})
         self.tools.pr, self.tools.behind = {"isDraft": False}, 1
         run = self.engine.start("repo", "conflict-9", self.root, "main", load("fix-conflict"), self.source, pr=URL, fixing=True, resolving=True)
         (self.engine.store.files(run) / "fix-conflict.md").write_text("Merged.\n\nVERDICT: FIXED\n")
@@ -108,6 +110,10 @@ class GoEnds(Case):
         self.assertEqual(self.engine.advance(run).status, "done")
         head = self.tools.head(self.root)
         self.assertEqual({k: self.finish()[k] for k in ("from", "fixed", "ready")}, {"from": head, "fixed": head, "ready": True})
+
+    def test_with_merge_in_act_a_fix_that_starts_past_the_commit_you_saw_ends_the_go(self):
+        self.fixing(seen="a1")
+        self.ended("conflict-9 started from a commit you didn't see")
 
     def test_with_merge_in_act_a_dropped_conflict_fix_ends_the_go(self):
         self.engine.drop(self.fixing())

@@ -213,6 +213,12 @@ class Keeping:
         if entry := self.store.read(MERGING).get(run.pr):
             self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"fixing": run.key, "fixed": ""}})
 
+    def _checked_out(self, run: Run, work: Path) -> None:
+        """Your go waits for this fix only where the fix starts from the commit you saw. Later pushes stop the fix at its push."""
+        entry = self.store.read(MERGING).get(run.pr)
+        if entry and entry.get("fixing") == run.key and self.tools.head(work) != entry["from"]:
+            self._lose_go(run, "started from a commit you didn't see")
+
     def _fixed(self, run: Run, head: str) -> None:
         """The go that waited for this fix moves to the head it pushed, once that head passed its checks. The tick merges it from there."""
         entry = self.store.read(MERGING).get(run.pr)
@@ -220,9 +226,16 @@ class Keeping:
             self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"from": head, "fixed": head, "ready": True, "since": run.started_at}})
 
     def _stacked(self, run: Run) -> bool:
-        """Whether the PR is a layer of a stack: a run on it sits on another, or another sits on it."""
+        """Whether the PR is a layer of a stack: a run on it sits on another, another sits on it, or GitHub lists it in a stack. A failed read counts as a stack."""
         keys = {r.key for r in self.store.all() if r.pr == run.pr}
-        return any(r.repo == run.repo and (r.key in keys and r.below or r.below in keys) for r in self.store.all())
+        if any(r.repo == run.repo and (r.key in keys and r.below or r.below in keys) for r in self.store.all()):
+            return True
+        try:
+            return self.tools.in_stack(run.pr)
+        except Offline:
+            raise
+        except STOPS:
+            return True
 
     def _workshops_update(self, url: str, head: str, reached: Callable[[str], bool]) -> bool:
         """Whether only workshop's own updates sit between head and a commit reached accepts: each commit between has as parents exactly the head workshop updated and the base it merged in."""

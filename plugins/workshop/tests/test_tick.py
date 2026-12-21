@@ -116,6 +116,29 @@ class FinishMerges(unittest.TestCase):
         self.tools.merge.assert_called_once_with(self.URL, True, "fix1")
         self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("merge", self.URL)])
 
+    def waits_on_the_fix(self, head, pushed=""):
+        """Your go waits on conflict-9, which pushed pushed, while the PR's head is head."""
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"fixing": "conflict-9", "fixed": ""}})
+        fixer = mock.Mock(key="conflict-9", landed="", status="running", pushed=pushed)
+        self.head = head
+        with mock.patch.object(self.engine.store, "load", return_value=fixer):
+            return self.finish()
+
+    def test_a_push_while_your_go_waits_on_the_fix_ends_it(self):
+        self.tools.parents.return_value = ["approved1"]
+        self.assertEqual(self.waits_on_the_fix("strangerX"), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("Someone pushed to it", self.tools.notify.call_args.args[1])
+        self.assertEqual(self.logged(), ["merge_refused"])
+
+    def test_the_fix_pushing_while_your_go_waits_on_it_keeps_it(self):
+        for head, pushed in (("approved1", ""), ("fixB", "fixB")):
+            with self.subTest(head=head):
+                self.setUp()
+                self.assertEqual(self.waits_on_the_fix(head, pushed)[self.URL]["fixing"], "conflict-9")
+                self.tools.notify.assert_not_called()
+
     def conflicting_go(self, acts, how):
         """`M` on a PR that conflicts, which GitHub reports, or which the update finds."""
         self.engine.store.write(MERGING, {})
