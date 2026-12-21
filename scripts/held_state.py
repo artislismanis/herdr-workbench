@@ -180,9 +180,9 @@ def holds_old(value: Any) -> bool:
     return value in OLD_KEYS
 
 
-def leftovers(root: Path, done: set[Path]) -> list[Path]:
-    """Other files in the state folder that hold an old key or value, for a person to look at."""
-    found = []
+def leftovers(root: Path, done: set[Path]) -> tuple[list[Path], list[Path]]:
+    """Other files in the state folder that hold an old key or value, then those it can't read, for a person to look at."""
+    found, unread = [], []
     for path in sorted(root.rglob("*")):
         if path in done or not path.is_file() or path.suffix not in (".json", ".jsonl") or any(part.name.startswith("held-backup-") for part in path.parents):
             continue
@@ -191,8 +191,8 @@ def leftovers(root: Path, done: set[Path]) -> list[Path]:
             if any(holds_old(json.loads(line)) for line in lines if line.strip()):
                 found.append(path)
         except (OSError, ValueError):
-            continue
-    return found
+            unread.append(path)
+    return found, unread
 
 
 def main(argv: list[str]) -> int:
@@ -239,8 +239,11 @@ def main(argv: list[str]) -> int:
         if new != found:
             writes[snoozed] = json.dumps(new, indent=2)
             print(f"snoozed.json: {sum(new[k] != found[k] for k in found)} snoozes take state, step, reason and detail")
-    for path in leftovers(root, set(writes)):
+    old, unread = leftovers(root, set(writes))
+    for path in old:
         print(f"Look at {path.relative_to(root)}: it holds status, parked or your_turn, which workshop no longer reads.")
+    for path in unread:
+        print(f"Look at {path.relative_to(root)}: this script can't read it, so it may hold an old key.")
     print("Config: nothing to change in ~/.config/workshop.")
     if not writes:
         print("Nothing to rewrite.")
