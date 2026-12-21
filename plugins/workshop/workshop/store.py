@@ -253,10 +253,10 @@ def run_fields(run: Run) -> dict[str, Any]:
 
 
 def run_from(text: str) -> Run:
-    """Run files outlive the code that wrote them, so a field that's gone is ignored. One with no `state` is refused, as the default would set a stopped run going."""
+    """Run files outlive the code that wrote them, so a field that's gone is ignored. A file with no `state` is refused. The default would set a stopped run going."""
     known, saved = {f.name for f in fields(Run)}, json.loads(text)
     if "state" not in saved:
-        raise ToolError(f"The run file of {saved.get('repo')}/{saved.get('key')} is in an old format with no `state`, so nothing was done. Run python3 {HELD_STATE}, then again with --apply.")
+        raise ToolError(f"The run file of {saved.get('repo')}/{saved.get('key')} is in an old format with no `state`, so nothing was done. Stop workshop, run python3 {HELD_STATE}, then run it again with --apply.")
     return Run(**{name: value for name, value in saved.items() if name in known})
 
 

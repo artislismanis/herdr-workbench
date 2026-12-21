@@ -11,7 +11,12 @@ Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`,
 
 A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR description and `ticket` posts it as a ticket comment.
 
-The state of a run is in `<repo>--<key>.json`, beside that folder. Workshop refuses a run file with no `state`, which an older version wrote. The timer, the board and each command that reads runs then stop with the name of that run. Run `python3 scripts/held_state.py` to see what it would change, then again with `--apply`.
+The state of a run is in `<repo>--<key>.json`, beside that folder. An older version of workshop wrote these files with no `state`. Workshop refuses such a file and does nothing, and the error gives the run. To rewrite the files:
+
+1. Stop the timer, the board and every running agent.
+2. Run `python3 scripts/held_state.py` and read what it would change.
+3. Run it again with `--apply`.
+4. For an open live check, do both again with `XDG_STATE_HOME=~/.local/state/workshop/live-checks/<repo>--<key>/state`.
 
 ## Temp files
 
