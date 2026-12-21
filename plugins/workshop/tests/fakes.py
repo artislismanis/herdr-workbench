@@ -156,7 +156,7 @@ class FakeTools:
         self.commands, self.stopped, self.limits = [], [], []
         self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked, self.edited_under = [], [], [], [], False, [], []
         self.dead = set()  # pids of commands that were killed
-        self.touched_files, self.touched_between, self.ignored_paths = [], (), []
+        self.touched_files, self.touched_between, self.held = [], (), {}  # held: name -> what HEAD holds there
         self.edited_files = []
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
@@ -355,8 +355,22 @@ class FakeTools:
     def in_the_way(self, work, head, base):
         return list(self.blocked)
 
-    def ignored(self, work, paths):
-        return [path for path in paths if path in self.ignored_paths]
+    def committed(self, work, folder, paths):
+        held = {name: self.held[name] for name in paths if name in self.held}
+        same = [name for name, text in held.items() if (folder / name).read_text(encoding="utf-8") == text and (work / name).is_file() and (work / name).read_text(encoding="utf-8") == text]
+        return same, [name for name, text in held.items() if (folder / name).read_text(encoding="utf-8") != text]
+
+    def unlay(self, work, folder, names):
+        left = []
+        for name in names:
+            path = work / name
+            if path.is_file() and path.read_text(encoding="utf-8") not in {dict(self.held).get(name), (folder / name).read_text(encoding="utf-8")}:
+                left.append(name)
+            elif name in self.held:
+                (work / name).write_text(self.held[name], encoding="utf-8")
+            else:
+                (work / name).unlink(missing_ok=True)
+        return left
 
     def lay_tree(self, work, before, after):
         if self.lay_fails:

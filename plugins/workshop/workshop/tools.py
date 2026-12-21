@@ -1446,9 +1446,42 @@ class Tools:
                 found.update(at for file in inside if (at := file.relative_to(work).as_posix()) not in held)
         return sorted(found)
 
-    def ignored(self, work: Path, paths: list[str]) -> list[str]:
-        """Which of these files git ignores, so they're never committed."""
-        return _names(work, "ls-files", "-o", "-i", "--exclude-standard", "--", *(f":(literal){path}" for path in paths))
+    def committed(self, work: Path, folder: Path, paths: list[str]) -> tuple[list[str], list[str]]:
+        """Of these paths, the ones HEAD holds, as two lists: those the file in the folder matches byte for byte and the disk has untouched, and those it differs from."""
+        held = {}
+        for entry in _names(work, "ls-tree", "-r", "HEAD"):
+            facts, _, path = entry.partition("\t")
+            held[path] = facts.split()[2]
+        same, differs = [], []
+        for name in (name for name in paths if name in held):
+            if held[name] != run("git", "hash-object", "--no-filters", str(folder / name), cwd=work).strip():
+                differs.append(name)
+            elif (path := work / name).is_file() and not path.is_symlink() and run("git", "hash-object", "--no-filters", str(path), cwd=work).strip() == held[name]:
+                same.append(name)
+        return same, differs
+
+    def unlay(self, work: Path, folder: Path, names: list[str]) -> list[str]:
+        """Takes out the copies laid at these paths: a file HEAD holds goes back as committed, any other goes. Returns the paths it left, as the disk holds a folder there, or neither HEAD's file nor the copy, and an agent's work would be lost."""
+        held = {}
+        for entry in _names(work, "ls-tree", "-r", "HEAD"):
+            facts, _, path = entry.partition("\t")
+            held[path] = facts.split()[2]
+
+        def blob(path: Path) -> str:
+            return run("git", "hash-object", "--no-filters", str(path), cwd=work).strip()
+
+        left = []
+        for name in names:
+            path = work / name
+            if path.is_dir() and not path.is_symlink():
+                left.append(name)
+            elif path.is_file() and not path.is_symlink() and blob(path) not in {held.get(name), blob(folder / name)}:
+                left.append(name)
+            elif name in held:
+                run("git", "checkout", "HEAD", "--", f":(literal){name}", cwd=work)
+            else:
+                path.unlink(missing_ok=True)
+        return left
 
     def lay_tree(self, work: Path, before: str, after: str) -> None:
         """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""

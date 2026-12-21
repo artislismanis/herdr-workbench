@@ -408,6 +408,14 @@ class PreparingBySize(Sized):
         cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "prepare-draft"}}}, "r/7", "M")
         self.assertEqual([s["id"] for s in self.engine.start.call_args.args[4]["steps"]], ["draft-plan", "queue"])
 
+    def test_a_repo_opts_large_and_high_risk_medium_tickets_into_a_staged_prepare(self):
+        staged = {"repos": {"r": {"path": "/x", "prepare_pipeline": "prepare-staged"}}}
+        for size, risk, labels, stage in (("L", "", [], ["outline", "join"]), ("M", "high", [], ["outline", "join"]), ("M", "low", [], ["grill-plan"]), ("", "", ["designed", "size-l"], ["queue"]), ("", "", ["designed", "size-m"], ["queue"])):
+            with self.subTest(size=size, risk=risk, labels=labels), contextlib.redirect_stdout(io.StringIO()):
+                self.inner.labels.return_value = labels
+                cli.begin_prepare(self.engine, staged, "r/7", size, risk)
+                self.assertEqual(self.started(), stage)
+
     def test_a_repo_can_name_its_own_medium_pipeline(self):
         with cli_patch("load", return_value=load("prepare-medium")) as loaded:
             cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "mine"}}}, "r/7", "M")
