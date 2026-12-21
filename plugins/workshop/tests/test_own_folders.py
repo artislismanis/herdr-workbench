@@ -93,7 +93,7 @@ class Rules(Folders):
         self.assert_allowed(deny, "echo x > config.toml", "sed -i s/a/b/ config.toml", "rm events.jsonl", "grep -rn reset-auto .")
         for path in (self.config / "config.toml", self.state / "events.jsonl", run / "brief.md"):
             self.assert_allowed(deny, f"cat {path}", f"tail -n 5 {path}", f"grep -n x {path}", f"sed -n 1p {path}", f"cp {path} /tmp/x", f"cat {path} > /tmp/x", f"cat {path} 2>/dev/null")
-        self.assert_allowed(deny, f"workshop follow-up 5 {run}/follow-up.md", f"workshop answer r/5 'see {run}/tasks.md'", f"workshop retry r/5 'read {run}/ask.md'")
+        self.assert_allowed(deny, f"workshop follow-up 5 {run}/follow-up.md", f"workshop status --json > {run}/status.json", f"workshop explain r/5 'see {run}/tasks.md'")
 
     def test_no_wording_resets_a_source(self):
         self.assert_refused(self.deny(), *(f"{before}workshop reset-auto r ticket{after}" for before, after in (

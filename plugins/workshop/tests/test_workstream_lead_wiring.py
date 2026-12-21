@@ -29,7 +29,7 @@ class Start(unittest.TestCase):
             (talks / "a.jsonl").write_text("{}")  # an earlier talk, which this start must not continue
             with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[SPACES, made]), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.Path.home", return_value=Path(folder)):
                 pane = Tools().open_workstream_lead(home, "The briefing.", [], [], "Lead repo--DE-1")
-                expected = agent_settings(home, [])["permissions"]["deny"]
+                expected = agent_settings(home, [], acting=False)["permissions"]["deny"]
             kept = json.loads((home / ".claude" / "settings.local.json").read_text())
             typed = shlex.split(called.call_args.args[4])
             self.assertEqual((home / "CLAUDE.md").read_text(), "The briefing.")

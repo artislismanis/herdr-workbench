@@ -21,7 +21,7 @@ from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
+from workshop.tools import ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
 
 
 def setUpModule():
@@ -419,7 +419,7 @@ class AgentSettings(unittest.TestCase):
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
         # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto, so only theirs do.
-        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)"}
+        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)", *(r for r in acting_rules() if r.startswith(("Bash(*=* *", "Bash(*/")))}
         self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
@@ -467,7 +467,7 @@ class AgentSettings(unittest.TestCase):
             Tools().talk("p1", Path(files), "hello")
             argv = shlex.split(called.call_args.args[-1])
             self.assertEqual(argv[:2], ["claude", "hello"])
-            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings())
+            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings(acting=False))
 
     def one_call(self, tools):
         done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")

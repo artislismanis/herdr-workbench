@@ -17,14 +17,14 @@ import time
 import tomllib
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
 from . import cost, hidden, leaks, prs, system, transcripts, workstreams
-from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
+from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 from .store import stamp
@@ -97,6 +97,8 @@ DENY = (
 )
 # Outside DENY, as an earlier agent's file is recognised by holding all of that. The Lead tab alone is spared them.
 ISSUE_WRITES = tuple(f"Bash(gh issue {verb} *)" for verb in ("create", "new", "edit"))
+# Each wording that runs `workshop`, anchored at its start so a grep or a commit message that names a command still runs. A compound command is matched part by part.
+WORKSHOP_WRAPS = ("", "uv run *", "uvx *", "pipx run *", "env *", "*=* *", "python* -m ", "*/", *(f"{shell} *" for shell in SHELLS))
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 LOCAL_SETTINGS = ".claude/settings.local.json"
 SHARED_SETTINGS = ".claude/settings.json"
@@ -375,8 +377,13 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
     ]))
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True) -> dict[str, Any]:
-    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false."""
+def acting_rules(grant: Iterable[str] = ()) -> list[str]:
+    """The deny rules on the commands that act for the person, less those of the commands in `grant`."""
+    return [f"Bash({wrap}workshop {name}{tail})" for name, tail in ACTING.items() if name not in grant for wrap in WORKSHOP_WRAPS]
+
+
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, acting: bool = True, grant: Iterable[str] = ()) -> dict[str, Any]:
+    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false, and a command that acts for the person unless `acting` is, or its step names it in `grant`."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert is yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = ["Bash(*workshop reset-auto*)"]  # whatever runs it: uv run, env, a path or a shell
@@ -387,7 +394,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *own_folder_rules(work)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *own_folder_rules(work)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -396,6 +403,7 @@ class Launch(NamedTuple):
 
     args: list[str]
     settings: dict[str, Any]
+    grant: tuple[str, ...] = ()  # acting commands its step lets the agent run
 
     def handed_over(self) -> "Launch":
         """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch, and its telemetry counts as self-review."""
@@ -430,7 +438,7 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
         settings["env"][system.MARK] = mark
     if tags:
         settings["env"][OTEL_TAGS] = otel_tags(tags)
-    return Launch(args, settings)
+    return Launch(args, settings, tuple(step.get("workshop_commands", ())))
 
 
 def worktree_edit(work: Path) -> str:
@@ -501,7 +509,10 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
         kept = [rule for rule in kept if rule != "mcp__*"]
     # An earlier read-only step's, which would lock a builder out of the code, and another's on hidden tests, which would lock out their writer.
     kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
-    rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
+    # A grant is this step's alone, so a rule it lifts is dropped from what an earlier file held. The next step, with none, puts it back.
+    lifted = launch.grant if launch else ()
+    kept = [rule for rule in kept if rule not in acting_rules() or rule in acting_rules(lifted)]
+    rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, grant=lifted)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook)
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
@@ -771,7 +782,7 @@ class Tools:
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = agent_settings(home, servers, issues=issues)
+        settings = agent_settings(home, servers, issues=issues, acting=False)
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
@@ -1221,7 +1232,7 @@ class Tools:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
-        settings = with_launch(agent_settings(work, servers, base) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
+        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else ()) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
@@ -1326,7 +1337,7 @@ class Tools:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.flag_env(True)))}")
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(acting=False), self.flag_env(True)))}")
 
     def prompt(self, name: str, text: str) -> None:
         # Waits only until the agent has started, so "idle" afterwards means it finished.

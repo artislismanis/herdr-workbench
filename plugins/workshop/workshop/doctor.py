@@ -197,7 +197,7 @@ def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "", local
 
 def unguarded(work: Path, pane: str, since: float, base: str, env: dict[str, str] | None = None, launch: Launch | None = None, other: str = "") -> str:
     """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
-    wanted = set(agent_settings(work, base=base)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
+    wanted = set(agent_settings(work, base=base, grant=launch.grant if launch else ())["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
     kept = json.loads(Tools().local_settings(work) or "{}")
     for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
         if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):
