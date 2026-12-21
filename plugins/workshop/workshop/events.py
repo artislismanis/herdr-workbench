@@ -47,7 +47,7 @@ EVENTS = {
     "board_ask": Event(
         "2026-12-21",
         "What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words.",
-        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, or `answered` for each card you answered")},
+        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered")},
         {
             "waited": Field("on `answered`, the seconds from the run's stop to the answer, null where no stop was logged"),
             "took": Field("on `answered`, the seconds from the card opening to the answer"),

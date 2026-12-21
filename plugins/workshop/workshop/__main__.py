@@ -18,7 +18,7 @@ from typing import Any
 from . import answers, autoapprove, causes, digest, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
-from .boardview import Work, full_pile, heading, waiting
+from .boardview import DONE_HOURS, Standing, Work, heading
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine_base import DATA_WAIT, DROPPED
@@ -178,9 +178,10 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         print(f"skipped  {ticket} {reason}")
 
 
-def show_needs_you(engine: Engine, as_json: bool = False) -> None:
-    """The runs the board lists under Needs you: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. Then each go on a merge that ended without you asking."""
-    runs = [run for run in engine.store.all() if heading(run) == "Needs you" and not run.landed]
+def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> None:
+    """The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
+    standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
+    runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
     dropped = engine.store.read(DROPPED)
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
@@ -318,7 +319,7 @@ def main(argv: list[str]) -> int:
             case "status":
                 show_status(engine, cfg, as_json)
             case "needs-you":
-                show_needs_you(engine, as_json)
+                show_needs_you(engine, cfg, as_json)
             case "explain":
                 run = engine.store.find(argv[1])
                 print(json.dumps(engine.facts(run), indent=2) if as_json else engine.explain(run))
