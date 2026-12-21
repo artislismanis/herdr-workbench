@@ -111,7 +111,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             raise
         engine.wait(READY_POLL)
         return merge(engine, cfg, url, head, run, tries - 1)
-    basewatch.record(engine, repo, url, target, gap.get("files"))
+    basewatch.record(engine, repo, url, target, gap.get("files") if target == gap["branch"] else None)  # a stack lands files this never read
     mark_merged(engine.store, repo, engine.clock())
     if held and not held["run"]:  # a listed PR's stays, so the tick still tells its run
         drop(engine, url)

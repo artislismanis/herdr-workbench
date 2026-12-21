@@ -156,15 +156,19 @@ class Stop(Base):
         self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
 
-    def test_a_waiting_merge_ends_on_a_red_base_and_says_why(self):
-        self.files[TWO] = ["a.py"]
+    def test_a_waiting_merge_ends_on_a_red_base_and_tells_its_run_why(self):
         self.merge(ONE)
-        self.engine.store.write(MERGING, {TWO: {"approved": "head2", "from": "head2", "base": "base", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 0, "run": "", "ready": True}})
+        folder = self.engine.store.root
+        (folder / "merges.md").write_text(TWO, encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({TWO: "head2"}), encoding="utf-8")
+        self.engine.store.write(MERGING, {TWO: {"approved": "head2", "from": "head2", "base": "base", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 0, "run": "r/DE-1", "ready": True}})
         self.ci["merge1"] = check("FAILURE")
-        with cli_patch("repo_of", return_value=("r", "2")):
+        run = mock.Mock(key="DE-1", repo="r", independent=False, landed="")
+        with cli_patch("repo_of", return_value=("r", "2")), mock.patch.object(self.engine.store, "files", return_value=folder), mock.patch.object(self.engine.store, "find", return_value=run):
             finish_merges(self.engine, CFG)
         self.assertEqual(self.merged, [ONE])
         self.assertIn("red after", self.engine.store.read("dropped-merges.json")[TWO]["why"])
+        self.assertIn("red after", self.engine.answer.call_args.args[1])
 
     def test_a_failed_read_loses_no_notice_and_a_commit_that_skipped_the_check_lifts_nothing(self):
         self.merge(ONE)
@@ -222,10 +226,10 @@ class Stop(Base):
             finish_merges(self.engine, CFG)
         self.engine.tools.notify.assert_called_once()
         found = self.standing().waiting()
-        self.assertEqual([(w.ref, w.name, w.label) for w in found], [(("#pr", ONE), "#1", "fix")])
+        self.assertEqual([(w.ref, w.name, w.label) for w in found], [(("#pr", ONE), "r#1", "fix")])
         said = []
         remind(self.engine.store, found, 1_790_000_000.0, lambda title, body: said.append(body), work={day: (0, 24) for day in DAYS})
-        self.assertEqual(said, ["#1 fix"])
+        self.assertEqual(said, ["r#1 fix"])
 
     def test_two_waiting_merges_both_merge_in_one_tick(self):
         entry = {"base": "base", "branch": "main", "checks": ["ci"], "since": self.now - CI_SETTLE, "rounds": 0, "run": "", "ready": True}
@@ -246,15 +250,20 @@ class Stop(Base):
 
 
 class Board(BoardCase):
-    def test_a_red_merge_with_no_run_and_no_listed_pr_has_a_row_and_a_detail(self):
+    def test_a_red_merge_with_no_run_has_a_row_and_a_detail_listed_pr_or_not(self):
         self.store.write(BASES, {ONE: {"repo": "r", "slug": "o/r", "branch": "main", "commit": "c", "files": [], "at": self.now, "red": ["ci"], "red_at": self.now, "done": True}})
-        self.put(prs=[pr(ONE, mine=True, **MERGED)])
-        self.board.reload()
-        self.assertIn("main is red: ci failed", self.screen(OPERATE))
-        self.assertEqual([w.ref for w in self.board.waiting()], [("#pr", ONE)])
-        self.board.press(ord("j"), WIDE)
-        self.assertIn("No more PRs merge into main", " ".join(line.text for line in self.board.detail(("#pr", ONE), WIDE)))
-        self.assertEqual(self.board.standing().row_of(("#pr", ONE)).group, "Needs you")
+        for listed in ([], [pr(ONE, mine=True, **MERGED)]):
+            with self.subTest(listed=bool(listed)):
+                self.put(prs=listed)
+                self.board.reload()
+                self.assertIn("main is red: ci failed", self.screen(OPERATE))
+                self.assertEqual([w.ref for w in self.board.waiting()], [("#pr", ONE)])
+                self.board.press(ord("j"), WIDE)
+                self.assertIn("No more PRs merge into main", " ".join(line.text for line in self.board.detail(("#pr", ONE), WIDE)))
+                self.assertEqual(self.board.standing().row_of(("#pr", ONE)).group, "Needs you")
+                self.board.filter = "r"
+                self.assertIn("r#1", self.screen(OPERATE))
+                self.board.filter = ""
 
 
 if __name__ == "__main__":

@@ -86,7 +86,7 @@ The recommendation is the design talk. Each part's own `tasks` step still checks
 - A part with several dependencies can't stack: `stack_on` takes one blocker, and a stack is a single line. Filing several blockers per part is a proposal for the build ticket. Stacking it on one and merging the others in is left out, as its PR would show their changes too.
 - Keep the guidance in `claude/rules/workbench.md`: aim for three layers, never more than five. The talk should not agree a chain longer than three. `STACK_DEPTH` stays at 5, and a part past it waits, as today.
 - Without `stack = true`, independent parts still build in parallel. Only dependent ones are slower.
-- "Tests after each" needs nothing new. Each PR runs its CI, and `M` only merges one whose checks ran against the base's current head, so each later part is tested with the earlier ones.
+- "Tests after each" needs nothing new. Each PR runs its CI, and `M` brings a PR up to date first where it shares a file with its base. A failed run on the base stops the next merge.
 
 ## Budget and throttle
 

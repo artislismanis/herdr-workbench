@@ -585,6 +585,10 @@ def red_merges(records: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return dict(firsts.values())
 
 
+def red_name(url: str, entry: dict[str, Any]) -> str:
+    return f"{entry['repo']}#{url.rsplit('/', 1)[-1]}"
+
+
 def red_advice(entry: dict[str, Any]) -> str:
     return f"CI on {entry['branch']} failed after this merge: {', '.join(entry['red'])}. No more PRs merge into {entry['branch']}. Rerun the check, or merge a fix whose branch has this commit."
 
@@ -729,7 +733,7 @@ class Standing:
         return found
 
     def waiting(self) -> list["Waiting"]:
-        red = [Waiting(row.ref, f"#{row.key.rsplit('/', 1)[-1]}", row.word, row.since, row.tab, row.red["repo"]) for row in self.asks() if row.red]
+        red = [Waiting(row.ref, red_name(row.key, row.red), row.word, row.since, row.tab, row.red["repo"]) for row in self.asks() if row.red]
         return red + [Waiting(row.ref, pr_name(row.pr) if row.pr else name(row.run), row.word, row.since, row.tab, row.pr["repo"] if row.pr else row.run.repo) for row in self.asks() if row.pr or row.run]
 
     def sidebar(self, run: Run) -> str:
@@ -883,7 +887,7 @@ def row_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) ->
     """A row as the one row shape. A ticket with runs folded under it says which, by their names, and shows the ticket's own title."""
     if row.red:
         said = f"{row.red['branch']} is red: {', '.join(row.red['red'])} failed"
-        return Item((rank(row.word), row.since), OWNER[True], (row.word, "red"), f"#{row.key.rsplit('/', 1)[-1]}", said, "you", row.since, Span("●", "red"), row.tab, pr={"url": row.key}, waiting=True)
+        return Item((rank(row.word), row.since), OWNER[True], (row.word, "red"), red_name(row.key, row.red), said, "you", row.since, Span("●", "red"), row.tab, pr={"url": row.key}, waiting=True)
     folded = [helper_name(r) for r in row.people if row.owner and r is not row.owner and r.on_a_pr and not row.owner.on_a_pr]
     prefix = f"[{', '.join(folded)}] " if folded else ""
     if row.pr:
