@@ -6,6 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 DASHBOARD = ROOT / "telemetry" / "claude-code-dashboard.json"
+LOKI = ROOT / "telemetry" / "loki-config.yaml"
+COMPOSE = ROOT / "telemetry" / "compose.yaml"
 DOC = ROOT / "docs" / "how-to" / "track-claude-code-spend.md"
 SELECTOR = '{service_name="claude-code"}'
 BARS = {5: "Spend by model", 6: "Spend by repo", 11: "Spend by round", 12: "Spend by step", 13: "Spend by host"}
@@ -122,6 +124,13 @@ class HostPicker(unittest.TestCase):
         host = variables[0]
         self.assertTrue(host["multi"] and host["includeAll"])
         self.assertEqual(host["current"]["value"], ["$__all"])
+
+    def test_loki_indexes_host_and_compose_mounts_the_config(self):
+        loki = LOKI.read_text(encoding="utf-8")
+        self.assertIn("action: index_label", loki)
+        self.assertRegex(loki, r"attributes:\n\s+- host\n")
+        self.assertNotIn("ignore_defaults", loki)
+        self.assertIn("./loki-config.yaml:/otel-lgtm/loki-config.yaml", COMPOSE.read_text(encoding="utf-8"))
 
     def test_all_matches_a_request_with_no_host(self):
         host = json.loads(DASHBOARD.read_text(encoding="utf-8"))["templating"]["list"][0]

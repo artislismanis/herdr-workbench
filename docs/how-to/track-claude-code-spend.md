@@ -66,7 +66,7 @@ To check a machine, run `claude -p --model haiku "Reply with ok"`. Within a minu
 - `role`: `run` for an agent of a run. The Lead tab and each workstream lead get `lead`.
 - `step`: the step the agent runs. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`.
 
-The `host` variable at the top of the dashboard is multi-select, and All is the default. Pick one or more machines and every panel shows only those. All counts requests with no `host` too, and a picked machine does not.
+The `host` variable at the top of the dashboard is multi-select, and All is the default. Pick one or more machines and every panel shows only those. All counts requests with no `host` too, and a picked machine does not. The list fills from `host` as an index label in Loki, set in `telemetry/loki-config.yaml`. A host sends nothing under that label until new data arrives after a redeploy, so an old request has none.
 
 Each panel answers one question. A session without the tags shows as `untagged`.
 
