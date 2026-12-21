@@ -99,8 +99,6 @@ DENY = (
 )
 # Outside DENY, as an earlier agent's file is recognised by holding all of that. The Lead tab alone is spared them.
 ISSUE_WRITES = tuple(f"Bash(gh issue {verb} *)" for verb in ("create", "new", "edit"))
-# Each wording that runs `workshop`, anchored at its start so a grep or a commit message that names a command still runs. A compound command is matched part by part.
-WORKSHOP_WRAPS = ("", "uv run *", "uvx *", "pipx run *", "env *", "*=* *", "python* -m ", "*/", *(f"{shell} *" for shell in SHELLS))
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 LOCAL_SETTINGS = ".claude/settings.local.json"
 SHARED_SETTINGS = ".claude/settings.json"

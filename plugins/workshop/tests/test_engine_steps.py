@@ -897,9 +897,9 @@ class CutOff(Case):
 
     def test_a_step_that_asked_you_something_asks_instead_of_waiting(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which one?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         run = self.cut(run=run)
-        self.assertEqual((run.status, run.reason, run.resumes_at), ("waiting", "tasks asks: Which one?", 0.0))
+        self.assertEqual((run.status, run.reason.split("\n")[0], run.resumes_at), ("waiting", "tasks asks: Ask: Which one?", 0.0))
 
     def test_the_cost_before_the_wait_isnt_counted_again(self):
         spent, windows = self.tools.spent, []
@@ -1046,13 +1046,13 @@ class Gates(Case):
 class Questions(Case):
     def asked(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which API version?\n", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which API version?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
     def test_a_question_waits_for_a_person(self):
         run = self.asked()
-        self.assertEqual((run.status, run.reason), ("waiting", "tasks asks: Which API version?"))
+        self.assertEqual((run.status, run.reason.split("\n")[0]), ("waiting", "tasks asks: Ask: Which API version?"))
         self.assertIn("Your answer", self.engine.explain(run))
 
     def test_a_question_about_merges_records_each_listed_prs_head(self):
@@ -1077,7 +1077,7 @@ class Questions(Case):
 
     def test_a_question_beats_a_report(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"]), ("waiting", "tasks"))
 
@@ -1202,7 +1202,7 @@ class Questions(Case):
     def test_a_question_in_a_fresh_step_keeps_its_pane(self):
         run = self.to_verify()
         closed = list(self.tools.closed)  # the builder's pane, let go of for the reviewer
-        (self.kept() / "ask.md").write_text("Which?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1-ai-review-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.step_agent), ("waiting", "ws-fd420d-de-1-ai-review-1"))

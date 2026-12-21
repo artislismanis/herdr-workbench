@@ -20,7 +20,7 @@ from workshop.__main__ import budget_for, budget_stops_for, main, quarantine_aft
 from workshop.doctor import Result  # noqa: E402
 from workshop.engine_base import CI_SETTLE  # noqa: E402
 from workshop.merging import Updating  # noqa: E402
-from workshop.review import decisions  # noqa: E402
+from workshop.card import parse  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.tools import HeadMoved  # noqa: E402
 from workshop.store import Run  # noqa: E402
@@ -436,11 +436,10 @@ class MergeListed(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.engine.tools.approve.call_args_list], [self.ONE])
         self.assertEqual([c.args[0] for c in self.engine.tools.merge.call_args_list], [self.ONE])
         self.engine.ask_again.assert_called_once_with(self.run_, brief)
-        said = decisions(brief)[1]
-        self.assertEqual(len(said), 1)
-        self.assertEqual(set(said[0]), {"What", "Why", "Background", "Bottom line", "Ask"})
-        self.assertIn("#2 changed since you approved it, now at def5678", said[0]["Background"])
-        self.assertIn("#2 at def5678", said[0]["Ask"])
+        _, cards, problems = parse(brief, words=False)
+        self.assertEqual((len(cards), problems, cards[0].picked()), (1, [], 1))
+        self.assertIn("#2 changed since you approved it, now at def5678", " ".join(cards[0].why_now))
+        self.assertIn("#2 at def5678", cards[0].ask)
         self.assertEqual((self.folder / "merges.md").read_text(encoding="utf-8"), f"{self.TWO}\n")
         self.assertEqual(json.loads((self.folder / "merge-heads.json").read_text(encoding="utf-8"))[self.TWO], "def5678ccc")
 

@@ -31,7 +31,7 @@ class Recording(Case):
 
     def asked(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Ask: Which API?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
@@ -278,7 +278,7 @@ class Proposals(Case):
         self.look(self.proposal([1, 2]))
         lead.decide(self.engine, "go", "1")
         run = self.engine.start("vault", "V-1", self.root, "main", to_draft(), self.source)  # neither of the repos it came from
-        (self.engine.store.files(run) / "ask.md").write_text("Ask: How are migrations named?", encoding="utf-8")
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: How are migrations named?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses[run.step_agent or run.agent] = "idle"
         self.tools.replies = [json.dumps({"answer": "By date.", "rule": f"- {LINE}", "suggest": ""})]
         run = lead.look(self.engine, self.engine.advance(run), {})
@@ -289,7 +289,7 @@ class Proposals(Case):
     def test_the_question_look_never_reads_the_log(self):
         self.answered(answer="SENTINEL-ANSWER")
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
-        (self.kept() / "ask.md").write_text("Ask: How are migrations named?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: How are migrations named?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses[run.step_agent or run.agent] = "idle"
         run = self.engine.advance(run)
         lead.look(self.engine, run, {})

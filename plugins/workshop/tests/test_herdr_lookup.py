@@ -256,7 +256,7 @@ class Alive(Case):
 
     def test_answering_while_herdr_is_silent_does_not_park(self):
         run = self.start()
-        (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: Which API?\n", encoding="utf-8")
+        (self.kept() / "tasks.md").write_text("## Decision\n\nAsk: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         run.status, run.reason = "waiting", "tasks asks: Ask: Which API?"
         self.tools.unanswered = {run.agent}
         run = self.engine.answer(run, "v2")

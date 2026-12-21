@@ -514,6 +514,8 @@ class Interventions:
         if guided and not who.startswith("The lead agent"):
             self._new_guidance(run)
         self._ask_file(run).unlink(missing_ok=True)
+        if run.current:
+            run.loops.pop(f"{run.current['id']}!!", None)  # the next ask in the step is checked too
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self.store.event(run, "answered")
         self._move(run, "working")

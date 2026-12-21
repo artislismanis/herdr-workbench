@@ -177,9 +177,9 @@ class Budget(Case):
 
     def test_a_question_keeps_its_own_stop(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual((run.reason, run.over_budget), ("tasks asks: Which?", False))
+        self.assertEqual((run.reason.split("\n")[0], run.over_budget), ("tasks asks: Ask: Which?", False))
 
     def test_spend_from_before_this_claim_doesnt_count(self):
         self.price = 1.0
