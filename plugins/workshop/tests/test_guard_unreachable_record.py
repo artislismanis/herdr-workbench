@@ -10,7 +10,6 @@ from unittest import mock
 
 from workshop import session_token
 from workshop.livecheck import OUTER_STATE
-from workshop.tools import GRANT_VAR, ROLE_VAR
 
 
 def as_on_python_3_14(test):
@@ -24,14 +23,15 @@ class Unreachable(unittest.TestCase):
     def guard(self, root, session):
         call = json.dumps({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "workshop approve r/5"}})
         with mock.patch.dict(os.environ), mock.patch("sys.stdin", io.StringIO(call)):
-            for name in (ROLE_VAR, GRANT_VAR, OUTER_STATE):
-                os.environ.pop(name, None)
+            os.environ.pop(OUTER_STATE, None)
             return session_token.guard_main(root)
 
     @as_on_python_3_14
     def test_a_resumed_run_agent_is_refused_where_its_record_cannot_be_reached(self):
         root = Path(tempfile.mkdtemp())
-        session_token.session_token(root, "", "", json.dumps({"session_id": "s1"}), {ROLE_VAR: "run"})
+        record = root / "agent-settings" / "sessions" / "s1.guard"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"role": "run", "grant": []}))
         folder = root / "agent-settings"
         self.assertEqual(self.guard(root, "s1"), 2)
         folder.chmod(0o600)

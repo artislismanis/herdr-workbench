@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -207,6 +207,11 @@ class Interventions:
                 return run
         if step["kind"] == "proof" or step["id"] == "qa" and run.on_a_pr and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
+        if step["kind"] == "proof":
+            try:
+                self._take_out_hidden(run)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
         self._post(run, f"Passed {step['id']} by hand. {note}".strip())
         self.store.event(run, "passed", step=step["id"], note=note)
         run.ended(step["id"], "passed by hand")
@@ -226,6 +231,13 @@ class Interventions:
             run.phase = ""
             self._step_done(run, step, report, verdict)
         else:
+            if step["id"] == OUTLINE and self._agreed(run, step):  # its sub-topics still need their steps
+                try:
+                    self._add_topics(run)
+                except Park as stop:
+                    self._park(run, str(stop))
+                    self.save(run)
+                    return run
             run.step, run.phase = run.step + 1, ""
         self._move(run, "working")
         self.save(run)
@@ -437,9 +449,7 @@ class Interventions:
             self._note(run, "feedback.md", note)
         later = run.pipeline["steps"][at:]
         if any(s["id"] == hidden.STEP for s in later):  # the new tests may go to other paths, and the old copies would run in the next proof
-            for name in run.hidden_laid:
-                (Path(run.worktree) / name).unlink(missing_ok=True)
-            run.hidden_laid = []
+            self._take_out_hidden(run)
         if any(_sorts_findings(s) for s in later):  # a new round's F1 isn't the old one, so the ledger starts over
             self._close_findings(run, f"sent back to {to}")
             self._set_aside(run, at, self.store.files(run) / FINDINGS)
@@ -627,7 +637,7 @@ class Interventions:
             "agent": run.agent,
             "step_pane": run.step_pane,
             "step_agent": run.step_agent,
-            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow", "finding", "scored")][-8:]],
+            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow", "finding", "scored", "board_ask")][-8:]],
             "cost": figures(events),
         }
 

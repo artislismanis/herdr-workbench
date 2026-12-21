@@ -418,8 +418,8 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto, so only theirs do.
-        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)", *(r for r in acting_rules() if r.startswith(("Bash(*=* *", "Bash(*/")))}
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare or an acting command, so only theirs do. Any wording of reset-auto is refused.
+        anywhere = {*own_folder_rules(Path("/w")), *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")), *(r for r in acting_rules() if r.startswith(("Bash(*=* *", "Bash(*/")))}
         self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
@@ -467,7 +467,7 @@ class AgentSettings(unittest.TestCase):
             Tools().talk("p1", Path(files), "hello")
             argv = shlex.split(called.call_args.args[-1])
             self.assertEqual(argv[:2], ["claude", "hello"])
-            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings(acting=False) | {"env": {"WORKSHOP_AGENT_ROLE": "talk"}})
+            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings(prepare=False, acting=False))
 
     def one_call(self, tools):
         done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
@@ -664,6 +664,13 @@ class Prompts(unittest.TestCase):
                 _repo("r", {"path": tmp}, {}, False, [])
         self.assertIn("prepare-medium", named.call_args.args[2])
 
+    def test_a_staged_prepare_loads_and_finds_its_prompts(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        with mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+            found = {r.name: r for r in _repo("r", {"path": str(tmp), "prepare_pipeline": "prepare-staged"}, {}, False, [])}
+        self.assertEqual((found["r pipelines"].ok, found["r prompts"].ok), (True, True), (found["r pipelines"].detail, found["r prompts"].detail))
+
     def test_says_where_each_pipeline_comes_from_and_which_are_broken(self):
         tmp = Path(tempfile.mkdtemp())
         mine = tmp / "repos" / "r" / "pipelines"
@@ -732,8 +739,6 @@ class Prompts(unittest.TestCase):
 
 TOKEN = "agent-token-for-tests"
 BOTH = {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}
-RUN = {"WORKSHOP_AGENT_ROLE": "run", "WORKSHOP_AGENT_GRANT": ""}
-TALK = {"WORKSHOP_AGENT_ROLE": "talk"}
 
 
 def mode(path):
@@ -760,7 +765,7 @@ class AgentToken(unittest.TestCase):
         work, flag = self.repo(), flag_file()
         before = json.dumps({"env": {"MINE": "1", "GH_TOKEN": "yours"}})
         given_, kept = self.start(Tools(TOKEN), work, flag, before=before)
-        self.assertEqual(given_["env"], BOTH | RUN)
+        self.assertEqual(given_["env"], BOTH)
         self.assertEqual(kept["env"], {"MINE": "1", **BOTH})
         # The file a later step rewrites, from the same start.
         with mock.patch("workshop.tools.permission_mode", return_value="auto"):
@@ -770,7 +775,7 @@ class AgentToken(unittest.TestCase):
     def test_without_one_no_settings_name_it(self):
         work, flag = self.repo(), flag_file()
         given_, kept = self.start(Tools(), work, flag, before=json.dumps({"env": {"MINE": "1"}}))
-        self.assertEqual(given_["env"], RUN)
+        self.assertNotIn("env", given_)
         self.assertEqual(kept["env"], {"MINE": "1"})
 
     def test_only_you_can_read_the_files_that_hold_it_even_ones_already_there(self):
@@ -830,7 +835,7 @@ class AgentToken(unittest.TestCase):
             Tools(TOKEN).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
             path = Path(shlex.split(typed)[shlex.split(typed).index("--settings") + 1])
-            self.assertEqual((json.loads(path.read_text())["env"], mode(path)), (BOTH | TALK, 0o600))
+            self.assertEqual((json.loads(path.read_text())["env"], mode(path)), (BOTH, 0o600))
         self.assertNotIn(TOKEN, typed)
 
     def test_a_single_call_gets_it_in_its_environment_and_never_on_the_command_line(self):

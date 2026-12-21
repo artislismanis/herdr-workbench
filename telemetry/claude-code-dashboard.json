@@ -213,8 +213,9 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (model) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [$__interval]))",
+          "expr": "topk(20, sum by (model) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [1d])))",
           "queryType": "range",
+          "step": "1d",
           "legendFormat": "{{model}}"
         }
       ],
@@ -231,11 +232,12 @@
         },
         "overrides": []
       },
-      "options": {}
+      "options": {},
+      "interval": "1d"
     },
     {
       "id": 6,
-      "title": "Spend by repo and step",
+      "title": "Spend by repo",
       "type": "timeseries",
       "datasource": {
         "type": "loki",
@@ -254,9 +256,20 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (repo, step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [$__interval]))",
+          "expr": "topk(20, sum by (repo) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format repo=`{{ default \"untagged\" .repo }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
-          "legendFormat": "{{repo}} {{step}}"
+          "step": "1d",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT time, CASE WHEN repo IN (SELECT repo FROM A GROUP BY repo ORDER BY SUM(__value__) DESC LIMIT 5) THEN repo ELSE 'other' END AS repo, SUM(__value__) AS spend FROM A GROUP BY 1, 2 ORDER BY 1, 2"
         }
       ],
       "fieldConfig": {
@@ -268,11 +281,26 @@
               "mode": "normal"
             },
             "fillOpacity": 80
-          }
+          },
+          "displayName": "${__field.labels.repo}"
         },
         "overrides": []
       },
-      "options": {}
+      "options": {},
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "repo"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "interval": "1d"
     },
     {
       "id": 7,
@@ -295,9 +323,19 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (repo, ticket, step, model) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [$__range]))",
+          "expr": "sum by (ticket, step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format ticket=`{{ default \"untagged\" .ticket }}`,step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [$__range])) and on (ticket) topk(20, sum by (ticket) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format ticket=`{{ default \"untagged\" .ticket }}`,step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [$__range])))",
           "queryType": "instant",
-          "legendFormat": ""
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT ticket, step, SUM(__value__) AS spend FROM A WHERE ticket IN (SELECT ticket FROM A GROUP BY ticket ORDER BY SUM(__value__) DESC LIMIT 20) GROUP BY 1, 2 ORDER BY 1, 2"
         }
       ],
       "fieldConfig": {
@@ -309,29 +347,11 @@
       "options": {},
       "transformations": [
         {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "organize",
+          "id": "groupingToMatrix",
           "options": {
-            "excludeByName": {
-              "Time": true
-            },
-            "renameByName": {
-              "Value #A": "Spend"
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "field": "Spend",
-                "desc": true
-              }
-            ]
+            "columnField": "step",
+            "rowField": "ticket",
+            "valueField": "spend"
           }
         }
       ]
@@ -357,7 +377,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cache_creation_5m_tokens [$__range]))",
+          "expr": "topk(10, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cache_creation_5m_tokens [$__range])))",
           "queryType": "instant",
           "legendFormat": ""
         },
@@ -367,7 +387,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cache_creation_1h_tokens [$__range]))",
+          "expr": "topk(10, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cache_creation_1h_tokens [$__range])))",
           "queryType": "instant",
           "legendFormat": ""
         }
@@ -432,8 +452,8 @@
     },
     {
       "id": 10,
-      "title": "Spend by cell",
-      "type": "timeseries",
+      "title": "Spend by size and risk",
+      "type": "table",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -451,25 +471,42 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (cell) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [$__interval]))",
-          "queryType": "range",
-          "legendFormat": "{{cell}}"
+          "expr": "topk(50, sum by (size, risk) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format size=`{{ default \"untagged\" (regexReplaceAll \"-.*\" .cell \"\") }}`, risk=`{{ default \"-\" (regexReplaceAll \"^[^-]*-?\" .cell \"\") }}` | unwrap cost_usd [$__range])))",
+          "queryType": "instant",
+          "legendFormat": ""
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "currencyUSD",
+          "color": {
+            "mode": "continuous-GrYlRd"
+          },
           "custom": {
-            "drawStyle": "bars",
-            "stacking": {
-              "mode": "normal"
-            },
-            "fillOpacity": 80
+            "cellOptions": {
+              "type": "color-background"
+            }
           }
         },
         "overrides": []
       },
-      "options": {}
+      "options": {},
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "risk",
+            "rowField": "size",
+            "valueField": "Value #A"
+          }
+        }
+      ]
     },
     {
       "id": 11,
@@ -492,8 +529,9 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (round) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [$__interval]))",
+          "expr": "topk(20, sum by (round) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format round=`{{ default \"untagged\" (regexReplaceAll \"^([4-9]|[1-9][0-9]+)$\" .round \"4+\") }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
+          "step": "1d",
           "legendFormat": "{{round}}"
         }
       ],
@@ -510,7 +548,75 @@
         },
         "overrides": []
       },
-      "options": {}
+      "options": {},
+      "interval": "1d"
+    },
+    {
+      "id": 12,
+      "title": "Spend by step",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(20, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [1d])))",
+          "queryType": "range",
+          "step": "1d",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT time, CASE WHEN step IN (SELECT step FROM A GROUP BY step ORDER BY SUM(__value__) DESC LIMIT 5) THEN step ELSE 'other' END AS step, SUM(__value__) AS spend FROM A GROUP BY 1, 2 ORDER BY 1, 2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": {
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 80
+          },
+          "displayName": "${__field.labels.step}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "step"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "interval": "1d"
     }
   ],
   "tags": [

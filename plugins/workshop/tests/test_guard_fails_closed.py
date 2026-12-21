@@ -16,7 +16,7 @@ def guard(stdin: str, config: str) -> int:
     (folder / "state" / "workshop" / "agent-settings" / "sessions").mkdir(parents=True)
     (folder / "state" / "workshop" / "agent-settings" / "sessions" / "builder-1.guard").write_text('{"role": "run", "grant": []}')
     (folder / "config.toml").write_text(config)
-    env = {k: v for k, v in os.environ.items() if k not in ("WORKSHOP_AGENT_KIND", "WORKSHOP_AGENT_ROLE", "WORKSHOP_AGENT_GRANT")} | {"XDG_STATE_HOME": str(folder / "state"), "WORKSHOP_CONFIG": str(folder / "config.toml"), "PYTHONPATH": str(PLUGIN)}
+    env = {k: v for k, v in os.environ.items() if k not in ("WORKSHOP_AGENT_KIND",)} | {"XDG_STATE_HOME": str(folder / "state"), "WORKSHOP_CONFIG": str(folder / "config.toml"), "PYTHONPATH": str(PLUGIN)}
     return subprocess.run(["python3", "-m", "workshop", "acting-guard"], input=stdin, env=env, cwd=PLUGIN, capture_output=True, text=True).returncode
 
 

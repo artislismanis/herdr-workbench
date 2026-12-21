@@ -16,13 +16,11 @@ from workshop.tools import Tools  # noqa: E402
 class TalkResume(unittest.TestCase):
     def test_a_resumed_talk_can_still_retry(self):
         root, files = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
-        tools = Tools("build-token", "read-token")
-        with mock.patch("workshop.tools.run"):
-            tools.talk("p1", files, "hello")
-        env = json.loads((files / "talk-settings.json").read_text())["env"]
-        session_token.session_token(root, "build-token", "read-token", json.dumps({"session_id": "talk-1"}), env)
-        event = json.dumps({"session_id": "talk-1", "tool_name": "Bash", "tool_input": {"command": "workshop retry r/5"}})
-        self.assertEqual(session_token.acting_guard(root, event, env), "")
+        with mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.state_root", return_value=root):
+            Tools("build-token", "read-token").talk("p1", files, "hello")
+        session = called.call_args.args[-1].split("--session-id ")[1]
+        event = json.dumps({"session_id": session, "tool_name": "Bash", "tool_input": {"command": "workshop retry r/5"}})
+        self.assertEqual(json.loads((root / "agent-settings" / "sessions" / f"{session}.guard").read_text()), {"role": "talk", "grant": []})
         self.assertEqual(session_token.acting_guard(root, event, {}), "", "a talk that herdr resumed with a bare claude --resume")
 
 

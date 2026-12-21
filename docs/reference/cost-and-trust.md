@@ -32,7 +32,8 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews, `--to` included. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
 | Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
 | Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
-| Prepare cost by size | For each size, drafted tickets apart from talked ones and from drafts that became a talk, how many tickets, what preparing one cost on average, the size and risk reads included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |
+| Prepare cost by size | For each size, drafted and staged tickets apart from talked ones and from drafts that became a talk, how many tickets, what preparing one cost on average, the size and risk reads included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |
+| Prepare cost by sub-topic depth | For each depth of a staged sub-topic, `light` and `explore`, how many sub-topics ran, and what one cost and took in agent minutes on average. A sub-topic run twice counts once. A `settled` one runs no step, so it has no line |
 | Files outside a split's plan | Per split whose parts all have a count: the files its parts' PRs changed outside their `OWNS:` lines, added up, as the PRs were opened. The line gives the median and max over those splits, and is left out with none |
 | Cost split by step | Rounds per ticket × tokens per round (in and out) × price per million tokens, so a change in spend shows as more rework, more context or a dearer price. The price also moves with how much is read from the cache |
 | Cache writes by step | The share of input written to the 5-minute and the 1-hour cache |
@@ -47,6 +48,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Retried by rule, before reaching you | Stops a rule took and flaky checks it reran, by rule. It doesn't say whether the retry cleared them |
 | Reviews skipped, nothing changed since they passed | Times a read-only step that passed, or can only say `READY`, was skipped in a delivery, by step. A skip logs no spend, so first-pass rates and rounds per ticket don't change |
 | Median wait on you | From a run stopping, or handing you its draft, to the first thing you did about it, in your working hours. A stop that cleared without you isn't counted. A wait wholly out of hours counts as 0, so those are also counted apart |
+| Board figures | What you do on the board, from its own events: the seconds from a card opening to your answer, the seconds from the stop to your answer, the share of answers that took the first option (a card with only a talk is left out), reports opened per answered ask, the seconds to your first key or click in a session, and tabs visited per session. Each has the count it rests on. They count answers made on the board and none made elsewhere |
 | Shadow false approvals | Runs the [shadow verdict](#shadow-verdict) would have passed that you changed, each named. Fix these before relaxing any rule |
 | Shadow verdict by source | Handovers and gates apart: how many were judged, matched you, were false approvals, or asked where you changed nothing. Changed is a rejection at a gate. At handover it's a rework, a PR closed or a run dropped before the merge, or a merge at another commit than the one judged |
 | Interventions an automatic approval would have saved | Your approvals and self-reviews where the verdict passed, by what and step |
@@ -62,7 +64,7 @@ For 14 days after a merge, a tick looks at most every 6 hours at what became of 
 
 ## Shadow verdict
 
-At each gate and at handover, workshop logs whether an automatic approval would have passed a ticket's run or asked you, and why. Nothing acts on it. The handover shows only the diff's risk percentile against the repo's past runs, so the verdict doesn't colour yours. It passes a handover when no changed file is `never_auto`, the percentile is within the source's bar, 20 for a `deps`, `docs` or `backlog` sweep's ticket and 5 otherwise, and the AI reviewer rates the risk low, every part in a safe category, with confidence 8 or more. A gate has no diff, so there a sweep's ticket passes and yours asks. A ticket [sized](tickets.md#backlog) M or L at prepare asks at handover too, as only S is a candidate, and one never sized is judged on the rest. The size is read from the log, so a label changed afterwards doesn't count, and the score doesn't change with it.
+At each gate and at handover, workshop logs whether an automatic approval would have passed a ticket's run or asked you, and why. At a gate nothing acts on it. At handover it acts only for a source that [auto-approve](#auto-approve-eligibility) covers. The handover shows only the diff's risk percentile against the repo's past runs, so the verdict doesn't colour yours. It passes a handover when no changed file is `never_auto`, the percentile is within the source's bar, 20 for a `deps`, `docs` or `backlog` sweep's ticket and 5 otherwise, and the AI reviewer rates the risk low, every part in a safe category, with confidence 8 or more. A gate has no diff, so there a sweep's ticket passes and yours asks. A ticket [sized](tickets.md#backlog) M or L at prepare asks at handover too, as only S is a candidate, and one never sized is judged on the rest. The size is read from the log, so a label changed afterwards doesn't count, and the score doesn't change with it.
 
 Files that set rules, check config, CI, auth, billing, migrations and workshop's own prompts and pipelines are always `never_auto`, and so is any file whose own or folder name holds `auth`, `login`, `session`, `permission`, `security`, `secret`, `crypto`, `jwt`, `oauth`, `token`, `password` or `credential`. Add your own rules in an `approvals.toml` beside the prompt folders: the first of `~/.config/workshop/repos/<repo>/`, `<repo>/.workshop/` and `~/.config/workshop/`. Every matching rule applies and the strictest wins, so a file can only tighten. `comments` is `never_auto` unless an `override` sets the bars a run must meet instead. Paths are globs from the repo's root, with `*` and `**`. A file that doesn't load means no pass.
 
@@ -76,14 +78,26 @@ override = { percentile = 3, confidence = 9 }
 
 ### Auto-approve eligibility
 
-`auto_approve = ["ticket", "deps"]` in a repo's table names the sources whose record you want judged for automatic approval: `ticket`, or a sweep's name. It's off by default, `workshop doctor` fails on any other value, and it's read only from your own `config.toml`, so a repo can't switch itself on. **Nothing acts on it yet.** `workshop stats` then says whether each source is eligible and why not. It takes all of:
+`auto_approve = ["ticket", "deps"]` in a repo's table switches on automatic approval for those sources: `ticket`, or a sweep's name. It's off by default, `workshop doctor` fails on any other value, and it's read only from your own `config.toml`, so a repo can't switch itself on. `workshop stats` then says whether each source is eligible and why not. It takes all of:
 
 - 20 judged shadow handovers, or 60 days in shadow with at least 10 judged
-- at least 95% of them matched, counted as `stats` counts them, so a missed saving counts against it as a false approval does
+- false approvals in no more than 5% of them, counted as `stats` counts them
 - no reverted PR
 - no rejection of yours at a gate
 
-The record starts at the source's first shadow event. A revert or a rejection keeps the source ineligible until `workshop reset-auto <repo> <source>` starts the record again. Every agent is denied that command. `doctor` also warns for a repo with `auto_approve` on where marking a draft ready could merge it: GitHub allows auto-merge there, and the base needs one approval or none.
+A missed saving costs you time and never safety, so it never blocks. `stats` gives their count apart on the line for each source.
+
+Workshop acts for a source that is on and eligible. It acts at the first handover of a claim in cell `S-low`. Where the shadow verdict passes, workshop marks the draft ready and sends you a notice. Hunk stays shut. The log holds `auto_approved` and no self-review of yours. You merge it yourself, and workshop turns on no auto-merge.
+
+Each of these stops at self-review:
+
+- any other cell, or a size or risk you didn't choose at prepare, such as one from a label or a default
+- a verdict that asks, or a failed check
+- a handover after rework, even before a restart
+- a commit with a line or a file that looks like a secret
+- an agent that changed its own Claude settings or reached the hidden acceptance tests, even before a restart
+
+The record starts at the source's first shadow event. A revert or a rejection keeps the source ineligible until `workshop reset-auto <repo> <source>` starts the record again. Workshop sends a notice where someone reverts a PR it marked ready. The notice names the PR and that command. Every agent is denied the command. `doctor` also warns for a repo with `auto_approve` on where marking a draft ready could merge it: GitHub allows auto-merge there, and the base needs one approval or none.
 
 ## Scorers
 

@@ -10,7 +10,6 @@ from unittest import mock
 
 from workshop import session_token
 from workshop.livecheck import OUTER_STATE
-from workshop.tools import GRANT_VAR, ROLE_VAR
 
 
 class SymlinkLoop(unittest.TestCase):
@@ -18,8 +17,7 @@ class SymlinkLoop(unittest.TestCase):
         stdin = json.dumps({"session_id": "s3", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": "workshop approve r/5"}})
         loop = RuntimeError("Symlink loop from '/home/x/.herdr/worktrees'")
         with mock.patch.dict(os.environ, {}), mock.patch("sys.stdin", io.StringIO(stdin)), mock.patch.object(Path, "resolve", side_effect=loop):
-            for name in (ROLE_VAR, GRANT_VAR, OUTER_STATE):
-                os.environ.pop(name, None)
+            os.environ.pop(OUTER_STATE, None)
             try:
                 code = session_token.guard_main(Path(tempfile.mkdtemp()))
             except RuntimeError as crash:

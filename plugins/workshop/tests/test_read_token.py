@@ -16,7 +16,7 @@ from test_doctor import answer, done, flag_file  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.doctor import Result, doctor, push_refused, read_token_checks, token_file, token_gap  # noqa: E402
 from workshop.shell import Unanswered  # noqa: E402
-from workshop.tools import KIND_VAR, Tools, token_env, token_vars  # noqa: E402
+from workshop.tools import Tools, token_env, token_vars  # noqa: E402
 
 BUILD, READ = "build-token-for-tests", "read-token-for-tests"
 BUILDS, READS = token_env(BUILD), token_env(READ)
@@ -37,7 +37,7 @@ def started(tools, work, read_only, before=None):
 
     with mock.patch("workshop.tools.run", side_effect=run), mock.patch("workshop.tools.permission_mode", return_value="auto"):
         tools.start_agent("a", "p1", Path("/runs/x"), work=work, flag=flag, read_only=read_only, before=before)
-    return flag, {k: v for k, v in json.loads(flag.read_text()).get("env", {}).items() if k not in ("WORKSHOP_AGENT_ROLE", "WORKSHOP_AGENT_GRANT")} or None, json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
+    return flag, {k: v for k, v in json.loads(flag.read_text()).get("env", {}).items()} or None, json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
 
 
 class Config(unittest.TestCase):
@@ -70,18 +70,18 @@ class Who(unittest.TestCase):
     def test_each_kind_of_start_holds_its_own_token_in_both_files(self):
         for read_only, wanted, kind in ((True, READS, "read"), (False, BUILDS, "build")):
             _, flag, local = started(Tools(BUILD, READ), repo(), read_only)
-            self.assertEqual((flag, local), (wanted | {KIND_VAR: kind}, READS))  # a resume has no flag, so the hook gives the builder its own
+            self.assertEqual((flag, local), (wanted, READS))  # a resume has no flag, so the hook gives the builder its own
 
     def test_with_only_the_read_key_a_builder_never_holds_it_even_where_an_earlier_run_left_it(self):
         _, flag, local = started(Tools("", READ), repo(), True)
-        self.assertEqual((flag, local), (READS | {KIND_VAR: "read"}, READS))
+        self.assertEqual((flag, local), (READS, READS))
         left = json.dumps({"env": {**READS, "MINE": "1"}})
         _, flag, local = started(Tools("", READ), repo(), False, before=left)
-        self.assertEqual((flag, local), ({KIND_VAR: "build"}, {"MINE": "1"}))
+        self.assertEqual((flag, local), (None, {"MINE": "1"}))
 
     def test_a_token_you_put_in_the_settings_survives_for_an_agent_that_gets_none(self):
         _, flag, local = started(Tools("", READ), repo(), False, before=json.dumps({"env": {"GH_TOKEN": "yours"}}))
-        self.assertEqual((flag, local), ({KIND_VAR: "build"}, {"GH_TOKEN": "yours"}))
+        self.assertEqual((flag, local), (None, {"GH_TOKEN": "yours"}))
 
     def test_the_guards_hold_with_only_the_read_key(self):
         work = repo()
@@ -97,7 +97,7 @@ class Who(unittest.TestCase):
         with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
             Tools(BUILD, READ).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
-            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS | {"WORKSHOP_AGENT_ROLE": "talk"})  # a talk records its role, and the guard passes it
+            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS)
         self.assertNotIn(READ, typed)
         reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):

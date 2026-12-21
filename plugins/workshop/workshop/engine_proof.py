@@ -13,7 +13,6 @@ from .proof import criteria, regression, resolved, table_problems, weakened, wea
 from .review import section, with_needs_you
 from .shell import Offline
 from .store import Run
-from .tools import GENERATED
 
 EVIDENCE = "evidence.md"  # what the reviewer judges from: never the builder's own pass or fail
 DISPUTED = "disputed.md"  # what a re-review weighs of the builder's report, without the rest of it
@@ -54,6 +53,7 @@ class Proof:
                     run.command_pid = 0
                 run.phase = ""
                 self._restore_proof(run)
+                self._take_out_hidden(run)
             except STOPS as failed:
                 raise Park(f"{stop}\n\nThe worktree still holds the base's files, as putting them back failed: {failed}. {self._how_to_restore(run)}") from failed
             raise
@@ -70,11 +70,24 @@ class Proof:
         run.proof_laid = False
         self.save(run)
 
+    def _take_out_hidden(self, run: Run) -> list[str]:
+        """Takes the hidden tests out of the worktree, and puts back a committed file at one of their paths. Returns the paths it left because an agent edited them."""
+        if not run.hidden_laid or not run.worktree or not Path(run.worktree).is_dir():
+            return []
+        left = self.tools.unlay(Path(run.worktree), self.store.files(run) / hidden.FOLDER / hidden.TREE, run.hidden_laid)
+        run.hidden_laid = []
+        self.save(run)
+        if left:
+            self.store.event(run, "check_failed", reason=f"hidden tests: left edited files in place: {', '.join(left)}")
+        return left
+
     def _how_to_restore(self, run: Run) -> str:
         return f"In {run.worktree}, `git checkout {run.proof_tree} -- .` puts the change's files back, and staging them too. `git diff --name-only --diff-filter=A {run.proof_tree} {run.proof_base}` lists the base's files to delete."
 
     def _start_proof(self, run: Run, step: dict[str, Any]) -> None:
         self._restore_proof(run)  # a tick that died partway may have left the base's files
+        if left := self._take_out_hidden(run):  # and its copies
+            raise Park(f"The hidden tests go where files were edited since proof laid its copies: {', '.join(left)}. Nothing was overwritten or removed. Commit or move them in {run.worktree}, then retry, or pass proof by hand, which runs no hidden test.")
         self._keep_earlier(self._report(run, step))
         (self.store.files(run) / EVIDENCE).unlink(missing_ok=True)
         text = self._built(run)
@@ -128,15 +141,16 @@ class Proof:
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as the repo has no `test` command."]
             return
         paths = list(dict.fromkeys(Path(name).as_posix() for entry in self._hidden_tests(run) for name in entry["files"]))
-        if kept := hidden.in_the_way(work, paths, run.hidden_laid):
+        same, differs = self.tools.committed(work, folder / hidden.TREE, paths)
+        if differs:
+            run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
+            raise Park(f"The hidden tests go where committed files differ from them: {', '.join(differs)}. Nothing was overwritten. Rename the file in {work} and commit it, then retry. Or send the tests back with `retry --to {hidden.STEP}`, or pass proof by hand, which runs no hidden test.")
+        if kept := hidden.in_the_way(work, paths, [*run.hidden_laid, *same]):
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
             raise Park(f"The hidden tests go where files are that proof didn't put there: {', '.join(kept)}. Nothing was overwritten. Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test.")
         run.hidden_laid = sorted({*run.hidden_laid, *paths})
         self.save(run)  # before a file is written, so a tick killed here doesn't take its own copies for someone else's
         hidden.lay(folder, work, paths)
-        generated = {path for path in paths if set(Path(path).parts[:-1]) & set(GENERATED)}
-        if left_out := sorted(generated | set(self.tools.ignored(work, paths))):
-            run.hidden_notes.append(f"- Hidden tests at paths git leaves out, so they run but aren't in the PR: {', '.join(left_out)}.")
 
     def _hidden_tests(self, run: Run) -> list[dict[str, Any]]:
         """The entries to run. None where the repo has no `test` command."""
@@ -337,6 +351,7 @@ class Proof:
         return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
 
     def _proof_done(self, run: Run, step: dict[str, Any], problems: list[str], passed: str = "the acceptance criteria table stands.", *, skipped: bool = False, runs: list[str] | None = None, results: dict[str, str] | None = None, hidden_failed: int = 0) -> None:
+        self._take_out_hidden(run)
         report = self._report(run, step)
         verdict = "FAILED" if problems else "PASS"
         result = f"Result: {'the proof did not stand.' if problems else passed}"

@@ -46,6 +46,7 @@ UPDATES_POLL = 3600
 DATA_WAIT = "Waiting on data"  # the answer at a gate after the merge that leaves it with people, not on you
 DATA_GATES = ("release", "after-merge-by-hand")  # by id, as each run keeps its steps as they were made
 TALKS = {"TALK": "grill-plan", "TALK_LARGE": "requirements"}  # a draft's verdict when you ask for a talk instead, and the talk it becomes
+OUTLINE = "outline"  # prepare-staged's first step, whose report lists the sub-topics
 MOVED = "someone else has pushed"  # in a stop's reason: the PR has a head workshop didn't put there, so only a person goes on
 UNMERGED = "into the fix failed"  # in a stop's reason: the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready

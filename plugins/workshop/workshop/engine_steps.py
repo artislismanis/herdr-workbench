@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -646,6 +646,8 @@ class Steps:
             fills["{rubric}"] = str(self._rubric(run))
         if "{publishers}" in text:
             fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
+        if "{topic" in text:
+            fills |= self._topic_fills(run, step)
         if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
@@ -704,6 +706,9 @@ class Steps:
         if verdict in TALKS:  # the talk signs off in the draft's place, so nothing reaches the ticket yet
             run.pipeline["steps"].insert(run.step + 1, {"id": TALKS[verdict]} | blocks()[TALKS[verdict]])
             run.until = run.step + 2
+        elif step["id"] == OUTLINE:  # nothing reaches the ticket until the join
+            run.phase = "finished"  # an outline fixed by hand resumes here, not with a fresh agent
+            self._add_topics(run)
         elif step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
             run.phase = "finished"  # a failed write resumes here, not with a fresh agent
             self._sign_off(run, step)

@@ -12,9 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import autoapprove  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
+from workshop.launch import auto_approve_for  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 from workshop.shadow import Policy  # noqa: E402
 from workshop.stats import stats  # noqa: E402
-from workshop.store import Store  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
 
 START = datetime(2026, 10, 1, tzinfo=UTC)
 CFG = {"repos": {"r": {"auto_approve": ["ticket"]}}}
@@ -48,8 +50,13 @@ class Eligibility(unittest.TestCase):
         self.assertIn("9 judged", why(runs(9), days=60)[0])
         self.assertIn("10 judged", why(runs(10), days=59)[0])
 
-    def test_under_95_percent_counts_a_missed_saving_too(self):
-        self.assertEqual(why(runs(18) + runs(2, "x", verdict="asks")), ["under 95% matched"])
+    def test_a_missed_saving_never_blocks_and_a_false_approval_does(self):
+        self.assertEqual(why(runs(18) + runs(2, "x", verdict="asks")), [])
+        self.assertEqual(why(runs(18) + runs(2, "x", merged="b")), ["under 95% free of false approvals"])
+
+    def test_stats_counts_the_missed_savings_apart(self):
+        said = autoapprove.lines(runs(17) + runs(3, "x", verdict="asks"), CFG, (START + timedelta(days=1)).timestamp())
+        self.assertIn("r/ticket: 17 matched of 20 judged, eligible, 3 missed savings", said[1])
 
     def test_a_no_at_a_gate_or_a_revert_rules_it_out(self):
         self.assertEqual(why(runs(20) + [event("intervened", what="reject", step="approve")]), ["you said no at a gate: 1"])
@@ -85,6 +92,17 @@ class Switch(unittest.TestCase):
         for value in ("ticket", ["made-up"], True):
             self.assertTrue(autoapprove.bad("r", {"auto_approve": value}), value)
             self.assertEqual(autoapprove.on("r", {"auto_approve": value}), [])
+
+    def test_the_engine_reads_the_switch_from_your_config(self):
+        found = auto_approve_for({"repos": {**CFG["repos"], "bad": {"auto_approve": "ticket"}}})
+        self.assertEqual([found(Run(repo, "1", "/r", "main", {"steps": []})) for repo in ("r", "bad", "gone")], [["ticket"], [], []])
+
+    def test_the_command_line_hands_the_switch_to_the_engine(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "config.toml").write_text('[repos.r]\npath = "/nowhere"\nauto_approve = ["ticket"]\n')
+        with mock.patch.dict("os.environ", {"WORKSHOP_CONFIG": str(home / "config.toml"), "XDG_STATE_HOME": str(home)}), cli_patch("Engine") as engine, contextlib.redirect_stdout(io.StringIO()):
+            main(["stats"])
+        self.assertEqual(engine.call_args.kwargs["auto_approve_for"](Run("r", "1", "/r", "main", {"steps": []})), ["ticket"])
 
     def test_stats_names_each_source_switched_on_and_why_not(self):
         said = autoapprove.lines(run("1"), CFG, START.timestamp())

@@ -74,7 +74,7 @@ class Wordings(unittest.TestCase):
 
 class Who(unittest.TestCase):
     def test_the_lead_tab_and_a_talk_keep_every_command(self):
-        for settings in (agent_settings(Path("/w"), [], acting=False), agent_settings(acting=False)):
+        for settings in (agent_settings(Path("/w"), [], prepare=False, acting=False), agent_settings(prepare=False, acting=False)):
             for name in ACTING:
                 self.assertEqual(refused(settings["permissions"]["deny"], "Bash", typed(name)), [], name)
             self.assertEqual(refused(settings["permissions"]["deny"], "Bash", "herdr pane run 1-2 x"), [])
