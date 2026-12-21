@@ -87,7 +87,7 @@ class StopKinds(unittest.TestCase):
             "setup": ["Set git user.name and user.email first: the agents and workshop commit with them.", "/w has gone, and b with it, so its commits are lost."],
             "commit refused": ["origin/main isn't merged into this branch, so nothing was committed or pushed."],
             "push refused": ["Someone else pushed to b, so workshop won't replace it. Look before going on."],
-            "report": ["build finished without writing build.md.", "qa gave no valid verdict."],
+            "report": ["build finished without writing build.md.", "qa gave no valid verdict.", "ai-review has no readable `## Findings` section, so its verdict isn't acted on."],
             "tool error": ["open-pr failed: HTTP 502", "Attaching r.md to 1 failed: x. Retry posts it again."],
             "login": ["login: preflight failed, so qa didn't run. See r."],
             "command died": ["preflight process died without an exit code, so qa never ran."],
