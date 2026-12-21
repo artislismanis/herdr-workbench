@@ -82,7 +82,8 @@ class Tools(unittest.TestCase):
         self.assertIn("hello there", r.note)
 
     def test_a_tool_that_hangs_is_read_as_unreadable(self):
-        with mock.patch("workshop.doctor.subprocess.run", side_effect=subprocess.TimeoutExpired("x", 5)):
+        with mock.patch("workshop.doctor.shutil.which", return_value="/x/herdr"), \
+             mock.patch("workshop.doctor.subprocess.run", side_effect=subprocess.TimeoutExpired("x", 5)):
             r = doctor._versioned("herdr", "0.9.5")
         self.assertTrue(r.ok)
         self.assertIn("no version I can read", r.note)
