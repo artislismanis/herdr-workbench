@@ -292,6 +292,8 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                 if isinstance(said, Updating):
                     waiting.append(url)
                     continue
+                if pending and pending.get("fixed"):
+                    engine.store.note(run.repo, run.key, "lead_acted", act="merge", pr=url)
             done.append(url)
         except tools.HeadMoved as refusal:
             moved[url] = refusal.head, str(refusal)
@@ -394,6 +396,8 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         drop(engine, url)
         if listed:
             tell_run(engine, cfg, url, listed)
+    elif pending.get("fixing") and "merge" not in acts_of(cfg):
+        give_up(engine, cfg, url, pending, "Your go ended, as `[lead] act` leaves out merge.")
     elif why := went_back(engine, pr, url, listed, pending.get("fixing", "")):
         give_up(engine, cfg, url, pending, why)
     elif pending.get("fixing") and not pending["fixed"]:

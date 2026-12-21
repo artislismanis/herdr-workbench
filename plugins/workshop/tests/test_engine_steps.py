@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead, rules, transcripts  # noqa: E402
+from workshop import lead, rules, tick, transcripts  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -801,7 +801,8 @@ class CutOff(Case):
             self.now = second
             self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", []))
             self.now = second + RETRY_AFTER
-            self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("running", [("resume", "tasks")]))
+            tick.tick(self.engine, {"max_active": 0, "lead": {"act": ["resume"]}, "repos": {}})
+            self.assertEqual((self.engine.store.find(run.key).status, self.resumed()), ("running", [("resume", "tasks")]))
 
     def test_with_resume_in_act_a_park_resumes_at_the_weekly_reset_only_at_100(self):
         for week, resumes in ((100, True), (99, False), (80, False)):
@@ -826,6 +827,15 @@ class CutOff(Case):
         run = self.park_gone(run)
         self.now += 86400
         self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", [("resume", "tasks")]))
+
+    def test_with_resume_in_act_a_park_for_your_call_stays_yours(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: BLOCKED\n")
+        self.assertTrue(run.reason.startswith("The ticket needs clarifying"), run.reason)
+        self.usage(100, 9000.0)  # the week fills up later, from other runs
+        self.assertEqual(lead.resume_at(self.engine, run), 0.0)
+        self.now = 9000.0 + RETRY_AFTER
+        self.usage()
+        self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", []))
 
     def test_without_resume_in_act_a_park_on_the_limit_stays_yours(self):
         self.tools.hit_limit = True

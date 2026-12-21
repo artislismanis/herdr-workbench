@@ -51,9 +51,9 @@ class FinishMerges(unittest.TestCase):
         self.tools.checks.side_effect = lambda url: (self.head, self.checks)
         self.engine.store.write(MERGING, {self.URL: {"approved": "approved1", "from": "approved1", "base": "base1", "branch": "main", "checks": ["ci"], "since": 1000.0, "rounds": 1, "run": ""}})
 
-    def finish(self, table=None):
+    def finish(self, table=None, act=("merge",)):
         with cli_patch("repo_of", return_value=("r", "9")):
-            finish_merges(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone"} if table is None else table}})
+            finish_merges(self.engine, {"lead": {"act": list(act)}, "repos": {"r": {"merge": "admin", "path": "/clone"} if table is None else table}})
         return self.engine.store.read(MERGING)
 
     def logged(self):
@@ -108,13 +108,33 @@ class FinishMerges(unittest.TestCase):
         self.assertIn("Checks failed once it was up to date with main: evals.", self.tools.notify.call_args.args[1])
         self.assertEqual(self.logged(), ["merge_held"])
 
-    def test_a_go_carried_through_a_conflict_fix_merges_at_the_head_of_the_fix(self):
+    def carried(self, fixed="fix1"):
+        """Your go, carried through conflict-9, and moved to the head it pushed where fixed."""
         entry = self.engine.store.read(MERGING)[self.URL]
-        self.engine.store.write(MERGING, {self.URL: entry | {"from": "fix1", "fixed": "fix1", "ready": True, "fixing": "conflict-9"}})
+        self.engine.store.write(MERGING, {self.URL: entry | {"from": fixed or "approved1", "fixed": fixed, "ready": bool(fixed), "fixing": "conflict-9"}})
         self.head = "fix1"
-        self.assertEqual(self.finish(), {})
-        self.tools.merge.assert_called_once_with(self.URL, True, "fix1")
-        self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("merge", self.URL)])
+
+    def test_a_go_carried_through_a_conflict_fix_merges_at_the_head_of_the_fix(self):
+        for listed in (False, True):
+            with self.subTest(listed=listed):
+                self.setUp()
+                if listed:  # merged through merge-listed
+                    (self.listed() / "merge-heads.json").write_text(json.dumps({self.URL: "approved1"}), encoding="utf-8")
+                    self.engine.mark = "[ai] "
+                self.carried()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.finish(), {})
+                self.tools.merge.assert_called_once_with(self.URL, True, "fix1")
+                self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("merge", self.URL)])
+
+    def test_a_carried_go_ends_once_merge_leaves_act(self):
+        for fixed in ("fix1", ""):
+            with self.subTest(fixed=fixed):
+                self.setUp()
+                self.carried(fixed)
+                self.assertEqual(self.finish(act=("fix", "resume")), {})
+                self.tools.merge.assert_not_called()
+                self.assertIn("leaves out merge", self.notices()[self.URL]["why"])
 
     def waits_on_the_fix(self, head, pushed=""):
         """Your go waits on conflict-9, which pushed pushed, while the PR's head is head."""
