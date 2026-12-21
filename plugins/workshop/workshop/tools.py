@@ -19,6 +19,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime
+from itertools import product
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
@@ -394,10 +395,17 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False) -> lis
 
 HERDR_DRIVES = ("pane run *", "pane send*", "agent prompt *")  # each types into another agent's pane, which runs as the person
 
+FLAGGED_DRIVES = ("pane run", "pane send", "agent prompt", "agent send-keys", "agent start", "terminal session control")  # refused with a flag before any of their words
+
 
 def acting_rules(grant: Iterable[str] = ()) -> list[str]:
-    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane."""
-    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in HERDR_DRIVES for wrap in WORKSHOP_WRAPS]
+    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane, as written plain or with a flag."""
+    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in (*HERDR_DRIVES, *_flagged(FLAGGED_DRIVES)) for wrap in WORKSHOP_WRAPS]
+
+
+def _flagged(drives: Iterable[str]) -> list[str]:
+    """Each command with a flag before at least one of its words."""
+    return ["".join(gap + word for gap, word in zip(gaps, words)).lstrip() + "*" for words in map(str.split, drives) for gaps in product((" ", " -* "), repeat=len(words)) if " -* " in gaps]
 
 
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
