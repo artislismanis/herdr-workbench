@@ -97,7 +97,7 @@ class Who(unittest.TestCase):
         with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
             Tools(BUILD, READ).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
-            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS | {KIND_VAR: "read"})
+            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS)  # no kind, so the hook writes no record and a resumed talk keeps the acting commands
         self.assertNotIn(READ, typed)
         reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):

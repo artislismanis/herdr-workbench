@@ -68,13 +68,13 @@ class Resume(unittest.TestCase):
         self.start(BUILD, READ, "builder-1", "build")
         self.assertEqual(self.guard("builder-1", "workshop approve r/5", {KIND_VAR: "build"}), "")
 
-    def test_the_guard_exits_2_on_a_refusal_and_0_on_a_broken_event(self):
+    def test_the_guard_exits_2_on_a_refusal_and_on_a_broken_event(self):
         self.start(BUILD, READ, "builder-1", "build")
         event = json.dumps({"session_id": "builder-1", "tool_name": "Bash", "tool_input": {"command": "workshop approve r/5"}})
         with mock.patch("sys.stdin", io.StringIO(event)), mock.patch("sys.stderr", io.StringIO()), mock.patch.dict("os.environ", clear=True):
             self.assertEqual(session_token.guard_main(self.root), 2)
         with mock.patch("sys.stdin", io.StringIO("not json")), mock.patch("sys.stderr", io.StringIO()):
-            self.assertEqual(session_token.guard_main(self.root), 0)
+            self.assertEqual(session_token.guard_main(self.root), 2)
 
     def test_the_local_settings_carry_the_guard_beside_the_session_hook(self):
         work = repo()

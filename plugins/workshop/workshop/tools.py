@@ -388,7 +388,7 @@ def acting_rules(grant: Iterable[str] = ()) -> list[str]:
 def refuses_acting(command: str) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule. A * takes any text."""
     parts = [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
-    patterns = [rule[len("Bash("):-1] for rule in acting_rules()]
+    patterns = [rule[len("Bash("):-1] for rule in acting_rules() if not any(phrase in rule for phrase in AGENT_ALLOW)]
     return any(re.fullmatch(".*".join(map(re.escape, pattern.split("*"))), part) for pattern in patterns for part in parts)
 
 
@@ -1348,7 +1348,7 @@ class Tools:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(acting=False), self.flag_env(True)))}")
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(acting=False), self.env_for(True)))}")
 
     def prompt(self, name: str, text: str) -> None:
         # Waits only until the agent has started, so "idle" afterwards means it finished.

@@ -255,6 +255,13 @@ def main(argv: list[str]) -> int:
         if bad:
             print(f"workshop: {bad}", file=sys.stderr)
             return 2
+    if command == "acting-guard":
+        try:
+            allow = config().get("agents", {}).get("allow", [])
+        except (OSError, ValueError):
+            allow = []  # a broken config must not lift the guard
+        tools.AGENT_ALLOW[:] = allow if isinstance(allow, list) else []
+        return session_token.guard_main(state_root())
     if command in ("advance", "sample") and not config_path().exists():
         return 0  # herdr fires this for everyone who has the plugin, configured or not
     if "TMPDIR" not in os.environ and (folder := temp_folder()):
@@ -301,8 +308,6 @@ def main(argv: list[str]) -> int:
     root.mkdir(parents=True, exist_ok=True)
     if command == "session-token":
         return session_token.main(root, token, read)
-    if command == "acting-guard":
-        return session_token.guard_main(root)
     waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     engine = Engine(Tools(token, read), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0])
