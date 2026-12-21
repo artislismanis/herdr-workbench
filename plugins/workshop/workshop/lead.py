@@ -9,8 +9,8 @@ from typing import Any
 
 from . import answers, leaks, learn
 from .engine import CHANGED, REFUSED, REVIEW_CALL, STOPS, Engine
-from .learn import add_decision, decisions
-from .pipeline import workflow_source
+from .learn import add_decision
+from .pipeline import workflow_files, workflow_source
 from .engine_base import MOVED, RETRY_AFTER, UNMERGED
 from .shell import ToolError
 from .store import Run, write_json
@@ -270,12 +270,12 @@ def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str
     if spent_today(engine) >= settings.get("daily_usd", DAILY_USD):
         return None
     repo = Path(run.repo_path)
-    workflow = workflow_source(repo, run.repo)
-    rules = decisions(workflow)
+    flows = workflow_files(repo, run.repo)
+    rules = learn.standing(flows)
     guidance = repo_guidance(repo)
     seen = {"question": asked, "answer": "", "rule": "", "suggest": ""}
     try:
-        reply = engine.tools.claude(ASK.format(question=asked, workflow=workflow or "none", decisions=rules or "None yet.", guidance=guidance or "None.", brief=read(files / "brief.md")), settings.get("model", MODEL), ["Read"], tags={"repo": run.repo, "ticket": run.key, "step": "lead"})
+        reply = engine.tools.claude(ASK.format(question=asked, workflow=", ".join(map(str, flows)) or "none", decisions=rules or "None yet.", guidance=guidance or "None.", brief=read(files / "brief.md")), settings.get("model", MODEL), ["Read"], tags={"repo": run.repo, "ticket": run.key, "step": "lead"})
         engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
         seen |= parse(reply["result"])
     except UsageLimit as limited:
@@ -369,10 +369,12 @@ def settle_proposals(engine: Engine, found: dict[str, Any]) -> None:
             continue
         newest = log[max(cites, key=int)]
         repo = Path(newest["path"])
-        target = workflow_source(repo, newest["repo"]) or learn.shared_workflow(repo, newest["repo"])
-        if learn.stands(target, line):
+        shared = learn.shared_workflow(repo, newest["repo"])
+        many = len({log[c]["repo"] for c in cites}) > 1
+        target = shared if many else workflow_source(repo, newest["repo"]) or shared
+        if learn.stands([*workflow_files(repo, newest["repo"]), target], line):
             continue
-        proposals.append({"id": len(proposals) + 1, "line": line, "why": str(one.get("why") or "").strip(), "beyond": beyond, "cites": cites, "into": str(target), "shared": str(learn.shared_workflow(repo, newest["repo"])), "repo": newest["repo"], "key": newest["key"], "state": "pending"})
+        proposals.append({"id": len(proposals) + 1, "line": line, "why": str(one.get("why") or "").strip(), "beyond": beyond, "cites": cites, "into": str(target), "shared": str(shared), "repo": newest["repo"], "key": newest["key"], "state": "pending"})
         new += 1
     engine.store.write(PROPOSED, state)
     for _ in range(new):  # after the write: a notification that fails mustn't bring the paid look back
@@ -390,6 +392,8 @@ def cards(engine: Engine) -> str:
     found = []
     for one in pending(engine):
         into = learn.into(Path(one["into"]), Path(one["shared"])) + ("" if Path(one["into"]).is_file() else " (a new file)")
+        many = len({e["repo"] for c in one["cites"] if (e := log.get(c))}) > 1
+        into += ", as the answers come from more than one repo" if many else ""
         cited = [f"  {e['repo']}/{e['key']} {e['at'][:10]} {e['act']}\n    Q: {said(e['question'])}\n    A: {said(e['answer'])}" for c in one["cites"] if (e := log.get(c))]
         lines = [f"{one['id']}. Add the standing decision: {learn.masked(one['line'])}", f"Why: {learn.masked(one['why'])}", *([f"Beyond its ticket: {learn.masked(one['beyond'])}"] if one["beyond"] else []), "From:", *cited, f"Into: {into}", f"`workshop decisions go {one['id']}` writes it, `workshop decisions no {one['id']}` stops it being proposed."]
         found.append("\n".join(lines))
@@ -412,7 +416,7 @@ def decide(engine: Engine, word: str, number: str) -> str:
                 raise ToolError(f"{target} has gone, so add `- {line}` under {learn.DECISIONS} by hand, or say no.")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("# Workflow choices\n", encoding="utf-8")
-        if not learn.stands(target, line):
+        if not learn.stands([target], line):
             add_decision(target, line)
         engine.store.note(one["repo"], one["key"], "decision_kept")
         said = f"Written to {target}."
