@@ -452,7 +452,6 @@ def token_env(token: str) -> dict[str, str]:
 
 
 TOKEN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN")
-KIND_VAR = "WORKSHOP_AGENT_KIND"  # in the flag settings only, so a resume, which has no flags, lacks it
 SESSION_HOOK = "workshop session-token"
 
 
@@ -574,9 +573,15 @@ class Tools:
     def env_for(self, read_only: bool) -> dict[str, str]:
         return token_vars(self.agent_token, self.read_token, read_only)
 
-    def flag_env(self, read_only: bool) -> dict[str, str]:
-        """What an agent started by flag holds: its token, and its kind where there is a read-only key, which the hook of a resume reads."""
-        return self.env_for(read_only) | ({KIND_VAR: self.kind(read_only)} if self.read_token else {})
+    def record_session(self, read_only: bool) -> list[str]:
+        """The flag that gives a start its own session id, after writing the record of its kind under that id for the hook of a resume to read. Nothing where there is no read-only key."""
+        if not (kind := self.kind(read_only)):
+            return []
+        session = str(uuid.uuid4())
+        record = state_root() / "agent-settings" / "sessions" / session
+        record.parent.mkdir(parents=True, exist_ok=True)
+        write_private(record, kind)
+        return ["--session-id", session]
 
     def kind(self, read_only: bool) -> str:
         """Which token a start holds: "read" or "build", or "" where there's no read-only key, so a run that never had one never has to start again."""
@@ -1225,12 +1230,12 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_token(settings, self.flag_env(read_only))))
+        write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only)
             if wrote:
                 wrote(written)
-        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []))
+        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []), *self.record_session(read_only))
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
@@ -1326,7 +1331,8 @@ class Tools:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.flag_env(True)))}")
+        extra = "".join(f" {part}" for part in self.record_session(True))
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.env_for(True)))}{extra}")
 
     def prompt(self, name: str, text: str) -> None:
         # Waits only until the agent has started, so "idle" afterwards means it finished.
