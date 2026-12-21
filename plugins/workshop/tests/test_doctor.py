@@ -603,6 +603,10 @@ class Prompts(unittest.TestCase):
             (tmp / "repos" / "r").mkdir(parents=True)
             (tmp / "repos" / "r" / "workflow.md").write_text("- Stacks: git-spice")
             self.assertEqual(workflow("r", tmp / "r").note, str(tmp / "repos" / "r" / "workflow.md"))
+            (tmp / "mine" / "workflow.md").parent.mkdir(parents=True, exist_ok=True)
+            (tmp / "mine" / "workflow.md").write_text("- Prose: /all-repos")
+            self.assertEqual(workflow("r", tmp / "r").note, f"{tmp / 'mine' / 'workflow.md'}, {tmp / 'repos' / 'r' / 'workflow.md'}")
+            self.assertEqual(workflow("other", tmp / "other").note, str(tmp / "mine" / "workflow.md"))
 
     def test_names_the_standards_file_in_use(self):
         tmp = Path(tempfile.mkdtemp())

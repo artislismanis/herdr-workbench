@@ -7,7 +7,7 @@
 - A repo's CLAUDE.md, skills and agents set its conventions: code style and structure, tests, its own commands, domain rules. Follow them.
 - How work moves is mine, set here: worktrees, stacks, reviews, PRs, anything posted, replies to threads, ticket moves. These rules win over a repo's guidance on them, and over any skill, plugin or hook that offers its own flow for them. Decline such an offer unless my workflow choices name it.
 - Where these rules say nothing, such as prose style or commit messages, the repo's guidance applies.
-- My workflow choices for a repo are in one `workflow.md`, the first found of `~/.config/workshop/repos/<repo>/`, `<repo>/.workshop/` and `~/.config/workshop/`, with `<repo>` the repo's folder name. Read it before a decision on how work moves, and follow it over both these rules and the repo's.
+- My workflow choices for a repo are in `workflow.md` files. Read the shared `~/.config/workshop/workflow.md` first, then the repo's own, the first found of `~/.config/workshop/repos/<repo>/` and `<repo>/.workshop/`, with `<repo>` the repo's folder name. The repo's file wins where they differ. Read them before a decision on how work moves, and follow them over both these rules and the repo's.
 
 ## Worktrees
 

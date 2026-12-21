@@ -52,7 +52,7 @@ Every agent runs in the repo, so it sees the repo's `AGENTS.md` or `CLAUDE.md`, 
 - **How the work moves is workshop's:** the steps, branches, stacks, reviews, PRs, anything posted, replies to threads and ticket moves. A repo skill, plugin or hook that offers its own flow for these, such as a ticket-to-PR plugin, is declined.
 - **Where workshop says nothing,** such as prose style or commit messages, the repo's guidance applies.
 
-**Your workflow choices** change any of that, in one `workflow.md` beside the `prompts/` folders above: `~/.config/workshop/repos/<repo>/workflow.md`, `<repo>/.workshop/workflow.md` or `~/.config/workshop/workflow.md`. The first found applies, never a merge, so a repo's whole rule set reads in one file. Plain lines, one per area:
+**Your workflow choices** change any of that, in a `workflow.md` beside the `prompts/` folders above: `~/.config/workshop/workflow.md` for every repo, and for one repo `~/.config/workshop/repos/<repo>/workflow.md` or else `<repo>/.workshop/workflow.md`. A step reads the shared file first, then the repo's own. Each stays whole under a heading that names it, and where they clash the repo's wins. Plain lines, one per area:
 
 ```markdown
 - Stacks: use git-spice, as CLAUDE.md says.
