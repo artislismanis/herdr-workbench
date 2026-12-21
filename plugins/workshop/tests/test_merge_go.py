@@ -82,6 +82,7 @@ class GoEnds(Case):
         for key, flags in (("ci-9", {"fixing": True}), ("conflict-9", {"fixing": True, "resolving": True}), ("reply-9", {"replying": True})):
             with self.subTest(key=key):
                 self.setUp()
+                self.engine.acts = frozenset({"fix", "resume"})  # all but merge, which carries the go
                 self.go(self.to_verify())
                 self.engine.start("repo", key, self.root, "main", load("fix-ci"), self.source, pr=URL, **flags)
                 self.ended(f"{key} has a new run on it")
@@ -146,12 +147,6 @@ class GoEnds(Case):
         self.engine.drop(self.fixing())
         self.assertIsNone(self.finish())
         self.assertIn("conflict-9 ended with no fix", self.engine.store.read(DROPPED)[URL]["why"])
-
-    def test_without_merge_in_act_a_conflict_fix_still_takes_it_out(self):
-        self.engine.acts = frozenset({"fix", "resume"})
-        self.go(self.to_verify())
-        self.engine.start("repo", "conflict-9", self.root, "main", load("fix-conflict"), self.source, pr=URL, fixing=True, resolving=True)
-        self.ended("conflict-9 has a new run on it")
 
     def test_a_restarted_conflict_fix_keeps_the_go(self):
         self.engine.acts = frozenset({"merge"})
