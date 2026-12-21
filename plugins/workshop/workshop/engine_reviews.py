@@ -9,7 +9,7 @@ from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security
 from .pipeline import approvals_source
 from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
-from .tools import LOCAL_SETTINGS, ToolError, sets_checks
+from .tools import LOCAL_SETTINGS, sets_checks
 
 
 class Reviews:
@@ -88,7 +88,7 @@ class Reviews:
             return full
         try:
             head, checks = self.tools.checks(run.pr)
-        except ToolError as failed:
+        except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"CI before the independent review: {failed}")
             return full
         tests = [c for c in checks if c["name"] == "test"]
