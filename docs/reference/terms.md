@@ -5,6 +5,8 @@ description: "Every term workshop uses, and what each means: its words, steps, s
 tags: ["terms"]
 status: draft
 ---
+Rewrites of the docs keep these words as written.
+
 ## Terms
 
 | Term | Means |
