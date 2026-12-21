@@ -135,11 +135,10 @@ class Release(unittest.TestCase):
         self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
         self.assertTrue(all(step in (self.engine.store.files(run) / "release.md").read_text() for step in ("- Run the migration", LINE)))
 
-    def test_a_live_check_line_in_the_pr_body_starts_nothing_and_waits_for_a_person(self):
+    def test_a_live_check_line_in_the_pr_body_starts_a_check(self):
         self.source.get = lambda key: Ticket(key, "Title", "Body", description="Body")
         run = self.land(LINE)
-        self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
-        self.assertIn(LINE, (self.engine.store.files(run) / "release.md").read_text())
+        self.assertEqual((run.current["id"], len(self.events("live_check"))), ("live-check", 1))
 
     def test_a_failed_fact_spends_nothing_and_says_why(self):
         for line, reason in ((LINE.replace("scratch`,", "r`,"), "scratch = true"), (LINE.replace("checks/split.md", "none.md"), "not in the repo"), (LINE.replace("$2.50", "$99"), "max_usd")):

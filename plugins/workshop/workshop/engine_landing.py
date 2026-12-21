@@ -193,10 +193,10 @@ class Landing:
         return True
 
     def _release_steps(self, run: Run, pr: dict[str, Any]) -> tuple[list[str], set[str]]:
-        """What the PR and the signed-off design say must be done by hand, and which of those lines the description of the ticket holds."""
+        """What the PR and the signed-off design say must be done by hand, and which of those lines the PR body or the description of the ticket holds."""
         ticket = self.source_for(run).get(run.key)
-        # A live check spends money, so only the description can start one. Comments and attached files are anyone's words.
-        mine = section(ticket.body if ticket.description is None else ticket.description, "release steps")
+        # A live check spends money, so only the PR body and the description can start one. Comments and attached files are anyone's words.
+        mine = section(ticket.body if ticket.description is None else ticket.description, "release steps") + section(pr.get("body", ""), "release steps")
         found = section(pr.get("body", ""), "release steps") + section(ticket.body, "release steps")
         # Agents write "None." under the heading, which isn't a step for anyone.
         return list(dict.fromkeys(line for line in found if line.strip(" -*+.").lower() not in NO_STEPS)), set(mine)

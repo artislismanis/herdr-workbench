@@ -64,8 +64,6 @@ class Case(unittest.TestCase):
         return cfg
 
     def merged(self, body):
-        if "get" not in vars(self.source):  # only the description of the ticket can start a check, so the lines go there as well
-            self.source.get = lambda key: Ticket(key, "T", body, description=body)
         self.tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED", "headRefOid": "one", "baseRefName": "main", "body": body, "mergeCommit": {"oid": COMMIT}}
         self.tools.work.mkdir(exist_ok=True)
         self.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), status="done", step=5, pr=URL, opened=True, worktree=str(self.tools.work)))
@@ -117,9 +115,9 @@ class PlainRelease(Case):
 
 
 class LineForm(Case):
-    """Done line 1: the form of a live-check line, in the description or the design."""
+    """Done line 1: the form of a live-check line, in the PR body or the design."""
 
-    def test_a_line_in_the_description_starts_a_check(self):
+    def test_a_line_in_the_pr_body_starts_a_check(self):
         self.assert_started(self.ticks(f"What changed\n\n## Release steps\n\n{check_line()}\n\n## Other\n\nx\n"))
 
     def test_a_line_with_an_overlay_starts_a_check(self):
