@@ -619,6 +619,39 @@ def ready_merges(name: str, found: str, base: str) -> Result:
     return Result(title, True, note=f"warning: marking a draft ready may merge it in {found}, as auto_approve is on and doctor can't show that auto-merge is off or {base} needs two approvals")
 
 
+def red_blocks(name: str, found: str, path: Path, base: str, merge: str) -> Result:
+    """Asked with your login, as the token may lack the right to read protection. A base with no required check lets a red PR merge."""
+    title, branch = f"{name} required checks", quote(base, safe="")
+    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    unsure = _said(rules) if rules.returncode else ""
+    try:
+        listed = json.loads(rules.stdout) if not unsure else []
+        if not isinstance(listed, list):
+            raise ValueError
+        if any(rule["type"] in ("required_status_checks", "workflows") for rule in listed):
+            return Result(title, True)
+    except (ValueError, TypeError, KeyError):
+        unsure = "GitHub's answer about its rulesets wasn't understood"
+    classic = _call(["gh", "api", f"repos/{found}/branches/{branch}"])
+    try:
+        if classic.returncode == 0:
+            body = json.loads(classic.stdout)
+            checks = body["protection"]["required_status_checks"] if body["protected"] else {}
+            if checks and (checks.get("contexts") or checks.get("checks")):
+                return Result(title, True)
+        else:
+            unsure = unsure or _said(classic)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        unsure = unsure or "GitHub's answer about its branch protection wasn't understood"
+    if unsure:
+        return Result(title, True, note=f"warning: can't tell whether {base} in {found} requires a check, asked with your login: {unsure}")
+    if not any((path / ".github" / "workflows").glob("*.y*ml")):
+        return Result(title, True, note=f"{found} has no workflow files, so no check can run on {base}")
+    if merge == "admin":
+        return Result(title, False, f"{base} in {found} requires no check, so merge = \"admin\" would merge a red PR. Require a check on {base}, or drop merge = \"admin\"")
+    return Result(title, True, note=f"warning: {base} in {found} requires no check, so a red PR could merge. Require a check on {base}")
+
+
 def classic_gaps(rule: dict[str, Any]) -> list[str]:
     """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
     kept = {
@@ -712,6 +745,12 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
             results.append(ready_merges(name, slugged, base))
         else:
             results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
+    if GITHUB_HOST in missing:
+        results.append(_skip(f"{name} required checks", GITHUB_HOST))
+    elif slugged := github_repo(path):
+        results.append(red_blocks(name, slugged, path, base, repo.get("merge", "")))
+    else:
+        results.append(Result(f"{name} required checks", True, note=f"warning: can't tell whether {base} requires a check, as {path} has no GitHub origin"))
     if token:
         results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
     if read:
