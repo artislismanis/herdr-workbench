@@ -118,6 +118,9 @@ class Keys(unittest.TestCase):
         engine.targets = lambda found: Engine.targets(engine, found)
         self.board = Board(engine, {"repos": {}}, lambda: 500.0)
 
+    def delivering(self):
+        return {row.owner.key for rows in self.board.standing().on("Delivery").values() for row in rows if row.owner}
+
     def tap(self, x, y, width):
         self.board.mouse(x, y, curses.BUTTON1_PRESSED, width)
         return self.board.mouse(x, y, curses.BUTTON1_RELEASED, width)
@@ -292,7 +295,7 @@ class Keys(unittest.TestCase):
         self.store.save(run("prep-2", preparing=True, your_turn=True))
         self.board.seen = None
         self.board.reload()
-        self.assertEqual([r.key for r in self.board.building() if r.preparing], [])
+        self.assertEqual([key for key in self.delivering() if key.startswith('prep-')], [])
 
     def test_r_refreshes_once_at_a_time(self):
         with mock.patch("workshop.board.threading.Thread") as thread:
@@ -714,7 +717,7 @@ class Keys(unittest.TestCase):
         self.store.save(run("3", status="waiting"))
         self.board.seen = None
         self.board.reload()
-        self.assertEqual({"3", "8", "9", "sweep-docs-1"} & {r.key for r in self.board.building()}, {"3"})
+        self.assertEqual({"3", "8", "9", "sweep-docs-1"} & self.delivering(), {"3"})
         self.board.tab = OPERATE
         text = joined(self.board.listing(WIDE))
         self.assertIn("r/8", text)
@@ -1213,7 +1216,7 @@ class Keys(unittest.TestCase):
         self.store.save(run("6", "done", pr="d"))
         self.board.seen = None
         self.board.reload()
-        self.assertEqual({r.key for r in self.board.building()} & {"5", "6"}, {"6"})
+        self.assertEqual(self.delivering() & {"5", "6"}, {"6"})
 
     def test_no_prepare_key_away_from_the_backlog(self):
         self.board.tab = REVIEW
