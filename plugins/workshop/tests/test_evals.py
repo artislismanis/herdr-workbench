@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import compileall
 import contextlib
 import io
 import json
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -1046,10 +1048,15 @@ class WalkKey(unittest.TestCase):
             shutil.copytree(EVALS.parent / part, plugin / part, ignore=shutil.ignore_patterns("__pycache__"))
         for part in ("steps.toml", "standards.md"):
             shutil.copy(EVALS.parent / part, plugin / part)
+        compileall.compile_dir(plugin, quiet=1)  # Each build starts Pythons with -B, which would compile these every time.
         cases = tuple(Walk.FOLDERS)
 
+        def key(case):
+            return cache.key("walk", case, "sonnet", "medium", 1, "2.1.332", ["Write"], root=plugin / "evals")
+
         def keys():
-            return {case: cache.key("walk", case, "sonnet", "medium", 1, "2.1.332", ["Write"], root=plugin / "evals") for case in cases}
+            with ThreadPoolExecutor(len(cases)) as pool:
+                return dict(zip(cases, pool.map(key, cases)))
 
         before = keys()
         self.assertEqual(keys(), before)

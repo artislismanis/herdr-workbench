@@ -1,6 +1,7 @@
 """Agents are kept from writing what workshop decides from: your config, and its state but for the run folders."""
 
 import isolation  # noqa: F401
+import functools
 import json
 import os
 import re
@@ -16,9 +17,16 @@ from workshop.pipeline import blocks  # noqa: E402
 from workshop.tools import Tools, agent_settings, launch_profile  # noqa: E402
 
 
+@functools.cache  # The rules outnumber the patterns re keeps compiled.
 def _glob(pattern: str) -> re.Pattern:
     """A gitignore pattern, anchored: * stays within a folder's name, ** doesn't."""
     return re.compile("".join(".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part) for part in re.split(r"(\*\*|\*)", pattern)))
+
+
+@functools.cache
+def _command(pattern: str) -> re.Pattern:
+    """A Bash rule's pattern: * takes any text."""
+    return re.compile(".*".join(map(re.escape, pattern.split("*"))))
 
 
 def refused(deny: list[str], tool: str, value: str) -> list[str]:
@@ -32,7 +40,7 @@ def refused(deny: list[str], tool: str, value: str) -> list[str]:
         paths = ["/".join(parts[:end]) for end in range(2, len(parts) + 1)]
         return [r for r in deny if r.startswith("Edit(//") and any(_glob(r[len("Edit(/"):-1]).fullmatch(p) for p in paths)]
     commands = [c.strip() for c in re.split(r"&&|\|\||;|\||\n", value)]
-    return [r for r in deny if r.startswith("Bash(") and any(re.fullmatch(".*".join(map(re.escape, r[5:-1].split("*"))), c) for c in commands)]
+    return [r for r in deny if r.startswith("Bash(") and any(_command(r[5:-1]).fullmatch(c) for c in commands)]
 
 
 class Folders(unittest.TestCase):
