@@ -957,7 +957,7 @@ def body(text: str) -> list[str]:
 
 
 def needs_you(run: Run, report: str, width: int, suggest: str = "") -> list[Line]:
-    """What a person has to settle, in the report's words where it has any, and what the lead agent would answer."""
+    """What a person has to settle: the detail of the stop, the asks in the report and what the lead agent would answer."""
     said = [item for item in section(report, "needs you") if item.strip(" -*.").lower() not in ("nothing", "none")]
     items = [run.detail, *said] if run.detail else said or [run.detail]
     lines = [Line([Span(f"▌ Needs you: held, {run.reason}", "red" if run.failing else "yellow")])]
@@ -1206,7 +1206,7 @@ def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, 
         head, *rest = needs_you(run, stopped[1], width, suggest)
         lines += [plain(), head, *context, *rest]
     elif run.reason:
-        lines += wrapped(f"{run.reason}: {run.detail}", width, "yellow" if run.limited else "dim")
+        lines += wrapped(f"{run.reason}: {run.detail}", width, "yellow" if run.limited or run.talking else "dim")
     elif run.detail:
         lines += wrapped(run.detail, width, "dim")
     lines += [line for note in hidden_notes(events) for line in wrapped(f"Hidden tests: {note}", width, "yellow")]

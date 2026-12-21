@@ -67,6 +67,10 @@ class Sidebar(unittest.TestCase):
 
     def test_the_detail_view_shows_held_the_word_and_the_detail_for_every_stop(self):
         for word, reason in REASONS.items():
+            if reason.type == "talk":
+                shown = boardview.drill(run(state="held", reason=word, detail="Your turn."), [], "T", "", "/f", 200)
+                self.assertIn(("held", "on-yellow"), [(span.text.strip(), span.style) for line in shown for span in line.spans])
+                self.assertIn((f"{word}: Your turn.", "yellow"), [(line.text, line.style) for line in shown])
             if reason.type in ("talk", "working"):
                 continue
             for report in ("", "## Needs you\n\n- Pick a table.\n"):
