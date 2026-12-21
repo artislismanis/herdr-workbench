@@ -145,7 +145,7 @@ tool_version() {
 version_at_least() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
 
 # Stops on a herdr, wt, hunk or gh below its minimum in pins, before anything is
-# written. A missing tool or an unreadable version only warns. --check lists each tool.
+# written. A missing tool only warns. An unreadable version stops it too. --check lists each tool.
 check_tools() {
   local row name bin min url path found out bad=0
   for row in "herdr:HERDR_MIN:herdrdev/herdr" "wt:WT_MIN:max-sixty/worktrunk" "hunk:HUNK_MIN:modem-dev/hunk" "gh:GH_MIN:cli/cli"; do
@@ -160,6 +160,7 @@ check_tools() {
     if [ -z "$found" ]; then
       out="$(timeout 5 "$path" --version 2>&1 | head -n1 || true)"
       warn "$bin at $path printed no version I can read: \"$out\". The minimum is $min. Releases: $url"
+      bad=$((bad + 1))
     elif ! version_at_least "$found" "$min"; then
       warn "$bin $found at $path is older than the minimum $min. Upgrade from $url"
       bad=$((bad + 1))

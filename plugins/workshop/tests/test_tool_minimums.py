@@ -311,16 +311,17 @@ class CheckListsEachTool(Bench):
                 self.assertTrue(lines, f"--check doesn't say {tool} is missing:\n{said}")
 
 
-class UnparsedVersionWarns(Bench):
+class UnparsedVersionStops(Bench):
     """Done line 6."""
 
-    def test_an_unread_version_line_warns_and_shows_it(self):
+    def test_an_unread_version_line_stops_the_install_and_shows_it(self):
         for tool in TOOLS:
             with self.subTest(tool=tool):
                 odd = f"{tool} build-unknown-xyz"
                 self.stub(self.all_at(lambda t: HIGH, **{tool: odd}))
                 code, said = self.install()
-                self.assertEqual(code, 0, said)
+                self.assertNotEqual(code, 0, said)
+                self.assertEqual(self.home_files(), [], said)
                 self.assertIn("build-unknown-xyz", said)
 
 
@@ -429,8 +430,7 @@ class DoctorFailsAMissingTool(Bench):
         for tool in TOOLS:
             with self.subTest(tool=tool):
                 self.stub({t: version_line(t, HIGH) for t in TOOLS if t != tool})
-                result = self.result_for(self.doctor_results(), tool)
-                self.assertEqual(result.ok, tool == "hunk", self.text(result))
+                self.assertFalse(self.result_for(self.doctor_results(), tool).ok)
 
 
 class DocsAskForTheMinimums(unittest.TestCase):

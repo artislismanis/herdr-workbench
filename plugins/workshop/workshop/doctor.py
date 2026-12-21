@@ -76,7 +76,7 @@ def _versioned(tool: str, minimum: str) -> Result:
     title = f"tool {tool}"
     path = shutil.which(tool)
     if not path:
-        return Result(title, tool == "hunk", "not on PATH", note="hunk is not on PATH, so reviews cannot open" if tool == "hunk" else "")
+        return Result(title, False, "not on PATH", note="hunk is not on PATH, so reviews cannot open" if tool == "hunk" else "")
     try:
         printed = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=VERSION_SECONDS).stdout.strip()
     except subprocess.TimeoutExpired:

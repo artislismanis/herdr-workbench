@@ -87,12 +87,12 @@ class Tools(unittest.TestCase):
         self.assertTrue(r.ok)
         self.assertIn("no version I can read", r.note)
 
-    def test_a_missing_hunk_warns_as_install_does(self):
+    def test_a_missing_hunk_fails_as_a_run_opens_its_review_in_it(self):
         with mock.patch("workshop.doctor.shutil.which", side_effect=lambda t: None if t == "hunk" else "/x/" + t), \
              mock.patch("workshop.doctor.subprocess.run") as ran:
             ran.return_value.stdout = "9.9.9"
             found = {r.name: r for r in _tools()}
-        self.assertTrue(found["tool hunk"].ok)
+        self.assertFalse(found["tool hunk"].ok)
         self.assertIn("hunk", found["tool hunk"].note)
 
     def test_a_missing_tool_fails(self):

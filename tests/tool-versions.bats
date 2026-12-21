@@ -61,12 +61,13 @@ install() { run --separate-stderr "$REPO_ROOT/install.sh" "$@"; }
   done
 }
 
-@test "a version line it cannot read warns with the line and does not stop the install" {
+@test "a version line it cannot read stops the install and shows the line" {
   rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
   stub_version wt "no numbers here"
   install
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]
   grep -q "no numbers here" <<<"$stderr"
+  [ -z "$(ls -A "$HOME")" ]
 }
 
 @test "a version on a later line or as x.y is read" {
@@ -82,7 +83,7 @@ herdr 0.9.5"
   rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
   printf '#!/bin/sh\n[ "$1" = --version ] && sleep 30\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/wt"
   run --separate-stderr timeout 20 "$REPO_ROOT/install.sh"
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]
   grep -q "wt at .* printed no version" <<<"$stderr"
 }
 
