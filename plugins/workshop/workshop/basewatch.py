@@ -3,10 +3,11 @@
 from typing import Any
 
 from .engine import STOPS, Engine
-from .engine_base import BASES, CI_MINUTES, CI_SETTLE, FAILED_CHECKS, PASSED_CHECKS, unfinished
+from .engine_base import BASES, CI_MINUTES, CI_SETTLE, FAILED_CHECKS, unfinished
 
 LAG = 600  # seconds a merge's files still count, as GitHub's compare can be late to show them
 BASE_RED = tuple(s for s in FAILED_CHECKS if s != "CANCELLED")  # a newer push cancels a run on the base
+RAN = ("SUCCESS", "NEUTRAL")  # docs/how-to/deploy.md, "Checks against the base": a skipped check lifts no stop
 
 
 def base_of(engine: Engine, url: str, branch: str, usual: str) -> str:
@@ -49,34 +50,48 @@ def look(engine: Engine, on: tuple[str, str] | None = None) -> None:
 
 def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, Any]) -> None:
     """Changes the entry only once every read for it has answered, so a failed read loses no notice."""
-    age, slug, red, done, checks = engine.clock() - entry["at"], entry["slug"], entry["red"], entry["done"], []
-    if not red:
-        if done:
-            return
-        entry["commit"] = entry["commit"] or merge_commit(engine, url)
-        checks = engine.tools.commit_checks(slug, entry["commit"]) if entry["commit"] else []
-        red = sorted({c["name"] for c in checks if c["state"] in BASE_RED})
-        done = bool(red) or bool(checks) and age >= CI_SETTLE and not unfinished(checks) or not checks and age >= CI_MINUTES * 60
+    age, slug, done = engine.clock() - entry["at"], entry["slug"], entry["done"]
+    if done and not entry["red"]:
+        return
+    over = age >= CI_MINUTES * 60
+    entry["commit"] = entry["commit"] or merge_commit(engine, url)
+    checks = engine.tools.commit_checks(slug, entry["commit"]) if entry["commit"] else []
+    red = sorted({*entry["red"], *(c["name"] for c in checks if c["state"] in BASE_RED)})
     if red:
-        tip = engine.tools.commit_sha(slug, entry["branch"])
-        if passes(engine, slug, entry["commit"], red) or tip != entry["commit"] and passes(engine, slug, tip, red):
-            entry["red"], entry["done"] = [], True
-        elif not entry["red"]:
+        running = entry["running"] = unfinished(checks) and not over  # docs/how-to/deploy.md: no newer commit lifts the stop meanwhile
+        if lifts(checks, red):
+            entry["red"], entry["done"] = [], over
+            return
+        if entry["red"] and red != entry["red"]:
+            entry["red"] = red  # before the tip read, which can fail
+            note_red(engine, url, entry, red)
+        if not running:
+            tip = engine.tools.commit_sha(slug, entry["branch"])
+            if tip != entry["commit"] and lifts(engine.tools.commit_checks(slug, tip), red):
+                entry["red"], entry["done"] = [], True
+                return
+        if not entry["red"]:
             entry["red"], entry["done"], entry["red_at"] = red, True, engine.clock()
-            engine.store.note(entry["repo"], "merge", "base_red", pr=url, commit=entry["commit"], checks=red)
+            note_red(engine, url, entry, red)
             engine.store.write(BASES, records)  # first, so you're told once
             engine.tools.notify(f"Workshop: {entry['branch']} is red after #{url.rsplit('/', 1)[-1]}", f"{', '.join(red)} failed on the merge commit: {url}")
         return
-    entry["done"] = done
-    if done and checks and all(c["state"] in PASSED_CHECKS for c in checks):  # a newer commit passed, so older reds it ran are over
+    entry["done"] = over and not unfinished(checks)  # GitHub lists some checks late, so a short list is not all of them
+    if age >= CI_SETTLE:
         for other in records.values():
-            if (other["slug"], other["branch"]) == (slug, entry["branch"]) and other["at"] < entry["at"] and set(other["red"]) <= {c["name"] for c in checks}:
+            older = (other["slug"], other["branch"]) == (slug, entry["branch"]) and other["at"] < entry["at"]
+            if older and not other.get("running") and lifts(checks, other["red"]):
                 other["red"] = []
 
 
-def passes(engine: Engine, slug: str, commit: str, names: list[str]) -> bool:
-    checks = engine.tools.commit_checks(slug, commit)
-    return all(c["state"] in PASSED_CHECKS for c in checks) and set(names) <= {c["name"] for c in checks}
+def note_red(engine: Engine, url: str, entry: dict[str, Any], red: list[str]) -> None:
+    engine.store.note(entry["repo"], "merge", "base_red", pr=url, commit=entry["commit"], checks=red)
+
+
+def lifts(checks: list[dict[str, str]], names: list[str]) -> bool:
+    """Whether each named check ran and passed, with no other failed or still running."""
+    ran = {c["name"] for c in checks if c["state"] in RAN}
+    return set(names) <= ran and not unfinished(checks) and not any(c["state"] in BASE_RED for c in checks)
 
 
 def holds(engine: Engine, url: str, commit: str, head: str) -> bool:

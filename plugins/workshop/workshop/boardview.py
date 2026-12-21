@@ -590,7 +590,7 @@ def red_name(url: str, entry: dict[str, Any]) -> str:
 
 
 def red_advice(entry: dict[str, Any]) -> str:
-    return f"CI on {entry['branch']} failed after this merge: {', '.join(entry['red'])}. No more PRs merge into {entry['branch']}. Rerun the check, or merge a fix whose branch has this commit."
+    return f"CI on {entry['branch']} failed after this merge: {', '.join(entry['red'])}. No more PRs merge into {entry['branch']}. Rerun the check, or merge a fix whose branch has this commit. A skipped check lifts nothing. A renamed check needs a hand fix: remove this merge from base-merges.json."
 
 
 class Standing:

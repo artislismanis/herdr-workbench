@@ -20,9 +20,10 @@ from workshop.tools import Tools  # noqa: E402
 from workshop import __main__ as cli  # noqa: E402
 from workshop.board import OPERATE  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
-from workshop.engine_base import BASES, CI_SETTLE, MERGING  # noqa: E402
+from workshop.engine_base import BASES, CI_MINUTES, CI_SETTLE, MERGING  # noqa: E402
 from workshop.merging import Updating, finish_merges  # noqa: E402
 from workshop.remind import remind  # noqa: E402
+from workshop.settle import put_aside
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.throttle import DAYS  # noqa: E402
@@ -108,6 +109,47 @@ class Skip(Base):
         for answers, strict in (([ruled], True), (([], {"mergeStateStatus": "BEHIND"}), True), (([], {"mergeStateStatus": "BLOCKED"}, classic), True), (([], {"mergeStateStatus": "CLEAN"}, free), False)):
             with self.subTest(answers), mock.patch("workshop.tools.run_json", side_effect=list(answers)):
                 self.assertEqual(bool(Tools.strict(mock.Mock(), ONE, "main")), strict)
+
+
+    def test_a_pr_that_conflicts_is_not_merged_behind_its_base(self):
+        self.merge(ONE)
+        self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"mergeable": "CONFLICTING"}
+        with self.assertRaisesRegex(ToolError, "fix-conflict"):
+            self.merge(TWO)
+
+    def test_a_stacked_pr_catches_up_first(self):
+        self.merge(ONE)
+        self.engine.tools.in_stack.return_value = True
+        self.assertIsInstance(self.merge(TWO), Updating)
+
+    def test_a_stacked_merge_is_recorded_on_the_base_under_its_bottom_layer(self):
+        self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "layer1"}
+        self.engine.tools.in_stack.return_value = True
+        self.engine.tools.stack_base.return_value = "main"
+        self.merge(TWO)
+        self.assertEqual(self.engine.store.read(BASES)[TWO]["branch"], "main")
+
+
+class Reads(unittest.TestCase):
+    def test_behind_compares_the_commit_with_the_head(self):
+        tools = mock.Mock()
+        tools._compare = lambda url, base, head: Tools._compare(tools, url, base, head)
+        with mock.patch("workshop.tools.run_json", return_value={"behind_by": 3}) as read:
+            self.assertEqual(Tools.behind(tools, ONE, "red", "head"), 3)
+        read.assert_called_once_with("gh", "api", "repos/o/r/compare/red...head")
+
+    def test_commit_sha_reads_the_head_of_the_branch(self):
+        with mock.patch("workshop.tools.run_json", return_value={"sha": "abc"}) as read:
+            self.assertEqual(Tools.commit_sha(mock.Mock(), "o/r", "main"), "abc")
+        read.assert_called_once_with("gh", "api", "repos/o/r/commits/main")
+
+    def test_stack_base_is_the_base_of_the_bottom_layer(self):
+        tools = mock.Mock()
+        tools._stack.return_value = {"number": 7}
+        layers = {"pull_requests": [{"base": {"ref": "main"}}, {"base": {"ref": "layer1"}}]}
+        with mock.patch("workshop.tools.run_json", return_value=layers) as read:
+            self.assertEqual(Tools.stack_base(tools, TWO), "main")
+        read.assert_called_once_with("gh", "api", "repos/o/r/stacks/7")
 
 
 class Stop(Base):
@@ -248,6 +290,50 @@ class Stop(Base):
         self.assertEqual(self.merged, [ONE, TWO])
         self.engine.answer.assert_called_once()
 
+    def red_then_newer(self):
+        self.red()
+        self.engine.tools.commit_sha.side_effect = lambda slug, ref: "docs"
+        self.engine.tools.behind.return_value = 0
+        self.now += 1
+        self.merge(TWO)
+        self.ci["merge2"] = check("SUCCESS")
+
+    def test_a_newer_merge_that_passed_clears_an_older_red_after_the_wait(self):
+        self.red_then_newer()
+        self.now += CI_SETTLE - 1
+        finish_merges(self.engine, CFG)
+        self.assertEqual(self.engine.store.read(BASES)[ONE]["red"], ["ci"])
+        self.now += 1
+        finish_merges(self.engine, CFG)
+        self.assertFalse(self.engine.store.read(BASES).get(ONE, {}).get("red"))
+
+    def test_a_merge_is_read_for_an_hour(self):
+        self.merge(ONE)
+        self.ci["merge1"] = check("SUCCESS")
+        self.now += CI_MINUTES * 60 - 1
+        finish_merges(self.engine, CFG)
+        self.assertIn(ONE, self.engine.store.read(BASES))
+        self.now += 1
+        finish_merges(self.engine, CFG)
+        self.assertNotIn(ONE, self.engine.store.read(BASES))
+
+    def test_a_base_that_turns_red_while_a_draft_waits_stops_it(self):
+        self.merge(ONE)
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": True, "baseRefName": "main", "mergeCommit": {"oid": "merge1"}}
+        self.engine.wait.side_effect = lambda seconds: self.ci.update(merge1=check("FAILURE"))
+        with self.assertRaisesRegex(ToolError, "red after"):
+            self.merge(TWO)
+        self.assertEqual(self.merged, [ONE])
+
+    def test_an_updated_pr_ends_on_a_red_base(self):
+        self.red()
+        self.engine.store.write(MERGING, {TWO: {"approved": "old", "from": "old", "base": "base", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 1, "run": ""}})
+        self.engine.tools.parents.return_value = ["old", "base"]
+        with cli_patch("repo_of", return_value=("r", "2")):
+            finish_merges(self.engine, CFG)
+        self.assertIn("red after", self.engine.store.read("dropped-merges.json")[TWO]["why"])
+        self.assertEqual(self.merged, [ONE])
+
 
 class Board(BoardCase):
     def test_a_red_merge_with_no_run_has_a_row_and_a_detail_listed_pr_or_not(self):
@@ -264,6 +350,12 @@ class Board(BoardCase):
                 self.board.filter = "r"
                 self.assertIn("r#1", self.screen(OPERATE))
                 self.board.filter = ""
+
+    def test_a_snoozed_red_row_stays_snoozed(self):
+        self.store.write(BASES, {ONE: {"repo": "r", "slug": "o/r", "branch": "main", "commit": "c", "files": [], "at": self.now, "red": ["ci"], "red_at": self.now, "done": True}})
+        put_aside(self.store, ONE, 0, "c")
+        self.board.reload()
+        self.assertEqual(self.board.standing().row_of(("#pr", ONE)).group, "Snoozed")
 
 
 if __name__ == "__main__":
