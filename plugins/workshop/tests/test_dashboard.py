@@ -1,14 +1,115 @@
 import isolation  # noqa: F401
 import json
+import re
 import unittest
 from pathlib import Path
 
-DASHBOARD = Path(__file__).resolve().parents[3] / "telemetry" / "claude-code-dashboard.json"
+ROOT = Path(__file__).resolve().parents[3]
+DASHBOARD = ROOT / "telemetry" / "claude-code-dashboard.json"
+DOC = ROOT / "docs" / "how-to" / "track-claude-code-spend.md"
+SELECTOR = '{service_name="claude-code"}'
+BARS = {5: "Spend by model", 6: "Spend by repo", 11: "Spend by round", 12: "Spend by step"}
+
+
+def panels():
+    return {p["id"]: p for p in json.loads(DASHBOARD.read_text(encoding="utf-8"))["panels"]}
+
+
+def queries(panel):
+    return [t.get("expr") or t.get("expression") for t in panel["targets"]]
+
+
+def balanced(text):
+    stack = []
+    pairs = {")": "(", "]": "[", "}": "{"}
+    quote = None
+    for ch in text:
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'`":
+            quote = ch
+        elif ch in "([{":
+            stack.append(ch)
+        elif ch in pairs:
+            if not stack or stack.pop() != pairs[ch]:
+                return False
+    return not stack and quote is None
 
 
 class Dashboard(unittest.TestCase):
-    def test_spend_is_summed_by_cell_and_by_round(self):
-        queries = [t["expr"] for panel in json.loads(DASHBOARD.read_text(encoding="utf-8"))["panels"] for t in panel["targets"]]
-        for tag in ("cell", "round"):
-            with self.subTest(tag=tag):
-                self.assertTrue(any(q.startswith(f"sum by ({tag}) (") and "unwrap cost_usd" in q for q in queries))
+    def test_keeps_its_identity(self):
+        d = json.loads(DASHBOARD.read_text(encoding="utf-8"))
+        self.assertEqual((d["uid"], d["title"]), ("claude-code-usage", "Claude Code usage"))
+
+    def test_each_panel_has_the_type_that_fits_its_question(self):
+        p = panels()
+        for pid, title in BARS.items():
+            with self.subTest(panel=title):
+                self.assertEqual((p[pid]["title"], p[pid]["type"]), (title, "timeseries"))
+                custom = p[pid]["fieldConfig"]["defaults"]["custom"]
+                self.assertEqual((custom["drawStyle"], custom["stacking"]["mode"]), ("bars", "normal"))
+        self.assertEqual((p[10]["title"], p[10]["type"]), ("Spend by size and risk", "table"))
+        self.assertEqual(p[6]["gridPos"]["w"], p[12]["gridPos"]["w"])
+
+    def test_each_chart_buckets_by_one_day(self):
+        p = panels()
+        for pid in BARS:
+            with self.subTest(panel=BARS[pid]):
+                self.assertEqual(p[pid]["interval"], "1d")
+                for t in p[pid]["targets"]:
+                    if "expr" in t:
+                        self.assertEqual(t["step"], "1d")
+                        self.assertIn("[1d]", t["expr"])
+                        self.assertNotIn("$__interval", t["expr"])
+
+    def test_repo_and_step_keep_the_top_five_and_sum_the_rest_as_other(self):
+        p = panels()
+        for pid, label in ((6, "repo"), (12, "step")):
+            with self.subTest(label=label):
+                loki, expression = queries(p[pid])
+                self.assertIn(f"sum by ({label})", loki)
+                self.assertIn(f'default "untagged" .{label}', loki)
+                self.assertIn("ORDER BY SUM(__value__) DESC LIMIT 5", expression)
+                self.assertIn("ELSE 'other'", expression)
+                self.assertTrue(p[pid]["targets"][0]["hide"])
+
+    def test_rounds_from_four_fold_into_one_series(self):
+        expr = queries(panels()[11])[0]
+        fold = re.search(r'regexReplaceAll "([^"]*)" \.round "4\+"', expr)
+        self.assertIsNotNone(fold)
+        for rnd, folded in (("0", False), ("3", False), ("4", True), ("9", True), ("12", True)):
+            self.assertEqual(bool(re.search(fold.group(1), rnd)), folded, rnd)
+
+    def test_cell_is_split_into_size_and_risk(self):
+        panel = panels()[10]
+        expr = queries(panel)[0]
+        self.assertIn("sum by (size, risk)", expr)
+        self.assertIn("size=", expr)
+        self.assertIn("risk=", expr)
+        self.assertNotIn("by (cell)", expr)
+        self.assertIn("untagged", expr)
+        matrix = [t for t in panel["transformations"] if t["id"] == "groupingToMatrix"][0]["options"]
+        self.assertEqual((matrix["rowField"], matrix["columnField"]), ("size", "risk"))
+
+    def test_every_spend_query_reads_cost_of_api_requests_from_loki(self):
+        for pid in (5, 6, 10, 11, 12):
+            loki = queries(panels()[pid])[0]
+            with self.subTest(panel=pid):
+                self.assertIn(SELECTOR, loki)
+                self.assertIn('event_name="api_request"', loki)
+                self.assertIn("unwrap cost_usd", loki)
+
+    def test_brackets_braces_and_quotes_come_in_pairs(self):
+        for pid, panel in panels().items():
+            for q in queries(panel):
+                with self.subTest(panel=pid, query=q[:40]):
+                    self.assertTrue(balanced(q))
+
+    def test_doc_says_what_each_panel_answers(self):
+        doc = DOC.read_text(encoding="utf-8")
+        for panel in panels().values():
+            with self.subTest(panel=panel["title"]):
+                self.assertTrue(panel["title"] in doc, panel["title"])
+        for group in ("model", "repo", "step", "size", "risk", "round"):
+            self.assertRegex(doc, rf"(?m)^- .*`{group}`", group)

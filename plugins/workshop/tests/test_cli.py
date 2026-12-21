@@ -807,6 +807,7 @@ class JsonOutput(unittest.TestCase):
         engine.next_action.return_value = "a on the board"
         engine.choices_data.return_value = {"options": [], "typed": {"label": "Your answer", "command": "retry"}}
         engine.store.read.return_value = {"https://github.com/o/r/pull/9": {"why": "DE-1 was rejected and is back at work", "run": "", "told": True}}
+        engine.store.history.return_value = []
         code, out, _ = self.run_main("needs-you", "--json", engine=engine)
         shown = json.loads(out)
         self.assertEqual((code, set(shown)), (0, {"runs", "dropped_merges"}))
@@ -824,6 +825,7 @@ class JsonOutput(unittest.TestCase):
         engine.store.all.return_value = [a_run("1", status="done", pr=url), a_run("2", status="done", pr=url, reviewing=True)]
         engine.reviewable.side_effect = lambda run: not run.on_a_pr
         engine.store.read.return_value = {}
+        engine.store.history.return_value = []
         engine.next_action.return_value = "Finish with prefix+shift+u in the workspace"
         _, text, _ = self.run_main("needs-you", engine=engine)
         self.assertRegex(text, rf"(?m)^drafted +r/1 A draft PR waits for your self-review: {re.escape(url)}$")

@@ -529,6 +529,7 @@ class Filling(unittest.TestCase):
         engine.store.all.return_value = list(pile)
         engine.tools.reads = Counter()
         engine.store.read.return_value = {}
+        engine.store.history.return_value = []
         engine.store.exists.return_value = False
         engine.in_order.side_effect = lambda repo, keys: keys
         engine.throttle.hold_new.side_effect = held
@@ -623,7 +624,7 @@ class Filling(unittest.TestCase):
         self.assertEqual(printed.getvalue().splitlines(), ["r: starting 3"])
 
     def test_a_full_pile_starts_nothing_until_it_clears(self):
-        stopped = mock.Mock(status="parked", pr="u", preparing=False, on_data=False)
+        stopped = mock.Mock(status="parked", pr="u", preparing=False, on_data=False, landed="", merged_by="", operating=False)
         self.assertEqual(self.tick(["1"], max_waiting=1, pile=[stopped]), [])
         self.assertEqual(self.tick(["1"], max_waiting=2, pile=[stopped]), ["1"])
 

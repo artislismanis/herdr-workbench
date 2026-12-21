@@ -238,10 +238,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 print(f"workshop: where.md: {failed}; and the log: {unlogged}", file=sys.stderr)
         self.show(run)
 
-    def show(self, run: Run) -> None:
+    def show(self, run: Run, word: str = "") -> None:
+        """`word` is what the sidebar says of the run, once what's settled or put aside is known. A save knows only the run's own word."""
+        word = word or run.label
         if run.pane:
             spent = 0 if run.landed else total(self.store.events(run))
-            self.tools.mark(run.pane, "" if run.landed else f"{run.label} ${spent:.2f}" if spent else run.label)
+            self.tools.mark(run.pane, "" if run.landed else f"{word} ${spent:.2f}" if spent else word)
         # An idle agent looks like it wants input, but workshop never reads what's typed there.
         title = "answer on the board: a on Now" if run.status in ("waiting", "parked") and not run.your_turn else "self-review: talk here" if self.reviewable(run) else ""
         for pane in (run.pane, run.step_pane):

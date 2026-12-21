@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from . import autoapprove
 from .backlog import SNAPSHOT, github_repo
-from .boardview import Work, full_pile
+from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
@@ -547,7 +547,7 @@ def read_limits(engine: Engine) -> None:
 
 def your_pile(engine: Engine, cfg: dict[str, Any]) -> str:
     limit = cfg.get("max_waiting", 0)
-    return full_pile(engine.store.all(), engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), limit) if limit else ""
+    return full_pile(engine.store.all(), engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), limit, Standing.settled_in(engine.store, time.time(), cfg.get("done_hours", DONE_HOURS))) if limit else ""
 
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)

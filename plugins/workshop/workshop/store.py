@@ -185,7 +185,7 @@ class Run:
     @property
     def operating(self) -> bool:
         """Past the merge, or looking after what's live. What comes of it starts as new tickets."""
-        return bool(self.sweeping or self.deployed or self.landed == "merged")
+        return bool(self.sweeping or self.deployed or self.merged_by or self.landed == "merged")
 
     def index_of(self, step_id: str) -> int:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)

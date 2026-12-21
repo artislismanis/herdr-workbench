@@ -76,7 +76,7 @@ What you did about a run's question on the board. It is logged under the run, an
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, or `answered` for each card you answered |
+| `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered |
 | `waited` | sometimes |  | on `answered`, the seconds from the run's stop to the answer, null where no stop was logged |
 | `took` | sometimes |  | on `answered`, the seconds from the card opening to the answer |
 | `chose` | sometimes |  | on `answered`, `first` for the first option, `other` for another, `own` for your own words or `talk` for a talk |

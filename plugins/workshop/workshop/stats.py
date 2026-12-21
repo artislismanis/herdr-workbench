@@ -8,6 +8,8 @@ from statistics import median
 from typing import Any
 
 from .boardview import WORK, Work, working
+from .engine_base import OUTLINE
+from .engine_planning import DEPTHS, TOPIC_STEP
 from .findings import OUTCOMES
 from .learn import ASKED, BUDGET, _kind, ledger
 from .outcomes import Merged, merged_prs
@@ -43,6 +45,11 @@ def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
     return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == "draft-plan"}
 
 
+def _staged(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The tickets prepare-staged prepared, as its outline step is what ran."""
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == OUTLINE}
+
+
 def _by_size(events: list[dict[str, Any]]) -> list[str]:
     """What preparing cost at each size, beside how often delivery's tasks step found the ticket too unclear to build."""
     sizes: dict[tuple[str, str], str] = {}
@@ -57,14 +64,28 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
         elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
             blocked.add(ticket)
     talked = {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in TALKED}
-    how = {t: ", drafted then talked" if t in talked else ", drafted" for t in drafted}
+    how = {t: ", drafted then talked" if t in talked else ", drafted" for t in drafted} | dict.fromkeys(_staged(events), ", staged")
     lines = []
-    for size, kind in ((size, kind) for size in (*SIZES, "unsized") for kind in ("", ", drafted", ", drafted then talked")):
+    for size, kind in ((size, kind) for size in (*SIZES, "unsized") for kind in ("", ", drafted", ", drafted then talked", ", staged")):
         if tickets := [t for t in sizes.keys() | rounds.keys() if (sizes.get(t, "unsized"), how.get(t, "")) == (size, kind)]:
             spent = [e for t in tickets for e in rounds.get(t, [])]
             unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
             lines.append(f"  {size}{kind}: {len(tickets)} tickets, ${sum(e['usd'] or 0 for e in spent) / len(tickets):.2f} each{unpriced}, {len(blocked & set(tickets))} with tasks BLOCKED")
     return ["Prepare cost by size:", *lines] if lines else []
+
+
+def _by_depth(events: list[dict[str, Any]]) -> list[str]:
+    """What a staged sub-topic cost and took at each depth. A settled one runs no step, so it has no line."""
+    rounds: dict[str, dict[tuple[str, str, str], list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    for e in events:
+        if e["type"] == "spent" and e["key"].startswith("prep-") and (step := TOPIC_STEP.fullmatch(e["step"])):
+            rounds[step[1]][e["repo"], e["key"], e["step"]].append(e)
+    lines = []
+    for depth in (d for d in DEPTHS if d in rounds):
+        topics, spent = len(rounds[depth]), [e for each in rounds[depth].values() for e in each]
+        unpriced = " plus unpriced" if any(e["usd"] is None for e in spent) else ""
+        lines.append(f"  {depth}: {topics} sub-topics, ${sum(e['usd'] or 0 for e in spent) / topics:.2f} each{unpriced}, {sum(e['minutes'] for e in spent) / topics:.1f} min each")
+    return ["Prepare cost by sub-topic depth:", *lines] if lines else []
 
 
 def outside_by_split(splits: list[dict[str, Any]], events: list[dict[str, Any]]) -> list[int]:
@@ -628,7 +649,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]
     if watched := _watch_calls(events):
         lines += ["PR watch, GitHub calls per tick:", *(f"  {repo}: {n['ticks']} ticks, {n['per_tick']:.1f} calls per tick, {n['fell_back']} fell back to single reads" for repo, n in watched.items())]
-    lines += _by_size(events)
+    lines += _by_size(events) + _by_depth(events)
     lines += _outside_plan(events)
     if done:
         lines += _split(ticket_rounds, done)

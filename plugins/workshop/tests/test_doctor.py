@@ -664,6 +664,13 @@ class Prompts(unittest.TestCase):
                 _repo("r", {"path": tmp}, {}, False, [])
         self.assertIn("prepare-medium", named.call_args.args[2])
 
+    def test_a_staged_prepare_loads_and_finds_its_prompts(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        with mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+            found = {r.name: r for r in _repo("r", {"path": str(tmp), "prepare_pipeline": "prepare-staged"}, {}, False, [])}
+        self.assertEqual((found["r pipelines"].ok, found["r prompts"].ok), (True, True), (found["r pipelines"].detail, found["r prompts"].detail))
+
     def test_says_where_each_pipeline_comes_from_and_which_are_broken(self):
         tmp = Path(tempfile.mkdtemp())
         mine = tmp / "repos" / "r" / "pipelines"
