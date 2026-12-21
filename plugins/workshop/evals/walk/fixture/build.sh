@@ -10,7 +10,7 @@ build=$here/../../implement/fixture
 
 mkdir -p run
 # No repo, so the base commit a prompt names is made up.
-# Options for render.py come after the first three.
+# Options for render.py come after the first three, as words.
 render() { python3 -B "$here/../../render.py" "${@:4}" "$1" "$PWD/run" 1111111111111111111111111111111111111111 "workshop/$2" "$3"; }
 copy() { for file in "$@"; do cp "$file" run/; done; }
 state() { python3 -B "$here/where.py" "$1" "$PWD/run"; }
@@ -36,9 +36,7 @@ case "${1:-}" in
     state changes-needed ;;
   parked-fix)
     copy "$here/parked-fix/"*
-    render fix-ci ci-12 fix-ci --pr
-    # render.py fills no {pr}, which only this prompt of the four has.
-    sed -i "s#{pr}#https://github.com/acme/widgets/pull/12#g" run/prompt-fix-ci-1.md
+    render fix-ci ci-12 fix-ci --pr https://github.com/acme/widgets/pull/12
     state parked-fix ;;
   *) echo "build.sh: no case called '${1:-}'" >&2; exit 2 ;;
 esac
