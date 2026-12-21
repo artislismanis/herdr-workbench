@@ -13,7 +13,7 @@ from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROO
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
-from .shell import AUTO_MODE, TRUST, ToolError, Unanswered, on_screen
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
@@ -52,7 +52,7 @@ class Steps:
                 # A pane just made may not be a free shell yet, and is a few seconds later.
                 wait = next(waits, None) if re.search(r"\bagent_pane_busy\b", str(refused)) else None
                 if wait is None:
-                    if re.search(r"\bagent_not_ready\b", str(refused)) and on_screen(self.tools.screen(pane)) == TRUST:
+                    if re.search(r"\bagent_not_ready\b", str(refused)) and on_screen(self.tools.screen_text(pane)) == TRUST:
                         raise Park(f"{step['id']} {BLOCKED_AT_TRUST} Run `claude` in {run.repo_path}, accept, then /exit, and retry.") from refused
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
@@ -61,11 +61,13 @@ class Steps:
     def _prompt_failed(self, run: Run, step: dict[str, Any], stop: Exception) -> str:
         """The reason for a step that failed, with what the pane shows where herdr couldn't hand over a prompt."""
         reason = f"{step['id']} failed: {stop}"
-        if not re.search(r"\bagent_blocked\b|\btimeout\b|timed out", str(stop), re.IGNORECASE):
+        if not re.search(r"\bagent_blocked\b|\btimeout\b|timed out|after esc", str(stop), re.IGNORECASE):
             return reason
-        shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
-        if on_screen(shown) == AUTO_MODE:
-            return f"{reason}. The agent sits at {AUTO_MODE}. Press esc in its pane, then retry."
+        pane = run.step_pane if run.step_agent else run.pane
+        kind = on_screen(self.tools.screen_text(pane))
+        if kind in (AUTO_MODE, AUTO_MODE_OFFER):
+            return f"{reason}. The agent sits at {kind}. Press esc in its pane, then retry."
+        shown = self.tools.screen(pane)
         return f"{reason}. The pane shows: {shown}" if shown else reason
 
     def _flag(self, agent: str) -> Path:
@@ -593,7 +595,7 @@ class Steps:
             if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
-            elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
+            elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen_text(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
                 if run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
                     self._guard_pane(run, run.pane)  # a blocked pane at the trust prompt is replaced as it is
                 self._replace_agent(run, agent, step)

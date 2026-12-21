@@ -22,7 +22,7 @@ status: draft
 
 ## What an agent is kept from
 
-**What an agent can't do.** Every agent starts with prompt suggestions off, so the next-prompt ghost text can't turn into a command that workshop never sent. If a prompt still fails with `agent_blocked` or `timeout`, the run parks with the text on the pane, and with the dialog named when it is the auto-mode settings dialog: press `esc` in the pane, then retry. Every agent also starts with a deny list for what git history can't undo, and what speaks for you:
+**What an agent can't do.** Every agent starts with prompt suggestions off, so the next-prompt ghost text can't turn into a command that workshop never sent. Claude Code can put an offer, `Teach auto mode about your environment?`, over an idle agent. The Enter that ends a prompt would pick `1. Yes` and open the dialog `You already have auto-mode entries`. So before each prompt workshop reads the agent's screen, and sends `esc` only where the offer or that dialog shows. It never picks a choice that writes your settings. If `esc` leaves either on screen, or a prompt still fails with `agent_blocked` or `timeout`, the run parks with the text on the pane, and with the offer or dialog named: press `esc` in the pane, then retry. Every agent also starts with a deny list for what git history can't undo, and what speaks for you:
 
 | Kept from | Commands |
 | --- | --- |
@@ -57,7 +57,7 @@ Save it in a file only you can read (`chmod 600`), and name the file:
 agent_token_file = "~/.config/workshop/agent-token"
 ```
 
-Each agent then gets it as `GH_TOKEN` and `GITHUB_TOKEN`: a run's agents, a talk beside a stopped run, and workshop's single calls. Workshop's own pushes, PRs, reviews, replies, reruns and merges keep your login, and so does the Lead tab, where you're at the keyboard. A token file that's missing, empty or unreadable stops every command. Without `agent_token_file`, nothing changes.
+Each agent then gets it as `GH_TOKEN` and `GITHUB_TOKEN`: a run's agents, a talk beside a stopped run, and workshop's single calls. Workshop's own pushes, PRs, reviews, replies, reruns and merges keep your login. So does the Lead tab, unless you set `lead_token_file` below. A token file that's missing, empty or unreadable stops every command. Without `agent_token_file`, nothing changes.
 
 A step that only reads can hold a second token that can't write. Make it with the same steps, with Contents, Pull requests, Issues, Actions, Commit statuses and Dependabot alerts all read-only and nothing else, and name its file:
 
@@ -78,6 +78,31 @@ Who gets which token, with this key set:
 | The agent in self-review | The token of its own step. In `ticket` that is `tasks`, so read-only |
 
 Without `read_only_token_file`, each of these gets what it did before. A running agent never changes token: in a trial, Claude Code 2.1.353 didn't reread the settings file given by flag. The run's own agent starts again, as a new agent, where its next step needs the other kind, including after the key is removed. A resume after a herdr restart has no settings flag, so it reads the local settings of the worktree. With both keys set, those hold the read-only token, and a `SessionStart` hook (`workshop session-token`) gives a builder its own on a resume. Workshop records each session's kind by session id in `agent-settings/sessions/` before the agent starts, under the outer state where a live check runs the workshop, and gives the agent that id with `--session-id`. The record holds no token, and the hook never takes a kind from the environment. For a live check, workshop also writes the four paths of its config and state to `<id>.env` beside the record, and the hook gives them back on a resume. After a `/clear` the session has a new id and no record, so the hook gives it no token. With both keys it keeps the read-only token in the local settings. With only `read_only_token_file`, a builder's local settings hold no token, so a cleared builder runs on your `gh` login. The file the hook adds the token to is mode 0600. A hook that fails leaves the agent with the read-only token. With only `read_only_token_file`, the hook gives a reading agent its token on a resume, and a builder keeps what the local settings held. Workshop notes when a builder has started since the run's agent did, and starts that agent again at its next step. A talk gets the read-only token in the local settings when it opens, with the model, base and launch profile of the step beside it. It is closed when any builder starts in the worktree, including a fix run's, and when you answer a live agent, which also puts that step's own settings back. A restart of the run keeps the record of its talk. A builder that has no `agent_token_file` never gets the read-only token: `workshop doctor` warns that it uses your full `gh` login. A delivered worktree keeps the token of its lead step, so a Claude session of yours there can't push with it.
+
+The Lead tab and each workstream lead can hold a token of their own, so a slip or an injected order there can do no more than that token allows. Name its file:
+
+```toml
+[github]
+lead_token_file = "~/.config/workshop/lead-token"
+```
+
+The Lead then holds it as `GH_TOKEN` and `GITHUB_TOKEN` on a fresh open, on `--continue` and on a resume after a herdr restart. Workshop writes it to the flag settings and the local settings of the `lead/` folder, both mode `0600`. The `workshop` commands the Lead runs keep that variable, so each `gh` call they make acts with the Lead token. A `git` call does too only where `origin` is an https URL and git asks `gh` for the login. A merge the Lead starts can wait in `MERGING`, and the tick from the timer ends it with your login. Without `lead_token_file`, the Lead starts as before.
+
+The Lead merges, marks drafts ready, updates branches, pushes, replies, files tickets and reads alerts, so pick GitHub permissions for what it may do. Each was tried with the Lead token in a spare repo on 2026-12-21:
+
+| Action | Permission to pick | Tried |
+| --- | --- | --- |
+| Read PRs, commit statuses, checks and Actions runs | Metadata, Commit statuses, Actions and Checks, all read | Works |
+| Read code scanning and secret scanning alerts | Code scanning and Secret scanning alerts, read | Works with both set to read-only. Secret scanning read fine. Code scanning gave 404 "no analysis found", which means no scan has run on the repo |
+| Read Dependabot alerts | Dependabot alerts, read | Not tried, as alerts were off on the repo |
+| Push, open a PR, reply, review, update a branch | Contents and Pull requests write | Push, new PR, reply and branch update work |
+| Mark a draft ready | Pull requests write | Works |
+| Merge past a branch rule | Administration may be needed | The rule blocks a plain merge. `gh pr merge --admin` merged with no Administration permission, as the owner is an admin and the rule leaves admins out |
+| Rerun failed checks | Actions write | Works |
+| File and label tickets on GitHub | Issues write | Works |
+| Push under `.github/workflows` | Workflows | Works |
+
+`workshop doctor` checks that the Lead token reads each repo, that git pushes with it and that a push dry run is allowed. It warns 14 days before the token expires, where `origin` is an SSH URL and where others can read its file. It names the actions it leaves unchecked: a merge, a mark ready, a branch update, a rerun, a filed ticket, a push under `.github/workflows`, a new PR, a reply, a review, and reads of issues, check runs and alerts. It writes nothing to a repo with the token. A doctor run from the Lead uses the Lead token, and says so. The token is in the environment of the Lead, so a typed `env` there puts it in the transcript. A Lead that goes looking in `~/.config/workshop` finds your login, as this is not a sandbox.
 
 An agent's push uses the token only where `origin` is an https URL and git asks `gh` for the login (`gh auth setup-git`). Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
 
