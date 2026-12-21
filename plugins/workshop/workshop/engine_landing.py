@@ -270,6 +270,9 @@ class Landing:
         check = json.loads((where / "check.json").read_text(encoding="utf-8"))
         runs, spent = livecheck.inner(where).all(), self.live_spent(run)
         stopped = [r for r in runs if self._live_stopped(r)]
+        for one in runs:
+            if one.status == "running" and not (where / livecheck.OVER).exists():
+                self._live_workshop(run, where, "drop", one.key)
         verdict = "OVER_BUDGET" if (where / livecheck.OVER).exists() else "FAILED" if not runs or stopped or any(r.status == "running" for r in runs) else "PASS"
         rows = [f"- `{r.key}`: {r.label}" + (f", {r.pr}" if r.pr else "") + (f", stopped: {r.reason}" if r in stopped and r.reason else "") for r in runs] or ["- no run was started"]
         report = self.store.files(run) / "live-check.md"
