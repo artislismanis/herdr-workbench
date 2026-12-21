@@ -354,7 +354,7 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
     """
     outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
     homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
-    folders, files, states = [], [], []
+    folders, files, states, moves = [], [], [], []
     for seen, (config, state) in enumerate(homes):
         state = Path(os.path.abspath(state))
         keep = [state, Path.home(), *([work] if work else [])]
@@ -375,6 +375,7 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
             folders += [other / "agent-settings", other / "lead", other / workstreams.FOLDER]
             files += [other / "events.jsonl", other / "lock"]
             states.append(other)
+            moves += [state / "live-checks", state / "live-checks" / "*"]  # a check folder moved out is under no deny, so it can't be moved or removed
         states.append(state)
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
     return list(dict.fromkeys([
@@ -384,7 +385,7 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
         *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
         *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
         *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
-        *(f"Bash({verb} *{spelled}{end})" for state in states for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
+        *(f"Bash({verb} *{spelled}{end})" for state in [*states, *moves] for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
     ]))
 
 

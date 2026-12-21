@@ -51,6 +51,19 @@ class InnerRunFolders(unittest.TestCase):
             self.assertTrue(any(fnmatch.fnmatchcase(f"Edit(/{theirs / name})", rule) and "**" not in rule for rule in rules if rule.startswith("Edit(/")), name)
         self.assertTrue(any(rule.startswith("Edit(/") and fnmatch.fnmatchcase(str(theirs / "agent-settings" / "x"), rule[len("Edit(/"):-len("/**)")] + "/*") for rule in rules if rule.endswith("/**)")))
 
+    def test_agents_in_a_check_cannot_move_or_remove_a_check_folder(self):
+        base = Path(os.path.abspath(tempfile.mkdtemp()))
+        home = base / "home"
+        config, state = home / ".config" / "workshop" / "config.toml", home / ".local" / "state" / "workshop"
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(home / ".local" / "state"), "HOME": str(home)}):
+            first, second = livecheck.folder(Store(state), "r", "1"), livecheck.folder(Store(state), "r", "2")
+            outside = livecheck.env_of(first)
+        with mock.patch.dict(os.environ, {**outside, "HOME": str(home)}):
+            rules = own_folder_rules()
+        for folder in (first, second, state / "live-checks"):
+            for command in (f"mv {folder} /tmp/x", f"rm -r {folder}", f"mv /tmp/x {folder}"):
+                self.assertTrue(any(fnmatch.fnmatchcase(f"Bash({command})", rule) for rule in rules if rule.startswith("Bash(")), command)
+
 
 if __name__ == "__main__":
     unittest.main()
