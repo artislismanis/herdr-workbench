@@ -927,6 +927,16 @@ class OpenLead(unittest.TestCase):
         self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--name", "Lead", "--continue"]))
         self.assertIn("Bash(git push --force*)", flag["permissions"]["deny"])
 
+    def test_the_tab_tags_its_telemetry_as_lead_after_your_own_tags(self):
+        tabs = {"result": {"tabs": []}}
+        made = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
+        with tempfile.TemporaryDirectory() as folder:
+            lead = Path(folder) / "lead"
+            with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[self.SPACES, tabs, made]), mock.patch("workshop.tools.run"), mock.patch("workshop.tools.Path.home", return_value=Path(folder)), mock.patch("workshop.tools.claude_settings", return_value={"env": {"OTEL_RESOURCE_ATTRIBUTES": "host=dev"}}):
+                Tools().open_lead(lead)
+            kept = json.loads((lead / ".claude" / "settings.local.json").read_text())
+        self.assertEqual(kept["env"]["OTEL_RESOURCE_ATTRIBUTES"], "host=dev,role=lead")
+
     def test_the_tab_takes_the_connectors_named_for_it(self):
         tabs = {"result": {"tabs": []}}
         made = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
@@ -965,7 +975,7 @@ class OpenLead(unittest.TestCase):
                 Tools("agent-token-for-tests").open_lead(lead)
             written = [(lead / ".claude" / "settings.local.json").read_text(), Path(shlex.split(called.call_args.args[4])[2]).read_text()]
         for text in written:
-            self.assertNotIn("env", json.loads(text))
+            self.assertEqual(list(json.loads(text).get("env", {})), ["OTEL_RESOURCE_ATTRIBUTES"])
             self.assertNotIn("agent-token-for-tests", text)
 
     def test_a_first_talk_starts_fresh(self):
