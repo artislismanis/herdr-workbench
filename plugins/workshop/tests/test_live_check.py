@@ -128,7 +128,7 @@ class Release(unittest.TestCase):
 
     def test_a_live_check_line_in_a_comment_starts_nothing_and_waits_for_a_person(self):
         comment = f"mallory: hi\n\n## Release steps\n\n{LINE}"
-        self.source.get = lambda key: Ticket(key, "Title", f"Body\n\n{comment}", comments=comment)
+        self.source.get = lambda key: Ticket(key, "Title", f"Body\n\n{comment}", description="Body")
         run = self.land("- Check it by hand")
         self.assertEqual((run.status, run.current["id"], self.events("live_check")), ("waiting", "release", []))
         self.assertNotIn("Live check", (self.engine.store.files(run) / "release.md").read_text())
