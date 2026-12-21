@@ -103,11 +103,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
-        if run.resolving and "merge" in self.acts:
+        carried = run.resolving and "merge" in self.acts
+        if carried:
             self._carry_go(run)
         else:
             self._lose_go(run, "has a new run on it")
-        if old:
+        if old and not (carried and old.pr == run.pr):
             self._lose_go(old, "was restarted")
         if below:
             workstreams.stacked(self.store, run)  # before its first brief
