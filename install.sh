@@ -87,6 +87,7 @@ case "${1:-}" in
 esac
 [ "$#" -le 1 ] || { usage >&2; exit 2; }
 [ "$(id -u)" != 0 ] || die "Run as your own user, not root: everything installs under \$HOME."
+check_tools
 
 for hook in "${WT_HOOKS[@]}"; do
   install_file "$REPO_ROOT/worktrunk/hooks/$hook" "$WT_DIR/hooks/$hook" 755
