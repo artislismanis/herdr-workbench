@@ -7,7 +7,7 @@ status: draft
 ---
 ## Commands
 
-A run agent is refused each command that acts for you: those under "Acts for the person" in the `operate-workshop` skill, but `follow-up`. The Lead tab and `talk` sessions may run them, and a step can lift some for its own agent ([safety](safety.md)).
+A run agent is refused each command that acts for you: those under "Acts for the person" in the `operate-workshop` skill, but `follow-up`, and `talk`. It is also refused `herdr pane run`, `herdr pane send*` and `herdr agent prompt`. The Lead tab and `talk` sessions may run them, and a step can lift some for its own agent ([safety](safety.md)).
 
 Commands that act on a run take the lock in the order they asked, `workshop advance` from an agent included. A command that has to wait says on stderr which command holds the lock, the ticket or PR it acts on, and for how long. Where the holder isn't known it says only that workshop is busy. A `workshop refresh` never goes ahead of a command that waits. A tick that finds the lock busy waits its turn for up to 3 minutes, then gives up quietly.
 

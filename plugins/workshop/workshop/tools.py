@@ -377,9 +377,19 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
     ]))
 
 
+HERDR_DRIVES = ("pane run *", "pane send*", "agent prompt *")  # each types into another agent's pane, which runs as the person
+
+
 def acting_rules(grant: Iterable[str] = ()) -> list[str]:
-    """The deny rules on the commands that act for the person, less those of the commands in `grant`."""
-    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS]
+    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane."""
+    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in HERDR_DRIVES for wrap in WORKSHOP_WRAPS]
+
+
+def refuses_acting(command: str) -> bool:
+    """Whether a Bash command, or any part of a compound one, matches an acting rule. A * takes any text."""
+    parts = [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
+    patterns = [rule[len("Bash("):-1] for rule in acting_rules()]
+    return any(re.fullmatch(".*".join(map(re.escape, pattern.split("*"))), part) for pattern in patterns for part in parts)
 
 
 def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, acting: bool = True, grant: Iterable[str] = ()) -> dict[str, Any]:
@@ -462,15 +472,17 @@ def token_env(token: str) -> dict[str, str]:
 TOKEN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN")
 KIND_VAR = "WORKSHOP_AGENT_KIND"  # in the flag settings only, so a resume, which has no flags, lacks it
 SESSION_HOOK = "workshop session-token"
+GUARD_HOOK = "workshop acting-guard"
 
 
 def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
-    """Settings with the hook that gives a resumed agent the token of its own kind, or without it. A hook of someone else's stays."""
-    hooks = settings.get("hooks", {})
-    kept = [group for group in hooks.get("SessionStart", []) if all(h.get("command") != SESSION_HOOK for h in group.get("hooks", []))]
-    if on:
-        kept.append({"hooks": [{"type": "command", "command": SESSION_HOOK}]})
-    hooks = {**hooks, "SessionStart": kept}
+    """Settings with the hooks that give a resumed agent the token of its own kind and refuse it the acting commands, or without them. A hook of someone else's stays."""
+    hooks = dict(settings.get("hooks", {}))
+    for event, command, matcher in (("SessionStart", SESSION_HOOK, {}), ("PreToolUse", GUARD_HOOK, {"matcher": "Bash"})):
+        kept = [group for group in hooks.get(event, []) if all(h.get("command") != command for h in group.get("hooks", []))]
+        if on:
+            kept.append({**matcher, "hooks": [{"type": "command", "command": command}]})
+        hooks[event] = kept
     return {**{k: v for k, v in settings.items() if k != "hooks"}, **({"hooks": {k: v for k, v in hooks.items() if v}} if any(hooks.values()) else {})}
 
 

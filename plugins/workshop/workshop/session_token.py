@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .shell import write_private
-from .tools import KIND_VAR, TOKEN_KEYS
+from .tools import KIND_VAR, TOKEN_KEYS, refuses_acting
 
 
 def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:
@@ -28,6 +28,30 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
     line = f"export {' '.join(f'{key}={shlex.quote(token)}' for key in TOKEN_KEYS)}"
     with open(target, "a", encoding="utf-8") as out:
         out.write(line + "\n")
+
+
+def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
+    """The PreToolUse hook. A resumed run agent has lost its launch flags, and with them the acting rules. A session with a record and no kind in its environment is one, so it is refused the acting commands. Returns the refusal, or nothing."""
+    event = json.loads(stdin or "{}")
+    session = str(event.get("session_id", ""))
+    command = (event.get("tool_input") or {}).get("command", "")
+    if event.get("tool_name") != "Bash" or not isinstance(command, str) or environ.get(KIND_VAR) or not re.fullmatch(r"[\w-]+", session):
+        return ""
+    if (root / "agent-settings" / "sessions" / session).is_file() and refuses_acting(command):
+        return "Refused: a run agent doesn't run workshop commands that act for the person, or herdr commands that type into a pane."
+    return ""
+
+
+def guard_main(root: Path) -> int:
+    try:
+        refusal = acting_guard(root, sys.stdin.read(), dict(os.environ))
+    except (OSError, ValueError) as failed:
+        print(f"workshop acting-guard: {failed}", file=sys.stderr)
+        return 0
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+    return 0
 
 
 def main(root: Path, build: str, read: str) -> int:

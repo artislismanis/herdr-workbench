@@ -20,7 +20,7 @@ from workshop.tools import agent_settings, keep_on_resume, launch_profile  # noq
 
 SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-workshop" / "SKILL.md"
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
-NOT_ACTING = {"tick", "advance", "status", "needs-you", "explain", "talk", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "stats", "refresh", "board", "open-board", "lead", "session-token", "reset-auto"}
+NOT_ACTING = {"tick", "advance", "status", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "stats", "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "reset-auto"}
 WORDINGS = (("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'), ("cd /w && ", ""))
 EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5"}
 
@@ -37,7 +37,7 @@ class Skill(unittest.TestCase):
     def test_every_command_the_skill_says_acts_is_refused_but_follow_up(self):
         line = next(l for l in SKILL.read_text().splitlines() if l.startswith("Acts for the person"))
         named = set(re.findall(r"`([a-z-]+)`", line.split(":", 1)[1]))
-        self.assertEqual(named - {"follow-up", "reset-auto"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream"})
+        self.assertEqual(named - {"follow-up", "reset-auto"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk"})
         for name in named - {"follow-up"}:
             self.assertTrue(refused(deny(), "Bash", typed(name)), name)
 
@@ -59,6 +59,12 @@ class Wordings(unittest.TestCase):
                         'grep -rn "workshop approve" .', "rg 'workshop merge' docs", 'git commit -m "Deny workshop approve to run agents"'):
             self.assertEqual(refused(deny(), "Bash", command), [], command)
 
+    def test_a_run_agent_cannot_type_into_a_pane(self):
+        for command in ("herdr pane run 1-2 'workshop approve r/5'", "herdr pane send-text 1-2 hi", "herdr pane send-keys 1-2 Enter", "herdr agent prompt a hi", "uv run herdr pane run 1-2 x", "cd /w && herdr pane run 1-2 x", "sh -c 'herdr agent prompt a hi'"):
+            self.assertTrue(refused(deny(), "Bash", command), command)
+        for command in ("herdr pane get 1-2", "herdr pane read 1-2", "herdr agent list", "grep -rn 'herdr pane run' docs"):
+            self.assertEqual(refused(deny(), "Bash", command), [], command)
+
     def test_allow_lifts_a_rule_it_holds(self):
         with mock.patch.object(tools, "AGENT_ALLOW", ["workshop approve"]):
             lifted = agent_settings(Path("/w"))["permissions"]["deny"]
@@ -71,6 +77,7 @@ class Who(unittest.TestCase):
         for settings in (agent_settings(Path("/w"), [], acting=False), agent_settings(acting=False)):
             for name in ACTING:
                 self.assertEqual(refused(settings["permissions"]["deny"], "Bash", typed(name)), [], name)
+            self.assertEqual(refused(settings["permissions"]["deny"], "Bash", "herdr pane run 1-2 x"), [])
 
     def test_a_one_shot_call_is_refused_them(self):
         done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
