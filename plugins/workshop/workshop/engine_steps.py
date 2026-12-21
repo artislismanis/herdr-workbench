@@ -10,7 +10,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, commit_rules, listed_prs, refused_note, step_prompt
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -630,57 +630,54 @@ class Steps:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
-        prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and step.get("again")) or step["prompt"]
+        prompt = "sweep-revise.md" if revising else run.next_prompt or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
         if prompt == RED_CI:
             self._list_red(run)
         if step["id"] == "after-merge":
             self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
-        extra = closing(step)  # what the others write becomes the PR
         try:
             method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
         except PipelineError as missing:
             raise Park(str(missing)) from missing
+        if prompt == RETHINK:  # on top of the step's own method, which still says what to build and report
+            method = f"{prompt_text(step['prompt'], Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
         if not shipped(prompt) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
-        if "rubric" in step:
-            method += f"\n\n{contract_text('rubric.md').strip()}"
-        if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
-            method += f"\n\n{contract_text('visible.md').strip()}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
-        text = method + (contract_text(extra, run.repo) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
+        notes = self._estimating(run) if step.get("queues") and "section" in step else ""  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
-            text += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
+            notes += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
         if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
             own = [s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")]
-            text = text + workstreams.BRIEF_CHANGED
+            notes += workstreams.BRIEF_CHANGED
             run.brief_changed = bool(step.get("fresh") and len(own) > 1)  # where the run's own agent has more steps to take, such as fixes sent back to it, a fresh reviewer doesn't use the line up
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
-        text = text.replace("{tests}", self._asked_tests(run) if "{tests}" in text else "")  # before the fills, as it has marks of its own
-        if run.sent_back and not step.get("read_only") and _sorts_findings(sender):
-            text += self._told_tests(run)
-        since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
-        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
+        told = self._told_tests(run) if run.sent_back and not step.get("read_only") and _sorts_findings(sender) else ""
+        if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
+            told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
+        draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
+        tests = self._asked_tests(run) if "{tests}" in draft else ""
+        asked = draft + tests
+        since = "" if "{from}" not in asked else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
+        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": self._last_seen(run, step), "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
             fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
-        if "{standards}" in text:
+        if "{standards}" in asked:
             fills["{standards}"] = str(self._standards(run))
-        if "{rubric}" in text:
+        if "{rubric}" in asked:
             fills["{rubric}"] = str(self._rubric(run))
-        if "{publishers}" in text:
+        if "{publishers}" in asked:
             fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
-        if "{topic" in text:
+        if "{topic" in asked:
             fills |= self._topic_fills(run, step)
         if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
-        if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
-            text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
-        if run.heed_note and "feedback.md" not in text:
-            text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
-        for mark, value in fills.items():
-            text = text.replace(mark, value)
-        # After the marks, as a path in an ADR could hold one.
-        text += adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
+        if prompt == RETHINK:  # last, as what a reviewer wrote may hold a mark
+            fills["{open}"] = (self.store.files(run) / RETHINK_OPEN).read_text(encoding="utf-8")
+        # A path in an ADR could hold a mark, so these go in after the fills.
+        records = adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
+        text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
         run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]
@@ -902,6 +899,7 @@ class Steps:
         run.seen = ""
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
+            run.seen_by[step["id"]] = run.reviewed
         self._note_plan(run, step)
         self._say_unverified(run, step)
         self._say_standards_changed(run, step)
@@ -1044,24 +1042,41 @@ class Steps:
         return gone
 
     def _repeats(self, run: Run, step: dict[str, Any], text: str) -> list[dict[str, Any]]:
-        """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id."""
+        """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id, or, under a new id, by a file it shares with a settled one and a claim the judge calls the same."""
         known = ledger.load(self.store.files(run) / ledger.FILE)
-        again = [(f, entry) for f in findings(text) or [] if (entry := known.get(ledger.key(step["id"], f["id"]))) and entry["outcome"] in ledger.SETTLED and entry["settled"] < self._round(run, step)]
-        if not again:
+        round_ = self._round(run, step)
+        settled = [e for e in known.values() if e["step"] == step["id"] and e["outcome"] in ledger.SETTLED and e["settled"] < round_ and e["tree"]]
+        raised = findings(text) or []
+        if not settled or not raised:
             return []
         work, blocks_of = Path(run.worktree), finding_blocks(text)
         found = []
         try:
             now = run.checking or self.tools.snapshot(work)
-            for finding, entry in again:
-                names = sorted({*entry["files"], *ledger.named(blocks_of[finding["id"]])})
-                # From the tree that settled it, as from the one that raised it the fix would always count as a change.
-                if entry["tree"] and ledger.untouched(names, self.tools.touched(work, entry["tree"], now), work):
-                    reason = f"settled in round {entry['settled']} as {entry['outcome']}; the code under it hasn't changed"
+            for finding in raised:
+                block = blocks_of[finding["id"]]
+                entry = known.get(ledger.key(step["id"], finding["id"]))
+                for old in [entry] if entry in settled else [] if entry else settled:
+                    if not entry and not {*old["files"]} & {*ledger.named(block)}:  # a shared file only picks the candidate
+                        continue
+                    names = sorted({*old["files"], *ledger.named(block)})
+                    # From the tree that settled it, as from the one that raised it the fix would always count as a change.
+                    if not (names and ledger.untouched(names, self.tools.touched(work, old["tree"], now), work)):
+                        continue
+                    if not entry and self._judge(run, step, "same-finding.md", old=old["summary"], new=block)[0] != "SAME":  # a new id is dropped only on a clear SAME
+                        continue
+                    same = "" if entry else f"the same claim as {old['id']}, "
+                    reason = f"{same}settled in round {old['settled']} as {old['outcome']}; the code under it hasn't changed"
                     found.append({"id": finding["id"], "summary": finding["summary"], "reason": reason, "repeat": True})
+                    break
         except STOPS as failed:  # it goes through, and costs at most a round
             self.store.event(run, "check_failed", reason=f"repeated finding: {failed}")
         return found
+
+    def _last_seen(self, run: Run, step: dict[str, Any]) -> str:
+        """The tree a step's last finished round looked at. Security has no other: the tree `ai-review` saw is one it never read."""
+        mine = run.seen_by.get(step["id"], "")
+        return mine if mine or step["id"] == "security" else run.reviewed
 
     def _round(self, run: Run, step: dict[str, Any]) -> int:
         """Which round of a step this is, from the prompts it was sent. A rework round carries on counting."""
@@ -1126,11 +1141,9 @@ class Steps:
         # Two lines for one finding aren't a clear answer.
         return {f["id"]: found[0][1] for f in new if len(found := answers.get(f["id"], [])) == 1 and found[0][0] == "DROP"}
 
-    def _say_tried(self, run: Run, step: dict[str, Any]) -> None:
-        """Adds what each round tried on every blocking finding still open to the report you're shown, as rounds failing the same way usually mean the approach is wrong."""
+    def _tried(self, run: Run, step: dict[str, Any]) -> tuple[list[str], bool]:
+        """A bullet for each blocking finding still open, with what each round tried on it. Whether any round did."""
         report = self._report(run, step)
-        if not _sorts_findings(step) or not report.exists():
-            return
         text = report.read_text(encoding="utf-8", errors="replace")
         still = [f for f in review_report(text)["findings"] or [] if f["kind"] == "blocking"]
         numbered = self._numbered(report)
@@ -1146,8 +1159,16 @@ class Steps:
                 tries.insert(0, tried)
             any_tried = any_tried or bool(tries)
             listed += [f"- {finding['id']}: {finding['summary']}", *(f"  - Tried: {tried}" for tried in tries or ["nothing yet"])]
+        return listed, any_tried
+
+    def _say_tried(self, run: Run, step: dict[str, Any]) -> None:
+        """Adds what each round tried on every blocking finding still open to the report you're shown, as rounds failing the same way usually mean the approach is wrong."""
+        report = self._report(run, step)
+        if not _sorts_findings(step) or not report.exists():
+            return
+        listed, any_tried = self._tried(run, step)
         if any_tried:
-            report.write_text(with_needs_you(text, listed), encoding="utf-8")
+            report.write_text(with_needs_you(report.read_text(encoding="utf-8", errors="replace"), listed), encoding="utf-8")
 
     def _lead_step(self, run: Run) -> dict[str, Any]:
         """The first step the run's own agent ran. A pipeline whose steps are all fresh has none, so it gets what planning gets, not your default."""

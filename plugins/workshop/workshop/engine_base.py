@@ -6,8 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import learn
-from .pipeline import EFFORT
+from . import app_evidence, learn
+from .pipeline import EFFORT, contract_text
 from .proof import criteria
 from .review import section
 from .shell import ToolError
@@ -105,6 +105,9 @@ SKILL_LINE = re.compile(r"/[\w:.-]+( .*)?")  # a prompt that opens with this sta
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
 FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
+RETHINK = "rethink.md"  # the prompt that sends a builder back from a review stop to build another way
+RETHINK_OPEN = "rethink-open.md"  # the findings still open then, which the send-back would set aside
+CAPPED = re.compile(r"\S+ still says \S+ after \d+ rounds\.")  # how _follow words the stop at a round cap
 RED_CI = "fix-ci.md"  # the prompt for failing checks, whichever step it goes to
 PR_TEXT = "pr.md"  # the title on its first line, then the description
 PR_BODY = "pr-body.md"  # a new description a reply run drafts, sent on your go with its replies
@@ -117,6 +120,27 @@ NOTHING_QUEUED = "Nothing, so this would be next."  # what {queued} says of an e
 def closing(step: dict[str, Any]) -> str:
     """The contract file that ends a step's prompt, or nothing: in a talk you're there, so it asks you."""
     return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
+
+
+def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
+    """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
+    text = method
+    if "rubric" in step:
+        text += f"\n\n{contract_text('rubric.md').strip()}"
+    if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
+        text += f"\n\n{contract_text('visible.md').strip()}"
+    extra = closing(step)  # what the others write becomes the PR
+    if extra and not (step.get("proposes") and run.revised) and not run.on_a_pr:
+        text += contract_text(extra, run.repo)
+    text += notes
+    if tests is not None:  # None keeps the mark, so the engine can see what the text asks for
+        text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
+    text += told
+    if run.heed_note and "feedback.md" not in text:
+        text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
+    for mark, value in fills.items():
+        text = text.replace(mark, value)
+    return text + after
 
 
 def estimating(choices: list[str]) -> str:
@@ -178,6 +202,12 @@ def _sorts_findings(step: dict[str, Any]) -> bool:
     if step.get("prompt") == "ai-review.md":
         return "NEEDS_YOU" in step.get("verdict", [])
     return _is_security(step)
+
+
+def _at_cap(run: Any) -> bool:
+    """Whether a review that sorts its findings stopped for want of rounds."""
+    step = run.current or {}
+    return run.status == "parked" and _sorts_findings(step) and bool(CAPPED.match(run.reason)) and run.reason.startswith(step["id"])
 
 
 def _is_security(step: dict[str, Any]) -> bool:
