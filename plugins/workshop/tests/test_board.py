@@ -823,7 +823,7 @@ class PRs(unittest.TestCase):
         events = [event("step", step=step, state="running", at=f"2026-10-31T12:3{n}:00Z") for n, step in enumerate(("tasks", "implement", "ci"))]
         start = datetime(2026, 10, 31, 12, 30, tzinfo=UTC).timestamp()
         with tempfile.TemporaryDirectory() as folder:
-            for name, after, step in (("departures.md", 30, 0), ("disputed.md", 90, 1), ("standards.md", 30, 1), ("rubric.md", 60.5, 1), ("rounds.json", 30, 1), ("held-ci.md", 500, 2)):
+            for name, after, step in (("findings.json", 30, 0), ("findings.json", 90, 1), ("departures.md", 30, 1), ("disputed.md", 90, 2), ("standards.md", 30, 1), ("rubric.md", 60.5, 1), ("rounds.json", 30, 1), ("held-ci.md", 500, 2)):
                 path = Path(folder) / name
                 path.write_text("x")
                 os.utime(path, (start + after, start + after))

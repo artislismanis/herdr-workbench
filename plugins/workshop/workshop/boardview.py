@@ -1058,11 +1058,12 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
 STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security", "evidence.md": "proof"}  # written by or for that step, beside its report
 TICKET_FILES = ("brief.md", "answers.md", "context.md")  # all that sits with the ticket: the start and what people added
 RUN_FILES = (  # written mid-run: they sit with the step running at their last write
-    "feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "departures.md", "findings.json", "finding-tests.md", "finding-tests.json", "disputed.md", "release.md", "sweep.md",
+    "feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "findings.json", "finding-tests.md", "finding-tests.json", "release.md", "sweep.md",
     "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", CHECKED, "published.md", PLACES, "links.json", "parts.json", "handoffs.json", "settings.local.changed.json",
     "copilot-replies.json", PR_BODY, "fix-pr.json", "follow-up.md",
+    "draft.md", "annotations.md", "talk-settings.json",
 )
-NEXT_FILES = ("standards.md", "rubric.md", "glossary.md", "rounds.md", "rounds-earlier.md", "rounds.json")  # written as a prompt is built, before its step logs `running`
+NEXT_FILES = ("standards.md", "rubric.md", "glossary.md", "rounds.md", "rounds-earlier.md", "rounds.json", "departures.md", "disputed.md")  # written as a prompt is built, before its step logs `running`
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
 
 
@@ -1080,7 +1081,7 @@ def home_step(path: str, run: Run, events: list[dict[str, Any]]) -> int | None:
         found = [i for i, step in enumerate(steps) if step["id"] == running]
         return found[-1] if found else min(run.step, len(steps) - 1) if steps else None
     early = name in NEXT_FILES or name.startswith("held-")
-    if steps and (early or name in RUN_FILES or name.startswith("premise")):
+    if steps and (early or name in RUN_FILES or name.startswith("premise") or name.endswith("-draft.md")):
         return running_at(Path(path).parent, name, run, events, early)
     return None
 
