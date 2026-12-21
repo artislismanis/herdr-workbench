@@ -98,9 +98,10 @@ class Rules(Folders):
     def test_no_wording_resets_a_source(self):
         self.assert_refused(self.deny(), *(f"{before}workshop reset-auto r ticket{after}" for before, after in (
             ("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'))))
+        self.assert_refused(self.deny(), "PYTHONPATH=. python3 -m workshop.__main__ reset-auto r ticket")
 
     def test_no_wording_rates_a_ticket(self):
-        self.assert_refused(self.deny(), *(f"{before}workshop prepare r/5 --small --low-risk" for before in ("", "uv run ", "env X=1 ", "./bin/")))
+        self.assert_refused(self.deny(), *(f"{before} prepare r/5 --small --low-risk" for before in ("workshop", "uv run workshop", "env X=1 workshop", "./bin/workshop", "PYTHONPATH=. python3 -m workshop.__main__")))
 
     def test_your_allow_phrases_lift_them(self):
         with mock.patch("workshop.tools.AGENT_ALLOW", [".config/workshop"]):
