@@ -18,6 +18,7 @@ from workshop import findings as findings_ledger, lead, profiles  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
 from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
+from workshop.launch import risk_of, size_of  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
 from workshop.engine_base import MERGING, SETTINGS  # noqa: E402
 from workshop.cost import figures  # noqa: E402
@@ -1685,7 +1686,7 @@ class AutoApprove(unittest.TestCase):
             self.engine.store.note("r", f"old-{n}", "shadow", step="handover", verdict="passes", why=[], source="ticket", score=500, head="a")
             self.engine.store.note("r", f"old-{n}", "merged", by="me", approved=True, head="a")
 
-    def deliver(self, cell="S-low", key="7", before=(), restart=False, sized_by="prepare", rated_by="prepare"):
+    def deliver(self, cell="S-low", key="7", before=(), restart=False, sized_by="you", rated_by="you"):
         self.tools.pr = ""
         pipeline = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "CHANGES_NEEDED"]}, {"id": "open-pr", "kind": "draft_pr"}]}
         run = self.engine.start("r", key, self.root, "main", pipeline, self.source)
@@ -1693,7 +1694,10 @@ class AutoApprove(unittest.TestCase):
             self.engine.store.event(run, kind, **fields)
         if restart:
             run = self.engine.start("r", key, self.root, "main", pipeline, self.source, restart=True)
-        self.engine.store.event(run, "profiled", cell=cell, size="S", sized_by=sized_by, risk="low", rated_by=rated_by, decided="", floor="")
+        self.engine.store.note("r", f"prep-{key}", "sized", size="S", by=sized_by, suggested="")
+        self.engine.store.note("r", f"prep-{key}", "rated", risk="low", by=rated_by, suggested="")
+        (size, by), (risk, rated) = size_of(self.engine, {}, "r", key), risk_of(self.engine, {}, "r", key)
+        self.engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated, decided="", floor="")
         (self.engine.store.files(run) / "ai-review.md").write_text(self.SAFE)
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
@@ -1756,8 +1760,8 @@ class AutoApprove(unittest.TestCase):
                 self.deliver(key=f"r{restart}", before=[("rework", {})], restart=restart)
                 self.assertEqual((self.logged("auto_approved", f"r{restart}"), getattr(self.tools, "readied", "")), ([], ""))
 
-    def test_a_size_or_risk_prepare_never_judged_stops_for_you(self):
-        for n, (sized_by, rated_by) in enumerate((("label", "prepare"), ("prepare", "default"), ("prepare", "label"), ("label", "default"))):
+    def test_a_size_or_risk_you_never_chose_stops_for_you(self):
+        for n, (sized_by, rated_by) in enumerate((("label", "you"), ("you", "default"), ("you", "label"), ("label", "default"))):
             with self.subTest(sized_by=sized_by, rated_by=rated_by):
                 self.deliver(key=f"p{n}", sized_by=sized_by, rated_by=rated_by)
                 self.assertEqual((self.logged("auto_approved", f"p{n}"), getattr(self.tools, "readied", "")), ([], ""))
