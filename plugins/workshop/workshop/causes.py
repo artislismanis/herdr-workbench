@@ -23,7 +23,7 @@ def prompt(note: str) -> str:
 
 def parse(reply: str) -> str:
     """The cause, or none where the reply is anything but exactly one on the list."""
-    found = reply.strip().lower()
+    found = reply.strip().lower().rstrip(".!")
     return found if found in CAUSES else ""
 
 
