@@ -1128,12 +1128,18 @@ class Cached(unittest.TestCase):
             self.assertEqual(self.run_it(cached=False)[0], ["clear", "vague"])
         self.assertFalse(self.store.exists())
 
-    def test_a_case_that_failed_or_was_not_fully_graded_runs_again(self):
-        for why, given in (("failed", {"clear": [plain(verdict=False)]}), ("unknown run", {"clear": [plain(), plain(skipped=True)]}), ("stopped early", {"exits": {"clear": 2}})):
-            with self.subTest(why=why):
-                shutil.rmtree(self.store, ignore_errors=True)
-                self.run_it(**given)
-                self.assertIn("clear", self.run_it()[0])
+    def assert_runs_again(self, **given):
+        self.run_it(**given)
+        self.assertIn("clear", self.run_it()[0])
+
+    def test_a_case_that_failed_runs_again(self):
+        self.assert_runs_again(clear=[plain(verdict=False)])
+
+    def test_a_case_with_an_unknown_run_runs_again(self):
+        self.assert_runs_again(clear=[plain(), plain(skipped=True)])
+
+    def test_a_case_that_stopped_early_runs_again(self):
+        self.assert_runs_again(exits={"clear": 2})
 
     def test_an_api_error_stores_nothing_of_its_case_and_a_stored_case_is_still_reused(self):
         self.run_it(clear=[plain(verdict=False)])  # stores vague alone
