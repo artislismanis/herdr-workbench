@@ -19,7 +19,7 @@ SIZES = ("S", "M", "L")
 REPORT, TICKETS = 12_000, 200  # characters of a review report, and open tickets listed to the model
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 ROOTS = r"/home/[\w.-]+|/Users/[\w.-]+"
-HOME = re.compile(rf"{re.escape(str(Path.home()))}|(?:(?<![\w.-])(?:/[\w.+-]+){{0,3}}|(?<![\w.])-[A-Za-z]|://[^/\s]*(?:/[\w.+-]+){{0,2}})(?:{ROOTS})(?:/|\b)|[A-Za-z]:\\Users\\[\w.-]+|\\home\\[\w.-]+")
+HOME = re.compile(rf"{re.escape(str(Path.home()))}|(?:(?<![\w.-])(?:/[\w.+-]+)*|(?<![\w.])-[A-Za-z]|://[^/\s]*(?:/[\w.+-]+)*)(?:{ROOTS})(?:/|\b)|(?i:[a-z]:\\+users\\+[\w.-]+|\\+home\\+[\w.-]+)")
 
 DRAFT = """You are the lead engineer on a team. A run has merged. Its reviewers raised the findings below and left them unfixed. Write one follow-up ticket for each, and mark any that repeats an open ticket.
 

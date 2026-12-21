@@ -31,8 +31,22 @@ class FileUrl(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertEqual(followups.private(draft(where)), "a path under the home folder")
 
+    def test_a_deep_or_escaped_or_lower_case_path_is_private(self) -> None:
+        for where in (
+            "/a/b/c/d/home/bob/x",
+            "/mnt/wsl/docker-desktop-bind-mounts/Ubuntu/home/bob/x",
+            "C:\\\\Users\\\\bob\\\\x.py",
+            "c:\\users\\bob\\x.py",
+            "/mnt/c/Users/bob",
+            "\\\\wsl$\\Ubuntu\\home\\bob\\x",
+        ):
+            with self.subTest(where=where):
+                self.assertEqual(followups.private(draft(where)), "a path under the home folder")
+
     def test_a_relative_path_with_a_users_folder_is_not_private(self) -> None:
-        self.assertEqual(followups.private(draft("web/Users/list.ts")), "")
+        for where in ("web/Users/list.ts", "src/home/page.py:3", "docs/how-to/home.md"):
+            with self.subTest(where=where):
+                self.assertEqual(followups.private(draft(where)), "")
 
 
 if __name__ == "__main__":
