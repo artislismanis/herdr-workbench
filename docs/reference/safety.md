@@ -22,7 +22,7 @@ status: draft
 
 ## What an agent is kept from
 
-**What an agent can't do.** Every agent starts with prompt suggestions off, so the next-prompt ghost text can't turn into a command that workshop never sent. If a prompt still fails with `agent_blocked` or `timeout`, the run parks with the text on the pane, and with the dialog named when it is the auto-mode settings dialog: press `esc` in the pane, then retry. Every agent also starts with a deny list for what git history can't undo, and what speaks for you:
+**What an agent can't do.** Every agent starts with prompt suggestions off, so the next-prompt ghost text can't turn into a command that workshop never sent. Claude Code can put an offer, `Teach auto mode about your environment?`, over an idle agent. The Enter that ends a prompt would pick `1. Yes` and open the dialog `You already have auto-mode entries`. So before each prompt workshop reads the agent's screen, and sends `esc` only where the offer or that dialog shows. It never picks a choice that writes your settings. If `esc` leaves either on screen, or a prompt still fails with `agent_blocked` or `timeout`, the run parks with the text on the pane, and with the offer or dialog named: press `esc` in the pane, then retry. Every agent also starts with a deny list for what git history can't undo, and what speaks for you:
 
 | Kept from | Commands |
 | --- | --- |

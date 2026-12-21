@@ -25,7 +25,7 @@ from urllib.parse import quote
 
 from . import cost, hidden, leaks, livecheck, prs, system, transcripts, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
-from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 from .store import stamp
 
@@ -1187,11 +1187,15 @@ class Tools:
         herdr_run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
 
     def screen(self, pane: str) -> str:
-        """What a pane is showing, on one line: usually the prompt that stopped its agent."""
+        """What a pane is showing, on one line: usually the prompt that stopped its agent. Only the last 300 characters, to say in a reason."""
+        return self.screen_text(pane)[-300:]
+
+    def screen_text(self, pane: str) -> str:
+        """All of what `screen` reads, uncut, to tell which prompt is up."""
         if not pane:
             return ""
         done = herdr_run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
-        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())[-300:]
+        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())
 
     def pane_text(self, pane: str) -> str:
         """All a pane shows, to tell a frozen agent from a moving one: a working Claude's spinner counts the seconds. Empty when it can't be read."""
@@ -1203,6 +1207,7 @@ class Tools:
         """Escape first, as a frozen turn takes no prompt, and herdr would see it working already."""
         run("herdr", "pane", "send-keys", pane, "esc")
         time.sleep(2)  # for Claude Code to end the turn and take input again
+        self._clear_offer(name)
         run("herdr", "agent", "prompt", name, text)
 
     def left_running(self, mark: str) -> list[str]:
@@ -1383,7 +1388,23 @@ class Tools:
         extra = "".join(f" {part}" for part in self.record_session(True))
         run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.env_for(True)))}{extra}", env=clean_env())
 
+    def _clear_offer(self, name: str) -> None:
+        """Closes the offer to teach auto mode, or its dialog, that Claude Code can put over an idle agent. The Enter that ends a prompt would pick `1. Yes` on it and drop the text. Keys go only to an agent that shows one of them."""
+        for _ in range(2):
+            if on_screen(self._agent_screen(name)) not in (AUTO_MODE, AUTO_MODE_OFFER):
+                return
+            run("herdr", "agent", "send-keys", name, "esc")
+            time.sleep(1)
+        shown = on_screen(self._agent_screen(name))
+        if shown in (AUTO_MODE, AUTO_MODE_OFFER):
+            raise ToolError(f"{name} still shows {shown} after esc")
+
+    def _agent_screen(self, name: str) -> str:
+        done = herdr_run(["herdr", "agent", "read", name, "--source", "visible", "--lines", "14"], capture_output=True, text=True)
+        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())
+
     def prompt(self, name: str, text: str) -> None:
+        self._clear_offer(name)
         # Waits only until the agent has started, so "idle" afterwards means it finished.
         run("herdr", "agent", "prompt", name, text, "--wait", "--until", "working", "--timeout", "60000")
 
