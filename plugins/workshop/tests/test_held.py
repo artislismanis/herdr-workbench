@@ -65,6 +65,18 @@ class Sidebar(unittest.TestCase):
         self.assertEqual("yellow", boardview.colour(run(state="held", reason="queued")))
         self.assertEqual("green", boardview.colour(run()))
 
+    def test_the_detail_view_shows_held_the_word_and_the_detail_for_every_stop(self):
+        for word, reason in REASONS.items():
+            if reason.type in ("talk", "working"):
+                continue
+            for report in ("", "## Needs you\n\n- Pick a table.\n"):
+                with self.subTest(word=word, report=bool(report)):
+                    lines = boardview.drill(run(state="held", reason=word, detail=f"Stopped for {word}."), [], "T", "", "/f", 200, stopped=("plan.md", report))
+                    head = next(line for line in lines if line.text.startswith("▌ Needs you"))
+                    self.assertEqual(f"▌ Needs you: held, {word}", head.text)
+                    self.assertEqual("red" if reason.type == "failure" else "yellow", head.style)
+                    self.assertIn(f"Stopped for {word}.", "\n".join(line.text for line in lines))
+
     def test_a_failure_comes_before_a_planned_hold(self):
         runs = [run(state="done"), run(), run(state="held", reason="asks"), run(state="held", reason="failed")]
         self.assertEqual(["failed", "asks", "", ""], [r.reason for r in sorted(runs, key=boardview.order)])

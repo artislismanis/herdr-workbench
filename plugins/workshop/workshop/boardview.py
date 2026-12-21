@@ -958,7 +958,8 @@ def body(text: str) -> list[str]:
 
 def needs_you(run: Run, report: str, width: int, suggest: str = "") -> list[Line]:
     """What a person has to settle, in the report's words where it has any, and what the lead agent would answer."""
-    items = [item for item in section(report, "needs you") if item.strip(" -*.").lower() not in ("nothing", "none")] or [run.detail]
+    said = [item for item in section(report, "needs you") if item.strip(" -*.").lower() not in ("nothing", "none")]
+    items = [run.detail, *said] if run.detail else said or [run.detail]
     lines = [Line([Span(f"▌ Needs you: held, {run.reason}", "red" if run.failing else "yellow")])]
     if run.current and run.current["kind"] == "gate":  # the decision needs all of it, here, not a trip to the workspace
         items = [run.detail, "", *(line for line in report.splitlines() if not line.startswith("VERDICT:"))]
