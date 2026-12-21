@@ -317,3 +317,17 @@ STUB
   "$REPO_ROOT/install.sh" --rollback | bash
   [ ! -e "$HOME/.config/herdr/bin/herdr-lib.sh" ]
 }
+
+@test "--check fails on an installed tick unit without KillMode=process" {
+  cat >"$BATS_TEST_TMPDIR/bin/systemctl" <<'STUB'
+#!/bin/sh
+exit 0
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
+  install
+  [ "$status" -eq 0 ]
+  grep -qx 'KillMode=process' "$HOME/.config/systemd/user/workshop-tick.service"
+  sed -i '/^KillMode=process$/d' "$HOME/.config/systemd/user/workshop-tick.service"
+  install --check
+  [ "$status" -ne 0 ]
+}
