@@ -1,0 +1,34 @@
+import isolation  # noqa: F401
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+DASHBOARD = ROOT / "telemetry" / "claude-code-dashboard.json"
+DOC = ROOT / "docs" / "how-to" / "track-claude-code-spend.md"
+
+
+def queries(pid):
+    panel = {p["id"]: p for p in json.loads(DASHBOARD.read_text(encoding="utf-8"))["panels"]}[pid]
+    return [t.get("expr") or t.get("expression") for t in panel["targets"]]
+
+
+def keeps_top(query, n):
+    return re.search(rf"topk\(\s*{n}\b|LIMIT\s+{n}\b", query, re.IGNORECASE) is not None
+
+
+class TopN(unittest.TestCase):
+    def test_ticket_table_keeps_the_top_20_and_drops_model(self):
+        qs = queries(7)
+        self.assertTrue(any(keeps_top(q, 20) for q in qs), qs)
+        for q in qs:
+            self.assertNotRegex(q, r"\bmodel\b")
+
+    def test_cache_writes_keep_the_top_ten_steps(self):
+        for q in queries(8):
+            self.assertTrue(keeps_top(q, 10), q)
+
+    def test_doc_does_not_list_model_for_the_ticket_table(self):
+        line = next(x for x in DOC.read_text(encoding="utf-8").splitlines() if "Spend by ticket and step" in x)
+        self.assertNotIn("model", line)

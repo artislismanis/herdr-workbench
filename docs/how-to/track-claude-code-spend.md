@@ -73,8 +73,8 @@ Each panel answers one question. A session without the tags shows as `untagged`.
 - **Spend by step** (`step`): which step costs most. The top five steps, and the rest as `other`.
 - **Spend by size and risk** (`size` and `risk`, split from `cell`): which sizes and risks of ticket cost most. A table of spend, one row for each size and one column for each risk. `none` and a blank `cell` each get a row.
 - **Spend by round** (`round`): how much rework costs. Rounds 4 and above sum into `4+`.
-- **Spend by ticket and step** (`ticket`, `step` and `model`): which tickets cost most, as a table.
-- **Cache writes by step: 5-minute vs 1-hour**: how each step writes the cache, as a table.
+- **Spend by ticket and step** (`ticket` and `step`): which tickets cost most. A table of the top 20 tickets, one row for each ticket and one column for each step.
+- **Cache writes by step: 5-minute vs 1-hour**: how each step writes the cache. A table of the top ten steps.
 - **Spend**, **API requests**, **5-minute cache writes (tokens)** and **1-hour cache writes (tokens)**: the totals over the range.
 - **Requests**: each request, as a log.
 
