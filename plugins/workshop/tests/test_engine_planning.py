@@ -196,7 +196,7 @@ class Sweeps(unittest.TestCase):
 
     def test_a_real_question_from_the_agent_comes_back_to_you(self):
         run = self.guided()
-        (self.engine.store.files(run) / "ask.md").write_text("Which ticket do you mean?")
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: Which ticket do you mean?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")
@@ -206,7 +206,7 @@ class Sweeps(unittest.TestCase):
     def test_a_question_after_a_refused_command_says_a_yes_wont_lift_it(self):
         run = self.guided()
         run.worktree = str(self.tools.work)
-        (self.engine.store.files(run) / "ask.md").write_text("Can I run git restore?")
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: Can I run git restore?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
         self.tools.denied = ["git restore a.png"]
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
@@ -766,7 +766,7 @@ class Prepare(unittest.TestCase):
     def start(self, at=0):
         return self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=at)
 
-    def agree(self, run, name="requirements", text="## Decision\n\nWhat: A\nAsk: B?\n\n### What\n\nA thing.\n\nVERDICT: READY\n"):
+    def agree(self, run, name="requirements", text="## Decision\n\nAsk: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n### What\n\nA thing.\n\nVERDICT: READY\n"):
         (self.engine.store.files(run) / f"{name}.md").write_text(text)
         self.tools.statuses[run.step_agent] = "idle"
         return self.engine.advance(run)
@@ -813,7 +813,7 @@ class Prepare(unittest.TestCase):
         self.assertEqual(self.ticket.tags, ["planned"])
 
     def test_the_brief_is_for_you_not_the_ticket(self):
-        report = "## Decision\n\nWhat: A thing\nAsk: Good?\n\n### What\n\nA thing.\n\nVERDICT: READY\n"
+        report = "## Decision\n\nAsk: Good?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n### What\n\nA thing.\n\nVERDICT: READY\n"
         self.agree(self.start(), text=report)
         self.assertNotIn("Decision", self.ticket.text)
         self.assertNotIn("Ask:", self.ticket.text)
@@ -831,7 +831,7 @@ class Prepare(unittest.TestCase):
         pipeline = {"name": "x", "steps": [{"id": "build", "kind": "agent", "prompt": "implement.md"}]}
         self.engine.start("r", "prep-7", self.root, "main", pipeline, self.source)
         self.assertNotIn("## Decision", self.tools.prompts[-1][1])
-        self.assertIn("Bottom line:", self.tools.prompts[-1][1])
+        self.assertIn("Recommendation:", self.tools.prompts[-1][1])
 
     def test_your_go_writes_that_section_and_label(self):
         run = self.agree(self.start())

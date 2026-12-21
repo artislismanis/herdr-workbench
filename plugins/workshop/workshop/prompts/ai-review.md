@@ -29,7 +29,7 @@ Workshop checks each new `blocking` finding against the code before it sends wor
 - What you checked.
 - A `## Findings` section with what is wrong, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives the file and line. Findings stand on their own. An id is `F` and a number, and each finding has its own. Put no other `###` heading in this section. The kinds are:
   - `blocking`: a bug, a security problem, data loss, a requirement not met, or tests that test nothing. A fault you've reproduced, or one that loses or corrupts data, is `blocking` however rare its input, never a `note`. Say what you ran and what it showed. It goes back to the builder.
-  - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess. Once `{run}/answers.md` settles it, it's `blocking` until that's built, and no finding at all if the person accepted the code as it is. An answer that agrees with your recommendation means the `Bottom line:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
+  - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess. Once `{run}/answers.md` settles it, it's `blocking` until that's built, and no finding at all if the person accepted the code as it is. An answer that agrees with your recommendation means the `Recommendation:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
   - `note`: something that doesn't change behaviour, such as naming, comments, docs or structure, or a suspected fault you couldn't confirm. It sends nothing back.
   - `pre-existing`: the fault is already there at the base, whatever this change does. Check it against `{from}` with git: a line outside the diff isn't the test, as a change that breaks a caller it didn't touch is `blocking`. It sends nothing back.
 - Probe a suspected fault before you file it. If it reproduces, it's `blocking`. If you can't confirm it, it's a `note` headed like `### F2 note: Unconfirmed: one line`, saying what you tried. Never make a guess `blocking`.
@@ -42,7 +42,7 @@ Workshop checks each new `blocking` finding against the code before it sends wor
   - `Confidence:` in that rating, a whole number from 1 to 10.
 - A last line that is exactly `VERDICT: NEEDS_YOU` where any finding is `needs you`, else `VERDICT: CHANGES_NEEDED` where any is `blocking`, else `VERDICT: PASS`.
 
-On `NEEDS_YOU`, put the `## Decision` brief first in the report, with your recommendation, and put the question under `## Needs you` too.{tests}
+On `NEEDS_YOU`, put the `## Decision` card first in the report, with your recommendation, and put the question under `## Needs you` too.{tests}
 
 Also write `{run}/notes.json`, for the person who reviews this after you: a JSON array of `{"file": "path", "line": 12, "note": "text"}`, using line numbers in the new version of a changed file. Include each `note` finding, anything else they should look at closely, and any open `blocking` or `needs you` finding, and any `pre-existing` one, its text starting with its kind, as in `blocking: text` or `pre-existing: text`, in case a person passes the step as it is. Write `[]` if there's nothing.
 

@@ -1310,7 +1310,7 @@ class Keys(unittest.TestCase):
         card = texts(self.board.note(100))
         self.assertLess(next(i for i, t in enumerate(card) if "right tasks" in t), next(i for i, t in enumerate(card) if "Start building" in t))
 
-    DECISION = "## Decision\n\nWhat: Add a flag\nWhy: People asked\nBackground: Nothing parses arguments yet\nBottom line: Use argparse\nAsk: Build it this way?\n\n## Tasks\n\nLong version.\n"
+    DECISION = "## Decision\n\nAsk: Build it this way?\nWhy now: People asked for a flag.\nWhy now: Nothing parses arguments yet.\nOption 1: Use argparse. Standard, but heavier.\nOption 2: Read argv by hand. Light, but fragile.\nRecommendation: 1, as it is standard.\n\n## Tasks\n\nLong version.\n"
 
     def test_the_card_is_the_brief_and_nothing_else(self):
         found = self.at_gate()
@@ -1318,13 +1318,13 @@ class Keys(unittest.TestCase):
         self.board.press(ord("a"))
         text = joined(self.board.note(100))
         self.assertEqual(self.board.asking.question, "Build it this way?")
-        for line in ("What: Add a flag", "Why: People asked", "Background: Nothing parses", "Bottom line: Use argparse"):
+        for line in ("Why now: People asked for a flag.", "Why now: Nothing parses arguments yet.", "Use argparse. Standard, but heavier.", "Read argv by hand."):
             self.assertIn(line, text)
         self.assertNotIn("Long version", text)
 
     def test_a_brief_line_that_runs_on_is_cut(self):
         found = self.at_gate()
-        (self.store.files(found) / "tasks.md").write_text("## Decision\n\nWhat: " + "word " * 200 + "\nAsk: Go?\n", encoding="utf-8")
+        (self.store.files(found) / "tasks.md").write_text("## Decision\n\nAsk: Go?\nWhy now: " + "word " * 200 + "\n", encoding="utf-8")
         self.board.press(ord("a"))
         self.assertLess(joined(self.board.note(100)).count("word"), 45)
 
@@ -1336,7 +1336,7 @@ class Keys(unittest.TestCase):
         self.assertNotIn("step", text)
         self.assertIn("full report is above", text)
 
-    MANY = "## Decision\n\nOverview: Two calls before building\n\nWhat: The name\nAsk: Call it --whisper?\nWhat: The short form\nAsk: Add -w?\n\n## Tasks\n\nLong.\n"
+    MANY = "## Decision\n\nOverview: Two calls before building\n\nAsk: Call it --whisper?\nWhy now: The name shows in help.\nOption 1: Call it --whisper. Short.\nRecommendation: 1, as it is short.\nAsk: Add -w?\nWhy now: A short form is common.\nOption 1: Add -w. Quick to type.\nRecommendation: 1, as it is quick.\n\n## Tasks\n\nLong.\n"
 
     def many(self):
         found = self.at_gate()
@@ -1355,20 +1355,20 @@ class Keys(unittest.TestCase):
     def test_agreeing_with_them_all_is_one_go(self):
         self.many()
         self.board.press(10)
-        self.assertEqual(self.sent(), ("approve", "r/1"))
+        self.assertEqual(self.sent(), ("reject", "r/1", "Call it --whisper? Call it --whisper. Short.\nAdd -w? Add -w. Quick to type."))
 
     def test_an_answer_says_which_repo_when_two_share_the_key(self):
         self.store.save(dataclasses.replace(run("1", "done"), repo="another"))
         self.many()
         self.board.press(10)
-        _, key = self.sent()
+        _, key, *_ = self.sent()
         self.assertEqual(self.store.find(key).repo, "r")
 
     def test_your_words_on_any_of_them_go_back_together(self):
         self.many()
         self.board.press(10)
         self.type_in("no short form")
-        self.assertEqual(self.sent(), ("reject", "r/1", "Add -w? no short form"))
+        self.assertEqual(self.sent(), ("reject", "r/1", "Call it --whisper? Call it --whisper. Short.\nAdd -w? no short form"))
 
     def test_esc_keeps_your_place_in_a_series(self):
         self.many()
@@ -1383,10 +1383,40 @@ class Keys(unittest.TestCase):
         self.board.reload()
         self.board.press(ord("a"))
 
-    def test_an_agents_recommendation_can_be_agreed_with(self):
-        self.asked("plan asks: What: Two APIs\nBottom line: Use v2\nAsk: Which one?")
-        self.assertIn("› Agree", joined(self.board.note(100)))
-        self.assertEqual(self.sent(), ("retry", "r/1", "Agreed, go with your recommendation"))
+    CARD = "Ask: Which one?\nWhy now: Two APIs exist.\nWhy now: Only v2 is kept.\nOption 1: Use v1. Old, but it works.\nOption 2: Use v2. New, so it needs a port.\nRecommendation: 2, as v1 is going."
+
+    def test_a_good_card_shows_its_parts_and_opens_on_the_recommendation(self):
+        self.asked(f"plan asks: {self.CARD}")
+        text = joined(self.board.note(100))
+        for part in ("Why now: Two APIs exist.", "Why now: Only v2 is kept.", "Use v1. Old, but it works."):
+            self.assertIn(part, text)
+        self.assertLess(text.index("Use v2"), text.index("Use v1"))
+        self.assertIn("› Use v2. New, so it needs a port. (recommended: as v1 is going.)", text)
+        self.assertEqual(self.sent(), ("retry", "r/1", "Use v2. New, so it needs a port."))
+
+    def test_at_a_gate_the_agents_options_come_before_the_gates(self):
+        found = self.at_gate()
+        (self.store.files(found) / "tasks.md").write_text(f"## Decision\n\n{self.CARD}\n", encoding="utf-8")
+        self.board.press(ord("a"))
+        labels = [label for label, _, _ in self.board.asking.options]
+        self.assertEqual([i for i, label in enumerate(labels) if "Start building" in label or "Use v" in label], [0, 1, 2])
+        self.assertIn("Start building", labels[2])
+
+    def test_a_card_that_breaks_a_limit_says_it_didnt_parse(self):
+        for reason in ("plan asks: What: Two APIs\nAsk: Which one?", "plan asks: " + self.CARD.replace("Two APIs", "word " * 30)):
+            self.asked(reason)
+            self.assertIn("didn't parse", joined(self.board.note(100)))
+            self.board.press(27)
+
+    def test_a_plain_stop_has_no_note_about_a_card(self):
+        self.asked("Which one?")
+        self.assertNotIn("parse", joined(self.board.note(100)))
+
+    def test_a_gate_with_a_broken_card_says_so_and_shows_the_report(self):
+        found = self.at_gate()
+        (self.store.files(found) / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: B?\n\nLong version.\n", encoding="utf-8")
+        self.board.press(ord("a"))
+        self.assertIn("didn't parse", joined(self.board.note(100)))
 
     def test_the_reviews_call_offers_its_recommendation_or_a_pass(self):
         self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "ai-review", "kind": "agent"}]}, status="parked", reason="The AI review needs your call. See /ai-review.md."))
@@ -1400,22 +1430,22 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.sent(), ("retry", "r/1", "Agreed, go with your recommendation"))
 
     def test_several_questions_go_back_numbered(self):
-        self.asked("plan asks: Overview: Two\nWhat: A\nBottom line: X\nAsk: One?\nWhat: B\nBottom line: Y\nAsk: Two?")
+        self.asked("plan asks: Overview: Two\n" + self.CARD.replace("Which one?", "One?") + "\n" + self.CARD.replace("Which one?", "Two?"))
         self.board.press(10)
         self.type_in("no")
-        self.assertEqual(self.sent(), ("retry", "r/1", "One? Agreed, go with your recommendation\nTwo? no"))
+        self.assertEqual(self.sent(), ("retry", "r/1", "One? Use v2. New, so it needs a port.\nTwo? no"))
 
     def test_a_question_with_no_recommendation_still_needs_words(self):
         self.asked("Which one?")
         self.assertNotIn("Agree", joined(self.board.note(100)))
 
-    def test_a_question_from_an_agent_can_be_a_brief(self):
+    def test_a_question_in_the_old_lines_still_has_its_ask(self):
         self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}, status="waiting", reason="plan asks: What: Two APIs\nAsk: Which one?"))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
         self.assertEqual(self.board.asking.question, "Which one?")
-        self.assertIn("What: Two APIs", joined(self.board.note(100)))
+        self.assertIn("didn't parse", joined(self.board.note(100)))
 
     def test_up_and_down_choose_and_typing_chooses_your_own_words(self):
         self.at_gate()

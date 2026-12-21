@@ -211,7 +211,7 @@ class Interventions(Case):
 
     def asked(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which API?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
