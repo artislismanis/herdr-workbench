@@ -19,6 +19,7 @@ from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, MarkdownSource  # noqa: E402
 from workshop.store import FOCUS, Store  # noqa: E402
+from workshop.throttle import Throttle  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import CommitRefused, Tools  # noqa: E402
 from fakes import Case, FakeSource, FakeThrottle, FakeTools, TEMPLATE, to_draft  # noqa: E402
@@ -775,6 +776,61 @@ class CutOff(Case):
             self.tools.statuses["ws-fd420d-de-1"] = "idle"
             run = self.engine.advance(run)
             self.assertEqual((run.status, run.reason), ("parked", "tasks finished without writing tasks.md."))
+
+    def usage(self, week=0, week_resets=0.0, five=10):
+        """`resume` in `[lead] act`, and a real throttle on a real `claude-usage.json`."""
+        self.engine.acts = frozenset({"resume"})
+        path = self.root / "claude-usage.json"
+        path.write_text(json.dumps({"seven_day": {"used_percentage": week, "resets_at": week_resets}, "five_hour": {"used_percentage": five, "resets_at": self.now + 3600}}), encoding="utf-8")
+        self.engine.throttle = Throttle(path, {}, clock=lambda: self.now)
+
+    def resumed(self):
+        return [(e["act"], e["step"]) for e in self.engine.store.history() if e["type"] == "lead_acted"]
+
+    def test_with_resume_in_act_a_second_weekly_cut_off_runs_again_after_its_reset(self):
+        reset, second = 3 * 86400.0, 4 * 86400.0
+        with self.transcript(True, weekly=reset):
+            run = self.weekly_cut_off()
+            self.now = reset + RETRY_AFTER
+            run = self.engine.advance(run)
+        with self.transcript(True, weekly=second):
+            self.tools.statuses["ws-fd420d-de-1"] = "idle"
+            run = self.engine.advance(run)
+            self.assertEqual(run.status, "parked")
+            self.usage()
+            self.now = second
+            self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", []))
+            self.now = second + RETRY_AFTER
+            self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("running", [("resume", "tasks")]))
+
+    def test_with_resume_in_act_a_park_resumes_at_the_weekly_reset_only_at_100(self):
+        for week, resumes in ((100, True), (99, False), (80, False)):
+            with self.subTest(week=week):
+                self.setUp()
+                run = self.park_gone(self.start())
+                self.usage(week, 9000.0)
+                self.assertEqual(lead.resume_at(self.engine, run), 9000.0 + RETRY_AFTER if resumes else 0.0)
+
+    def test_a_resume_waits_for_the_throttle_and_runs_once_for_each_reset(self):
+        run = self.park_gone(self.start())
+        self.usage(100, 9000.0)
+        self.assertEqual(lead.resume(self.engine, run).status, "parked")  # the week at 100% holds steps too
+        self.now = 9000.0 + RETRY_AFTER
+        self.usage(five=95)
+        self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", []))
+        self.usage()
+        run = lead.resume(self.engine, run)
+        self.assertEqual((run.status, self.resumed()), ("running", [("resume", "tasks")]))
+        run = self.park_gone(run)
+        self.now += 86400
+        self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", [("resume", "tasks")]))
+
+    def test_without_resume_in_act_a_park_on_the_limit_stays_yours(self):
+        run = self.park_gone(self.start())
+        self.usage(100, 9000.0)
+        self.engine.acts = frozenset({"fix", "merge"})
+        self.now = 9000.0 + RETRY_AFTER
+        self.assertEqual((lead.resume_at(self.engine, run), lead.resume(self.engine, run).status), (0.0, "parked"))
 
     def test_a_reset_later_today_shows_only_the_time(self):
         with mock.patch.dict(os.environ, {"TZ": "UTC"}):

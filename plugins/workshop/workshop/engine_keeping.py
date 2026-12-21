@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import workstreams
-from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
+from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MERGING, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
 from .review import section
 from .rules import FLAKY
 from .shell import Offline, ToolError
@@ -152,7 +152,9 @@ class Keeping:
             self._commit(run, work, message)
             unpushed = self.tools.unpushed(work, run.branch)
             config = self._fix_checks(run, work) if unpushed and run.fixing else []  # a delivery's handover names its own
-            if config or unpushed and not self.tools.pr_state(run.pr)["isDraft"]:  # a draft too, as a fix has no handover to carry it
+            shown = bool(unpushed) and not config and not self.tools.pr_state(run.pr)["isDraft"]
+            alone = shown and run.resolving and "fix" in self.acts and not self._stacked(run)
+            if config or shown and not alone:  # a draft too, as a fix has no handover to carry it
                 why = f"changes check config: {', '.join(config)}" if config else "is ready, and the PR is open to your team"
                 self._wait(run, f"The {what} fix {why}. Check it, then push it or say what to change.")
                 try:
@@ -161,6 +163,8 @@ class Keeping:
                     self.store.event(run, "review_failed", reason=str(failed))
                 return
             self._push_ci(run)
+            if alone:
+                self.store.event(run, "lead_acted", act="fix", pr=run.pr)
             return
         if self.clock() - run.started_at < CI_SETTLE:
             return
@@ -183,6 +187,7 @@ class Keeping:
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
             self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""
+            self._fixed(run, head)
             return
         if state in ("pending", "none"):
             if self.clock() > deadline:
@@ -195,12 +200,29 @@ class Keeping:
         if verdict == "PASS":
             self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""
+            self._fixed(run, head)
         elif run.fixing and (spent := self._still_red(run, head, checks)):  # before the round limit, whose stop wouldn't say what each try did
             raise Park(spent)
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
             raise Park(f"CI still fails. See {report}.")
+
+    def _carry_go(self, run: Run) -> None:
+        """With `merge` in `[lead] act`, your go on the PR waits through this conflict fix."""
+        if entry := self.store.read(MERGING).get(run.pr):
+            self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"fixing": run.key, "fixed": ""}})
+
+    def _fixed(self, run: Run, head: str) -> None:
+        """The go that waited for this fix moves to the head it pushed, once that head passed its checks. The tick merges it from there."""
+        entry = self.store.read(MERGING).get(run.pr)
+        if run.resolving and entry and entry.get("fixing") == run.key:
+            self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"from": head, "fixed": head, "ready": True, "since": run.started_at}})
+
+    def _stacked(self, run: Run) -> bool:
+        """Whether the PR is a layer of a stack: a run on it sits on another, or another sits on it."""
+        keys = {r.key for r in self.store.all() if r.pr == run.pr}
+        return any(r.repo == run.repo and (r.key in keys and r.below or r.below in keys) for r in self.store.all())
 
     def _workshops_update(self, url: str, head: str, reached: Callable[[str], bool]) -> bool:
         """Whether only workshop's own updates sit between head and a commit reached accepts: each commit between has as parents exactly the head workshop updated and the base it merged in."""

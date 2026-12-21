@@ -716,6 +716,30 @@ class FixingConflicts(OnAPr):
         self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
         self.assertIn("The conflict fix is ready", run.reason)
 
+    def fixed_alone(self, acts, config=False):
+        """A resolved conflict on an open PR, with `[lead] act` set to acts. With config, the fix changes `tox.ini`."""
+        self.engine.acts = frozenset(acts)
+        self.tools.pr = {"isDraft": False}
+        run = self.start()
+        if config:
+            self.tools.edited_checks = {"origin/their-branch": ["tox.ini"], run.base_tip: ["tox.ini"]}
+        return self.agent_says(run, "FIXED")
+
+    def test_with_fix_in_act_an_open_prs_resolved_conflict_pushes_without_your_go(self):
+        run = self.fixed_alone({"fix"})
+        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "pushed", 1))
+        self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("fix", self.URL)])
+
+    def test_with_fix_in_act_these_conflict_fixes_still_wait_for_your_go(self):
+        for why, acts in (("config", {"fix"}), ("stacked", {"fix"}), ("no fix", {"merge", "resume"})):
+            with self.subTest(why=why):
+                self.setUp()
+                if why == "stacked":
+                    self.engine.start("r", "DE-8", self.root, "main", load("fix-ci"), self.source, pr=self.URL, below="DE-6")
+                run = self.fixed_alone(acts, config=why == "config")
+                self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+                self.assertNotIn("lead_acted", [e["type"] for e in self.engine.store.history()])
+
     def answered(self, run, text):
         """`workshop answer`, run through the CLI's main against this engine."""
         with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root / "xdg")}), cli_patch("Engine", return_value=self.engine), contextlib.redirect_stdout(io.StringIO()):

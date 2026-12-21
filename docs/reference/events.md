@@ -324,6 +324,16 @@ A step asked to run again after a wait. Since 2026-11-23.
 | `step` | always |  | the step's id |
 | `until` | always |  | when it runs again, in seconds since 1970 |
 
+## `lead_acted`
+
+The lead did a chore that `[lead] act` hands it. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `act` | always |  | `fix`, `merge` or `resume` |
+| `pr` | sometimes |  | the PR's URL, for a fix or a merge |
+| `step` | sometimes |  | the step it ran again, for a resume |
+
 ## `lead_answered`
 
 The lead agent answered a run's question from your standing decisions. Since 2026-11-22.

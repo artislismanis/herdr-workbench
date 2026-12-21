@@ -172,7 +172,7 @@ def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
 def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, Any] | None:
     """The agent's part, which changes no run, so it can run outside the lock."""
     reason = stopped(run)
-    if not reason or settings.get("enabled") is False:
+    if not reason or settings.get("enabled") is False or resume_at(engine, run):
         return None
     files = engine.store.files(run)
     step = run.current["id"] if run.current else ""
@@ -194,6 +194,38 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     except (*STOPS, TypeError, AttributeError) as failed:
         engine.store.event(run, "check_failed", reason=f"lead agent: {failed}")
     return {"seen": seen, "retry": retry, "note": note, "step": step}
+
+
+def resume_at(engine: Engine, run: Run) -> float:
+    """When `resume` in `[lead] act` runs a stopped step again, by a fixed rule: after the reset its transcript gives, or the weekly one while the week reads 100%. 0 where it leaves the stop alone, as it does once it has run for that reset."""
+    if "resume" not in engine.acts or not stopped(run) or run.current is None or run.current["kind"] != "agent" or not run.worktree:
+        return 0.0
+    seen = seen_of(engine.store.files(run))
+    held = seen.get("resume", {})
+    if held.get("since") == run.started_at:
+        at = held["at"]
+    else:
+        used, left = engine.throttle.pace()["7d"]
+        reset = max(engine.tools.cut_off(Path(run.worktree), run.started_at), engine.clock() + left if used >= 100 else 0.0)
+        at = reset + RETRY_AFTER if reset else 0.0
+    return 0.0 if at in seen.get("resumed", []) else at
+
+
+def resume(engine: Engine, run: Run) -> Run:
+    """Runs the step again once its reset has passed and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
+    if not (at := resume_at(engine, run)):
+        return run
+    files = engine.store.files(run)
+    write(files, seen_of(files) | {"resume": {"since": run.started_at, "at": at}})
+    if engine.clock() < at or engine.throttle.hold_steps():
+        return run
+    write(files, seen_of(files) | {"resumed": [*seen_of(files).get("resumed", []), at]})
+    engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
+    try:
+        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False)
+    except STOPS as failed:  # one run's resume never stops the tick for the rest
+        engine.store.event(run, "check_failed", reason=f"lead resume: {failed}")
+        return engine.store.load(run.repo, run.key)
 
 
 def put_off(engine: Engine, run: Run, files: Path, limited: UsageLimit) -> None:

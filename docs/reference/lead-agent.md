@@ -54,6 +54,15 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
 
+### Chores the lead does alone
+
+`act` under `[lead]` lists the chores the tick does for you. It makes no model call for them. The words are `fix`, `merge` and `resume`. The list is empty by default. Any other word stops each command at startup. Each chore logs a `lead_acted` event with its PR or step.
+
+- `fix`: a conflict fix on an open PR pushes once `qa` passes. It skips "Push it". A fix that changes check config still waits for you. A fix on a stacked PR waits too. Someone else's push and three spent pushes stop it as before.
+- `merge`: your go on a PR lasts through workshop's own conflict fix. The tick merges the PR at the head of the fix once it is green. Every rule of `M` holds.
+- `fix` and `merge` together: `M` on a PR that conflicts starts the conflict fix. Your go waits for it, with or without `watch`.
+- `resume`: a step that parked on the usage limit runs again a minute after the reset. The reset comes from the refusal in its transcript. Or it comes from the week in `claude-usage.json`, while that reads 100%. It waits while the throttle holds steps, and runs once for each reset. The lead agent leaves such a stop alone.
+
 ### Reconcile on merge
 
 A build whose ticket is in a workstream (a split design, or a stack) is asked to add `## Others rely on` to `implement.md`: the names, shapes and behaviours a sibling could rely on. When such a part first merges, the next `tick` makes one model call about it, outside the lock, unless no sibling is left open, which costs no call. It reads the design, what the build wrote (`## Decisions I made`, `## Departures`, `## Others rely on`), the PR's changed files and, where there's no `## Others rely on`, its diff cut to a cap, and the text of each open sibling: its `brief.md` where its run has one, else its ticket on its tracker. A ticket's brief also lists the `interface` entries logged for the parts below it, and logging one writes the brief again for each open ticket above that part. What the tickets before it agreed is left out of the text a sibling is judged by, and so is the design unless the sibling builds on the part that landed. It is also shown each other part's state: merged (with its PR), open and stacked on which ticket, or not started and planned after which. A part is open unless its run has merged, and a merged part's text is never read or proposed for.

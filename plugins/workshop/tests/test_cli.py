@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -994,6 +995,21 @@ class Cli(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(f"workshop: {self.config}: lead", err)
                 opened.assert_not_called()
+
+    def test_lead_act_takes_only_a_list_of_fix_merge_and_resume(self):
+        for act, ok in (('["fix", "merge", "resume"]', True), ("[]", True), ('["tidy"]', False), ('"fix"', False), ("[1]", False), ('["fix", "Merge"]', False)):
+            with self.subTest(act=act):
+                self.config.write_text(f"[lead]\nact = {act}\n[repos]\n", encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 0 if ok else 1, err)
+                self.assertEqual("lead.act" in err, not ok)
+
+    def test_the_example_lead_block_shows_act_and_passes_the_check(self):
+        text = (Path(cli.__file__).parents[1] / "config.example.toml").read_text(encoding="utf-8")
+        block = text.partition("# [lead]\n")[2].partition("\n\n")[0]
+        lead = tomllib.loads("\n".join(line.removeprefix("# ") for line in block.splitlines()))
+        self.assertIn("act", lead)
+        self.assertEqual(cli.bad_lead({"lead": lead}), "")
 
     def test_a_max_usd_that_isnt_a_number_of_0_or_more_is_refused(self):
         for text in ('max_usd = "20"\n[repos]\n', "max_usd = true\n[repos]\n", "max_usd = -1\n[repos]\n", "max_usd = nan\n[repos]\n", '[repos.r]\npath = "/"\nmax_usd = "20"\n'):

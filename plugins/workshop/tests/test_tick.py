@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import __main__ as cli  # noqa: E402
+from workshop import __main__ as cli, tools  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
@@ -107,6 +107,41 @@ class FinishMerges(unittest.TestCase):
         self.tools.merge.assert_not_called()
         self.assertIn("Checks failed once it was up to date with main: evals.", self.tools.notify.call_args.args[1])
         self.assertEqual(self.logged(), ["merge_held"])
+
+    def test_a_go_carried_through_a_conflict_fix_merges_at_the_head_of_the_fix(self):
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"from": "fix1", "fixed": "fix1", "ready": True, "fixing": "conflict-9"}})
+        self.head = "fix1"
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "fix1")
+        self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("merge", self.URL)])
+
+    def conflicting_go(self, acts, how):
+        """`M` on a PR that conflicts, which GitHub reports, or which the update finds."""
+        self.engine.store.write(MERGING, {})
+        self.tools.against_base.side_effect = lambda url, head: {"behind": 1, "base": "base2", "branch": "main", "mergeable": "CONFLICTING" if how == "reported" else "MERGEABLE"}
+        if how == "found":
+            self.tools.update_branch.side_effect = tools.MergeConflict("conflict")
+        with cli_patch("repo_of", return_value=("r", "9")), cli_patch("begin_fix_conflict", return_value=mock.Mock(key="conflict-9")) as begun:
+            said = merge(self.engine, {"lead": {"act": sorted(acts)}, "repos": {"r": {"merge": "admin", "path": "/clone"}}}, self.URL)
+        return said, begun
+
+    def test_with_fix_and_merge_in_act_a_conflict_on_your_go_starts_the_fix_and_keeps_the_go(self):
+        for how in ("reported", "found"):
+            with self.subTest(how=how):
+                self.setUp()
+                said, begun = self.conflicting_go({"fix", "merge"}, how)
+                self.assertIn("conflict-9 fixes it first", said)
+                begun.assert_called_once()
+                self.assertEqual({k: self.engine.store.read(MERGING)[self.URL][k] for k in ("approved", "fixing", "fixed")}, {"approved": "update1", "fixing": "conflict-9", "fixed": ""})
+
+    def test_without_both_acts_a_conflict_on_your_go_is_still_yours(self):
+        for acts in ({"fix"}, {"merge"}):
+            with self.subTest(acts=acts):
+                self.setUp()
+                with self.assertRaisesRegex(ToolError, "run workshop fix-conflict"):
+                    self.conflicting_go(acts, "reported")
+                self.assertEqual(self.engine.store.read(MERGING), {})
 
     def test_a_required_check_that_never_starts_is_waited_for_then_given_up(self):
         self.approved_with_evals()

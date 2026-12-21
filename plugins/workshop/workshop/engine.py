@@ -53,6 +53,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.mark = prefix + " "
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
+        self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
 
     def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0) -> Run:
         if self.store.exists(repo, key) and not restart:
@@ -102,7 +103,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
-        self._lose_go(run, "has a new run on it")
+        if run.resolving and "merge" in self.acts:
+            self._carry_go(run)
+        else:
+            self._lose_go(run, "has a new run on it")
         if old:
             self._lose_go(old, "was restarted")
         if below:

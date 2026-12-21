@@ -130,6 +130,9 @@ class FakeThrottle:
     def snapshot(self):
         return {"5h": 10, "7d": 20}
 
+    def pace(self):
+        return {"5h": (10, 3600.0), "7d": (20, 86400.0)}
+
 def to_draft(*kept):
     """The ticket pipeline up to its draft PR, plus any of the steps named that it leaves out. TicketCi, TicketCopilot and PrText cover those."""
     pipeline = load("ticket")

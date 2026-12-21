@@ -6,9 +6,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine_base import DROPPED, MERGING  # noqa: E402
+from workshop.engine_base import CI_SETTLE, DROPPED, MERGING  # noqa: E402
+from workshop.merging import finish_merges  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from fakes import Case, to_draft  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
+from fakes import Case, OnAPr, to_draft  # noqa: E402
 
 URL = "https://github.com/o/r/pull/9"
 
@@ -81,6 +83,42 @@ class GoEnds(Case):
                 self.go(self.to_verify())
                 self.engine.start("repo", key, self.root, "main", load("fix-ci"), self.source, pr=URL, **flags)
                 self.ended(f"{key} has a new run on it")
+
+    def fixing(self):
+        """`merge` in `[lead] act`, your go on the PR, and workshop's conflict fix on it, waiting for "Push it"."""
+        self.engine.acts = frozenset({"merge"})
+        self.go(self.delivered())
+        self.tools.pr, self.tools.behind = {"isDraft": False}, 1
+        run = self.engine.start("repo", "conflict-9", self.root, "main", load("fix-conflict"), self.source, pr=URL, fixing=True, resolving=True)
+        (self.engine.store.files(run) / "fix-conflict.md").write_text("Merged.\n\nVERDICT: FIXED\n")
+        self.tools.statuses[run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def finish(self):
+        with cli_patch("repo_of", return_value=("repo", "9")):
+            finish_merges(self.engine, {"repos": {"repo": {"merge": "admin", "path": str(self.root)}}})
+        return self.engine.store.read(MERGING).get(URL)
+
+    def test_with_merge_in_act_a_conflict_fix_keeps_the_go_and_moves_it_to_the_fix(self):
+        run = self.fixing()
+        self.assertEqual((run.status, self.finish()["fixing"], self.engine.store.read(DROPPED)), ("waiting", "conflict-9", {}))
+        run = self.engine.approve(run)
+        self.tools.ci = OnAPr.GREEN
+        self.now += CI_SETTLE + 1
+        self.assertEqual(self.engine.advance(run).status, "done")
+        head = self.tools.head(self.root)
+        self.assertEqual({k: self.finish()[k] for k in ("from", "fixed", "ready")}, {"from": head, "fixed": head, "ready": True})
+
+    def test_with_merge_in_act_a_dropped_conflict_fix_ends_the_go(self):
+        self.engine.drop(self.fixing())
+        self.assertIsNone(self.finish())
+        self.assertIn("conflict-9 ended with no fix", self.engine.store.read(DROPPED)[URL]["why"])
+
+    def test_without_merge_in_act_a_conflict_fix_still_takes_it_out(self):
+        self.engine.acts = frozenset({"fix", "resume"})
+        self.go(self.to_verify())
+        self.engine.start("repo", "conflict-9", self.root, "main", load("fix-conflict"), self.source, pr=URL, fixing=True, resolving=True)
+        self.ended("conflict-9 has a new run on it")
 
     def test_a_review_of_someone_elses_pr_leaves_a_go_alone(self):
         self.go(self.to_verify())
