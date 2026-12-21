@@ -419,7 +419,7 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
-    settings: dict[str, Any] = {"autoMemoryEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
+    settings: dict[str, Any] = {"autoMemoryEnabled": False, "promptSuggestionEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
     # Edit rules cover every tool that writes a file, so Write still reaches the run's folder and not the checkout.
     deny = [worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else []
     deny += hidden.deny_rules(hidden_tests) if hidden_tests else []

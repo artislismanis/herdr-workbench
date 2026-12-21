@@ -76,6 +76,12 @@ class Profile(unittest.TestCase):
         self.assertEqual(launch.handed_over().settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=r,ticket=DE-1,step=self-review")
         self.assertEqual(launch.settings["env"]["OTEL_RESOURCE_ATTRIBUTES"], "repo=r,ticket=DE-1,step=tasks")
 
+    def test_prompt_suggestions_are_off_at_launch_and_in_a_handed_over_worktree(self):
+        with mock.patch("workshop.tools.claude_settings", return_value={}):
+            launch = launch_profile(blocks()["tasks"], WORK, skills=False)
+        self.assertIs(launch.settings["promptSuggestionEnabled"], False)
+        self.assertIs(launch.handed_over().settings["promptSuggestionEnabled"], False)
+
     def test_a_step_picks_its_sub_agent_model(self):
         self.assertEqual(launch_profile({"subagent_model": "haiku"}, WORK, skills=True).settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
 
