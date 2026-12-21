@@ -18,12 +18,16 @@ from workshop.pipeline import prompt_text  # noqa: E402
 from workshop.tick import check_tickets  # noqa: E402
 from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
 from workshop.tick import start_reviews  # noqa: E402
+from workshop.tools import ToolError  # noqa: E402
 from fakes import Case, FakeSource  # noqa: E402
 from test_cli import merging_engine  # noqa: E402
 
 URL = "https://github.com/o/r/pull/9"
 CLEAN = "## Findings\n\n### F1 note: a name could be clearer\n\nOn `a.py:3`.\n\nVERDICT: PASS\n"
 BLOCKED = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\nVERDICT: CHANGES_NEEDED\n"
+
+PASSED = {"name": "test", "state": "SUCCESS", "link": "https://github.com/o/r/actions/runs/1"}
+FULL = "Run the repo's own checks yourself."
 
 
 class ReviewSource(FakeSource):
@@ -104,6 +108,53 @@ class Review(Case):
         self.assertIn("brief.md", prompt)
         for name in ("tasks.md", "implement.md", "ai-review.md", "security.md", "qa.md"):
             self.assertNotIn(name, prompt)
+
+    def sent(self, checks, head="", changed=()):
+        self.draft()
+        self.tools.ci, self.tools.ci_head, self.tools.changed = checks, head, list(changed)
+        self.tick()
+        return self.tools.prompts[-1][1]
+
+    def test_ci_passed_on_the_commit_it_reads_skips_the_suite(self):
+        prompt = self.sent([PASSED])
+        self.assertIn(f"CI passed on `one`, the commit you're reading: {PASSED['link']}. Don't run", prompt)
+        self.assertIn('Name that CI run under "What you checked"', prompt)
+        self.assertIn("Still run the tests the diff touches", prompt)
+        self.assertIn("Probe a suspected fault", prompt)
+        self.assertNotIn(FULL, prompt)
+
+    def test_no_test_check_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED | {"name": "lint"}]))
+
+    def test_pending_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED | {"state": ""}]))
+
+    def test_red_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED | {"state": "FAILURE"}]))
+
+    def test_skipped_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED | {"state": "SKIPPED"}]))
+
+    def test_neutral_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED | {"state": "NEUTRAL"}]))
+
+    def test_one_of_two_not_passed_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED, PASSED | {"state": "FAILURE"}]))
+
+    def test_no_link_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED | {"link": ""}]))
+
+    def test_another_head_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED], head="other"))
+
+    def test_uncommitted_changes_gets_a_full_run(self):
+        self.assertIn(FULL, self.sent([PASSED], changed=[" M a.py"]))
+
+    def test_a_failed_read_of_ci_gets_a_full_run_and_is_recorded(self):
+        with mock.patch.object(self.tools, "checks", side_effect=ToolError("gh is down")):
+            prompt = self.sent([PASSED])
+        self.assertIn(FULL, prompt)
+        self.assertIn("CI before the independent review: gh is down", [e.get("reason") for e in self.engine.store.history() if e["type"] == "check_failed"])
 
     def test_a_clean_verdict_is_offered_for_merge_at_the_commit_it_read(self):
         run = self.review(CLEAN)

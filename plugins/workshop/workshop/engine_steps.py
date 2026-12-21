@@ -665,6 +665,8 @@ class Steps:
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
             fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
+        if "{suite}" in asked:
+            fills["{suite}"] = self._suite(run)
         if "{standards}" in asked:
             fills["{standards}"] = str(self._standards(run))
         if "{rubric}" in asked:
