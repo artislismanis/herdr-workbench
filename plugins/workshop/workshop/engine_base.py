@@ -293,9 +293,14 @@ def shared(ours: list[str], theirs: list[str]) -> str:
     return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
 
 
+def delivers(run: Run) -> bool:
+    """A run that builds a ticket into a PR, the one kind whose files others wait for."""
+    return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
+
+
 def holding(store: Store, repo: str, until: str) -> list[Run]:
     """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet."""
-    return [r for r in store.all() if r.repo == repo and not (r.on_a_pr or r.preparing or r.sweeping or r.analysing or r.independent or r.landed or r.merged_by or (until == "pr" and r.pr))]
+    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr))]
 
 
 def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:

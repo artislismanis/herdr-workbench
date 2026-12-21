@@ -90,8 +90,17 @@ def folders(kind: str, path: Path | None = None, repo: str = "") -> list[tuple[s
     return ([("yours for this repo", repos / repo / kind)] if repo else []) + ([("repo", path / ".workshop" / kind)] if path else []) + [("yours", _yours(kind))]
 
 
-def contract_text(name: str) -> str:
-    return resources.files("workshop.prompts").joinpath(name).read_text(encoding="utf-8")
+PROSE_SKILL = "say-less:prose"
+PROSE_SKILLS: dict[str, str] = {}  # a repo's prose_skill by repo name, and the top level's under ""
+
+
+def prose_skill(repo: str = "") -> str:
+    """A repo's prose_skill beats the top level's, which beats the default."""
+    return PROSE_SKILLS.get(repo) or PROSE_SKILLS.get("") or PROSE_SKILL
+
+
+def contract_text(name: str, repo: str = "") -> str:
+    return resources.files("workshop.prompts").joinpath(name).read_text(encoding="utf-8").replace("{prose_skill}", prose_skill(repo))
 
 
 def prompt_dirs(path: Path | None = None, repo: str = "") -> list[tuple[str, Path]]:
@@ -168,14 +177,14 @@ def prompt_source(name: str, path: Path | None = None, repo: str = "") -> str:
 
 def prompt_text(name: str, path: Path | None = None, repo: str = "", own: bool = False) -> str:
     """A step's method, from the first folder that has it, then workshop's contract, which nothing replaces. A repo's `own` step gets the method alone, as its rules come from its settings."""
-    method, _, rules = (contract_text(name) if shipped(name) else "").partition(MARK)
+    method, _, rules = (contract_text(name, repo) if shipped(name) else "").partition(MARK)
     if (where := prompt_source(name, path, repo)) != "workshop":
         method = (dict(prompt_dirs(path, repo))[where] / name).read_text(encoding="utf-8").partition(MARK)[0]
     elif not shipped(name):
         raise PipelineError(f"no prompt called {name}: put one in {' or '.join(str(folder) for _, folder in prompt_dirs(path, repo))}")
     if own:
         rules = ""
-    return "\n\n".join(part for part in (method.strip(), rules and contract(path, repo), rules.strip()) if part)
+    return "\n\n".join(part for part in (method.strip(), rules and contract(path, repo), rules.strip()) if part).replace("{prose_skill}", prose_skill(repo))
 
 
 def shipped(name: str) -> bool:

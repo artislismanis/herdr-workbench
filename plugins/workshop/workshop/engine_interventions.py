@@ -84,7 +84,7 @@ class Interventions:
 
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
-        timed = word != "retry" and run.status == "running" and run.wake_at > self.clock()  # a step waiting to try again, which a person can call off
+        timed = word != "retry" and run.status == "running" and (run.wake_at > self.clock() or run.files_due and bool(run.wake_at))  # a step waiting to try again, or on shared files, which a person can call off
         if run.status not in ("parked", "waiting") and not timed and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
@@ -122,6 +122,19 @@ class Interventions:
     def _let_go(self, run: Run, keep: bool = True) -> None:
         self._ask_file(run).unlink(missing_ok=True)
         self._let_go_of_step(run, keep)
+
+    def _cut_off_attempt(self, old: Run, run: Run) -> None:
+        """A restart stops the old step agent first, so nothing it writes can reach the new attempt, then sets the old files aside. answers.md stays, as it holds what people said."""
+        self._let_go_of_step(old, keep=False)
+        self._take_out_hidden(old)  # before the folder holding its copies moves
+        files = self.store.files(run)
+        self._ask_file(run).unlink(missing_ok=True)
+        for step in run.pipeline["steps"]:
+            report = self._report(run, step)
+            self._keep_earlier(report)
+            for suffix in (".exit", ".preflight"):
+                report.with_suffix(suffix).unlink(missing_ok=True)
+        self._keep_earlier(files / hidden.FOLDER)
 
     def _let_go_of_step(self, run: Run, keep: bool = True) -> None:
         if run.step_pane:

@@ -1050,9 +1050,30 @@ class SharedFilesAfterTasks(Case):
         self.earlier(["src/a.py"])
         self.assertEqual(self.tasks_ends().phase, "prompted")
 
+    def test_an_earlier_run_with_a_talk_list_still_holds_once_its_own_tasks_ends(self):
+        other = self.earlier([], at=0.0)
+        workstreams.keep_one(self.engine.store, "repo", "DE-0", ["src/a.py"])
+        run = self.tasks_ends()
+        self.now += 500
+        self.engine.store.files(other).mkdir(parents=True, exist_ok=True)
+        (self.engine.store.files(other) / "tasks.md").write_text("FILES: src/a.py\nVERDICT: READY\n", encoding="utf-8")
+        self.engine._note_plan(other, {"id": "tasks"})
+        self.assertEqual(other.files_planned, ["src/a.py"])
+        self.engine.store.save(other)
+        self.now += 61
+        self.assertEqual((self.engine.advance(run).phase, other.files_at), ("", 0.0))
+
+    def test_a_run_that_delivers_nothing_never_waits(self):
+        self.earlier(["src/a.py"])
+        run = self.start()
+        run.independent = True
+        self.assertEqual(self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n").reason, "")
+
     def test_a_pass_ends_the_wait_and_leaves_the_next_step_to_run(self):
         self.earlier(["src/a.py"])
-        run = self.engine.accept(self.tasks_ends())
+        run = self.tasks_ends()
+        self.now += 61
+        run = self.engine.accept(run)
         self.assertEqual((run.current["id"], run.phase, run.reason, run.wake_at), ("implement", "prompted", "", 0.0))
 
 

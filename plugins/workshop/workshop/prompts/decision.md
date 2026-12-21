@@ -10,6 +10,6 @@ Recommendation: the number of one option, then its reason, at most 15 words
 
 If there's more than one thing to decide, don't fold them into one ask. Start with one line, `Overview:`, saying how they fit together, then write the card for each decision, a second `Ask:` starting the next, most important first.
 
-Write the card in the prose style: use your own first. That is a skill named `prose-style` from your user skills or a plugin, such as `de-prose:prose-style`. Load it. Only where you have none, follow the repo's `.claude/skills/prose-style`. Where neither exists, write short, plain sentences.
+Write the card in the prose style: Load the skill `{prose_skill}` and follow it. Where it isn't installed, write short, plain sentences and say so in your report.
 
 A command your settings refused stays refused after a yes, so never ask leave to run it. Ask the person to run it, or for another way.
