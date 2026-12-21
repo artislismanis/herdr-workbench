@@ -121,6 +121,7 @@ PYPROJECT_CHECKS = ("pytest", "coverage", "mypy", "pyright", "basedpyright", "ru
 SETUP_CHECKS = ("tool:pytest", "pytest", "flake8", "pycodestyle", "pep8", "pydocstyle", "isort", "bandit", "tox:tox")
 SETUP_CHECK_STARTS = ("coverage:", "mypy", "pylint", "testenv")
 CHECK_FOLDERS = (".github/workflows/", ".circleci/")
+TICKET_PHRASES = ("gh issue close", "gh issue comment", "gh pr comment", "gh pr close")  # what `[lead] act = ["tickets"]` lifts, for the Lead tab alone
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
@@ -408,6 +409,20 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     ]
     deny = [rule for rule in [*DENY, *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *own_folder_rules(work)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+
+
+def lead_brief(tickets: str = "") -> str:
+    """The Lead tab's brief. With `tickets`, the AI tag to start each comment with, it closes and comments without asking."""
+    text = LEAD_BRIEF.read_text(encoding="utf-8")
+    if not tickets:
+        return text
+    refused = "the `gh` commands that merge, review, comment, close or delete"
+    assert refused in text
+    return text.replace(refused, "the `gh` commands that merge, review or delete") + (
+        "\n## Tickets\n\n"
+        "- Close and comment on tickets and PRs without asking, with `gh issue close`, `gh issue comment`, `gh pr comment` and `gh pr close`. Merge, approve and every other post still need the person's yes.\n"
+        f"- Start every comment with `{tickets}`. That covers the text after `--comment` on a close too. A comment without it reads as the person's own.\n"
+    )
 
 
 class Launch(NamedTuple):
@@ -788,15 +803,15 @@ class Tools:
             run("herdr", "tab", "focus", tab)
         run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
-    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None, name: str = LEAD_TAB) -> None:
-        """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it."""
+    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None, name: str = LEAD_TAB, tickets: str = "") -> None:
+        """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it. A `tickets` tag lets it close and comment, and starts its comments with that tag."""
         self.open_board()
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
         for tab in run_json("herdr", "tab", "list", "--workspace", space)["result"]["tabs"]:
             if tab["label"] == LEAD_TAB:
                 run("herdr", "tab", "focus", tab["tab_id"])
                 return
-        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, name, resume=True, issues=False, prepare=False)
+        self._lead_tab(space, home, lead_brief(tickets), servers, [*(allow or []), *(TICKET_PHRASES if tickets else ())], LEAD_TAB, name, resume=True, issues=False, prepare=False)
 
     def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
         """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start."""
