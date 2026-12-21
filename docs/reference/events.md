@@ -789,7 +789,7 @@ Why work came back: the causes you chose for a self-review send-back, or the one
 
 ## `sent_back`
 
-A step's verdict, or your `reject --to`, sent the work back to an earlier step. Since 2026-11-08.
+A step's verdict, or your `reject --to` or `retry --to`, sent the work back to an earlier step. Since 2026-11-08.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
