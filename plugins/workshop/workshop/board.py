@@ -749,7 +749,7 @@ class Board:
             first = card.picked()
             shown = lead[n - 1] if lead else card
             sent = dict(card.options)
-            order = sorted(shown.options, key=lambda one: one[0] != first)
+            order = sorted(card.options, key=lambda one: one[0] != first)
             lines = [f"Why now: {line}" for line in shown.why_now]
             if agent:
                 mine = tuple((f"{words}" + (f" (recommended: {shown.reason()})" if number == first else ""), command, sent[number]) for number, words in order)

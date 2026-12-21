@@ -131,6 +131,15 @@ class LeadCard(Keys):
         self.assertTrue(sent[2].startswith("Use the existing table. No migration"))
         self.assertIn("Store widgets in the existing table?", found.reason)
 
+    def test_a_lead_card_cannot_reword_an_option(self):
+        self.with_lead(SHARP.replace("Use the existing table.", "Keep both tables and change nothing."))
+        self.board.press(ord("a"))
+        self.assertEqual(self.board.asking.question, "Which table holds widgets?")
+        label, _, sent = self.board.asking.options[0]
+        self.assertNotIn("Keep both tables", label)
+        self.assertTrue(label.startswith("Use the existing table. No migration"))
+        self.assertTrue(sent.startswith("Use the existing table. No migration"))
+
     def test_a_broken_lead_card_falls_back_to_the_agent_card(self):
         for card in ("not a card", SHARP.replace("Option 2", "Option 3"), SHARP.replace("1, nothing", "2, nothing"), SHARP + "Ask: A second?\nWhy now: x.\nOption 1: y.\nRecommendation: 1\n"):
             self.with_lead(card)
