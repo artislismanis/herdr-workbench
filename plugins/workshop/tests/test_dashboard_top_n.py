@@ -32,3 +32,16 @@ class TopN(unittest.TestCase):
     def test_doc_does_not_list_model_for_the_ticket_table(self):
         line = next(x for x in DOC.read_text(encoding="utf-8").splitlines() if "Spend by ticket and step" in x)
         self.assertNotIn("model", line)
+
+
+class SeriesCap(unittest.TestCase):
+    def test_every_grouped_loki_query_caps_its_series_in_logql(self):
+        for panel in json.loads(DASHBOARD.read_text(encoding="utf-8"))["panels"]:
+            for t in panel["targets"]:
+                expr = t.get("expr", "")
+                if "sum by" in expr:
+                    self.assertIn("topk(", expr, (panel["id"], expr))
+
+    def test_ticket_table_caps_tickets_before_it_splits_by_step(self):
+        expr = queries(7)[0]
+        self.assertRegex(expr, r"and on \(ticket\) topk\(20, sum by \(ticket\)")

@@ -213,7 +213,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (model) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [1d]))",
+          "expr": "topk(20, sum by (model) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | unwrap cost_usd [1d])))",
           "queryType": "range",
           "step": "1d",
           "legendFormat": "{{model}}"
@@ -256,7 +256,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (repo) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format repo=`{{ default \"untagged\" .repo }}` | unwrap cost_usd [1d]))",
+          "expr": "topk(20, sum by (repo) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format repo=`{{ default \"untagged\" .repo }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
           "step": "1d",
           "legendFormat": "",
@@ -323,7 +323,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (ticket, step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format ticket=`{{ default \"untagged\" .ticket }}`,step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [$__range]))",
+          "expr": "sum by (ticket, step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format ticket=`{{ default \"untagged\" .ticket }}`,step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [$__range])) and on (ticket) topk(20, sum by (ticket) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format ticket=`{{ default \"untagged\" .ticket }}`,step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [$__range])))",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true
@@ -471,7 +471,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (size, risk) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format size=`{{ default \"untagged\" (regexReplaceAll \"-.*\" .cell \"\") }}`, risk=`{{ default \"-\" (regexReplaceAll \"^[^-]*-?\" .cell \"\") }}` | unwrap cost_usd [$__range]))",
+          "expr": "topk(50, sum by (size, risk) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format size=`{{ default \"untagged\" (regexReplaceAll \"-.*\" .cell \"\") }}`, risk=`{{ default \"-\" (regexReplaceAll \"^[^-]*-?\" .cell \"\") }}` | unwrap cost_usd [$__range])))",
           "queryType": "instant",
           "legendFormat": ""
         }
@@ -529,7 +529,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (round) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format round=`{{ default \"untagged\" (regexReplaceAll \"^([4-9]|[1-9][0-9]+)$\" .round \"4+\") }}` | unwrap cost_usd [1d]))",
+          "expr": "topk(20, sum by (round) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format round=`{{ default \"untagged\" (regexReplaceAll \"^([4-9]|[1-9][0-9]+)$\" .round \"4+\") }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
           "step": "1d",
           "legendFormat": "{{round}}"
@@ -572,7 +572,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [1d]))",
+          "expr": "topk(20, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
           "step": "1d",
           "legendFormat": "",
