@@ -7,7 +7,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from .tools import TOKEN_KEYS
+from .livecheck import OUTER_STATE
+from .tools import TOKEN_KEYS, refuses_acting
 
 ID = r"[\w-]+"
 
@@ -31,6 +32,42 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
         with os.fdopen(os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as out:
             os.fchmod(out.fileno(), 0o600)  # a file made earlier at 0644 keeps its mode
             out.write("\n".join(lines) + "\n")
+
+
+def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
+    """The PreToolUse hook. A resumed run agent has lost its launch flags, and with them the acting rules. A session the record marks as a run agent is refused the acting commands its step's grant leaves. A talk, or a session with no record, passes. Returns the refusal, or nothing."""
+    event = json.loads(stdin or "{}")
+    session = str(event.get("session_id", ""))
+    command = (event.get("tool_input") or {}).get("command", "")
+    if event.get("tool_name") != "Bash" or not isinstance(command, str) or not re.fullmatch(ID, session):
+        return ""
+    guard = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / f"{session}.guard"
+    try:
+        record = json.loads(guard.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        folder = guard.parent
+        if folder.is_dir() and not os.access(folder, os.W_OK | os.X_OK) and refuses_acting(command, ()):
+            return "Refused: the record of run agents can't be written, so this session can't be told from a run agent."
+        cwd = Path(str(event.get("cwd") or "/")).resolve()  # a run agent can move its record, so a session with none in a run worktree is read as one
+        if cwd.is_relative_to((Path.home() / ".herdr" / "worktrees").resolve()) and refuses_acting(command, ()):
+            return "Refused: no record says this session is yours, and it sits in a run worktree, so it is read as a run agent."
+        return ""
+    except OSError:  # a record that can't be read is not a record that isn't there
+        return "Refused: the record of run agents can't be read, so this session can't be told from a run agent." if refuses_acting(command, ()) else ""
+    if record.get("role") == "run" and refuses_acting(command, record.get("grant") or ()):
+        return "Refused: a run agent doesn't run workshop commands that act for the person, or herdr commands that type into a pane."
+    return ""
+
+
+def guard_main(root: Path) -> int:
+    try:
+        refusal = acting_guard(root, sys.stdin.read(), dict(os.environ))
+    except (OSError, ValueError, AttributeError, TypeError, RuntimeError) as failed:
+        refusal = f"Refused: the guard can't read this call ({failed})."  # only exit 2 stops a command
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+    return 0
 
 
 def main(root: Path, build: str, read: str) -> int:

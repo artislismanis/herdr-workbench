@@ -186,6 +186,42 @@ class Proposals(Case):
         self.look(self.proposal([1, 2]))
         self.assertEqual(lead.pending(self.engine), [])
 
+    def own_file(self, repo, text="- Stacks: git-spice.\n"):
+        file = self.root / "repos" / repo / "workflow.md"
+        file.parent.mkdir(parents=True)
+        file.write_text(text, encoding="utf-8")
+        return file
+
+    def test_answers_on_two_repos_go_to_the_shared_file_even_where_the_newest_has_its_own(self):
+        own = self.own_file("sync")
+        self.twice()
+        self.look(self.proposal([1, 2]))
+        card = lead.cards(self.engine)
+        self.assertIn(f"Into: {self.shared}, which every repo reads (a new file), as the answers come from more than one repo", card)
+        self.assertEqual(lead.decide(self.engine, "go", "1"), f"Written to {self.shared}.")
+        self.assertIn(LINE, self.shared.read_text(encoding="utf-8"))
+        self.assertNotIn(LINE, own.read_text(encoding="utf-8"))
+
+    def test_answers_on_one_repo_go_to_its_own_file(self):
+        own = self.own_file("etl")
+        self.answered()
+        self.answered(key="DE-2")
+        self.look(self.proposal([1, 2]))
+        card = lead.cards(self.engine)
+        self.assertIn(f"Into: {own}\n", card)
+        self.assertNotIn("more than one repo", card)
+        lead.decide(self.engine, "go", "1")
+        self.assertIn(LINE, own.read_text(encoding="utf-8"))
+        self.assertFalse(self.shared.exists())
+
+    def test_a_line_in_the_shared_file_is_not_asked_of_a_repo_with_its_own(self):
+        self.own_file("sync")
+        self.shared.parent.mkdir(parents=True)
+        self.shared.write_text(f"## Standing decisions\n\n- {LINE}\n", encoding="utf-8")
+        self.twice()
+        self.look(self.proposal([1, 2]))
+        self.assertEqual(lead.pending(self.engine), [])
+
     def test_a_go_writes_the_line(self):
         self.twice()
         self.look(self.proposal([1, 2]))
@@ -263,10 +299,9 @@ class Proposals(Case):
         self.assertEqual(len(self.looks()), 2)
 
     def test_a_go_never_makes_a_repos_own_file_again(self):
-        own = self.root / "repos" / "sync" / "workflow.md"
-        own.parent.mkdir(parents=True)
-        own.write_text("# Workflow choices\n", encoding="utf-8")
-        self.twice()
+        own = self.own_file("etl", "# Workflow choices\n")
+        self.answered()
+        self.answered(key="DE-2")
         self.look(self.proposal([1, 2]))
         own.unlink()
         with self.assertRaisesRegex(ToolError, "has gone"):
