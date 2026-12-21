@@ -112,6 +112,7 @@ class Ask(NamedTuple):
     flags: tuple[str, ...] = ()  # chosen on an earlier card, and passed with this one's answer
     counted: bool = False  # a card for a run's own question, which the log counts
     recommended: bool = False  # the first option is the one the card recommends
+    asked: str = ""  # the agent's ask, which a series sends
 
 
 # What each size means, and the flag that prepares a ticket that way.
@@ -760,7 +761,7 @@ class Board:
                 asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first)))
             else:
                 agree = (("Agree", *options[0][1:]),) if options else ()
-                asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first)))
+                asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first), asked=card.ask))
         return asks
 
     def plain_lines(self, report: str) -> tuple[str, ...]:
@@ -923,7 +924,7 @@ class Board:
                     self.ask_risk(words)
                     return
                 if self.series:
-                    self.given.append(f"{asking.question.partition(': ')[2]} {words}" if words else "")
+                    self.given.append(f"{asking.asked} {words}" if words else "")
                     if self.queue:
                         self.begin_note(self.queue.pop(0))
                         return
