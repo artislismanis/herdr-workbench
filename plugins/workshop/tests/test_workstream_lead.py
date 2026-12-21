@@ -32,7 +32,8 @@ class Lead(Case):
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1")], "The design.")
         self.name = "repo--DE-1"
         self.hold_new, self.hold_steps = "", ""
-        self.engine.throttle.hold_new = lambda active: self.hold_new
+        self.counted = []
+        self.engine.throttle.hold_new = lambda active: self.counted.append(active) or self.hold_new
         self.engine.throttle.held = ""
         self.opened, self.alive, self.focused = [], {}, []
         self.engine.tools.open_workstream_lead = lambda home, brief, servers, allow, label: self.opened.append((home, brief, label)) or f"p{len(self.opened)}"
@@ -83,6 +84,14 @@ class Switch(Lead):
         self.assertIn("$5.00", self.on())
         self.assertIn("$2.50", self.on(2.5))
         self.assertIn("$2.50", self.on())  # turned on again, it keeps the cap
+
+
+class Throttle(Lead):
+    def test_a_run_holding_an_answer_for_a_slot_takes_none(self):
+        self.store.save(Run(repo="repo", key="DE-5", repo_path=str(self.root), base="main", pipeline={}, status="running", queued_at=1.0))
+        self.on()
+        self.open()
+        self.assertEqual(self.counted, [0])
 
 
 class Briefing(Lead):
