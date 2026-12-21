@@ -106,6 +106,18 @@ class Sidebar(unittest.TestCase):
                     self.assertNotIn("More.", row.text)
                     self.assertIn(("held", "red" if reason.type == "failure" else "yellow"), [(span.text.strip(), span.style) for span in row.spans])
 
+    def test_the_board_shows_the_detail_as_it_was_stored(self):
+        held = run(state="held", reason="login", detail="the gh token has expired")
+        row = next(line for line in boardview.deliveries([held], [], lambda r: "T", 200) if line.run)
+        self.assertIn("login: the gh token has expired ", row.text + " ")
+        shown = "\n".join(line.text for line in boardview.drill(held, [], "T", "", "/f", 200))
+        self.assertIn("the gh token has expired", shown)
+        self.assertNotIn("The gh token", shown)
+        event = {"type": "held", "at": "2026-12-21T10:00:00", "repo": "r", "key": "1", "step": "plan", "reason": "login", "detail": "the gh token has expired"}
+        logged = "\n".join(line.text for line in boardview.recent([event], 12))
+        self.assertIn("the gh token has expired", logged)
+        self.assertNotIn("The gh token", logged)
+
     def test_a_pr_shows_held_the_word_and_the_detail_for_every_stop(self):
         pr = {"repo": "r", "number": 1, "title": "T", "url": "u", "mine": True, "state": "draft", "checks": "", "move": "you", "beaten": False}
         for word, reason in REASONS.items():
