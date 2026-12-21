@@ -293,12 +293,15 @@ def shared(ours: list[str], theirs: list[str]) -> str:
     return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
 
 
-def waits_for(store: Store, repo: str, ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
-    """Why a delivery with these files waits: a started delivery in its repo, not in `skip`, that got a list before `before` and shares a path. Nothing where none does."""
-    for run in store.all():
-        if run.repo != repo or run.key in skip or run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent or run.landed or run.merged_by or (until == "pr" and run.pr):
-            continue
-        if (run.files_at or run.begun) < before and (both := shared(ours, workstreams.talked(store, repo, run.key) or run.files_planned)):
+def holding(store: Store, repo: str, until: str) -> list[Run]:
+    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet."""
+    return [r for r in store.all() if r.repo == repo and not (r.on_a_pr or r.preparing or r.sweeping or r.analysing or r.independent or r.landed or r.merged_by or (until == "pr" and r.pr))]
+
+
+def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
+    """Why a delivery with these files waits: one of `runs`, not in `skip`, that got its list before `before` and shares a path. Nothing where none does."""
+    for run in runs:
+        if run.key not in skip and (run.files_at or run.begun) < before and (both := shared(ours, workstreams.talked(store, run.repo, run.key) or run.files_planned)):
             return f"Waits for {run.key}, which plans to change `{both}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
     return ""
 

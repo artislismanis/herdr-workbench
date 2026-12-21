@@ -18,7 +18,7 @@ from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
-from .engine_base import waits_for
+from .engine_base import holding, waits_for
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
@@ -575,10 +575,11 @@ def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
 
 def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None) -> str:
     """Why a ticket waits, if a started delivery in its repo plans to change one of its files. The runs below it in its stack hold nothing, as it builds on them."""
-    if not (ours := workstreams.talked(engine.store, name, key)):
+    until = cfg["repos"][name].get("overlap_waits_for", "merge")
+    if not (runs := holding(engine.store, name, until)) or not (ours := workstreams.talked(engine.store, name, key)):
         return ""
     under = {below.key, *(layer.key for layer in engine.store.stacked_on(below))} if below else set()
-    return waits_for(engine.store, name, ours, cfg["repos"][name].get("overlap_waits_for", "merge"), under)
+    return waits_for(engine.store, runs, ours, until, under)
 
 def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
     """Makes the move q makes, for a ticket labelled in Jira itself. One it can't move says why under status."""

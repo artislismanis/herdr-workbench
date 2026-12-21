@@ -13,12 +13,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead, rules, tick, transcripts  # noqa: E402
+from workshop import lead, rules, tick, transcripts, workstreams  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, MarkdownSource  # noqa: E402
-from workshop.store import FOCUS, Store  # noqa: E402
+from workshop.store import FOCUS, Run, Store  # noqa: E402
 from workshop.throttle import Throttle  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import CommitRefused, Tools  # noqa: E402
@@ -997,6 +997,63 @@ class PlannedFiles(Case):
                 run.files_planned = ["old.py"]
                 self.assertIn(why, self.tasks(run, line)[-1])
                 self.assertEqual(run.files_planned, [])
+
+
+
+class SharedFilesAfterTasks(Case):
+    """A run with no talk lists its files at tasks, and waits there for an earlier run that plans to change one."""
+
+    def earlier(self, files, at=500.0, **fields):
+        other = Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": []}, files_planned=files, files_at=at, begun=at, **fields)
+        self.engine.store.save(other)
+        return other
+
+    def tasks_ends(self, line="FILES: src/a.py"):
+        return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", f"{line}\nVERDICT: READY\n")
+
+    def test_two_tickets_with_no_talk_build_one_file_one_at_a_time(self):
+        other = self.earlier(["src/"])
+        run = self.tasks_ends()
+        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", ""))
+        self.assertEqual(run.reason, "Waits for DE-0, which plans to change `src/a.py` too, until its PR merges.")
+        other.status, other.pr = "done", "https://x/pull/9"
+        self.engine.store.save(other)
+        self.now += 61
+        self.assertEqual(self.engine.advance(run).phase, "")
+        other.landed, other.merged_by = "merged", "me"
+        self.engine.store.save(other)
+        self.now += 61
+        run = self.engine.advance(run)
+        self.assertEqual((run.current["id"], run.phase, run.reason), ("implement", "prompted", ""))
+        self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "files_held"], ["files_held"])
+
+    def test_with_pr_it_goes_on_once_the_pr_opens(self):
+        self.engine.overlap_waits_for = lambda run: "pr"
+        other = self.earlier(["src/a.py"])
+        run = self.tasks_ends()
+        self.assertTrue(run.reason.endswith("until its PR opens."))
+        other.pr = "https://x/pull/9"
+        self.engine.store.save(other)
+        self.now += 61
+        self.assertEqual(self.engine.advance(run).phase, "prompted")
+
+    def test_it_goes_straight_on_where_it_came_first_or_shares_nothing(self):
+        for files, at in ((["src/a.py"], 2000.0), (["src/b.py"], 500.0), ([], 500.0)):
+            with self.subTest(files=files, at=at):
+                self.earlier(files, at)
+                run = self.tasks_ends()
+                self.assertEqual((run.current["id"], run.phase, run.reason), ("implement", "prompted", ""))
+                self.engine.store.path("repo", "DE-1").unlink()
+
+    def test_a_run_with_a_talk_list_was_checked_at_its_start_and_goes_on(self):
+        workstreams.keep_one(self.engine.store, "repo", "DE-1", ["src/a.py"])
+        self.earlier(["src/a.py"])
+        self.assertEqual(self.tasks_ends().phase, "prompted")
+
+    def test_a_pass_ends_the_wait_and_leaves_the_next_step_to_run(self):
+        self.earlier(["src/a.py"])
+        run = self.engine.accept(self.tasks_ends())
+        self.assertEqual((run.current["id"], run.phase, run.reason, run.wake_at), ("implement", "prompted", "", 0.0))
 
 
 class AgentNames(Case):
