@@ -11,6 +11,7 @@ from workshop import hidden  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.pipeline import expand, validate  # noqa: E402
 from fakes import Case  # noqa: E402
+from workshop.sources import Ticket  # noqa: E402
 from test_engine_proof import REVIEW, TEST, built  # noqa: E402
 
 TASKS = "# Plan\n\n## Done when\n\n- A locked account is refused.\n- It stays locked.\n- The message reads well.\n\nBug: no\nVERDICT: READY\n"
@@ -213,6 +214,50 @@ class Proved(Hidden):
         run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
         self.assertIn("aren't in the PR: tests/test_lock.py.", self.file("ai-review.md"))
         self.assertNotIn("didn't run", self.file("ai-review.md"))
+
+
+class RetriedBack(Hidden):
+    def stopped(self):
+        run = self.to_proof()
+        run.status, run.reason = "parked", "The proof stopped."
+        self.engine.save(run)
+        return run
+
+    def test_a_proof_stop_sent_back_writes_the_hidden_tests_again_from_the_ticket_as_it_is(self):
+        run = self.stopped()
+        self.assertTrue(self.copy().exists())
+        (self.kept() / "proof.md").write_text("old proof\n", encoding="utf-8")
+        self.source.get = lambda key: Ticket(key, "Title", "A rule settled later")
+        run = self.engine.retry(run, "The rule changed", to="acceptance-tests")
+        self.assertEqual((run.current["id"], run.status), ("acceptance-tests", "running"))
+        self.assertIn("A rule settled later", self.file("brief.md"))
+        self.assertIn("The rule changed", self.file("feedback.md"))
+        self.assertFalse((self.kept() / "hidden-tests").exists())
+        self.assertFalse((self.kept() / "proof.md").exists())
+        self.assertEqual(self.file("stale-1.proof.md"), "old proof\n")
+        self.assertEqual(run.hidden_laid, [])
+        self.assertEqual([(e["step"], e["by"]) for e in self.engine.store.history() if e["type"] == "sent_back"], [("acceptance-tests", "proof")])
+
+    def test_a_copy_the_new_tests_drop_is_gone_before_the_next_proof(self):
+        run = self.stopped()
+        run = self.engine.retry(run, to="acceptance-tests")
+        run = self.finish_agent(run, run.step_agent, "acceptance-tests", "VERDICT: READY\n")
+        self.assertFalse(self.copy("test_stays.py").exists())
+        self.assertFalse(self.copy().exists())
+
+    def test_a_bad_target_leaves_a_stopped_run_as_it_was(self):
+        run = self.stopped()
+        before, seen = (self.engine.store.load(run.repo, run.key), len(self.engine.store.history()))
+        for to in ("nope", "proof", "ai-review"):
+            with self.subTest(to), self.assertRaisesRegex(KeyError, "Choose from: tasks, acceptance-tests, implement"):
+                self.engine.retry(run, to=to)
+        self.assertEqual((self.engine.store.load(run.repo, run.key), len(self.engine.store.history())), (before, seen))
+        self.assertTrue(self.copy().exists())
+
+    def test_a_running_run_takes_no_send_back(self):
+        run = self.to_proof()
+        with self.assertRaisesRegex(KeyError, "isn't stopped"):
+            self.engine.retry(run, to="acceptance-tests")
 
 
 if __name__ == "__main__":

@@ -11,12 +11,13 @@ from statistics import median
 from typing import Any
 
 from . import cost
-from .engine_base import AFTER_MERGE_STEP, RESTACK_STEP
+from .causes import CAUSES, CAUSE_SOURCES
+from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
 from .learn import STOPPED
 from .pipeline import RISKS, SHIPPED, SIZES, blocks
 from .shell import ToolError, run
-from .stats import _by, _count, _drafted, _staged, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
+from .stats import _by, _causes, _count, _drafted, _staged, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
 from .usage import spent_at
 
 SPREAD = ("n", "median", "p90", "max")  # a figure's sample size, median, nearest-rank 90th percentile and largest
@@ -26,7 +27,7 @@ FIELDS = {
     "tickets.finished", "tickets.other_runs_finished", "analysis.finished", "analysis.cost_usd", "tickets.unpriced", "tickets.cost_usd", "tickets.rounds", "tickets.minutes",
     "cells[].cell", "cells[].tickets", "cells[].cost_usd", "cells[].rounds", "cells[].minutes",
     "repos[].repo", "repos[].tickets", "repos[].cost_usd",
-    "send_backs[].by", "send_backs[].count", "self_review_reworks",
+    "send_backs[].by", "send_backs[].count", "self_review_reworks", "send_back_causes[].source", "send_back_causes[].cause", "send_back_causes[].count",
     "interventions[].what", "interventions[].count",
     "stops[].kind", "stops[].count",
     "steps[].step", "steps[].rounds", "steps[].cost_usd", "steps[].turns", "steps[].peak_context",
@@ -42,7 +43,7 @@ FIELDS = {
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number
 NOT_A_TICKET = re.compile(r"(?:ci|conflict|reply|pr)-\d+|sweep-.+-\d{8}")  # runs on a PR, a review and a sweep also log `finished`, under the keys launch.py gives them
 WHAT = {"answer", "retry", "pass", "drop", "resume", "approve", "reject", "talk", "override", "restart", "self-review"}
-STEPS = {*blocks(), "lead", "workstream-lead", "score", "self-review", "handover", "size", "risk", "publish", AFTER_MERGE_STEP["id"], RESTACK_STEP["id"]}  # the last four and publish are defined in code, not in a pipeline
+STEPS = {*blocks(), "lead", "workstream-lead", "score", "self-review", "handover", "size", "risk", "cause", "publish", AFTER_MERGE_STEP["id"], LIVE_CHECK_STEP["id"], RESTACK_STEP["id"]}  # the last five and publish are defined in code, not in a pipeline
 SOURCES = {"ticket", *(path.stem.removeprefix("sweep-") for path in SHIPPED.glob("sweep-*.toml"))}
 CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {f"analysis-{size}" for size in SIZES} | {"none"}
 MODELS = set(cost.RATES)
@@ -229,6 +230,15 @@ def _proof_send_backs(events: list[dict[str, Any]], since: str) -> Counter[str]:
     return found
 
 
+def _cause_counts(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Counts only. A cause outside the fixed list is `other`, so no note's words get in."""
+    held: Counter[tuple[str, str]] = Counter()
+    for source, counts in _causes(events).items():
+        for cause, n in counts.items():
+            held[word(source, set(CAUSE_SOURCES)), word(cause, {*CAUSES, "unset"})] += n
+    return [{"source": source, "cause": cause, "count": n} for (source, cause), n in sorted(held.items(), key=lambda item: (item[0][0], -item[1], item[0][1]))]
+
+
 def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | None, claude: str | None) -> dict[str, Any]:
     """The export, from the whole log and the day to start from, which is empty for all of it."""
     numbers: dict[str, str] = {}
@@ -267,6 +277,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "repos": [{"repo": name, "tickets": len(runs), "cost_usd": figures(runs)["cost_usd"]} for repo, name in numbers.items() for runs in [sorted(run for run in tickets if run[0] == repo)]],
         "send_backs": _listed(_senders(inside), STEPS | {"you"}, "by"),
         "self_review_reworks": sum(e["type"] == "rework" for e in inside),
+        "send_back_causes": _cause_counts(inside),
         "interventions": _listed(Counter(e["what"] for e in inside if e["type"] == "intervened"), WHAT, "what"),
         "stops": _listed(_stops(inside), STOP_KINDS, "kind"),
         "steps": steps,

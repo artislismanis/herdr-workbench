@@ -34,6 +34,7 @@ TICKET_KEY = re.compile(r"\d+|[A-Z][A-Z0-9]*-\d+")
 TITLE = 72
 
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
+ACTS = ("fix", "merge", "resume")  # the chores `[lead] act` may hand the lead
 
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
@@ -220,7 +221,16 @@ def bad_lead(cfg: dict[str, Any]) -> str:
     if not isinstance(lead, dict):
         return "lead must be a table"
     name = lead.get("name", "Lead")
-    return "" if isinstance(name, str) and name.strip() else "lead.name must be text, and not blank"
+    if not (isinstance(name, str) and name.strip()):
+        return "lead.name must be text, and not blank"
+    act = lead.get("act", [])
+    if not isinstance(act, list) or not all(isinstance(word, str) for word in act) or set(act) - set(ACTS):
+        return f"lead.act must be a list of words from {', '.join(ACTS)}"
+    return ""
+
+def acts_of(cfg: dict[str, Any]) -> frozenset[str]:
+    """The chores the lead does on its own, from `[lead] act`."""
+    return frozenset(cfg.get("lead", {}).get("act", []))
 
 def bad_repo_sources(cfg: dict[str, Any]) -> str:
     """Checked at startup, as bad_commands is."""
@@ -290,7 +300,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         below = stack_on(engine, repo, name, reason, key)
     base = below.branch if below else repo.get("base", "main")
     try:
-        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
+        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell)
     except Park as parked:
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise

@@ -18,7 +18,7 @@ Every line has:
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
 | `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
-| `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, or `checkout` for a repo's main checkout |
+| `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board |
 
 ## `adrs_written`
 
@@ -60,6 +60,31 @@ You reset a source's auto-approve record, so its eligibility counts from here. S
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `source` | always |  | `ticket`, or a sweep's name |
+
+## `board_ask`
+
+What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, or `answered` for each card you answered |
+| `waited` | sometimes |  | on `answered`, the seconds from the run's stop to the answer, null where no stop was logged |
+| `took` | sometimes |  | on `answered`, the seconds from the card opening to the answer |
+| `chose` | sometimes |  | on `answered`, `first` for the first option, `other` for another, `own` for your own words or `talk` for a talk |
+| `options` | sometimes |  | on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share |
+| `reports` | sometimes |  | on `answered`, the reports you opened from the run since its stop, counted on the first card of a series |
+| `diffs` | sometimes |  | on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop |
+| `tickets` | sometimes |  | on `answered`, the times you pressed `o` on its ticket link since its stop |
+
+## `board_session`
+
+What one run of the board did, logged under `workshop` and `board`. A board left open for days is one session. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `what` | always |  | `opened` when it started, `acted` at your first key or click, or `tab` when you first went to a tab |
+| `seconds` | sometimes |  | on `acted`, the seconds from opening to that first key or click |
+| `tab` | sometimes |  | on `tab`, its name |
 
 ## `budget`
 
@@ -236,7 +261,7 @@ A run delivered its PR, or an analysis run posted its report. Since 2026-10-31.
 
 ## `follow_up_filed`
 
-A follow-up ticket was filed in Jira for work the person left out of the run. Since 2026-12-02.
+A follow-up ticket was filed for work the person left out of the run, or for a finding the person picked. Since 2026-12-02.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -352,6 +377,16 @@ A step asked to run again after a wait. Since 2026-11-23.
 | `step` | always |  | the step's id |
 | `until` | always |  | when it runs again, in seconds since 1970 |
 
+## `lead_acted`
+
+The lead did a chore that `[lead] act` hands it. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `act` | always |  | `fix`, `merge` or `resume` |
+| `pr` | sometimes |  | the PR's URL, for a fix or a merge |
+| `step` | sometimes |  | the step it ran again, for a resume |
+
 ## `lead_answered`
 
 The lead agent answered a run's question from your standing decisions. Since 2026-11-22.
@@ -385,6 +420,16 @@ A sweep's proposal named a ticket that has a run or isn't open to it, or was a s
 |---|---|---|---|
 | `ticket` | always |  | the ticket's key, empty for a standing decision |
 | `why` | always | 2026-11-29 | its reason |
+
+## `live_check`
+
+A merged run in prod had a live check among its release steps, so it started one on a scratch repo. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `scratch` | always |  | the scratch repo it runs on |
+| `recipe` | always |  | the path of its recipe in the merged repo |
+| `budget` | always |  | the most it may spend, in dollars |
 
 ## `merge_held`
 
@@ -778,9 +823,18 @@ A scorer graded a sampled delivery. Nothing acts on it. Since 2026-12-14.
 | `step_model` | always |  | the model of the graded step's last round, `implement`'s for a whole run, empty if not recorded |
 | `week` | always |  | the ISO week the delivery finished, such as `2026-W50` |
 
+## `send_back_cause`
+
+Why work came back: the causes you chose for a self-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `source` | always |  | `self-review`, `ai-review` or `copilot` |
+| `causes` | always |  | a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other` |
+
 ## `sent_back`
 
-A step's verdict, or your `reject --to`, sent the work back to an earlier step. Since 2026-11-08.
+A step's verdict, or your `reject --to` or `retry --to`, sent the work back to an earlier step. Since 2026-11-08.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

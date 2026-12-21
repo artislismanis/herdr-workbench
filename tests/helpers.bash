@@ -35,3 +35,11 @@ stub_systemctl() {
   chmod +x "$BATS_TEST_TMPDIR/stubs/systemctl"
   export PATH="$BATS_TEST_TMPDIR/stubs:$PATH"
 }
+
+# A tool on PATH that prints $2 for --version. Put at the front of the stub folder.
+stub_version() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\n[ "$1" = --version ] && cat <<'"'"'X'"'"'\n%s\nX\n' "$2" >"$BATS_TEST_TMPDIR/bin/$1"
+  chmod +x "$BATS_TEST_TMPDIR/bin/$1"
+  case ":$PATH:" in *":$BATS_TEST_TMPDIR/bin:"*) ;; *) export PATH="$BATS_TEST_TMPDIR/bin:$PATH" ;; esac
+}

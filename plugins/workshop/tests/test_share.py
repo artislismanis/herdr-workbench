@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop import causes  # noqa: E402
 from workshop import events as event_table  # noqa: E402
 from workshop import share  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
@@ -394,7 +395,7 @@ class Output(unittest.TestCase):
 
     def test_every_text_value_is_from_a_fixed_list_or_a_number_day_or_version(self):
         found = build([*every_event(), *LOG], "", "2026-12-20", "d" * 40, "2.1.5")
-        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {"other", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
+        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {*causes.CAUSES, *causes.CAUSE_SOURCES} | {"other", "unset", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
         for text in texts(found):
             self.assertTrue(text in fixed or re.fullmatch(r"(?:repo|scorer)-\d+|\d{4}-W\d{2}|\d{4}-\d{2}-\d{2}|[0-9a-f]{40}|\d+\.\d+\.\d+", text), text)
 

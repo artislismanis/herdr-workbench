@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import io
+import os
 import json
 import sys
 import tempfile
@@ -10,9 +11,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_read_token import BUILD, BUILDS, READ, READS, repo, started  # noqa: E402
-from workshop import session_token  # noqa: E402
+from workshop import livecheck, session_token  # noqa: E402
 from workshop.doctor import token_gap  # noqa: E402
-from workshop.tools import KIND_VAR, SESSION_HOOK, Tools, with_session_hook  # noqa: E402
+from workshop.tools import SESSION_HOOK, Launch, Tools, with_session_hook  # noqa: E402
 
 
 def hook(root, build, read, session, environ):
@@ -29,7 +30,10 @@ class Resume(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
 
     def start(self, build, read, session, kind):
-        hook(self.root, build, read, session, {KIND_VAR: kind})
+        """What workshop does at a start: it writes the record, before the agent exists."""
+        record = self.root / "agent-settings" / "sessions" / session
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(kind)
 
     def resume(self, build, read, session):
         return hook(self.root, build, read, session, {})
@@ -52,17 +56,71 @@ class Resume(unittest.TestCase):
         self.assertEqual(self.resume(BUILD, READ, "yours"), "")
         self.assertEqual(self.resume(BUILD, READ, "../escape"), "")
 
+    def test_a_resumed_live_check_agent_gets_its_own_config_and_state_back(self):
+        own = {"WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml"}
+        with mock.patch("workshop.tools.state_root", return_value=self.root), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.permission_mode", return_value="auto"):
+            Tools(BUILD).start_agent("a", "p1", Path("/runs/x"), flag=Path(tempfile.mkdtemp()) / "f.json", launch=Launch([], {"env": own}))
+        args = called.call_args.args
+        resumed = self.resume("", "", args[args.index("--session-id") + 1])
+        self.assertEqual(resumed, "export WORKSHOP_CONFIG=/s/c/config.toml XDG_STATE_HOME=/s/c/state WORKSHOP_OUTER_CONFIG=/real/config.toml\n")
+        self.assertEqual(self.resume("", "", "builder-1"), "")
+
+    def test_a_check_with_a_read_token_gets_both_back(self):
+        own = {"WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml"}
+        with mock.patch("workshop.tools.state_root", return_value=self.root), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.permission_mode", return_value="auto"):
+            Tools(BUILD, READ).start_agent("a", "p1", Path("/runs/x"), flag=Path(tempfile.mkdtemp()) / "f.json", launch=Launch([], {"env": own}))
+        args = called.call_args.args
+        resumed = self.resume(BUILD, READ, args[args.index("--session-id") + 1])
+        self.assertIn(f"GH_TOKEN={BUILD}", resumed)
+        self.assertIn("WORKSHOP_CONFIG=/s/c/config.toml", resumed)
+
     def test_a_builder_with_no_token_of_its_own_gets_nothing_added(self):
         self.start("", READ, "builder-1", "build")
         self.start("", READ, "lead-1", "read")
         self.assertEqual(self.resume("", READ, "builder-1"), "")
         self.assertIn(READ, self.resume("", READ, "lead-1"))
 
-    def test_the_record_holds_the_kind_and_no_token(self):
+    def test_the_environment_never_makes_a_record_or_picks_a_kind(self):
+        self.assertEqual(hook(self.root, BUILD, READ, "x-1", {"WORKSHOP_AGENT_KIND": "build"}), "")
+        self.assertFalse((self.root / "agent-settings").exists())
+        self.assertEqual(self.resume(BUILD, READ, "x-1"), "")
+        self.start(BUILD, READ, "lead-1", "read")
+        got = hook(self.root, BUILD, READ, "lead-1", {"WORKSHOP_AGENT_KIND": "build"})
+        self.assertIn(READ, got)
+        self.assertNotIn(BUILD, got)
+
+    def test_the_file_the_token_goes_into_is_private_whether_it_was_there_or_not(self):
         self.start(BUILD, READ, "builder-1", "build")
-        found = list((self.root / "agent-settings" / "sessions").iterdir())
-        self.assertEqual([p.read_text() for p in found], ["build"])
-        self.assertEqual(found[0].stat().st_mode & 0o777, 0o600)
+        old = os.umask(0o022)
+        self.addCleanup(os.umask, old)
+        for existed in (True, False):
+            target = Path(tempfile.mkdtemp()) / "env"
+            if existed:
+                target.write_text("export A=1\n")
+                target.chmod(0o644)
+            session_token.session_token(self.root, BUILD, READ, json.dumps({"session_id": "builder-1"}), {"CLAUDE_ENV_FILE": str(target)})
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            self.assertIn(BUILD, target.read_text())
+
+    def test_a_start_writes_the_record_of_its_kind_under_the_id_it_gives_the_agent(self):
+        state = Path(tempfile.mkdtemp())
+        for read_only, kind in ((True, "read"), (False, "build")):
+            with mock.patch("workshop.tools.state_root", return_value=state), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.permission_mode", return_value="auto"):
+                Tools(BUILD, READ).start_agent("a", "p1", Path("/runs/x"), flag=Path(tempfile.mkdtemp()) / "f.json", read_only=read_only)
+            args = called.call_args.args
+            record = state / "agent-settings" / "sessions" / args[args.index("--session-id") + 1]
+            self.assertEqual((record.read_text(), record.stat().st_mode & 0o777), (kind, 0o600))
+        with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.state_root", return_value=state), mock.patch("workshop.tools.run") as called:
+            Tools(BUILD, READ).talk("p1", Path(files), "hello")
+        session = called.call_args.args[-1].split("--session-id ")[1]
+        self.assertEqual((state / "agent-settings" / "sessions" / session).read_text(), "read")
+
+    def test_with_no_read_only_key_a_start_records_nothing(self):
+        self.assertEqual(Tools(BUILD).record_session(False), [])
+
+    def test_a_record_of_any_other_text_gives_no_token(self):
+        self.start(BUILD, READ, "odd-1", "admin")
+        self.assertEqual(self.resume(BUILD, READ, "odd-1"), "")
 
     def test_a_broken_hook_exits_clean_so_the_agent_keeps_the_token_in_the_file(self):
         with mock.patch("sys.stdin", io.StringIO("not json")):
@@ -70,6 +128,13 @@ class Resume(unittest.TestCase):
 
 
 class Settings(unittest.TestCase):
+    def test_a_check_agent_gets_the_hook_even_with_no_read_only_key(self):
+        launch = Launch([], {"env": livecheck.env_of(Path("/s/c"))})
+        with mock.patch("workshop.tools.keep_on_resume", return_value="") as kept:
+            Tools(BUILD).keep_settings(Path("/w"), launch=launch)
+            Tools(BUILD).keep_settings(Path("/w"))
+        self.assertEqual([c.args[-1] for c in kept.call_args_list], [True, False])
+
     def test_with_only_the_agent_key_nothing_changes(self):
         _, flag, local = started(Tools(BUILD), repo(), False)
         self.assertEqual((flag, local), (BUILDS, BUILDS))
