@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import Case  # noqa: E402
 
-from workshop import cost, workstream_lead, workstreams  # noqa: E402
+from workshop import cost, transcripts, workstream_lead, workstreams  # noqa: E402
 from workshop.cost import total  # noqa: E402
 from workshop.shell import ToolError, Unanswered  # noqa: E402
 from workshop.store import Run  # noqa: E402
@@ -50,7 +50,7 @@ class Lead(Case):
 
     def turns(self, *ids, at=900):
         """Assistant lines in the transcript of the workstream lead's folder."""
-        folder = cost.transcripts(workstream_lead._home(self.engine, self.name))
+        folder = transcripts.transcripts(workstream_lead._home(self.engine, self.name))
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "s.jsonl").open("a") as out:
             for n in ids:

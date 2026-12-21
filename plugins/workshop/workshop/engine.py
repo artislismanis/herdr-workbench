@@ -54,7 +54,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.command = "/" + prefix.strip("[]")  # [ai] gives /ai
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
 
-    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0, cell: str = "") -> Run:
+    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0, cell: str = "", independent: bool = False) -> Run:
         if self.store.exists(repo, key) and not restart:
             raise Park(f"{key} already has a run. Use workshop resume {repo}/{key}, or start it with --restart to redo it from the top.")
         if not self.tools.identity_ok(repo_path):
@@ -76,7 +76,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         # Asked before the claim, which takes the label off.
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
         source.claim(key)
-        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell)
+        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent)
         if old:
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
@@ -393,6 +393,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         return not run.on_a_pr or run.branch.startswith("workshop/")
 
     def _finish(self, run: Run) -> None:
+        if run.independent:
+            self._finish_independent(run)
+            return
         if run.pr and run.pipeline["steps"][-1]["id"] == "restack" and not run.reworked:  # a rework round is handed over as any other
             run.status = "done"  # delivered before, so it goes back to waiting on its PR
             self.save(run)

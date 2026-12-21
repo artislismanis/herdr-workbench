@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost  # noqa: E402
+from workshop import transcripts  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -45,7 +45,7 @@ class Scratchpads(unittest.TestCase):
         notes = [{"additionalWorkingDirectories": [str(g) for g in given], "scratchpadDirectory": str(pad)}]
         if later is not None:
             notes.append(later(pad))
-        folder = cost.transcripts(work or self.tools.work)
+        folder = transcripts.transcripts(work or self.tools.work)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{name}.jsonl").write_text("\n".join(json.dumps({"type": "attachment", "attachment": {"type": "environment", "snapshot": note}}) for note in notes) + "\n", encoding="utf-8")
         return pad
@@ -170,7 +170,7 @@ class Scratchpads(unittest.TestCase):
         by_link, by_path = self.session("a", [link]), self.session("b", [real])
         for files in (real, link):  # the run's folder spelled either way, whichever the transcripts hold
             with self.subTest(files=files):
-                self.assertEqual(sorted(cost.scratchpads(cost.transcripts(self.tools.work), files)), sorted([str(by_link), str(by_path)]))
+                self.assertEqual(sorted(transcripts.scratchpads(transcripts.transcripts(self.tools.work), files)), sorted([str(by_link), str(by_path)]))
 
     def test_another_live_sessions_scratchpad_stays_when_a_stray_transcript_names_it(self):
         self.setUp_config()

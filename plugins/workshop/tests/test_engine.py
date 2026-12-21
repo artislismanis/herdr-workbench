@@ -415,9 +415,26 @@ class Parking(Case):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "Too vague\nVERDICT: BLOCKED\n")
         self.assertIn("clarifying", run.reason)
 
-    def test_an_invented_verdict_parks(self):
+    def test_an_invented_verdict_is_asked_for_once_then_parks(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: MAYBE\n")
-        self.assertIn("no valid verdict", run.reason)
+        self.assertEqual(run.status, "running")
+        self.tools.statuses[run.agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertIn("tasks gave no valid verdict.", run.reason)
+        self.assertEqual(sum("no valid verdict line" in p[1] for p in self.tools.prompts), 1)
+
+    def test_a_missing_verdict_is_asked_for_once_and_the_step_moves_on(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "Tasks.\n")
+        self.assertEqual(run.status, "running")
+        self.assertIn("no valid verdict line", self.tools.prompts[-1][1])
+        self.assertIn("`READY`", self.tools.prompts[-1][1])
+        run = self.finish_agent(run, run.agent, "tasks", "VERDICT: READY\n")
+        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(sum("no valid verdict line" in p[1] for p in self.tools.prompts), 1)
+
+    def test_a_report_with_a_verdict_gets_no_ask(self):
+        self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: BLOCKED\n")
+        self.assertFalse(any("no valid verdict line" in p[1] for p in self.tools.prompts))
 
     def test_a_read_only_step_that_edits_a_file_already_changed_parks(self):
         self.tools.changed = [" M src/a.py"]

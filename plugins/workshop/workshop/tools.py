@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, prs, system, workstreams
+from . import cost, hidden, leaks, prs, system, transcripts, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -452,6 +452,18 @@ def token_env(token: str) -> dict[str, str]:
 
 
 TOKEN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN")
+KIND_VAR = "WORKSHOP_AGENT_KIND"  # in the flag settings only, so a resume, which has no flags, lacks it
+SESSION_HOOK = "workshop session-token"
+
+
+def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
+    """Settings with the hook that gives a resumed agent the token of its own kind, or without it. A hook of someone else's stays."""
+    hooks = settings.get("hooks", {})
+    kept = [group for group in hooks.get("SessionStart", []) if all(h.get("command") != SESSION_HOOK for h in group.get("hooks", []))]
+    if on:
+        kept.append({"hooks": [{"type": "command", "command": SESSION_HOOK}]})
+    hooks = {**hooks, "SessionStart": kept}
+    return {**{k: v for k, v in settings.items() if k != "hooks"}, **({"hooks": {k: v for k, v in hooks.items() if v}} if any(hooks.values()) else {})}
 
 
 def token_vars(agent: str, read: str, read_only: bool) -> dict[str, str]:
@@ -470,7 +482,7 @@ def settings_file(path: Path, settings: dict[str, Any]) -> str:
     return shlex.quote(str(path))
 
 
-def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None) -> str:
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None, hook: bool = False) -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
@@ -491,7 +503,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
-    found = with_token(with_launch(found, launch), env or {})
+    found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook)
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the token is never in a file git would pick up.
@@ -561,6 +573,10 @@ class Tools:
 
     def env_for(self, read_only: bool) -> dict[str, str]:
         return token_vars(self.agent_token, self.read_token, read_only)
+
+    def flag_env(self, read_only: bool) -> dict[str, str]:
+        """What an agent started by flag holds: its token, and its kind where there is a read-only key, which the hook of a resume reads."""
+        return self.env_for(read_only) | ({KIND_VAR: self.kind(read_only)} if self.read_token else {})
 
     def kind(self, read_only: bool) -> str:
         """Which token a start holds: "read" or "build", or "" where there's no read-only key, so a run that never had one never has to start again."""
@@ -791,13 +807,13 @@ class Tools:
         return made["result"]["pane"]["pane_id"]
 
     def background(self, work: Path, since: float) -> set[str]:
-        return cost.background(work, since)
+        return transcripts.background(work, since)
 
     def cut_off(self, work: Path, since: float) -> float:
-        return cost.cut_off(work, since)
+        return transcripts.cut_off(work, since)
 
     def api_error(self, work: Path, since: float) -> tuple[str, bool]:
-        return cost.api_error(work, since)
+        return transcripts.api_error(work, since)
 
     def spent(self, work: Path, since: float, until: float) -> dict[str, Any]:
         return cost.spent(work, since, until)
@@ -1209,7 +1225,7 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
+        write_private(flag, json.dumps(with_token(settings, self.flag_env(read_only))))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only)
             if wrote:
@@ -1218,7 +1234,9 @@ class Tools:
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
-        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, self.env_for(read_only) if self.agent_token or self.read_token else None, launch)
+        # With both keys the file holds the read-only token for every agent, and the hook gives a builder its own on a resume. A resume of a reading agent gets its token from the hook, so a builder's start no longer takes it.
+        env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
+        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, bool(self.read_token))
 
     def _unleashed(self, before: str | None) -> str | None:
         """What the local settings held, less any token of workshop's. One a person put there stays."""
@@ -1250,7 +1268,7 @@ class Tools:
 
     def offered_tools(self, work: Path, since: float) -> list[str] | None:
         """The deferred and MCP tool names an agent's session in this checkout was told about, or None without a session to read."""
-        sessions = [p for p in cost.transcripts(work).glob("*.jsonl") if p.stat().st_mtime >= since]
+        sessions = [p for p in transcripts.transcripts(work).glob("*.jsonl") if p.stat().st_mtime >= since]
         names: set[str] = set()
         for path in sessions:
             for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -1262,14 +1280,14 @@ class Tools:
         return sorted(names) if sessions else None
 
     def refused(self, work: Path, since: float) -> list[str]:
-        return cost.refused(cost.transcripts(work), since)
+        return transcripts.refused(transcripts.transcripts(work), since)
 
     def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
         """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
         home = str(Path.home())
         spots = [str(folder), *(str(folder).replace(home, mark, 1) for mark in ("~", "$HOME", "${HOME}") if str(folder).startswith(home))]
         codes = {code for path in (folder / hidden.TREE).rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
-        return cost.touched(cost.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
+        return transcripts.touched(transcripts.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
 
     def _at_base(self, work: Path, base: str, lines: set[str]) -> set[str]:
         """The lines, of these, that a file at the run's fork point holds."""
@@ -1280,20 +1298,20 @@ class Tools:
 
     def saw(self, work: Path, since: float, text: str) -> bool:
         """Whether this text is anywhere in what an agent's sessions in this checkout hold since then."""
-        return any(text in path.read_text(encoding="utf-8", errors="replace") for path in cost.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)
+        return any(text in path.read_text(encoding="utf-8", errors="replace") for path in transcripts.transcripts(work).glob("**/*.jsonl") if path.stat().st_mtime >= since)
 
     def unread_fields(self, work: Path, since: float) -> tuple[list[str], list[str]]:
         """What an agent's transcript in this checkout lacks of what workshop reads from it, and what it couldn't show."""
-        missing, unseen = cost.unread(cost.transcripts(work), since)
-        return [*missing, *cost.unread_sessions(work, since)], unseen
+        missing, unseen = transcripts.unread(transcripts.transcripts(work), since)
+        return [*missing, *transcripts.unread_sessions(work, since)], unseen
 
     def scratchpads(self, work: Path, files: Path) -> list[str]:
         """The scratchpads of the sessions in this checkout that were given the run's folder."""
-        return cost.scratchpads(cost.transcripts(work), files)
+        return transcripts.scratchpads(transcripts.transcripts(work), files)
 
     def scratchpads_in_use(self, files: Path) -> set[str]:
         """The scratchpads of the sessions running now that weren't given the run's folder."""
-        return cost.in_use(files)
+        return transcripts.in_use(files)
 
     def remove_scratchpad(self, where: str) -> subprocess.Popen[bytes] | None:
         """Moves a scratchpad aside, so it's gone at once, and deletes it in the background: one can hold 300,000 files, and a tick holds the lock."""
@@ -1308,7 +1326,7 @@ class Tools:
         """A plain Claude session for you to talk to, not a step agent, so the run never waits on it."""
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.env_for(True)))}")
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.flag_env(True)))}")
 
     def prompt(self, name: str, text: str) -> None:
         # Waits only until the agent has started, so "idle" afterwards means it finished.

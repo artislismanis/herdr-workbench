@@ -466,6 +466,8 @@ class Interventions:
     def answer(self, run: Run, text: str, who: str = "A person", person: bool = True, replied: bool = False, where: str = "with workshop answer", guided: bool = True) -> Run:
         """`replied` says the ticket already has the reply, so the question needs no note under it. The note says `where` it was answered, never what was said, as anyone may read the ticket."""
         step = run.current
+        if run.independent and run.offered and run.status == "waiting":
+            return self.close_offer(run, text)
         if person and self._watching_stopped(run):
             return self._watch_on(run, text)
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import Case  # noqa: E402
 
-from workshop import cost, workstream_lead, workstreams  # noqa: E402
+from workshop import transcripts, workstream_lead, workstreams  # noqa: E402
 
 CFG = {"repos": {"repo": {"source": "github", "path": "."}}}
 
@@ -26,7 +26,7 @@ class LateLines(Case):
         workstreams.split(store, "repo", [("DE-1", ""), ("DE-2", "DE-1")], "The design.")
         self.now = 500.0
         workstream_lead.switch(self.engine, CFG, "repo/DE-1", True, None)
-        folder = cost.transcripts(store.root / "lead" / "repo--DE-1")
+        folder = transcripts.transcripts(store.root / "lead" / "repo--DE-1")
         folder.mkdir(parents=True)
 
         def lines(message, *times):
