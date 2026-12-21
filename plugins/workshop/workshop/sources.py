@@ -269,7 +269,11 @@ class GitHubSource:
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
         """An issue for work no ticket held yet, with the origin's labels but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
-        kept = [name for name in (*self.labels(origin), *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
+        try:
+            inherited = self.labels(origin)
+        except ToolError:  # an origin that is no issue number, such as a Jira key
+            inherited = []
+        kept = [name for name in (*inherited, *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
         for name in dict.fromkeys(kept):
             run("gh", "label", "create", name, "--force", cwd=self.repo)
         body = f"Taken over from #{origin}.\n\n{what}"
