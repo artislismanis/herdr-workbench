@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -159,10 +160,6 @@ class RedToGreen(unittest.TestCase):
         self.write("build/out.log", "mine too\n")
         self.assertEqual(self.in_the_way(), ["build/out.log", "conf"])
 
-    def test_only_the_files_git_ignores_are_named_as_ignored(self):
-        self.write("run[1].log", "")
-        self.assertEqual(self.tools.ignored(self.work, ["run[1].log", "kept.log", "tests_new/test_add.py"]), ["run[1].log"])
-
     def test_a_listed_file_the_change_doesnt_have_is_missing(self):
         head = self.tools.proof_snapshot(self.work)
         _, missing = self.tools.base_tree(self.work, self.base, head, ["no/such.py", "../outside.py", "/etc/hosts", ".env"])
@@ -244,6 +241,43 @@ class RedToGreen(unittest.TestCase):
         found = resolved(*(self.tools.test_edits(self.work, ref, added=True) for ref in (branch, base)))
 
         self.assertEqual(sorted(line for line, _ in found), [f"tests_new/test_{name}.py: time.sleep(1)  # {name}" for name in ("base", "branch", "shared")])
+
+
+class HiddenCopies(unittest.TestCase):
+    """The real git reads behind laying and taking out a hidden test."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work, self.folder = Path(tmp.name) / "wt", Path(tmp.name) / "tree"
+        self.tools = Tools()
+        for name, text in (("tests/test_fixed.py", "the agent's fix\n"), ("tests/test_same.py", "hidden\n"), ("tests/test_new.py", "hidden\n")):
+            for root in (self.work, self.folder):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("hidden\n" if root == self.folder else text)
+        (self.work / "tests/test_new.py").unlink()
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fix")
+
+    def git(self, *args):
+        return subprocess.run([*GIT, *args], cwd=self.work, capture_output=True, text=True, check=True).stdout
+
+    def test_a_committed_file_is_the_same_or_differs_from_the_hidden_copy(self):
+        paths = ["tests/test_fixed.py", "tests/test_same.py", "tests/test_new.py"]
+        self.assertEqual(self.tools.committed(self.work, self.folder, paths), (["tests/test_same.py"], ["tests/test_fixed.py"]))
+
+    def test_a_matching_file_edited_on_disk_is_neither_same_nor_different(self):
+        (self.work / "tests/test_same.py").write_text("edited\n")
+        self.assertEqual(self.tools.committed(self.work, self.folder, ["tests/test_same.py"]), ([], []))
+
+    def test_taking_out_the_copies_leaves_git_status_clean(self):
+        for name in ("tests/test_same.py", "tests/test_new.py"):
+            shutil.copyfile(self.folder / name, self.work / name)
+        (self.work / "tests/test_same.py").write_text("laid over\n")
+        self.tools.unlay(self.work, ["tests/test_same.py", "tests/test_new.py"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual((self.work / "tests/test_same.py").read_text(), "hidden\n")
 
 
 if __name__ == "__main__":

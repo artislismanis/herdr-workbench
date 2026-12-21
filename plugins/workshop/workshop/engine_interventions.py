@@ -207,6 +207,11 @@ class Interventions:
                 return run
         if step["kind"] == "proof" or step["id"] == "qa" and run.on_a_pr and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
+        if step["kind"] == "proof":
+            try:
+                self._take_out_hidden(run)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
         self._post(run, f"Passed {step['id']} by hand. {note}".strip())
         self.store.event(run, "passed", step=step["id"], note=note)
         run.ended(step["id"], "passed by hand")
@@ -437,9 +442,7 @@ class Interventions:
             self._note(run, "feedback.md", note)
         later = run.pipeline["steps"][at:]
         if any(s["id"] == hidden.STEP for s in later):  # the new tests may go to other paths, and the old copies would run in the next proof
-            for name in run.hidden_laid:
-                (Path(run.worktree) / name).unlink(missing_ok=True)
-            run.hidden_laid = []
+            self._take_out_hidden(run)
         if any(_sorts_findings(s) for s in later):  # a new round's F1 isn't the old one, so the ledger starts over
             self._close_findings(run, f"sent back to {to}")
             self._set_aside(run, at, self.store.files(run) / FINDINGS)
