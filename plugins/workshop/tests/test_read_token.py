@@ -104,7 +104,7 @@ class Who(unittest.TestCase):
             with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}, clear=True):
                 tools.claude("hi", "haiku", ["Read"], writes=writes)
             env = called.call_args.kwargs["env"]
-            self.assertEqual({k: env[k] for k in BUILDS} if wanted else env, wanted or None)
+            self.assertEqual({k: env[k] for k in BUILDS} if wanted else env, wanted or {})
             self.assertNotIn(READ, " ".join(called.call_args.args[0]))
 
     def test_a_one_shot_call_carries_its_tags_in_its_settings_after_yours_and_none_without(self):
