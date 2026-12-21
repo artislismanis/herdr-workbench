@@ -178,6 +178,46 @@ def _interventions(events: list[dict[str, Any]], work: Work) -> list[str]:
     return lines
 
 
+def _board_figures(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """What you did on the board, from its own events. Each figure comes with the count it rests on."""
+    answers = [e for e in events if e["type"] == "board_ask" and e["what"] == "answered"]
+    waits = [e["waited"] for e in answers if e["waited"] is not None]
+    offered = [e for e in answers if e["options"]]  # a card with only a talk has no recommendation to take
+    sessions = [e for e in events if e["type"] == "board_session"]
+    opened = sum(e["what"] == "opened" for e in sessions)
+    firsts = [e["seconds"] for e in sessions if e["what"] == "acted"]
+    return {
+        "answers": len(answers),
+        "median_seconds_to_answer": median(e["took"] for e in answers) if answers else None,
+        "answers_with_a_wait": len(waits),
+        "median_seconds_waited": median(waits) if waits else None,
+        "answers_offering_options": len(offered),
+        "took_first": sum(e["chose"] == "first" for e in offered),
+        "reports_per_answer": sum(e["reports"] for e in answers) / len(answers) if answers else None,
+        "sessions": opened,
+        "first_actions": len(firsts),
+        "median_seconds_to_first_action": median(firsts) if firsts else None,
+        "tabs_per_session": sum(e["what"] == "tab" for e in sessions) / opened if opened else None,
+    }
+
+
+def _board(events: list[dict[str, Any]]) -> list[str]:
+    found = _board_figures(events)
+    lines = []
+    if found["answers"]:
+        lines += [
+            f"Board, seconds from a card opening to your answer: median {found['median_seconds_to_answer']:.0f} ({found['answers']} answers)",
+            f"Board, seconds from the stop to your answer: median {found['median_seconds_waited']:.0f} ({found['answers_with_a_wait']} answers)" if found["answers_with_a_wait"] else "",
+            f"Board, answers that took the first option: {found['took_first']} of {found['answers_offering_options']}" if found["answers_offering_options"] else "",
+            f"Board, reports opened per answered ask: {found['reports_per_answer']:.2f} ({found['answers']} answers)",
+        ]
+    if found["first_actions"]:
+        lines.append(f"Board, seconds to your first action in a session: median {found['median_seconds_to_first_action']:.0f} ({found['first_actions']} sessions)")
+    if found["sessions"]:
+        lines.append(f"Board, tabs visited per session: {found['tabs_per_session']:.2f} ({found['sessions']} sessions)")
+    return list(filter(None, lines))
+
+
 def _ruled(events: list[dict[str, Any]]) -> list[str]:
     if not (rules := _rules(events)):
         return []
@@ -548,6 +588,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "sent_back": _senders(events),
         "send_back_causes": _causes(events),
         "interventions": interventions,
+        "board": _board_figures(events),
         "retried_by_rule": _rules(events),
         "stops": _stops(events),
         **tables,
@@ -563,7 +604,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
 def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     spent = [e for e in events if e["type"] == "spent"]
     if not spent:
-        return "Nothing recorded yet."
+        return "\n".join(_board(events)) or "Nothing recorded yet."
     head, ticket_rounds, done = _headline(events, spent)
     lines = [f"Tickets finished: {head['finished']}"]
     if done:
@@ -581,7 +622,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
     if found := _causes(events):
         lines += ["Sent back, by cause:", *(f"  {source}: " + ", ".join(f"{cause} {n}" for cause, n in counts.items()) for source, counts in found.items())]
-    lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events)
+    lines += _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]
