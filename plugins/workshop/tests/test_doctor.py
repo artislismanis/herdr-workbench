@@ -21,7 +21,7 @@ from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
+from workshop.tools import KILLS, ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
 
 
 def setUpModule():
@@ -418,8 +418,8 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare, so only theirs do. Any wording of reset-auto is refused.
-        anywhere = {*own_folder_rules(Path("/w")), *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__"))}
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare, so only theirs do. Any wording of reset-auto is refused, and a kill by name or pattern, or of a group, is whatever shell wraps it.
+        anywhere = {*own_folder_rules(Path("/w")), *KILLS, *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__"))}
         self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):

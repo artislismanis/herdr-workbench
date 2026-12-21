@@ -31,6 +31,7 @@ status: draft
 | Skipping the repo's commit checks | `git commit --no-verify`, and `-n` straight after `commit` |
 | Losing work or history | `git reset --hard`, `clean -f`, `branch -D`, `tag -d`, `update-ref -d`, `reflog expire`, `gc --prune`, `checkout --`, `restore`, `stash drop` and `stash clear` |
 | Speaking or deciding for you | `gh pr merge`, `review`, `comment` and `close`, `gh issue comment`, `close` and `delete`, `gh issue create`, `new` and `edit` (the Lead tab alone may use those three), and `workshop reset-auto` and `workshop prepare` through `uv run`, `env`, a full path, a shell or `python3 -m`. A script or `python3 -c` still gets past. The first clears a source's record and the second rates a ticket as yours. The Lead tab may run `workshop prepare`. A rule on `prepare` starts at the command, so a grep or a commit message that names it still runs. The rule on `reset-auto` matches the words anywhere, so it refuses a grep or a commit message that names it too |
+| Ending other runs' processes | `pkill` and `killall`, a `kill` fed by `pgrep`, `pidof` or `xargs`, and a `kill` of process id `0` or a negative id. `kill <pid>` with a positive id stays open |
 | Deleting on GitHub | `gh repo delete`, `gh release delete`, and writes through `gh api` |
 | Changing what workshop decides from | writes to workshop's config folder, and to its state folder except the run folders under `runs/`. The Bash part is best-effort |
 | Lifting this list | edits to Claude's settings files |
