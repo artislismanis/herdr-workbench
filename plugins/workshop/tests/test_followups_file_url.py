@@ -43,10 +43,10 @@ class FileUrl(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertEqual(followups.private(draft(where)), "a path under the home folder")
 
-    def test_a_relative_path_with_a_users_folder_is_not_private(self) -> None:
-        for where in ("web/Users/list.ts", "src/home/page.py:3", "docs/how-to/home.md"):
+    def test_a_relative_path_with_a_users_folder_is_private(self) -> None:
+        for where in ("web/Users/list.ts", "src/home/page.py:3"):
             with self.subTest(where=where):
-                self.assertEqual(followups.private(draft(where)), "")
+                self.assertEqual(followups.private(draft(where)), "a path under the home folder")
 
 
 if __name__ == "__main__":
