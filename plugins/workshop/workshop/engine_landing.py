@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -214,6 +215,7 @@ class Landing:
             self.save(run)
             return None
         where = livecheck.folder(self.store, run.repo, run.key)
+        shutil.rmtree(where, ignore_errors=True)
         livecheck.write_config(where, check["repo"], cfg["repos"][check["repo"]], livecheck.overlay_of(check["overlay"]), cfg.get("github"))
         (where / "check.json").write_text(json.dumps({**check, "by_hand": by_hand, "commit": commit, "installed": livecheck.installed_commit()}), encoding="utf-8")
         run.pipeline["steps"].append(dict(LIVE_CHECK_STEP))

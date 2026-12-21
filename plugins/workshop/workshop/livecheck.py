@@ -96,16 +96,20 @@ def env_of(where: Path) -> dict[str, str]:
     return {"WORKSHOP_CONFIG": str(where / "config.toml"), "XDG_STATE_HOME": str(state_home(where)), OUTER_CONFIG: str(config_path()), OUTER_STATE: str(state_root())}
 
 
+def _key(k: str) -> str:
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
+
+
 def _toml(path: str, table: dict[str, Any]) -> list[str]:
     """One table as TOML: its plain values first, then each sub-table and array of tables."""
     plain = {k: v for k, v in table.items() if not isinstance(v, dict) and not (isinstance(v, list) and v and all(isinstance(i, dict) for i in v))}
-    out = [f"[{path}]", *(f"{k} = {json.dumps(v)}" for k, v in plain.items()), ""]
+    out = [f"[{path}]", *(f"{_key(k)} = {json.dumps(v, ensure_ascii=False)}" for k, v in plain.items()), ""]
     for k, v in table.items():
         if isinstance(v, dict):
-            out += _toml(f"{path}.{k}", v)
+            out += _toml(f"{path}.{_key(k)}", v)
         elif k not in plain:
             for item in v:
-                out += [f"[[{path}.{k}]]", *(f"{a} = {json.dumps(b)}" for a, b in item.items()), ""]
+                out += [f"[[{path}.{_key(k)}]]", *(f"{_key(a)} = {json.dumps(b, ensure_ascii=False)}" for a, b in item.items()), ""]
     return out
 
 
@@ -117,7 +121,7 @@ def write_config(where: Path, name: str, table: dict[str, Any], overlay: dict[st
     kept = {k: v for k, v in table.items() if k not in ("token", "scratch")}
     made = {**kept, "pipeline": "ticket", "max_active": 1, **overlay}
     files = {k: v for k, v in (github or {}).items() if k in GITHUB_KEYS}
-    text = "\n".join(["max_active = 1", "", "[live_check]", "inside = true", "", *(_toml("github", files) if files else []), *_toml(f"repos.{name}", made)])
+    text = "\n".join(["max_active = 1", "", "[live_check]", "inside = true", "", *(_toml("github", files) if files else []), *_toml(f"repos.{_key(name)}", made)])
     where.mkdir(parents=True, exist_ok=True)
     path = where / "config.toml"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
