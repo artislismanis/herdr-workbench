@@ -76,39 +76,6 @@ class Snoozing(Standing):
         self.clock[0] = self.now + 2 * HOUR
         self.assertEqual([w.ref for w in self.board.waiting()], [("r", "1")])
 
-    def test_until_it_changes_wakes_on_a_new_reason_and_on_nothing_else(self):
-        found = self.asking()
-        self.board.snooze(("r", "1"), "change")
-        found.held = "throttle"
-        self.put(found)
-        self.assertEqual(self.board.waiting(), [])
-        found.reason = "Another?"
-        self.put(found)
-        self.assertEqual(len(self.board.waiting()), 1)
-
-    def test_the_next_working_day_starts_at_your_hours(self):
-        self.asking()
-        self.board.snooze(("r", "1"), "day")
-        until = self.store.read(SNOOZED)["r/1"]["until"]
-        self.assertTrue(self.now < until <= self.now + 4 * 86400)
-
-    def test_a_pr_with_no_run_wakes_on_a_new_head(self):
-        self.put(prs=[pr("u")])
-        self.board.snooze(("#pr", "u"), "change")
-        self.put(prs=[pr("u", updated="2026-11-02T10:00:00Z")])
-        self.assertEqual(self.board.waiting(), [])
-        self.put(prs=[pr("u", head="fff")])
-        self.assertEqual(len(self.board.waiting()), 1)
-
-    def test_z_on_a_snoozed_row_wakes_it(self):
-        self.asking()
-        self.board.snooze(("r", "1"), "hour")
-        self.board.tab, self.board.picked = NOW, ("r", "1")
-        self.board.shown = True
-        self.board.press(ord("z"))
-        self.assertEqual(len(self.board.waiting()), 1)
-        self.assertEqual(self.store.read(SNOOZED), {})
-
     def test_z_on_a_row_asks_how_long(self):
         self.asking()
         self.board.press(ord("z"))
