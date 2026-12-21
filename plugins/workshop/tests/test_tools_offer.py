@@ -13,6 +13,7 @@ from workshop.tools import Tools  # noqa: E402
 OFFER = "Teach auto mode about your\n  environment?\n  ❯ 1. Yes\n    2. Not now\n    3. Don't show again"
 DIALOG = "You already have auto-mode entries\n  1. Add to them\n  2. Start fresh\n  3. Cancel"
 SCROLLED = "Auto mode works better when it knows your environment. Takes about a minute.\n\n❯ 1. Yes\n  2. Not now\n  3. Don't show again\n\nEnter to select · Esc to cancel\n\n❯\n  auto mode on"
+LIVE = "Auto mode works better when it knows your environment. Takes about a minute.\n\n❯ 1. Yes\n  2. Not now\n  3. Don't show again\n\nEnter to select · Esc to cancel\n" + "─" * 120 + "\n❯\n" + "─" * 120 + "\n  auto mode on (shift+tab to cycle)\n  ctx 12% · opus"
 IDLE = "❯\n  auto mode on"
 
 
@@ -36,6 +37,10 @@ class ClearOffer(unittest.TestCase):
     def test_the_offer_with_its_title_scrolled_off_is_still_named(self):
         self.assertEqual(on_screen(SCROLLED), shell.AUTO_MODE_OFFER)
         self.assertEqual(self.sent(SCROLLED, IDLE), ["read", "send-keys:esc", "read", "prompt:60000"])
+
+    def test_the_live_offer_is_read_whole_before_any_cut(self):
+        self.assertGreater(len(" | ".join(LIVE.split("\n"))), 300)
+        self.assertEqual(self.sent(LIVE, IDLE), ["read", "send-keys:esc", "read", "prompt:60000"])
 
     def test_an_idle_agent_gets_no_key(self):
         self.assertEqual(self.sent(IDLE), ["read", "prompt:60000"])

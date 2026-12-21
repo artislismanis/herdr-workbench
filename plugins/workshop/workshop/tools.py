@@ -1171,11 +1171,15 @@ class Tools:
         herdr_run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
 
     def screen(self, pane: str) -> str:
-        """What a pane is showing, on one line: usually the prompt that stopped its agent."""
+        """What a pane is showing, on one line: usually the prompt that stopped its agent. Only the last 300 characters, to say in a reason."""
+        return self.screen_text(pane)[-300:]
+
+    def screen_text(self, pane: str) -> str:
+        """All of what `screen` reads, uncut, to tell which prompt is up."""
         if not pane:
             return ""
         done = herdr_run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
-        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())[-300:]
+        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())
 
     def pane_text(self, pane: str) -> str:
         """All a pane shows, to tell a frozen agent from a moving one: a working Claude's spinner counts the seconds. Empty when it can't be read."""
@@ -1380,7 +1384,7 @@ class Tools:
 
     def _agent_screen(self, name: str) -> str:
         done = herdr_run(["herdr", "agent", "read", name, "--source", "visible", "--lines", "14"], capture_output=True, text=True)
-        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())[-300:]
+        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())
 
     def prompt(self, name: str, text: str) -> None:
         self._clear_offer(name)

@@ -368,6 +368,13 @@ class DialogOnPrompt(Interventions):
         self.assertIn("offer to teach auto mode", run.reason)
         self.assertIn("esc", run.reason)
 
+    def test_the_live_offer_with_long_borders_is_named_when_the_tail_is_cut(self):
+        run = self.asked()
+        live = PANE_OFFER.replace("\n\n❯\n", "\n" + "─" * 120 + "\n❯\n" + "─" * 120 + "\n")
+        self.tools.prompt_fails, self.tools.screens[run.pane] = "agent still shows the offer to teach auto mode after esc", live
+        run = self.engine.answer(run, "v2")
+        self.assertIn("offer to teach auto mode", run.reason)
+
     def test_another_failed_prompt_keeps_the_error_and_adds_the_pane(self):
         run = self.asked()
         self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, "Allow edit? | 1. Yes 2. No"
