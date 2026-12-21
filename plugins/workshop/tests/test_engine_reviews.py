@@ -1685,7 +1685,7 @@ class AutoApprove(unittest.TestCase):
             self.engine.store.note("r", f"old-{n}", "shadow", step="handover", verdict="passes", why=[], source="ticket", score=500, head="a")
             self.engine.store.note("r", f"old-{n}", "merged", by="me", approved=True, head="a")
 
-    def deliver(self, cell="S-low", key="7", before=(), restart=False):
+    def deliver(self, cell="S-low", key="7", before=(), restart=False, sized_by="prepare", rated_by="prepare"):
         self.tools.pr = ""
         pipeline = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "CHANGES_NEEDED"]}, {"id": "open-pr", "kind": "draft_pr"}]}
         run = self.engine.start("r", key, self.root, "main", pipeline, self.source)
@@ -1693,7 +1693,7 @@ class AutoApprove(unittest.TestCase):
             self.engine.store.event(run, kind, **fields)
         if restart:
             run = self.engine.start("r", key, self.root, "main", pipeline, self.source, restart=True)
-        self.engine.store.event(run, "profiled", cell=cell, size="S", sized_by="you", risk="low", rated_by="you", decided="", floor="")
+        self.engine.store.event(run, "profiled", cell=cell, size="S", sized_by=sized_by, risk="low", rated_by=rated_by, decided="", floor="")
         (self.engine.store.files(run) / "ai-review.md").write_text(self.SAFE)
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
@@ -1751,8 +1751,16 @@ class AutoApprove(unittest.TestCase):
         self.assert_stops_for_you()
 
     def test_a_handover_after_rework_stops_for_you(self):
-        self.deliver(before=[("rework", {})])
-        self.assert_stops_for_you()
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                self.deliver(key=f"r{restart}", before=[("rework", {})], restart=restart)
+                self.assertEqual((self.logged("auto_approved", f"r{restart}"), getattr(self.tools, "readied", "")), ([], ""))
+
+    def test_a_size_or_risk_prepare_never_judged_stops_for_you(self):
+        for n, (sized_by, rated_by) in enumerate((("label", "prepare"), ("prepare", "default"), ("prepare", "label"), ("label", "default"))):
+            with self.subTest(sized_by=sized_by, rated_by=rated_by):
+                self.deliver(key=f"p{n}", sized_by=sized_by, rated_by=rated_by)
+                self.assertEqual((self.logged("auto_approved", f"p{n}"), getattr(self.tools, "readied", "")), ([], ""))
 
     def test_settings_an_agent_changed_stop_for_you(self):
         for restart in (False, True):

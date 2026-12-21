@@ -89,9 +89,9 @@ Workshop acts for a source that is on and eligible. It acts at the first handove
 
 Each of these stops at self-review:
 
-- any other cell
+- any other cell, or a size or risk that prepare never set
 - a verdict that asks, or a failed check
-- a handover after rework
+- a handover after rework, even before a restart
 - a commit with a line or a file that looks like a secret
 - an agent that changed its own Claude settings or reached the hidden acceptance tests, even before a restart
 
