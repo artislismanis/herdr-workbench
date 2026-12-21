@@ -18,9 +18,7 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
     if not re.fullmatch(r"[\w-]+", session):
         return
     record = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / session
-    if (role := environ.get(ROLE_VAR)) and not record.with_name(f"{session}.guard").exists():  # the first record stands, so a later call can't change the role or the grant
-        record.parent.mkdir(parents=True, exist_ok=True)
-        write_private(record.with_name(f"{session}.guard"), json.dumps({"role": role, "grant": [c for c in environ.get(GRANT_VAR, "").split(",") if c]}))
+    write_guard_record(record.with_name(f"{session}.guard"), environ)
     own = {key: environ[key] for key in OWN if key in environ} if OUTER_CONFIG in environ else {}
     if (kind := environ.get(KIND_VAR, "")) in ("read", "build") or own:
         record.parent.mkdir(parents=True, exist_ok=True)
@@ -40,14 +38,26 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
             out.write("\n".join(lines) + "\n")
 
 
+def write_guard_record(guard: Path, environ: dict[str, str]) -> None:
+    if (role := environ.get(ROLE_VAR)) and not guard.exists():  # the first record stands, so a later call can't change the role or the grant
+        guard.parent.mkdir(parents=True, exist_ok=True)
+        write_private(guard, json.dumps({"role": role, "grant": [c for c in environ.get(GRANT_VAR, "").split(",") if c]}))
+
+
 def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
     """The PreToolUse hook. A resumed run agent has lost its launch flags, and with them the acting rules. A session recorded as a run agent, with no role in its environment, is one, so it is refused the acting commands its step's grant leaves. A talk, or a session with no record, passes. Returns the refusal, or nothing."""
     event = json.loads(stdin or "{}")
     session = str(event.get("session_id", ""))
     command = (event.get("tool_input") or {}).get("command", "")
-    if event.get("tool_name") != "Bash" or not isinstance(command, str) or environ.get(ROLE_VAR) or not re.fullmatch(r"[\w-]+", session):
+    if event.get("tool_name") != "Bash" or not isinstance(command, str) or not re.fullmatch(r"[\w-]+", session):
         return ""
     guard = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / f"{session}.guard"
+    if environ.get(ROLE_VAR):  # a run agent whose record failed to write at the start gets it here, or no Bash call
+        try:
+            write_guard_record(guard, environ)
+        except OSError:
+            return "Refused: the record of this run agent can't be written, so a resume could not tell it from your session."
+        return ""
     try:
         record = json.loads(guard.read_text(encoding="utf-8"))
     except FileNotFoundError:
