@@ -364,8 +364,13 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
                 folders.append(folder)
             elif not number:  # config.toml sits in a folder that holds more than your settings
                 files.append(Path(os.path.abspath(config)))
-        folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER, state / "live-checks"]
+        folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER]
         files.append(state / "events.jsonl")
+        if not seen:
+            folders.append(state / "live-checks")
+        else:  # the runs inside a check live under live-checks, so only its own files are denied
+            here = Path(os.path.abspath(state_root())).parent.parent
+            files += [here / name for name in livecheck.GUARDED] + [state / "live-checks" / "*" / name for name in livecheck.GUARDED]
         states.append(state)
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
     return list(dict.fromkeys([

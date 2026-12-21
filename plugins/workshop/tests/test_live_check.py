@@ -82,7 +82,7 @@ class Folder(unittest.TestCase):
             outside = livecheck.env_of(where)
         with mock.patch.dict(os.environ, outside):
             rules = own_folder_rules()
-        for rule in (f"Edit(/{real_config.parent}/**)", f"Edit(/{real_state}/live-checks/**)", f"Edit(/{real_state}/events.jsonl)", f"Edit(/{real_state}/*.json)", f"Edit(/{real_state}/lock)"):
+        for rule in (f"Edit(/{real_config.parent}/**)", f"Edit(/{real_state}/live-checks/*/check.json)", f"Edit(/{real_state}/live-checks/*/over-budget)", f"Edit(/{real_state}/live-checks/*/config.toml)", f"Edit(/{real_state}/events.jsonl)", f"Edit(/{real_state}/*.json)", f"Edit(/{real_state}/lock)"):
             with self.subTest(rule=rule):
                 self.assertIn(rule, rules)
 

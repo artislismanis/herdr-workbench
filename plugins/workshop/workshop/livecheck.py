@@ -17,6 +17,7 @@ KEYS = {"stack": bool, "pipeline": str, "max_active": int}  # a key that loosens
 MAX_USD = 10.0
 FOLDER = "live-checks"
 OVER = "over-budget"  # in the check's folder once its runs were dropped for spending the budget
+GUARDED = ("check.json", OVER, "config.toml")  # the files of a check that agents inside it must not edit
 POLL = 300  # seconds between looks at a check's runs
 
 
