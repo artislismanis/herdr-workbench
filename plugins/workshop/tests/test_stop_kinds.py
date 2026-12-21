@@ -15,7 +15,7 @@ DYNAMIC = {
     "why": ["build left hidden tests that can't be used: x", "build left a report that can't be used: x See r."],
     "spent": ["watch: three pushes haven't settled CI. See r."],
     "self._three_pushes": ["watch: three pushes haven't settled CI, so workshop won't push a fourth. See r."],
-    "' '.join(said)": ["build changed lockfiles: x.", "build is read-only but changed files. Look in w.", "build left processes running. Stop them, then retry: x"],
+    '" ".join(said)': ["build changed lockfiles: x.", "build is read-only but changed files. Look in w.", "build left processes running. Stop them, then retry: x"],
     'f"{named} Drop': ["You approved proposal 1, x, but its rework isn't backed: y. Drop the sweep, or put it back."],
     'f"{stop}\\n\\n': ["The proof's base run can't be trusted.\n\nThe worktree still holds the base's files."],
     "f\"{step['id']} {what}": ["build process died without an exit code. See r.", "build ran past its time limit. See r."],
@@ -56,7 +56,8 @@ def reasons() -> list[tuple[str, str]]:
     for path in sorted((PLUGIN / "workshop").glob("*.py")):
         if path.name in CLI_ONLY:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
         known = engine_base | constants(tree)
         starts = {id(n) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name == "start" and path.name == "engine.py" for n in ast.walk(f)}
         for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and id(n) not in starts):
@@ -64,7 +65,7 @@ def reasons() -> list[tuple[str, str]]:
             if name not in PLACE or len(call.args) <= PLACE[name]:
                 continue
             arg = call.args[PLACE[name]]
-            where, shown = f"{path.name}:{call.lineno}", ast.unparse(arg)
+            where, shown = f"{path.name}:{call.lineno}", ast.get_source_segment(source, arg)
             if shown in PASSED_ON:
                 continue
             if "rule['park']" in shown:
