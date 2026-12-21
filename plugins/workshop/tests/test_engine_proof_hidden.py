@@ -92,15 +92,14 @@ class Proved(Hidden):
         self.both(self.to_proof())
         self.assertEqual(self.proofs(), [0])
 
-    def test_green_hidden_tests_move_on_and_stay_in_the_worktree(self):
+    def test_green_hidden_tests_move_on_and_leave_the_worktree_as_it_was(self):
         run = self.to_proof()
         self.assertEqual((run.phase, self.tools.envs[-1]["TEST"]), ("proof-hidden-0", "tests/test_lock.py::test_locks"))
         run = self.ran(run, "hidden-0", 0)
         self.assertEqual(self.tools.envs[-1]["TEST"], "tests/test_stays.py::test_stays")
         run = self.ran(run, "hidden-1", 0)
         self.assertEqual((run.current["id"], len(self.tools.commands)), ("ai-review", 2))
-        self.assertIn(CODE, self.copy().read_text(encoding="utf-8"))
-        self.assertTrue(self.copy("test_stays.py").is_file())
+        self.assertEqual(([self.copy().exists(), self.copy("test_stays.py").exists()], run.hidden_laid), ([False, False], []))
         for report in ("proof.md", "evidence.md"):
             self.assertIn("Done line 3, 'The message reads well.': Only a person can judge wording.", self.file(report))
 
@@ -110,22 +109,60 @@ class Proved(Hidden):
         lines = Board.alive(SimpleNamespace(store=self.engine.store), run, 100)
         self.assertIn("collected 1 item", " ".join(line.text for line in lines))
 
-    def test_an_edited_copy_is_written_over_in_the_next_round(self):
+    def test_a_red_proof_takes_its_copies_out_and_the_next_lays_them_again(self):
         run = self.both(self.to_proof(), 1)
-        self.copy().write_text("def test_it():\n    pass\n", encoding="utf-8")
+        self.assertEqual((self.copy().exists(), run.hidden_laid), (False, []))
         run = self.build(run)
         self.assertEqual(run.phase, "proof-hidden-0")
         self.assertIn(CODE, self.copy().read_text(encoding="utf-8"))
 
-    def test_a_link_left_at_a_copy_is_replaced_not_written_through(self):
-        run = self.both(self.to_proof(), 1)
-        mine = self.root / "mine.txt"
-        mine.write_text("mine", encoding="utf-8")
-        self.copy().unlink()
-        self.copy().symlink_to(mine)
-        self.build(run)
-        self.assertEqual(mine.read_text(encoding="utf-8"), "mine")
-        self.assertFalse(self.copy().is_symlink())
+    def test_a_committed_file_that_differs_is_never_written_over_and_proof_parks(self):
+        run = self.to_implement()
+        fixed = "def test_it():\n    pass  # the agent's fix\n"
+        self.copy().parent.mkdir(parents=True)
+        self.copy().write_text(fixed, encoding="utf-8")
+        self.tools.held = {"tests/test_lock.py": fixed}
+        run = self.build(run)
+        self.assertEqual((run.status, run.current["id"], self.tools.commands, run.hidden_laid), ("parked", "proof", [], []))
+        self.assertIn("committed files differ from them: tests/test_lock.py.", run.reason)
+        self.assertNotIn(CODE.strip(), run.reason)
+        self.assertEqual(self.copy().read_text(encoding="utf-8"), fixed)
+        self.assertFalse(self.copy("test_stays.py").exists())
+        self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
+        self.assertEqual(self.copy().read_text(encoding="utf-8"), fixed)
+
+    def test_a_copy_the_agent_edited_since_proof_laid_it_is_left_and_proof_parks(self):
+        run = self.to_proof()
+        edited = "def test_it():\n    pass  # the agent's fix\n"
+        self.copy().write_text(edited, encoding="utf-8")
+        run.phase = ""
+        self.engine.save(run)
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.current["id"], run.hidden_laid), ("parked", "proof", []))
+        self.assertIn("edited since proof laid its copies: tests/test_lock.py.", run.reason)
+        self.assertNotIn(CODE.strip(), run.reason)
+        self.assertEqual(self.copy().read_text(encoding="utf-8"), edited)
+        self.assertFalse(self.copy("test_stays.py").exists())
+
+    def test_a_committed_file_that_matches_the_hidden_copy_is_run_and_stays_as_committed(self):
+        run = self.to_implement()
+        same = f"def test_it():\n{CODE}\n"
+        self.copy().parent.mkdir(parents=True)
+        self.copy().write_text(same, encoding="utf-8")
+        self.tools.held = {"tests/test_lock.py": same}
+        run = self.build(run)
+        self.assertEqual((run.status, run.phase), ("running", "proof-hidden-0"))
+        run = self.both(run)
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertEqual(self.copy().read_text(encoding="utf-8"), same)
+        self.assertFalse(self.copy("test_stays.py").exists())
+
+    def test_a_proof_that_parks_after_laying_takes_its_copies_out(self):
+        run = self.to_proof()
+        self.tools.dead.add(run.command_pid)
+        run = self.ran(run, "hidden-0", "")
+        self.assertEqual(run.status, "parked")
+        self.assertEqual((self.copy().exists(), run.hidden_laid), (False, []))
 
     def test_a_restart_of_the_run_still_knows_its_own_copies(self):
         self.both(self.to_proof(), 1)
@@ -160,13 +197,13 @@ class Proved(Hidden):
         self.assertIn("Done line 1", self.file("proof.md"))
         self.assertEqual(len(self.tools.commands), 2)
 
-    def test_a_parked_proof_passed_by_hand_keeps_the_copies(self):
+    def test_a_parked_proof_passed_by_hand_leaves_no_copies(self):
         run = self.both(self.to_proof(), 1)
         for _ in range(2):
             run = self.both(self.build(run), 1)
         self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
-        self.assertTrue(self.copy().is_file())
+        self.assertFalse(self.copy().exists())
 
     def test_a_proof_passed_before_they_ran_says_so(self):
         run = self.to_implement()
@@ -207,13 +244,6 @@ class Proved(Hidden):
         run = self.to_implement()
         (self.kept() / "hidden-tests" / "manifest.json").unlink()
         self.assert_unverified(self.build(run), "their manifest is missing or unusable.")
-
-    def test_a_path_git_ignores_is_run_and_you_are_told(self):
-        self.tools.ignored_paths = ["tests/test_lock.py"]
-        run = self.both(self.to_proof())
-        run = self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
-        self.assertIn("aren't in the PR: tests/test_lock.py.", self.file("ai-review.md"))
-        self.assertNotIn("didn't run", self.file("ai-review.md"))
 
 
 class RetriedBack(Hidden):
