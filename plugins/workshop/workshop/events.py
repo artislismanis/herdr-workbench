@@ -179,6 +179,7 @@ EVENTS = {
     "hidden_touched": Event("2026-12-17", "An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded.", {"step": Field("the step whose agent did"), "reached": Field("the first line of each call that got through, with its tool"), "refused": Field("the same for each call the settings refused")}),
     "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
     "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
+    "stalled": Event("2026-12-21", "A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run.", {"step": STEP, "minutes": Field("the `stall_minutes` setting")}),
     "unanswered": Event("2026-12-17", "herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13")}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),

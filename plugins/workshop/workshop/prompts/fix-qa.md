@@ -4,6 +4,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 <!-- workshop -->
 
+Stop only the processes you started, by their process id. Never kill by name or pattern, or a process group: one such kill ends every other run on this machine.
+
 Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
 
 The checks' output is in `{report}`. The ticket or PR is in `{run}/brief.md`, with earlier steps' reports beside it. {commits}

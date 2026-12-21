@@ -37,7 +37,7 @@ TITLE = 72
 
 OVERLAP_WAITS = ("merge", "pr")  # what a ticket waits for when a started run plans to change one of its files
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
-ACTS = ("fix", "merge", "resume")  # the chores `[lead] act` may hand the lead
+ACTS = ("fix", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
 
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
@@ -188,7 +188,7 @@ def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
 
 def bad_liveness(cfg: dict[str, Any]) -> str:
     """Checked at startup, as bad_commands is."""
-    for key in ("quiet_minutes", "prompt_minutes"):
+    for key in ("quiet_minutes", "prompt_minutes", "stall_minutes"):
         minutes = cfg.get(key, 1)
         if not whole(minutes, 1):
             return f"{key} must be a whole number, 1 or more"
@@ -558,7 +558,7 @@ def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str, key: 
     return below if depth < STACK_DEPTH else None
 
 def running(engine: Engine) -> list[Run]:
-    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at]  # a talk waits on you, so it takes no slot
+    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at and not r.queued_at]  # a talk waits on you, so it takes no slot
 
 def work_of(cfg: dict[str, Any]) -> Work:
     """Your hours, which any wait on you is counted in."""
@@ -570,6 +570,9 @@ def read_limits(engine: Engine) -> None:
 def your_pile(engine: Engine, cfg: dict[str, Any]) -> str:
     limit = cfg.get("max_waiting", 0)
     return full_pile(engine.store.all(), engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), limit, Standing.settled_in(engine.store, time.time(), cfg.get("done_hours", DONE_HOURS))) if limit else ""
+
+def set_room(engine: Engine, cfg: dict[str, Any]) -> None:
+    engine.full = lambda: len(running(engine)) >= cfg.get("max_active", 2)
 
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)

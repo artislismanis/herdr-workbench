@@ -946,6 +946,15 @@ A design that needs more than one PR filed a ticket for each of the rest. Since 
 |---|---|---|---|
 | `parts` | always |  | their keys, in build order |
 
+## `stalled`
+
+A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `minutes` | always |  | the `stall_minutes` setting |
+
 ## `step`
 
 A step started or ended. Since 2026-10-31.

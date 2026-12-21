@@ -246,7 +246,9 @@ class Steps:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             if said == "working":  # one waiting on its own background work holds still by design
                 self._quiet(run, agent)
+                self._stall(run, step)
             return
+        run.stalled = False
         if status == "blocked":
             # herdr reads blocked off the screen, so a pane that still moves isn't at a prompt.
             if self._moved(run):
@@ -263,6 +265,18 @@ class Steps:
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
+
+    def _stall(self, run: Run, step: dict[str, Any]) -> None:
+        """The board marks a build step with no new commit for stall_minutes. It never stops the run, and a read-only step never commits."""
+        if step.get("read_only") or self._reported(run, step):
+            run.stalled = False
+            return
+        head = self.tools.head(Path(run.worktree))
+        if head != run.stall_head:
+            run.stall_head, run.stall_since, run.stalled = head, self.clock(), False
+        if not run.stalled and self.clock() - max(run.stall_since, run.started_at) > self.stall_minutes * 60:
+            run.stalled = True
+            self.store.event(run, "stalled", step=step["id"], minutes=self.stall_minutes)
 
     def _quiet(self, run: Run, agent: str) -> None:
         """herdr reads Claude's state off the screen, so a turn frozen mid-tool, as after a dropped connection, still says working. Its spinner's timer stops, so a pane and branch head that hold still for quiet_minutes mean it has stopped."""
