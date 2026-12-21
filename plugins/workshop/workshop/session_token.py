@@ -49,6 +49,9 @@ def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
         return ""
     guard = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / f"{session}.guard"
     if not guard.is_file():
+        folder = guard.parent
+        if folder.is_dir() and not os.access(folder, os.W_OK | os.X_OK) and refuses_acting(command, ()):
+            return "Refused: the record of run agents can't be written, so this session can't be told from a run agent."
         return ""
     record = json.loads(guard.read_text(encoding="utf-8"))
     if record.get("role") == "run" and refuses_acting(command, record.get("grant") or ()):
