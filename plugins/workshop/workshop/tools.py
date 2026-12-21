@@ -1556,14 +1556,17 @@ class Tools:
     def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0, env: dict[str, str] | None = None) -> int:
         """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs, which also runs once the command is past its limit in seconds."""
         # Unbuffered, so the board shows Python's output as it comes, not in blocks at the end.
-        env = clean_env({"PYTHONUNBUFFERED": "1"} | (env or {}))
+        extra = {"PYTHONUNBUFFERED": "1"} | (env or {})
+        env = os.environ | extra
         if stack_dump:  # a stuck pytest test then says where it is, before the limit stops it. Anything else ignores it
             env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} -o faulthandler_timeout={stack_dump}".strip()
         output.write_bytes(b"")
         # Appending, so what a stopped command prints while it cleans up lands after workshop's own lines, not over them.
         with output.open("ab") as log:
-            wrapper = 'sh -c "$1"; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
-            pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
+            # The Lead token is dropped for the repo command alone: then is workshop, which keeps the login of its shell.
+            wrapper = 'env $4 sh -c "$1"; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
+            drop = " ".join(f"-u {k}" for k in TOKEN_KEYS if k not in extra)
+            pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then, drop], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
         if limit and then:
             # A second past the limit, so the check has passed when it wakes. In its own session, as stopping the command would otherwise stop the wake part-way.
             deadline = math.ceil(time.time() + limit) + 1

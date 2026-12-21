@@ -45,7 +45,7 @@ class LeadTokenNotInherited(unittest.TestCase):
         with mock.patch("workshop.tools.subprocess.Popen") as popen:
             popen.return_value.pid = 1
             Tools().start_command("true", work, work / "o", work / "f")
-        self.assertNotIn("GH_TOKEN", popen.call_args_list[0].kwargs["env"])
+        self.assertEqual(popen.call_args_list[0].args[0][-1], "-u GH_TOKEN -u GITHUB_TOKEN")
         with mock.patch("workshop.tools.subprocess.run") as ran:
             ran.return_value.stdout = ran.return_value.stderr = ""
             Tools().ci_status("true", work, "b")
