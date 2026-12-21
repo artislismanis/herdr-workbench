@@ -1,0 +1,22 @@
+{
+  "shop/K-1": {
+    "until": 0,
+    "change": "parked|build|build failed. See /s/report.md."
+  },
+  "shop/K-2": {
+    "until": 0,
+    "change": "waiting|build|build asks: Which table holds the totals?"
+  },
+  "shop/K-4": {
+    "until": 0,
+    "change": "running|design|"
+  },
+  "https://github.com/o/shop/pull/1": {
+    "until": 0,
+    "change": "OPEN|abc123|parked|qa|qa broke. See /s/report.md."
+  },
+  "shop/K-7": {
+    "until": 1767300000.0,
+    "change": ""
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "analysis": {
+    "cost_per_run": null,
+    "finished": 0
+  },
+  "board": {
+    "answers": 0,
+    "answers_offering_options": 0,
+    "answers_with_a_wait": 0,
+    "first_actions": 0,
+    "median_seconds_to_answer": null,
+    "median_seconds_to_first_action": null,
+    "median_seconds_waited": null,
+    "reports_per_answer": null,
+    "sessions": 0,
+    "tabs_per_session": null,
+    "took_first": 0
+  },
+  "by_model": {
+    "opus": {
+      "minutes": 3.0,
+      "rounds": 1,
+      "tokens_in": 10,
+      "tokens_out": 5,
+      "unpriced": false,
+      "usd": 1.5
+    }
+  },
+  "by_repo": {
+    "shop": {
+      "minutes": 3.0,
+      "rounds": 1,
+      "tokens_in": 10,
+      "tokens_out": 5,
+      "unpriced": false,
+      "usd": 1.5
+    }
+  },
+  "by_step": {
+    "build": {
+      "minutes": 3.0,
+      "rounds": 1,
+      "tokens_in": 10,
+      "tokens_out": 5,
+      "unpriced": false,
+      "usd": 1.5
+    }
+  },
+  "by_ticket": {
+    "shop/K-1": {
+      "minutes": 3.0,
+      "rounds": 1,
+      "tokens_in": 10,
+      "tokens_out": 5,
+      "unpriced": false,
+      "usd": 1.5
+    }
+  },
+  "corrections": {},
+  "cost_per_ticket": {
+    "delivery": 1.5,
+    "prepare": 0.0,
+    "total": 1.5
+  },
+  "findings": {
+    "by_kind": {},
+    "by_model": {},
+    "by_month": {}
+  },
+  "first_pass": 1,
+  "first_pass_machine": 1,
+  "interventions": {
+    "count": 27,
+    "median_wait_minutes": 0.0,
+    "per_ticket": 3.857142857142857,
+    "stops_measured": 27,
+    "where": {
+      "answer at build": 6,
+      "merge": 1,
+      "pass at build": 1,
+      "retry at build": 19
+    }
+  },
+  "merged_without_approval": {},
+  "retried_by_rule": {},
+  "risk_review": {
+    "by_default": {},
+    "not_reviewed": 0,
+    "rated": {}
+  },
+  "rounds_per_ticket": 1.0,
+  "scores": {},
+  "send_back_causes": {},
+  "sent_back": {},
+  "stops": {
+    "CI": 2,
+    "Copilot": 3,
+    "agent gone": 1,
+    "blocked": 1,
+    "budget": 1,
+    "command died": 3,
+    "commit refused": 3,
+    "conflict": 3,
+    "deadline": 1,
+    "login": 1,
+    "nothing to do": 1,
+    "other": 3,
+    "proof": 2,
+    "push refused": 3,
+    "question": 6,
+    "quiet": 1,
+    "rejected": 1,
+    "report": 2,
+    "round cap": 2,
+    "safety": 5,
+    "setup": 4,
+    "stack": 3,
+    "step failed": 3,
+    "time limit": 2,
+    "tool error": 2,
+    "watch": 1
+  },
+  "tickets_finished": 1,
+  "watch_calls": {}
+}

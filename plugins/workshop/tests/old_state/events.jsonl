@@ -1,0 +1,122 @@
+{"at": "2025-12-29T09:30:00Z", "type": "spent", "repo": "shop", "key": "K-1", "step": "build", "usd": 1.5, "model": "opus", "tokens_in": 10, "tokens_out": 5, "minutes": 3.0}
+{"at": "2025-12-29T09:40:00Z", "type": "parked", "repo": "shop", "key": "K-1", "reason": "login: preflight failed, so qa didn't run. See /s/qa.md.", "yours": false}
+{"at": "2025-12-29T09:50:00Z", "type": "intervened", "repo": "shop", "key": "K-1", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T10:00:00Z", "type": "parked", "repo": "shop", "key": "K-2", "reason": "watch: three pushes haven't settled CI. See /s/ci.md.", "yours": false}
+{"at": "2025-12-29T10:10:00Z", "type": "lead_retried", "repo": "shop", "key": "K-2", "step": "build"}
+{"at": "2025-12-29T10:20:00Z", "type": "parked", "repo": "shop", "key": "K-3", "reason": "build still says FAIL after 3 rounds. See /s/r.md.", "yours": false}
+{"at": "2025-12-29T10:30:00Z", "type": "parked", "repo": "shop", "key": "K-4", "reason": "CI still fails. See /s/ci.md.", "yours": false}
+{"at": "2025-12-29T10:40:00Z", "type": "intervened", "repo": "shop", "key": "K-4", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T10:50:00Z", "type": "parked", "repo": "shop", "key": "K-5", "reason": "Agent a has gone, so build didn't finish.", "yours": false}
+{"at": "2025-12-29T11:00:00Z", "type": "lead_retried", "repo": "shop", "key": "K-5", "step": "build"}
+{"at": "2025-12-29T11:10:00Z", "type": "parked", "repo": "shop", "key": "K-6", "reason": "Agent a showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: x", "yours": false}
+{"at": "2025-12-29T11:20:00Z", "type": "parked", "repo": "shop", "key": "K-7", "reason": "build passed its deadline of 60 minutes, twice its time limit. It had said working for 70 minutes.", "yours": false}
+{"at": "2025-12-29T11:30:00Z", "type": "intervened", "repo": "shop", "key": "K-7", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T11:40:00Z", "type": "parked", "repo": "shop", "key": "K-1", "reason": "build ran past its time limit. Look at agent a.", "yours": false}
+{"at": "2025-12-29T11:50:00Z", "type": "lead_retried", "repo": "shop", "key": "K-1", "step": "build"}
+{"at": "2025-12-29T12:00:00Z", "type": "parked", "repo": "shop", "key": "K-2", "reason": "qa ran past its time limit and changed files, which would land in the PR. See /s/qa.md.", "yours": false}
+{"at": "2025-12-29T12:10:00Z", "type": "parked", "repo": "shop", "key": "K-3", "reason": "CI hasn't finished after 30 minutes.", "yours": false}
+{"at": "2025-12-29T12:20:00Z", "type": "intervened", "repo": "shop", "key": "K-3", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T12:30:00Z", "type": "parked", "repo": "shop", "key": "K-4", "reason": "No checks ran on the fix.", "yours": false}
+{"at": "2025-12-29T12:40:00Z", "type": "lead_retried", "repo": "shop", "key": "K-4", "step": "build"}
+{"at": "2025-12-29T12:50:00Z", "type": "parked", "repo": "shop", "key": "K-5", "reason": "Set git user.name and user.email first: the agents and workshop commit with them.", "yours": false}
+{"at": "2025-12-29T13:00:00Z", "type": "parked", "repo": "shop", "key": "K-6", "reason": "workshop/K-1 is checked out in /r. Switch that checkout to another branch, then try again.", "yours": false}
+{"at": "2025-12-29T13:10:00Z", "type": "intervened", "repo": "shop", "key": "K-6", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T13:20:00Z", "type": "parked", "repo": "shop", "key": "K-7", "reason": "build is blocked at Claude Code's trust prompt, so it can't start. Run `claude` in /r, accept, then /exit, and retry.", "yours": false}
+{"at": "2025-12-29T13:30:00Z", "type": "lead_retried", "repo": "shop", "key": "K-7", "step": "build"}
+{"at": "2025-12-29T13:40:00Z", "type": "parked", "repo": "shop", "key": "K-1", "reason": "/w has gone, and workshop/K-1 with it, so its commits are lost. Drop the run, or start it again with --restart.", "yours": false}
+{"at": "2025-12-29T13:50:00Z", "type": "parked", "repo": "shop", "key": "K-2", "reason": "The PR for K-1 below it is closed, so this branch has nothing to sit on. Drop it, or move it onto the base by hand.", "yours": false}
+{"at": "2025-12-29T14:00:00Z", "type": "intervened", "repo": "shop", "key": "K-2", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T14:10:00Z", "type": "parked", "repo": "shop", "key": "K-3", "reason": "Moving onto main hit a conflict again. Run git rebase --onto origin/main abc in /w.", "yours": false}
+{"at": "2025-12-29T14:20:00Z", "type": "lead_retried", "repo": "shop", "key": "K-3", "step": "build"}
+{"at": "2025-12-29T14:30:00Z", "type": "parked", "repo": "shop", "key": "K-4", "reason": "workshop/K-2 has commits of its own on main, so it can't move onto K-1 for K-1. Move it by hand, or drop the run and start it again.", "yours": false}
+{"at": "2025-12-29T14:40:00Z", "type": "parked", "repo": "shop", "key": "K-5", "reason": "build committed what looks like a secret: .env. To take it out, rewrite the commits.", "yours": false}
+{"at": "2025-12-29T14:50:00Z", "type": "intervened", "repo": "shop", "key": "K-5", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T15:00:00Z", "type": "parked", "repo": "shop", "key": "K-6", "reason": ".claude/settings.json adds or changes hooks, which run outside the deny list. Restore the file in /w and retry.", "yours": false}
+{"at": "2025-12-29T15:10:00Z", "type": "lead_retried", "repo": "shop", "key": "K-6", "step": "build"}
+{"at": "2025-12-29T15:20:00Z", "type": "parked", "repo": "shop", "key": "K-7", "reason": "build changed lockfiles: uv.lock. Workshop put them back.", "yours": false}
+{"at": "2025-12-29T15:30:00Z", "type": "parked", "repo": "shop", "key": "K-1", "reason": "review changed tracked files, and a review only posts from a clean checkout. Restore them in /w, then pass or retry.", "yours": false}
+{"at": "2025-12-29T15:40:00Z", "type": "intervened", "repo": "shop", "key": "K-1", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T15:50:00Z", "type": "parked", "repo": "shop", "key": "K-2", "reason": "origin/main isn't merged into this branch, so nothing was committed or pushed.", "yours": false}
+{"at": "2025-12-29T16:00:00Z", "type": "lead_retried", "repo": "shop", "key": "K-2", "step": "build"}
+{"at": "2025-12-29T16:10:00Z", "type": "parked", "repo": "shop", "key": "K-3", "reason": "Merging the PR's head, abc1234, into the fix failed, so nothing was pushed. Git said: x", "yours": false}
+{"at": "2025-12-29T16:20:00Z", "type": "parked", "repo": "shop", "key": "K-4", "reason": "Couldn't move /w to the PR's head, abc1234: x", "yours": false}
+{"at": "2025-12-29T16:30:00Z", "type": "intervened", "repo": "shop", "key": "K-4", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T16:40:00Z", "type": "parked", "repo": "shop", "key": "K-5", "reason": "A merge is still in progress in /w, so nothing was committed or pushed.", "yours": false}
+{"at": "2025-12-29T16:50:00Z", "type": "lead_retried", "repo": "shop", "key": "K-5", "step": "build"}
+{"at": "2025-12-29T17:00:00Z", "type": "parked", "repo": "shop", "key": "K-6", "reason": "A conflict needs your call. See /s/r.md.", "yours": false}
+{"at": "2025-12-29T17:10:00Z", "type": "parked", "repo": "shop", "key": "K-7", "reason": "fix-conflict failed: gh pr view failed: x", "yours": false}
+{"at": "2025-12-29T17:20:00Z", "type": "intervened", "repo": "shop", "key": "K-7", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T17:30:00Z", "type": "parked", "repo": "shop", "key": "K-1", "reason": "Someone else pushed to workshop/K-1, so workshop won't replace it. Look before going on.", "yours": false}
+{"at": "2025-12-29T17:40:00Z", "type": "lead_retried", "repo": "shop", "key": "K-1", "step": "build"}
+{"at": "2025-12-29T17:50:00Z", "type": "parked", "repo": "shop", "key": "K-2", "reason": "The PR's head is abc1234, not the fix workshop pushed, so someone else has pushed. Look before going on.", "yours": false}
+{"at": "2025-12-29T18:00:00Z", "type": "parked", "repo": "shop", "key": "K-3", "reason": "The PR is closed, so workshop won't push to it.", "yours": false}
+{"at": "2025-12-29T18:10:00Z", "type": "intervened", "repo": "shop", "key": "K-3", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T18:20:00Z", "type": "parked", "repo": "shop", "key": "K-4", "reason": "build finished without writing report.md.", "yours": false}
+{"at": "2025-12-29T18:30:00Z", "type": "lead_retried", "repo": "shop", "key": "K-4", "step": "build"}
+{"at": "2025-12-29T18:40:00Z", "type": "parked", "repo": "shop", "key": "K-5", "reason": "build gave no valid verdict.", "yours": false}
+{"at": "2025-12-29T18:50:00Z", "type": "parked", "repo": "shop", "key": "K-6", "reason": "The proof's base run can't be trusted, as the files under it changed. Retry to run it again.", "yours": false}
+{"at": "2025-12-29T19:00:00Z", "type": "intervened", "repo": "shop", "key": "K-6", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T19:10:00Z", "type": "parked", "repo": "shop", "key": "K-7", "reason": "The proof's base run changed files, which would land in the PR: a.py. The files before it are tree x, and now y.", "yours": false}
+{"at": "2025-12-29T19:20:00Z", "type": "lead_retried", "repo": "shop", "key": "K-7", "step": "build"}
+{"at": "2025-12-29T19:30:00Z", "type": "parked", "repo": "shop", "key": "K-1", "reason": "build failed. See /s/r.md.", "yours": false}
+{"at": "2025-12-29T19:40:00Z", "type": "parked", "repo": "shop", "key": "K-2", "reason": "qa failed. It changed files, which would land in the PR. See /s/qa.md.", "yours": false}
+{"at": "2025-12-29T19:50:00Z", "type": "intervened", "repo": "shop", "key": "K-2", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T20:00:00Z", "type": "parked", "repo": "shop", "key": "K-3", "reason": "K-1's fixes failed twice on one premise, and its diagnostic didn't support a different one. See /s/r.md.", "yours": false}
+{"at": "2025-12-29T20:10:00Z", "type": "lead_retried", "repo": "shop", "key": "K-3", "step": "build"}
+{"at": "2025-12-29T20:20:00Z", "type": "parked", "repo": "shop", "key": "K-4", "reason": "build failed: gh pr view failed: HTTP 502", "yours": false}
+{"at": "2025-12-29T20:30:00Z", "type": "parked", "repo": "shop", "key": "K-5", "reason": "Publishing to slack: #x failed: no. Retry tries it again, and what went out stays out.", "yours": false}
+{"at": "2025-12-29T20:40:00Z", "type": "intervened", "repo": "shop", "key": "K-5", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T20:50:00Z", "type": "parked", "repo": "shop", "key": "K-6", "reason": "No tests could be written from this plan. See /s/r.md.", "yours": false}
+{"at": "2025-12-29T21:00:00Z", "type": "lead_retried", "repo": "shop", "key": "K-6", "step": "build"}
+{"at": "2025-12-29T21:10:00Z", "type": "parked", "repo": "shop", "key": "K-7", "reason": "Rejected at plan: not this way", "yours": true}
+{"at": "2025-12-29T21:20:00Z", "type": "parked", "repo": "shop", "key": "K-1", "reason": "The agents changed nothing, so there is no PR to open.", "yours": false}
+{"at": "2025-12-29T21:30:00Z", "type": "intervened", "repo": "shop", "key": "K-1", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T21:40:00Z", "type": "parked", "repo": "shop", "key": "K-2", "reason": "Copilot hasn't reviewed the draft after 30 minutes. Retry asks it again.", "yours": false}
+{"at": "2025-12-29T21:50:00Z", "type": "lead_retried", "repo": "shop", "key": "K-2", "step": "build"}
+{"at": "2025-12-29T22:00:00Z", "type": "parked", "repo": "shop", "key": "K-3", "reason": "Copilot left 3 threads. See /s/r.md.", "yours": false}
+{"at": "2025-12-29T22:10:00Z", "type": "parked", "repo": "shop", "key": "K-4", "reason": "copilot failed: x", "yours": false}
+{"at": "2025-12-29T22:20:00Z", "type": "intervened", "repo": "shop", "key": "K-4", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T22:30:00Z", "type": "parked", "repo": "shop", "key": "K-5", "reason": "preflight process died without an exit code, so qa never ran. See /s/qa.md.", "yours": false}
+{"at": "2025-12-29T22:40:00Z", "type": "lead_retried", "repo": "shop", "key": "K-5", "step": "build"}
+{"at": "2025-12-29T22:50:00Z", "type": "parked", "repo": "shop", "key": "K-6", "reason": "qa process died without an exit code. See /s/qa.md.", "yours": false}
+{"at": "2025-12-29T23:00:00Z", "type": "parked", "repo": "shop", "key": "K-7", "reason": "qa process died without an exit code and changed files, which would land in the PR. See /s/qa.md.", "yours": false}
+{"at": "2025-12-29T23:10:00Z", "type": "intervened", "repo": "shop", "key": "K-7", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-29T23:20:00Z", "type": "parked", "repo": "shop", "key": "K-1", "reason": "Agent a is waiting for an answer in its pane: Allow? It had said blocked for 6 minutes.", "yours": false}
+{"at": "2025-12-29T23:30:00Z", "type": "lead_retried", "repo": "shop", "key": "K-1", "step": "build"}
+{"at": "2025-12-29T23:40:00Z", "type": "parked", "repo": "shop", "key": "K-2", "reason": "The ticket needs clarifying before it can be built. See /s/r.md.", "yours": false}
+{"at": "2025-12-29T23:50:00Z", "type": "parked", "repo": "shop", "key": "K-3", "reason": "The AI review needs your call. See /s/r.md.", "yours": false}
+{"at": "2025-12-30T00:00:00Z", "type": "intervened", "repo": "shop", "key": "K-3", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-30T00:10:00Z", "type": "parked", "repo": "shop", "key": "K-4", "reason": "A check after the merge failed. See /s/r.md.", "yours": false}
+{"at": "2025-12-30T00:20:00Z", "type": "lead_retried", "repo": "shop", "key": "K-4", "step": "build"}
+{"at": "2025-12-30T00:30:00Z", "type": "parked", "repo": "shop", "key": "K-5", "reason": "The branch couldn't move onto the PR below it. See /s/r.md.", "yours": false}
+{"at": "2025-12-30T00:40:00Z", "type": "parked", "repo": "shop", "key": "K-6", "reason": "The hooks in /w couldn't be checked: x", "yours": false}
+{"at": "2025-12-30T00:50:00Z", "type": "intervened", "repo": "shop", "key": "K-6", "what": "retry", "step": "build", "note": ""}
+{"at": "2025-12-30T01:00:00Z", "type": "parked", "repo": "shop", "key": "K-7", "reason": "qa broke. See /s/report.md.", "yours": false}
+{"at": "2025-12-30T01:10:00Z", "type": "lead_retried", "repo": "shop", "key": "K-7", "step": "build"}
+{"at": "2025-12-30T01:20:00Z", "type": "waiting", "repo": "shop", "key": "K-2", "reason": "build asks: Which table holds the totals?"}
+{"at": "2025-12-30T01:30:00Z", "type": "intervened", "repo": "shop", "key": "K-2", "what": "answer", "step": "build", "note": ""}
+{"at": "2025-12-30T01:40:00Z", "type": "waiting", "repo": "shop", "key": "K-3", "reason": "build asks: May I run the migration?\n\nThe settings refused the agent before it asked, and a yes won't lift that:\n- `git restore x`\nRun what you agree to yourself in `/w`, then answer that it's done. Or answer with another way."}
+{"at": "2025-12-30T01:50:00Z", "type": "waiting", "repo": "shop", "key": "K-4", "reason": "tasks asks: Split it in two?"}
+{"at": "2025-12-30T02:00:00Z", "type": "intervened", "repo": "shop", "key": "K-4", "what": "answer", "step": "build", "note": ""}
+{"at": "2025-12-30T02:10:00Z", "type": "waiting", "repo": "shop", "key": "K-5", "reason": "It has spent $12.40 of its $10.00 budget: build $9.00, qa $3.40."}
+{"at": "2025-12-30T02:20:00Z", "type": "waiting", "repo": "shop", "key": "K-6", "reason": "plan.md needs your approval."}
+{"at": "2025-12-30T02:30:00Z", "type": "intervened", "repo": "shop", "key": "K-6", "what": "answer", "step": "build", "note": ""}
+{"at": "2025-12-30T02:40:00Z", "type": "waiting", "repo": "shop", "key": "K-2", "reason": "The report needs your go: /s/report.md\nTicket: K-9"}
+{"at": "2025-12-30T02:50:00Z", "type": "waiting", "repo": "shop", "key": "K-3", "reason": "It's in prod, and it has release steps to do by hand."}
+{"at": "2025-12-30T03:00:00Z", "type": "intervened", "repo": "shop", "key": "K-3", "what": "answer", "step": "build", "note": ""}
+{"at": "2025-12-30T03:10:00Z", "type": "waiting", "repo": "shop", "key": "K-4", "reason": "The live check lost its `check.json`, so workshop can't read the runs inside."}
+{"at": "2025-12-30T03:20:00Z", "type": "waiting", "repo": "shop", "key": "K-5", "reason": "The live check passed, and it has release steps to do by hand."}
+{"at": "2025-12-30T03:30:00Z", "type": "intervened", "repo": "shop", "key": "K-5", "what": "answer", "step": "build", "note": ""}
+{"at": "2025-12-30T03:40:00Z", "type": "waiting", "repo": "shop", "key": "K-6", "reason": "The live check ended as FAILED."}
+{"at": "2025-12-30T03:50:00Z", "type": "waiting", "repo": "shop", "key": "K-2", "reason": "The CI fix is ready. Check it, then push it or say what to change."}
+{"at": "2025-12-30T04:00:00Z", "type": "intervened", "repo": "shop", "key": "K-2", "what": "answer", "step": "build", "note": ""}
+{"at": "2025-12-30T04:10:00Z", "type": "waiting", "repo": "shop", "key": "K-3", "reason": "1 of 2: Create a ticket: Tidy the logs?"}
+{"at": "2025-12-30T04:20:00Z", "type": "held", "repo": "shop", "key": "K-3", "reason": "The usage limits are holding new steps: 5h at 95%."}
+{"at": "2025-12-30T04:30:00Z", "type": "held", "repo": "shop", "key": "K-3", "reason": ""}
+{"at": "2025-12-30T04:40:00Z", "type": "held", "repo": "shop", "key": "K-4", "reason": "The usage limit cut build off, so it goes on after the reset, from 14:00."}
+{"at": "2025-12-30T04:50:00Z", "type": "intervened", "repo": "shop", "key": "K-4", "what": "pass", "step": "build", "note": ""}
+{"at": "2025-12-30T05:00:00Z", "type": "held", "repo": "shop", "key": "K-4", "reason": ""}
+{"at": "2025-12-30T05:10:00Z", "type": "unparked", "repo": "shop", "key": "K-5", "step": "build", "reason": "Agent a is waiting for an answer in its pane."}
+{"at": "2025-12-30T05:20:00Z", "type": "finished", "repo": "shop", "key": "K-1", "pr": "https://github.com/o/shop/pull/1"}
+{"at": "2025-12-30T05:30:00Z", "type": "intervened", "repo": "shop", "key": "K-1", "what": "merge", "step": "", "note": ""}
+{"at": "2025-12-30T05:40:00Z", "type": "dropped", "repo": "shop", "key": "K-6", "reason": "no longer needed"}
