@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import cost, events, tick  # noqa: E402
+from workshop import events, tick, transcripts  # noqa: E402
 from workshop.throttle import Throttle  # noqa: E402
 from workshop.tools import MergeConflict  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
@@ -327,9 +327,9 @@ class ResumeActs(Configured, Case):
         self.engine.throttle = Throttle(self.root / "xdg" / "claude-usage.json", {}, clock=lambda: self.now)
         self.folder = self.root / "transcripts"
         self.folder.mkdir()
-        self.tools.cut_off = lambda work, since: cost.cut_off(work, since)
-        self.tools.api_error = lambda work, since: cost.api_error(work, since)
-        lines = mock.patch("workshop.cost.transcripts", lambda work: self.folder)
+        self.tools.cut_off = lambda work, since: transcripts.cut_off(work, since)
+        self.tools.api_error = lambda work, since: transcripts.api_error(work, since)
+        lines = mock.patch("workshop.transcripts.transcripts", lambda work: self.folder)
         lines.start()
         self.addCleanup(lines.stop)
 

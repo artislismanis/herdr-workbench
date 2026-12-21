@@ -1038,15 +1038,16 @@ class PullRequestSource:
 
 
 BOT_CLAIM = " (bot: a claim to check)"
+REVIEW_CLAIM = "(independent review: a claim to check)"
 PERMISSIONS: dict[tuple[str, str], bool] = {}  # who can write, by repo path and login. Each command and tick is its own process, so it lasts that long
 
 
 class ReplySource(PullRequestSource):
     """Your own PR with comments to answer. Replies go out only through Engine.send_replies, on your go."""
 
-    def __init__(self, repo: Path, bots: Sequence[str] = ()) -> None:
+    def __init__(self, repo: Path, bots: Sequence[str] = (), found: str = "") -> None:
         super().__init__(repo)
-        self.bots = bots
+        self.bots, self.found = bots, found
 
     def conversation(self, key: str) -> dict[str, Any]:
         return Tools().conversation(self.details(key)["url"])
@@ -1104,6 +1105,8 @@ class ReplySource(PullRequestSource):
             parts += ["## On the PR, answered with comment null", *reviews, *comments]
         for thread in trusted["threads"]:
             parts += [f"## Thread on {thread['path']}:{thread['line'] or 'outdated'}, answered with comment {thread['answer']}", *(f"{says(n)}: {n['body']}" for n in thread["notes"])]
+        if self.found:  # never posted on the PR, so there is no thread to answer
+            parts += [f"## A finding {REVIEW_CLAIM}", self.found]
         context = [f"{_who(n)} on the PR: {n['body']}" for n in [*others["reviews"], *others["comments"]]]
         context += [f"{_who(n)} on {t['path']}:{t['line'] or 'outdated'}: {n['body']}" for t in others["threads"] for n in t["notes"]]
         return Ticket(key, pr["title"], "\n\n".join(parts), pr["url"], "\n\n".join(context))
@@ -1113,6 +1116,17 @@ class ReplySource(PullRequestSource):
             run("gh", "pr", "comment", number_of(key), "--body", text, cwd=self.repo)
         else:
             run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/pulls/{number_of(key)}/comments/{comment}/replies", "-f", f"body={text}", cwd=self.repo)
+
+
+class IndependentSource(PullRequestSource):
+    """A drafted PR read against the ticket that asked for it, and nothing the run that built it wrote."""
+
+    def __init__(self, repo: Path, ticket: Callable[[], Ticket]) -> None:
+        super().__init__(repo)
+        self.ticket = ticket
+
+    def get(self, key: str) -> Ticket:
+        return self.ticket()
 
 
 class CiSource(ReplySource):
@@ -1381,7 +1395,7 @@ class SweepSource:
 
 # Each kind a repo's `sources` can list, with the prefix its keys get unless the entry names one.
 PREFIXES = {"github": "gh", "jira": "jira", "markdown": "md", "command": "cmd"}
-RESERVED = {"pr", "reply", "ci", "conflict", "sweep", "prep"}  # runs that are no ticket start their keys with these
+RESERVED = {"pr", "reply", "ci", "conflict", "sweep", "prep", "rev"}  # runs that are no ticket start their keys with these
 
 
 def _prefix(entry: dict[str, Any]) -> str:

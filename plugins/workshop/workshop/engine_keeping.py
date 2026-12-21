@@ -72,8 +72,8 @@ class Keeping:
         self.save(run)
 
     def other_run(self, run: Run) -> bool:
-        """Whether another live run is on this one's PR, perhaps in the same checkout."""
-        return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" for r in self.store.all())
+        """Whether another live run is on this one's PR, perhaps in the same checkout. A merge offer isn't at work on it: a push ends the offer."""
+        return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" and not r.offered for r in self.store.all())
 
     def _hold_approvals(self, repo: str, key: str, pr: str) -> None:
         """Notes who approves a PR that's about to be pushed, and each one stacked above it, as GitHub may dismiss those once its base moves. A later tick compares."""

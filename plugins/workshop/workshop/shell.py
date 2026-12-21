@@ -25,11 +25,16 @@ class ToolError(RuntimeError):
 
 
 TRUST = "a folder-trust prompt"
+AUTO_MODE = "the auto-mode settings dialog"
 
 
 def on_screen(text: str) -> str:
     """What kind of prompt a screen shows, by its wording."""
     lowered = text.lower()
+    # A narrow pane splits phrases across rows, so match on the choices with the joins and spaces gone.
+    squeezed = re.sub(r"\s|\|", "", lowered)
+    if "startfresh" in squeezed or "environmentsection" in squeezed:
+        return AUTO_MODE
     if "trust" in lowered:
         return TRUST
     return "plan mode" if "plan mode" in lowered else "a prompt"

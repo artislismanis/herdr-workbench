@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop import cost, shell  # noqa: E402
+from workshop import shell, transcripts  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
@@ -185,6 +185,7 @@ class FakeTools:
         self.edited_checks, self.test_diffs = {}, {}  # by the commit compared against
         self.files_on_disk, self.files_at = {}, {}
         self.local, self.befores, self.servers, self.bases, self.start_fails = None, [], {}, {}, False
+        self.prompt_fails = ""  # the error herdr gives for a prompt it couldn't hand over
         self.blocked_start = ""  # the error herdr gives for an agent blocked as it starts
         self.busy = 0  # how many starts herdr refuses because the pane isn't a free shell yet
         self.reruns = []
@@ -510,7 +511,7 @@ class FakeTools:
     hit_limit = False  # the last turn ended on a limit notice that gives no reset
 
     def limited(self, work, since):
-        return self.hit_limit or bool(self.resets) or cost.limited(work, since)  # a test that writes a transcript reads it
+        return self.hit_limit or bool(self.resets) or transcripts.limited(work, since)  # a test that writes a transcript reads it
 
     api_failed = ("", False)  # the API error the last turn ended on, and whether its cause passes
 
@@ -605,6 +606,8 @@ class FakeTools:
         self.statuses[name] = "idle"
 
     def prompt(self, name, text):
+        if self.prompt_fails:
+            raise ToolError(self.prompt_fails)
         # A step sends a line pointing at its prompt file: keep the line and what it points at, as the agent reads both.
         pointed = re.search(r"read `([^`]+)` and follow it\.$", text, re.IGNORECASE)
         self.lines.append(text)

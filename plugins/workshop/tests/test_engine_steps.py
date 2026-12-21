@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost, lead, rules  # noqa: E402
+from workshop import lead, rules, transcripts  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -724,8 +724,8 @@ class CutOff(Case):
         if notice:
             lines.append({"type": "system", "subtype": "informational", "timestamp": at(self.now + 6), "content": f"Usage limit reached · set to continue automatically at {'1am' if weekly else '1:30am'}"})
         (folder / "s.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
-        self.tools.cut_off = lambda work, since: cost.cut_off(work, since)
-        return mock.patch("workshop.cost.transcripts", lambda work: folder)
+        self.tools.cut_off = lambda work, since: transcripts.cut_off(work, since)
+        return mock.patch("workshop.transcripts.transcripts", lambda work: folder)
 
     def test_a_cut_off_only_the_notice_shows_waits_then_prompts_once(self):
         with mock.patch.dict(os.environ, {"TZ": "UTC"}), self.transcript(True):

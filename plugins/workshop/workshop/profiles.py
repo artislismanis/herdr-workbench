@@ -10,7 +10,7 @@ from .pipeline import RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, raw,
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
 ANALYSIS = SHIPPED.parent / "profiles-analysis.toml"  # by size alone, as a report changes no code
-CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd"}
+CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "independent_review"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # a ticket never rated
 FLOOR = "profile-floor:"  # a line of a ticket's description
@@ -82,6 +82,8 @@ def check(name: str, cell: Any) -> None:
         raise PipelineError(f"{where}: rounds is a whole number, 1 or more")
     if "max_usd" in cell and (isinstance(cell["max_usd"], bool) or not isinstance(cell["max_usd"], (int, float)) or not cell["max_usd"] >= 0):
         raise PipelineError(f"{where}: max_usd is a number, 0 or more")
+    if "independent_review" in cell and not isinstance(cell["independent_review"], bool):
+        raise PipelineError(f"{where}: independent_review is true or false")
     if "drop" in cell and not (isinstance(cell["drop"], list) and all(isinstance(i, str) for i in cell["drop"])):
         raise PipelineError(f"{where}: drop is a list of step ids")
     if "insert" in cell and not (isinstance(cell["insert"], dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in cell["insert"].items())):

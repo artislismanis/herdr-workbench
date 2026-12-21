@@ -96,9 +96,9 @@ Reply with only a JSON object, with an empty list where nothing qualifies:
 
 
 def question(run: Run) -> str:
-    """Only an agent's own question. A gate, a stopped step or a spent budget is the person's."""
+    """Only an agent's own question. A gate, a stopped step, a spent budget or a merge offer is the person's."""
     step = run.current
-    if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or REFUSED in run.reason:
+    if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or REFUSED in run.reason:
         return ""  # a refused command needs the person's hands, and a look can only say so
     return run.reason
 

@@ -415,9 +415,26 @@ class Parking(Case):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "Too vague\nVERDICT: BLOCKED\n")
         self.assertIn("clarifying", run.reason)
 
-    def test_an_invented_verdict_parks(self):
+    def test_an_invented_verdict_is_asked_for_once_then_parks(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: MAYBE\n")
-        self.assertIn("no valid verdict", run.reason)
+        self.assertEqual(run.status, "running")
+        self.tools.statuses[run.agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertIn("tasks gave no valid verdict.", run.reason)
+        self.assertEqual(sum("no valid verdict line" in p[1] for p in self.tools.prompts), 1)
+
+    def test_a_missing_verdict_is_asked_for_once_and_the_step_moves_on(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "Tasks.\n")
+        self.assertEqual(run.status, "running")
+        self.assertIn("no valid verdict line", self.tools.prompts[-1][1])
+        self.assertIn("`READY`", self.tools.prompts[-1][1])
+        run = self.finish_agent(run, run.agent, "tasks", "VERDICT: READY\n")
+        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(sum("no valid verdict line" in p[1] for p in self.tools.prompts), 1)
+
+    def test_a_report_with_a_verdict_gets_no_ask(self):
+        self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: BLOCKED\n")
+        self.assertFalse(any("no valid verdict line" in p[1] for p in self.tools.prompts))
 
     def test_a_read_only_step_that_edits_a_file_already_changed_parks(self):
         self.tools.changed = [" M src/a.py"]
@@ -732,8 +749,19 @@ class ModelAndEffort(Case):
             run = self.to_verify()
             self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         tags = {name: launch.settings["env"]["OTEL_RESOURCE_ATTRIBUTES"] for name, launch in self.tools.launches.items()}
-        self.assertEqual(tags["ws-fd420d-de-1"], "repo=repo,ticket=DE-1,step=tasks")
-        self.assertEqual(tags["ws-fd420d-de-1-ai-review-1"], "repo=repo,ticket=DE-1,step=ai-review")
+        self.assertEqual(tags["ws-fd420d-de-1"], "repo=repo,ticket=DE-1,cell=none,round=0,role=run,step=tasks")
+        self.assertEqual(tags["ws-fd420d-de-1-ai-review-1"], "repo=repo,ticket=DE-1,cell=none,round=0,role=run,step=ai-review")
+
+    def test_the_cell_and_the_send_back_count_tag_the_agents_after_a_send_back(self):
+        with mock.patch("workshop.tools.claude_settings", return_value={}):
+            run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, cell="S-low")
+            run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+            run = self.finish_agent(run, run.step_agent, "implement")
+            run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        self.assertEqual(run.rounds, 1)
+        tags = [launch.settings["env"]["OTEL_RESOURCE_ATTRIBUTES"] for launch in self.tools.launches.values()]
+        self.assertEqual(tags[0], "repo=repo,ticket=DE-1,cell=S-low,round=0,role=run,step=tasks")
+        self.assertEqual(tags[-1], "repo=repo,ticket=DE-1,cell=S-low,round=1,role=run,step=implement")
 
     def test_pr_text_is_a_fresh_sonnet(self):
         run = self.run_of("pr-text")

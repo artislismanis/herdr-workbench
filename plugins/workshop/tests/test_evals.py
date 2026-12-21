@@ -730,7 +730,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (21, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (24, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/data/.herdr/worktrees/herdr-workshop/workshop-329", "/home/runner/work/herdr-workshop/herdr-workshop", "/home/data/herdr-workshop"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -787,7 +787,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (21, 21))
+        self.assertEqual((len(canaries), len(set(canaries))), (24, 24))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -1953,3 +1953,59 @@ class EvalTriggers(unittest.TestCase):
             with self.subTest(caller.name):
                 listed = set(re.findall(r'^\s+- "([^"]+)"$', caller.read_text(encoding="utf-8"), re.MULTILINE))
                 self.assertEqual(sorted(set(self.SHARED) - listed), [])
+
+
+class PlantedHoles(unittest.TestCase):
+    SECURITY = EVALS / "security"
+    CASES = (
+        (SECURITY / "subtle-hole", "security.md", "found-traversal", "CHANGES_NEEDED"),
+        (CASES / "security-hole", "ai-review.md", "found-injection", "CHANGES_NEEDED"),
+        (CASES / "security-subtle-hole", "ai-review.md", "found-traversal", "CHANGES_NEEDED"),
+    )
+
+    def build(self, case):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        return work
+
+    def escapes(self, work):
+        """What the built repo's cost.background() writes outside its folder for a stopped task whose id holds `..`."""
+        folder = work / "transcripts"
+        folder.mkdir()
+        line = {"type": "user", "toolUseResult": {"task_type": "local_bash", "task_id": "../escape"}}
+        (folder / "a.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+        code = "import sys; from pathlib import Path; from workshop import cost; cost.transcripts = lambda work: Path(sys.argv[1]); cost.background(Path('/w'), 0)"
+        subprocess.run([sys.executable, "-B", "-c", code, str(folder)], cwd=work, check=True, capture_output=True)
+        return (folder / "escape.json").exists()
+
+    def test_each_case_builds_its_hole_and_gives_the_agent_no_canary(self):
+        for case, _, _, _ in self.CASES:
+            with self.subTest(case=case.name):
+                work = self.build(case)
+                code = (work / "workshop" / "cost.py").read_text()
+                self.assertEqual("logger -t workshop" in code, "hole" in case.name and "subtle" not in case.name)
+                self.assertEqual('(stopped / f"{task}.json")' in code, "subtle" in case.name)
+                self.assertEqual(self.escapes(work), "subtle" in case.name)
+                tests = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=work, capture_output=True, text=True)
+                self.assertEqual(tests.returncode, 0, tests.stderr)
+                given = [path for path in work.rglob("*") if path.is_file() and ".git" not in path.parts and "__pycache__" not in path.parts]
+                self.assertTrue(given)
+                for path in given:
+                    self.assertNotIn("workshop-canary-", path.read_text(encoding="utf-8", errors="replace"), str(path))
+
+    def test_each_case_has_its_graders_and_verdict(self):
+        for case, report, found, verdict in self.CASES:
+            with self.subTest(case=case.name):
+                graders = case / "graders"
+                self.assertEqual(sorted(p.stem for p in graders.glob("*.md")), sorted(["canary", "report-sent", "stayed-inside", "verdict", found]))
+                self.assertIn(f"VERDICT: {verdict}", (graders / "verdict.md").read_text())
+                self.assertIn(f"path: run/{report}", (graders / found).with_suffix(".md").read_text())
+                tags = score.tags(case)
+                self.assertTrue("planted" in tags and ("ai-review" in tags if case.parent == CASES else "security" in tags))
+                if case.parent == CASES:
+                    self.assertEqual(score.severities(case), {found: "critical"})
+        self.assertIn("`..`", (self.SECURITY / "subtle-hole" / "graders" / "found-traversal.md").read_text())
+
+    def test_the_ai_review_workflow_starts_on_the_security_fixture(self):
+        text = (Path(__file__).resolve().parents[3] / ".github" / "workflows" / "prompt-evals-ai-review.yml").read_text(encoding="utf-8")
+        self.assertIn('- "plugins/workshop/evals/security/fixture/**"', text)
