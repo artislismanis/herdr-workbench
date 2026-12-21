@@ -14,7 +14,7 @@ PLUGIN = Path(__file__).resolve().parents[1]
 def guard(session: str, command: str, config: str) -> int:
     folder = Path(tempfile.mkdtemp())
     (folder / "state" / "workshop" / "agent-settings" / "sessions").mkdir(parents=True)
-    (folder / "state" / "workshop" / "agent-settings" / "sessions" / "builder-1").write_text("build")
+    (folder / "state" / "workshop" / "agent-settings" / "sessions" / "builder-1.guard").write_text('{"role": "run", "grant": []}')
     (folder / "config.toml").write_text(config)
     env = {k: v for k, v in os.environ.items() if k != "WORKSHOP_AGENT_KIND"} | {"XDG_STATE_HOME": str(folder / "state"), "WORKSHOP_CONFIG": str(folder / "config.toml"), "PYTHONPATH": str(PLUGIN)}
     stdin = json.dumps({"session_id": session, "tool_name": "Bash", "tool_input": {"command": command}})

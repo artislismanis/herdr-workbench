@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_read_token import BUILD, BUILDS, READ, READS, repo, started  # noqa: E402
 from workshop import session_token  # noqa: E402
 from workshop.doctor import token_gap  # noqa: E402
-from workshop.tools import GUARD_HOOK, KIND_VAR, SESSION_HOOK, Tools, with_session_hook  # noqa: E402
+from workshop import livecheck
+from workshop.tools import GRANT_VAR, GUARD_HOOK, KIND_VAR, ROLE_VAR, SESSION_HOOK, Launch, Tools, with_session_hook  # noqa: E402
 
 
 def hook(root, build, read, session, environ):
@@ -28,8 +29,8 @@ class Resume(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
 
-    def start(self, build, read, session, kind):
-        hook(self.root, build, read, session, {KIND_VAR: kind})
+    def start(self, build, read, session, kind, role="run", grant=""):
+        hook(self.root, build, read, session, {KIND_VAR: kind, **({ROLE_VAR: role, GRANT_VAR: grant} if role else {})})
 
     def resume(self, build, read, session):
         return hook(self.root, build, read, session, {})
@@ -60,13 +61,35 @@ class Resume(unittest.TestCase):
             self.assertEqual(self.guard("builder-1", command), "", command)
         self.assertEqual(self.guard("builder-1", "workshop approve r/5", tool="Read"), "")
 
+    def test_a_resumed_run_agent_with_no_read_only_key_is_refused_too(self):
+        self.start(BUILD, READ, "builder-1", "")
+        self.assertTrue(self.guard("builder-1", "workshop approve r/5"))
+
+    def test_a_resumed_run_agent_can_run_what_its_step_grants_and_no_more(self):
+        self.start(BUILD, READ, "check-1", "build", grant="start")
+        self.assertEqual(self.guard("check-1", "workshop start r 5"), "")
+        self.assertTrue(self.guard("check-1", "workshop approve r/5"))
+
+    def test_the_live_check_step_grants_start_by_flag_and_in_the_record(self):
+        from workshop.engine_base import LIVE_CHECK_STEP
+        from workshop.tools import launch_profile
+        grant = launch_profile(LIVE_CHECK_STEP, Path("/w"), skills=False).grant
+        self.assertEqual(grant, ("start",))
+        self.assertEqual(Tools(BUILD).flag_env(False, grant)[GRANT_VAR], "start")
+        self.start(BUILD, READ, "check-1", "build", grant=",".join(grant))
+        self.assertEqual(self.guard("check-1", "workshop start r 5"), "")
+
+    def test_a_recorded_talk_passes(self):
+        self.start(BUILD, READ, "talk-1", "", role="talk")
+        self.assertEqual(self.guard("talk-1", "workshop retry r/5"), "")
+
     def test_a_talk_or_your_own_session_has_no_record_and_passes(self):
         self.assertEqual(self.guard("yours", "workshop approve r/5"), "")
         self.assertEqual(self.guard("../escape", "workshop approve r/5"), "")
 
     def test_an_agent_started_by_flag_is_left_to_its_flags(self):
         self.start(BUILD, READ, "builder-1", "build")
-        self.assertEqual(self.guard("builder-1", "workshop approve r/5", {KIND_VAR: "build"}), "")
+        self.assertEqual(self.guard("builder-1", "workshop approve r/5", {ROLE_VAR: "run"}), "")
 
     def test_the_guard_exits_2_on_a_refusal_and_on_a_broken_event(self):
         self.start(BUILD, READ, "builder-1", "build")
@@ -86,6 +109,29 @@ class Resume(unittest.TestCase):
         self.assertEqual(self.resume(BUILD, READ, "yours"), "")
         self.assertEqual(self.resume(BUILD, READ, "../escape"), "")
 
+    def test_a_resumed_live_check_agent_gets_its_own_config_and_state_back(self):
+        own = {"WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml"}
+        self.assertEqual(hook(self.root, "", "", "check-1", own), "")
+        resumed = self.resume("", "", "check-1")
+        self.assertEqual(resumed, "export WORKSHOP_CONFIG=/s/c/config.toml XDG_STATE_HOME=/s/c/state WORKSHOP_OUTER_CONFIG=/real/config.toml\n")
+        self.assertEqual(self.resume("", "", "builder-1"), "")
+
+    def test_a_resumed_check_agent_finds_the_record_under_the_outer_state(self):
+        outer = Path(tempfile.mkdtemp())
+        own = {"WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml", "WORKSHOP_OUTER_STATE_ROOT": str(outer)}
+        hook(self.root, "", "", "check-3", own)  # the first start runs with the check state as its root
+        self.assertEqual(list(self.root.iterdir()), [])
+        resumed = hook(outer, "", "", "check-3", {})  # a resume has only the outer state
+        for want in ("WORKSHOP_CONFIG=/s/c/config.toml", "WORKSHOP_OUTER_CONFIG=/real/config.toml", f"WORKSHOP_OUTER_STATE_ROOT={outer}"):
+            self.assertIn(want, resumed)
+
+    def test_a_check_with_a_read_token_gets_both_back(self):
+        own = {KIND_VAR: "build", "WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml"}
+        hook(self.root, BUILD, READ, "check-2", own)
+        resumed = self.resume(BUILD, READ, "check-2")
+        self.assertIn(f"GH_TOKEN={BUILD}", resumed)
+        self.assertIn("WORKSHOP_CONFIG=/s/c/config.toml", resumed)
+
     def test_a_builder_with_no_token_of_its_own_gets_nothing_added(self):
         self.start("", READ, "builder-1", "build")
         self.start("", READ, "lead-1", "read")
@@ -94,7 +140,7 @@ class Resume(unittest.TestCase):
 
     def test_the_record_holds_the_kind_and_no_token(self):
         self.start(BUILD, READ, "builder-1", "build")
-        found = list((self.root / "agent-settings" / "sessions").iterdir())
+        found = [p for p in (self.root / "agent-settings" / "sessions").iterdir() if p.suffix != ".guard"]
         self.assertEqual([p.read_text() for p in found], ["build"])
         self.assertEqual(found[0].stat().st_mode & 0o777, 0o600)
 
@@ -104,12 +150,19 @@ class Resume(unittest.TestCase):
 
 
 class Settings(unittest.TestCase):
+    def test_a_check_agent_gets_the_hook_even_with_no_read_only_key(self):
+        launch = Launch([], {"env": livecheck.env_of(Path("/s/c"))})
+        with mock.patch("workshop.tools.keep_on_resume", return_value="") as kept:
+            Tools(BUILD).keep_settings(Path("/w"), launch=launch)
+            Tools(BUILD).keep_settings(Path("/w"))
+        self.assertEqual([c.args[-1] for c in kept.call_args_list], [True, True])
+
     def test_with_only_the_agent_key_nothing_changes(self):
         _, flag, local = started(Tools(BUILD), repo(), False)
         self.assertEqual((flag, local), (BUILDS, BUILDS))
         work = repo()
         started(Tools(BUILD), work, False)
-        self.assertNotIn("hooks", json.loads((work / ".claude" / "settings.local.json").read_text()))
+        self.assertEqual(json.loads((work / ".claude" / "settings.local.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"], GUARD_HOOK)
 
     def test_with_only_the_read_key_the_file_keeps_what_it_held_and_the_hook_is_in(self):
         work = repo()

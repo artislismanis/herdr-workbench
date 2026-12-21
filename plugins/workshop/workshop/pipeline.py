@@ -27,6 +27,7 @@ ACTING = {
     # Named by the words that act, as no glob tells a redirect from them.
     **dict.fromkeys(("decisions", "digest"), (" go*", " no*")),
     "reconcile": (" apply*", " skip*"),
+    "follow-ups": (" file*", " skip*"),
     "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
 }

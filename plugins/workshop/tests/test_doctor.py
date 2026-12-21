@@ -467,7 +467,7 @@ class AgentSettings(unittest.TestCase):
             Tools().talk("p1", Path(files), "hello")
             argv = shlex.split(called.call_args.args[-1])
             self.assertEqual(argv[:2], ["claude", "hello"])
-            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings(acting=False))
+            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings(acting=False) | {"env": {"WORKSHOP_AGENT_ROLE": "talk"}})
 
     def one_call(self, tools):
         done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
@@ -732,6 +732,8 @@ class Prompts(unittest.TestCase):
 
 TOKEN = "agent-token-for-tests"
 BOTH = {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}
+RUN = {"WORKSHOP_AGENT_ROLE": "run", "WORKSHOP_AGENT_GRANT": ""}
+TALK = {"WORKSHOP_AGENT_ROLE": "talk"}
 
 
 def mode(path):
@@ -758,7 +760,7 @@ class AgentToken(unittest.TestCase):
         work, flag = self.repo(), flag_file()
         before = json.dumps({"env": {"MINE": "1", "GH_TOKEN": "yours"}})
         given_, kept = self.start(Tools(TOKEN), work, flag, before=before)
-        self.assertEqual(given_["env"], BOTH)
+        self.assertEqual(given_["env"], BOTH | RUN)
         self.assertEqual(kept["env"], {"MINE": "1", **BOTH})
         # The file a later step rewrites, from the same start.
         with mock.patch("workshop.tools.permission_mode", return_value="auto"):
@@ -768,7 +770,7 @@ class AgentToken(unittest.TestCase):
     def test_without_one_no_settings_name_it(self):
         work, flag = self.repo(), flag_file()
         given_, kept = self.start(Tools(), work, flag, before=json.dumps({"env": {"MINE": "1"}}))
-        self.assertNotIn("env", given_)
+        self.assertEqual(given_["env"], RUN)
         self.assertEqual(kept["env"], {"MINE": "1"})
 
     def test_only_you_can_read_the_files_that_hold_it_even_ones_already_there(self):
@@ -828,7 +830,7 @@ class AgentToken(unittest.TestCase):
             Tools(TOKEN).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
             path = Path(shlex.split(typed)[shlex.split(typed).index("--settings") + 1])
-            self.assertEqual((json.loads(path.read_text())["env"], mode(path)), (BOTH, 0o600))
+            self.assertEqual((json.loads(path.read_text())["env"], mode(path)), (BOTH | TALK, 0o600))
         self.assertNotIn(TOKEN, typed)
 
     def test_a_single_call_gets_it_in_its_environment_and_never_on_the_command_line(self):

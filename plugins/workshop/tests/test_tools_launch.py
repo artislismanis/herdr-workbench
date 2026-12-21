@@ -143,6 +143,8 @@ class Started(unittest.TestCase):
         self.assertTrue(any(a.startswith("--tools=") for a in argv))
         self.assertIn("--disable-slash-commands", argv)
         self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual(flag["env"]["WORKSHOP_AGENT_ROLE"], "run")  # in the flags only, so a resume lacks it
+        flag["env"].pop("WORKSHOP_AGENT_ROLE"), flag["env"].pop("WORKSHOP_AGENT_GRANT")
         for settings in (flag, local):
             self.assertEqual(settings["autoMemoryEnabled"], False)
             self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", **token_env("tok")})

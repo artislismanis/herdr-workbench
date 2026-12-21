@@ -37,7 +37,7 @@ def started(tools, work, read_only, before=None):
 
     with mock.patch("workshop.tools.run", side_effect=run), mock.patch("workshop.tools.permission_mode", return_value="auto"):
         tools.start_agent("a", "p1", Path("/runs/x"), work=work, flag=flag, read_only=read_only, before=before)
-    return flag, json.loads(flag.read_text()).get("env"), json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
+    return flag, {k: v for k, v in json.loads(flag.read_text()).get("env", {}).items() if k not in ("WORKSHOP_AGENT_ROLE", "WORKSHOP_AGENT_GRANT")} or None, json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
 
 
 class Config(unittest.TestCase):
@@ -97,7 +97,7 @@ class Who(unittest.TestCase):
         with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
             Tools(BUILD, READ).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
-            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS)  # no kind, so the hook writes no record and a resumed talk keeps the acting commands
+            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS | {"WORKSHOP_AGENT_ROLE": "talk"})  # a talk records its role, and the guard passes it
         self.assertNotIn(READ, typed)
         reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):

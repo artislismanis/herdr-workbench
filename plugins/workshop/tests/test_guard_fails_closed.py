@@ -14,7 +14,7 @@ PLUGIN = Path(__file__).resolve().parents[1]
 def guard(stdin: str, config: str) -> int:
     folder = Path(tempfile.mkdtemp())
     (folder / "state" / "workshop" / "agent-settings" / "sessions").mkdir(parents=True)
-    (folder / "state" / "workshop" / "agent-settings" / "sessions" / "builder-1").write_text("build")
+    (folder / "state" / "workshop" / "agent-settings" / "sessions" / "builder-1.guard").write_text('{"role": "run", "grant": []}')
     (folder / "config.toml").write_text(config)
     env = {k: v for k, v in os.environ.items() if k != "WORKSHOP_AGENT_KIND"} | {"XDG_STATE_HOME": str(folder / "state"), "WORKSHOP_CONFIG": str(folder / "config.toml"), "PYTHONPATH": str(PLUGIN)}
     return subprocess.run(["python3", "-m", "workshop", "acting-guard"], input=stdin, env=env, cwd=PLUGIN, capture_output=True, text=True).returncode

@@ -7,37 +7,51 @@ import shlex
 import sys
 from pathlib import Path
 
+from .livecheck import OUTER_CONFIG, OUTER_STATE, OWN
 from .shell import write_private
-from .tools import KIND_VAR, TOKEN_KEYS, refuses_acting
+from .tools import GRANT_VAR, KIND_VAR, ROLE_VAR, TOKEN_KEYS, refuses_acting
 
 
 def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:
-    """An agent started by flag says its kind in the environment, and the hook records it by session id. A resume has no flags, so the hook finds the record and gives the token of that kind. A session with no record, such as yours, is left as it is."""
+    """An agent started by flag says its role, grant and kind in the environment, and the hook records them by session id. A resume has no flags, so the hook finds the record and gives the token of that kind. A session with no record, such as yours, is left as it is."""
     session = str(json.loads(stdin or "{}").get("session_id", ""))
     if not re.fullmatch(r"[\w-]+", session):
         return
-    record = root / "agent-settings" / "sessions" / session
-    if (kind := environ.get(KIND_VAR, "")) in ("read", "build"):
+    record = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / session
+    if role := environ.get(ROLE_VAR):
+        record.parent.mkdir(parents=True, exist_ok=True)
+        write_private(record.with_name(f"{session}.guard"), json.dumps({"role": role, "grant": [c for c in environ.get(GRANT_VAR, "").split(",") if c]}))
+    own = {key: environ[key] for key in OWN if key in environ} if OUTER_CONFIG in environ else {}
+    if (kind := environ.get(KIND_VAR, "")) in ("read", "build") or own:
         record.parent.mkdir(parents=True, exist_ok=True)
         write_private(record, kind)
+        if own:
+            write_private(record.with_name(f"{session}.env"), json.dumps(own))
         return
     if not record.is_file() or not (target := environ.get("CLAUDE_ENV_FILE")):
         return
-    if not (token := read if record.read_text(encoding="utf-8").strip() == "read" else build):
-        return  # a builder with no token of its own holds what the local settings give it, as it did before
-    line = f"export {' '.join(f'{key}={shlex.quote(token)}' for key in TOKEN_KEYS)}"
-    with open(target, "a", encoding="utf-8") as out:
-        out.write(line + "\n")
+    lines = []
+    if (kind := record.read_text(encoding="utf-8").strip()) and (token := read if kind == "read" else build):  # a builder with no token of its own holds what the local settings give it, as it did before
+        lines.append(f"export {' '.join(f'{key}={shlex.quote(token)}' for key in TOKEN_KEYS)}")
+    if (extra := record.with_name(f"{session}.env")).is_file():
+        lines.append(f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}")
+    if lines:
+        with open(target, "a", encoding="utf-8") as out:
+            out.write("\n".join(lines) + "\n")
 
 
 def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
-    """The PreToolUse hook. A resumed run agent has lost its launch flags, and with them the acting rules. A session with a record and no kind in its environment is one, so it is refused the acting commands. Returns the refusal, or nothing."""
+    """The PreToolUse hook. A resumed run agent has lost its launch flags, and with them the acting rules. A session recorded as a run agent, with no role in its environment, is one, so it is refused the acting commands its step's grant leaves. A talk, or a session with no record, passes. Returns the refusal, or nothing."""
     event = json.loads(stdin or "{}")
     session = str(event.get("session_id", ""))
     command = (event.get("tool_input") or {}).get("command", "")
-    if event.get("tool_name") != "Bash" or not isinstance(command, str) or environ.get(KIND_VAR) or not re.fullmatch(r"[\w-]+", session):
+    if event.get("tool_name") != "Bash" or not isinstance(command, str) or environ.get(ROLE_VAR) or not re.fullmatch(r"[\w-]+", session):
         return ""
-    if (root / "agent-settings" / "sessions" / session).is_file() and refuses_acting(command):
+    guard = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / f"{session}.guard"
+    if not guard.is_file():
+        return ""
+    record = json.loads(guard.read_text(encoding="utf-8"))
+    if record.get("role") == "run" and refuses_acting(command, record.get("grant") or ()):
         return "Refused: a run agent doesn't run workshop commands that act for the person, or herdr commands that type into a pane."
     return ""
 

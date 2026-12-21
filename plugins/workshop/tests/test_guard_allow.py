@@ -15,7 +15,7 @@ class Allow(unittest.TestCase):
     def test_an_allowed_command_runs_for_a_resumed_run_agent(self):
         folder = Path(tempfile.mkdtemp())
         (folder / "state" / "workshop" / "agent-settings" / "sessions").mkdir(parents=True)
-        (folder / "state" / "workshop" / "agent-settings" / "sessions" / "builder-1").write_text("build")
+        (folder / "state" / "workshop" / "agent-settings" / "sessions" / "builder-1.guard").write_text('{"role": "run", "grant": []}')
         (folder / "config.toml").write_text('[agents]\nallow = ["workshop retry"]\n')
         env = {k: v for k, v in os.environ.items() if k != "WORKSHOP_AGENT_KIND"} | {"XDG_STATE_HOME": str(folder / "state"), "WORKSHOP_CONFIG": str(folder / "config.toml"), "PYTHONPATH": str(PLUGIN)}
 
