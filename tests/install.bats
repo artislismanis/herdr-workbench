@@ -7,6 +7,7 @@ setup() {
   stub_systemctl
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME"
+  stub_version gh "gh version 2.48.0 (2024-04-24)"
   CONFIG="$HOME/.config/worktrunk/config.toml"
 }
 
