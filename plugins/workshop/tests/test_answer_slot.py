@@ -7,8 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.launch import bad_liveness, running  # noqa: E402
 from workshop.boardview import doing  # noqa: E402
-from workshop.tick import resume_answers  # noqa: E402
-from fakes import Case  # noqa: E402
+from workshop.tick import resume_answers, set_room, tick  # noqa: E402
+from fakes import Case, to_draft  # noqa: E402
 
 
 class AnswerWaitsForASlot(Case):
@@ -61,6 +61,49 @@ class AnswerWaitsForASlot(Case):
         self.full = False
         resume_answers(self.engine)
         self.assertEqual(self.engine.store.load(run.repo, run.key).queued_at, 0.0)
+
+
+class AnswerWiring(Case):
+    def asked(self, key="DE-1"):
+        run = self.engine.start("repo", key, self.root, "main", to_draft(), self.source)
+        (self.engine.store.root / "runs" / f"repo--{key}").mkdir(exist_ok=True)
+        (self.engine.store.root / "runs" / f"repo--{key}" / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[run.step_agent or run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def test_max_active_decides_whether_an_answer_waits(self):
+        set_room(self.engine, {"max_active": 0})
+        run = self.engine.answer(self.asked(), "Use v2")
+        self.assertTrue(run.queued_at)
+        set_room(self.engine, {"max_active": 1})
+        self.assertFalse(self.engine.full())
+
+    def test_a_tick_with_max_active_0_leaves_the_answer_waiting(self):
+        set_room(self.engine, {"max_active": 0})
+        run = self.engine.answer(self.asked(), "Use v2")
+        tick(self.engine, {"max_active": 0, "repos": {}})
+        self.assertTrue(self.engine.store.load(run.repo, run.key).queued_at)
+
+    def test_a_tick_with_a_slot_resumes_the_answer(self):
+        set_room(self.engine, {"max_active": 0})
+        run = self.engine.answer(self.asked(), "Use v2")
+        tick(self.engine, {"max_active": 1, "repos": {}})
+        self.assertEqual(self.engine.store.load(run.repo, run.key).queued_at, 0.0)
+
+    def test_the_oldest_answer_resumes_first(self):
+        set_room(self.engine, {"max_active": 0})
+        first, second = self.asked("DE-1"), self.asked("DE-2")
+        self.now += 1
+        self.engine.answer(second, "two")
+        self.now += 1
+        self.engine.answer(first, "one")
+        before = len(self.tools.prompts)
+        self.engine.full = lambda: len(self.tools.prompts) > before
+        resume_answers(self.engine)
+        sent = self.tools.prompts[before:]
+        self.assertEqual(len(sent), 1)
+        self.assertIn("A person answered:\n\ntwo", sent[0][1])
+        self.assertTrue(self.engine.store.load(first.repo, first.key).queued_at)
 
 
 class StallMark(Case):

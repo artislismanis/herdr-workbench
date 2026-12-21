@@ -551,7 +551,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
-        run.status, run.reason, run.deadline_from = "parked", reason, 0.0
+        run.status, run.reason, run.deadline_from, run.stalled = "parked", reason, 0.0, False
         self.store.event(run, "parked", reason=reason, yours=yours)
         self._tell(run, f"Workshop stopped: {reason}")
         self._block(run)
