@@ -10,7 +10,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, delivers, holding, listed, listed_prs, refused_note, waits_for
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, closing, commit_rules, delivers, holding, listed, listed_prs, refused_note, waits_for
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards, prose_skill
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -921,12 +921,13 @@ class Steps:
             run.files_at = run.files_at or (self.clock() if run.files_due else 0.0)  # a run with a talk list had it from its start
 
     def _held_for_files(self, run: Run) -> bool:
-        """A run with no talk learns its files at tasks, so it waits there for an earlier run that plans to change one. It goes on by itself once that one lets go."""
-        if not run.files_due:
+        """A run with no talk learns its files at tasks, so it waits there for a run that is building one, or planned to first. It goes on by itself once that one lets go."""
+        if not awaits_files(run):
             return False
-        under = {run.key, *(layer.key for layer in self.store.stacked_on(run))}
         until = self.overlap_waits_for(run)
-        if reason := waits_for(self.store, holding(self.store, run.repo, until), run.files_planned, until, under, run.files_at):
+        others = holding(self.store, run.repo, until)
+        stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
+        if reason := waits_for(self.store, others, run.files_planned, until, stack, run.files_at):
             if reason != run.reason:
                 self.store.event(run, "files_held", reason=reason)
             run.reason, run.wake_at = reason, self.clock() + HELD_CHECK

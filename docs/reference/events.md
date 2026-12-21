@@ -237,7 +237,7 @@ A stopped run was ended without finishing. Since 2026-10-31.
 
 ## `files_held`
 
-A run with no talk ended tasks sharing a file with an earlier run, so it waits until that PR merges or opens. It goes on by itself. Since 2026-12-21.
+A run with no talk ended tasks sharing a file with a run that is building it or listed it first, so it waits until that PR merges or opens. It goes on by itself. Since 2026-12-21.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

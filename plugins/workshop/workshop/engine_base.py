@@ -255,8 +255,9 @@ def blocked_by(parts: list[tuple[str, str, bool]], n: int) -> int:
 
 
 def listed(words: list[str]) -> list[str]:
-    """The files and folders on an `OWNS:` or `FILES:` line, split by spaces or commas. Raises ValueError where the line can't be used."""
-    paths = [path for word in " ".join(words).replace(",", " ").split() if (path := word.strip("`").removeprefix("./"))]
+    """The files and folders on an `OWNS:` or `FILES:` line, split by spaces or commas. A remark in brackets, such as `(high confidence)`, is no path. Raises ValueError where the line can't be used."""
+    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " ", " ".join(words).replace(",", " "))
+    paths = [path for word in text.split() if (path := word.strip("`").removeprefix("./"))]
     if not paths:
         raise ValueError("names no path")
     if any(mark in path for path in paths for mark in "*?["):
@@ -303,10 +304,15 @@ def holding(store: Store, repo: str, until: str) -> list[Run]:
     return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr))]
 
 
+def awaits_files(run: Run) -> bool:
+    """Whether a run still has its check of shared files to pass. One back at tasks plans again first."""
+    return run.files_due and run.step > run.index_of("tasks")
+
+
 def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
-    """Why a delivery with these files waits: one of `runs`, not in `skip`, that got its list before `before` and shares a path. Nothing where none does."""
+    """Why a delivery with these files waits: one of `runs`, not in `skip`, that shares a path and is past its own wait or got its list before `before`. Nothing where none does."""
     for run in runs:
-        if run.key not in skip and (run.files_at or run.begun) < before and (both := shared(ours, workstreams.talked(store, run.repo, run.key) or run.files_planned)):
+        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, workstreams.talked(store, run.repo, run.key) or run.files_planned)):
             return f"Waits for {run.key}, which plans to change `{both}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
     return ""
 

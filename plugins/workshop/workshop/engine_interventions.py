@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, drop_merge
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _review_files, _sorts_findings, awaits_files, drop_merge
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -84,13 +84,13 @@ class Interventions:
 
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
-        timed = word != "retry" and run.status == "running" and (run.wake_at > self.clock() or run.files_due and bool(run.wake_at))  # a step waiting to try again, or on shared files, which a person can call off
+        timed = word != "retry" and run.status == "running" and (run.wake_at > self.clock() or awaits_files(run) and bool(run.wake_at))  # a step waiting to try again, or on shared files, which a person can call off
         if run.status not in ("parked", "waiting") and not timed and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
-        if word == "pass" and kind not in ("agent", "command", "proof") and not self._watching_stopped(run):
+        if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and awaits_files(run)) and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
     def _lose_go(self, run: Run, why: str) -> None:
@@ -205,7 +205,7 @@ class Interventions:
         step = run.current
         assert step is not None  # _check made sure of it
         self._intervened(run, "pass", said=note or "pass")
-        if run.files_due and run.wake_at:  # the pass ends the wait on shared files, not the step after it
+        if awaits_files(run) and run.wake_at:  # the pass ends the wait on shared files, not the step after it
             run.files_due, run.reason, run.wake_at = False, "", 0.0
             return self.advance(run)
         if run.over_budget:
