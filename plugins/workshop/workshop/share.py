@@ -17,7 +17,7 @@ from .findings import OUTCOMES
 from .learn import STOPPED
 from .pipeline import RISKS, SHIPPED, SIZES, blocks
 from .shell import ToolError, run
-from .stats import _by, _causes, _count, _drafted, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
+from .stats import _by, _causes, _count, _drafted, _staged, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
 from .usage import spent_at
 
 SPREAD = ("n", "median", "p90", "max")  # a figure's sample size, median, nearest-rank 90th percentile and largest
@@ -51,6 +51,7 @@ STOP_KINDS = {kind for kind, _ in STOPPED} | {"other"}
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 WEEK = re.compile(r"\d{4}-W\d{2}")
 KINDS = {"blocking", "note", "needs you", "pre-existing"}
+STYLES = ("drafted", "talked", "staged")  # how a ticket was prepared, in the order its rows come at each size
 STEPS |= {step for path in SHIPPED.glob("*.toml") for step in tomllib.loads(path.read_text(encoding="utf-8"))["steps"]}
 
 
@@ -167,7 +168,7 @@ def _splits(events: list[dict[str, Any]], inside: list[dict[str, Any]], by_ticke
 
 def _prepare(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
     """What preparing cost and how long it took, from `sized` to the last `signed_off`, with drafting apart from talking at each size."""
-    drafted = _drafted(events)
+    style = dict.fromkeys(_drafted(events), "drafted") | dict.fromkeys(_staged(events), "staged")
     sized: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     signed: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     prep: dict[tuple[str, str], float] = {}  # only for tickets with a priced preparing round
@@ -180,14 +181,14 @@ def _prepare(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
             if e["usd"] is not None:
                 prep[ticket] = prep.get(ticket, 0) + e["usd"]
-    found: dict[tuple[str, bool], tuple[list[float], list[float]]] = {(size, style): ([], []) for size in SIZES for style in (True, False)}
+    found: dict[tuple[str, str], tuple[list[float], list[float]]] = {(size, kind): ([], []) for size in SIZES for kind in STYLES}
     for ticket, chosen in sized.items():
         if ticket in signed and chosen[-1]["size"] in SIZES and signed[ticket][-1]["at"][:10] >= since:  # the last size chosen, and the whole of the time to sign off
-            costs, minutes = found[chosen[-1]["size"], ticket in drafted]
+            costs, minutes = found[chosen[-1]["size"], style.get(ticket, "talked")]
             if ticket in prep:
                 costs.append(prep[ticket])
             minutes.append((spent_at(signed[ticket][-1]) - spent_at(chosen[0])) / 60)
-    return [{"size": size, "style": "drafted" if style else "talked", "cost_usd": spread(found[size, style][0]), "minutes": spread(found[size, style][1])} for size in SIZES for style in (True, False)]
+    return [{"size": size, "style": kind, "cost_usd": spread(found[size, kind][0]), "minutes": spread(found[size, kind][1])} for size in SIZES for kind in STYLES]
 
 
 def _first_pass(events: list[dict[str, Any]], tickets: set[tuple[str, str]]) -> dict[str, int]:

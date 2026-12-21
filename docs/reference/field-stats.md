@@ -23,7 +23,7 @@ Read the file before you share it. A group with one ticket in it shows that tick
 - **Workshop's version** is the commit of the checkout it runs from, as the plugin's own version has stayed at `0.1.0`. Both versions are as of the export, as the log doesn't hold them for each run. One that can't be read is null.
 - **Splits.** `splits.parts` is the PRs a split made, the original included. Spend and wall time cover the original ticket and its parts, from the first event of any of them to the last one finishing, and only for splits whose parts have all finished. `splits.files_outside_plan` is a spread over the splits in the window whose parts all have a count: for each split, the files its parts' PRs changed outside their `OWNS:` lines, added up, counted when each PR is opened and not again after rework. A part with no `OWNS:` line has no count, so its split drops out, and `n` beside `splits.count` shows the gap. Files workshop itself commits, such as glossary entries and ADRs, count unless the talk listed them (`docs/explanation/parallel-parts.md`).
 - **Shadow.** What an automatic approval would have decided, against what you did. `matched` is where they agreed, `false_approvals` where it would have passed and you changed it, `missed_savings` where it asked and you changed nothing. A verdict a restack moved the head under counts as `restacked`, and not as judged. `agreement` is `matched` over `judged`.
-- **Prepare.** For each size, tickets prepared by `prepare-draft` apart from talked ones. Cost is what preparing spent. Minutes run from the first `sized` event to the last `signed_off`. Only tickets that were signed off are in it.
+- **Prepare.** For each size, tickets prepared by `prepare-draft` or `prepare-staged` apart from talked ones. Cost is what preparing spent. Minutes run from the first `sized` event to the last `signed_off`. Only tickets that were signed off are in it.
 - **First pass** follows the first two lines of `stats`, over the tickets in the window. `first_pass` is a ticket where no step ran twice. `first_pass_machine` is a ticket that no step sent back, so a send-back by you doesn't count against it.
 - **Findings** are what became of each finding of `ai-review` and `security`, by the day it was settled. `fixed_share` is the share fixed. `noise_share` is the share disputed or dropped. A finding with no model reads `not recorded`.
 - **Scores** come from each scorer, by the day of the grade. Scorer numbers follow each one's first grade in the whole log, as repo numbers do. The week is the ISO week the delivery finished, such as `2026-W50`. A grade with no step model reads `not recorded`.
@@ -88,7 +88,7 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `shadow[].restacked` | verdicts left out as a restack moved the head |
 | `shadow[].agreement` | `matched` over `judged`, null with none judged |
 | `prepare[].size` | `S`, `M` or `L` |
-| `prepare[].style` | `drafted` or `talked` |
+| `prepare[].style` | `drafted`, `talked` or `staged` |
 | `prepare[].cost_usd` | a spread, over what preparing cost |
 | `prepare[].minutes` | a spread, over the minutes from `sized` to `signed_off` |
 | `first_pass.tickets` | tickets finished in the window |

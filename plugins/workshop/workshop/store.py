@@ -185,7 +185,7 @@ class Run:
     @property
     def operating(self) -> bool:
         """Past the merge, or looking after what's live. What comes of it starts as new tickets."""
-        return bool(self.sweeping or self.deployed or self.landed == "merged")
+        return bool(self.sweeping or self.deployed or self.merged_by or self.landed == "merged")
 
     def index_of(self, step_id: str) -> int:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)
@@ -319,6 +319,10 @@ class Store:
     def rated(self, repo: str, key: str) -> str:
         """The risk chosen at prepare, from the log, as the size is."""
         return self._chosen(repo, key, "rated", "risk")
+
+    def judged(self, repo: str, key: str) -> bool:
+        """Whether you chose both the size and the risk at prepare. A label or a default is no one's judgement."""
+        return self._chosen(repo, key, "sized", "by") == self._chosen(repo, key, "rated", "by") == "you"
 
     def _chosen(self, repo: str, key: str, kind: str, field: str) -> str:
         return next((e[field] for e in reversed(self.history()) if e["type"] == kind and e["repo"] == repo and e["key"] == f"prep-{key}"), "")

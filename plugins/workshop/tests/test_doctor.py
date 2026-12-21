@@ -418,8 +418,8 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto, so only theirs do.
-        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)"}
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare, so only theirs do. Any wording of reset-auto is refused.
+        anywhere = {*own_folder_rules(Path("/w")), *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__"))}
         self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
@@ -663,6 +663,13 @@ class Prompts(unittest.TestCase):
             with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
                 _repo("r", {"path": tmp}, {}, False, [])
         self.assertIn("prepare-medium", named.call_args.args[2])
+
+    def test_a_staged_prepare_loads_and_finds_its_prompts(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / ".git").mkdir()
+        with mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+            found = {r.name: r for r in _repo("r", {"path": str(tmp), "prepare_pipeline": "prepare-staged"}, {}, False, [])}
+        self.assertEqual((found["r pipelines"].ok, found["r prompts"].ok), (True, True), (found["r pipelines"].detail, found["r prompts"].detail))
 
     def test_says_where_each_pipeline_comes_from_and_which_are_broken(self):
         tmp = Path(tempfile.mkdtemp())

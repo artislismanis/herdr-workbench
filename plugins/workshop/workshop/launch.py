@@ -13,8 +13,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from . import autoapprove
 from .backlog import SNAPSHOT, github_repo
-from .boardview import Work, full_pile
+from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .keep import WATCH_DAYS
@@ -197,6 +198,10 @@ def bad_commands(cfg: dict[str, Any]) -> str:
             if not steps or not all(isinstance(one, str) and one.strip() for one in steps):
                 return f"repos.{name}.commands.{step} must be a command" + ("" if single else " or a list of commands") + ", none of them empty"
     return ""
+
+def auto_approve_for(cfg: dict[str, Any]) -> Callable[[Run], list[str]]:
+    """The sources your own config.toml switches on for the run's repo, never the repo's files."""
+    return lambda run: autoapprove.on(run.repo, cfg.get("repos", {}).get(run.repo, {}))
 
 def adrs_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("decisions", False) is True
@@ -542,7 +547,7 @@ def read_limits(engine: Engine) -> None:
 
 def your_pile(engine: Engine, cfg: dict[str, Any]) -> str:
     limit = cfg.get("max_waiting", 0)
-    return full_pile(engine.store.all(), engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), limit) if limit else ""
+    return full_pile(engine.store.all(), engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), limit, Standing.settled_in(engine.store, time.time(), cfg.get("done_hours", DONE_HOURS))) if limit else ""
 
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)

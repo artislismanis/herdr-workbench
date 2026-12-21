@@ -46,6 +46,9 @@ class Record:
     def peeked(self, run: Run) -> None:
         self.store.note(run.repo, run.key, "board_ask", what="peeked")
 
+    def snoozed(self, run: Run) -> None:
+        self.store.note(run.repo, run.key, "board_ask", what="snoozed")
+
     def opened(self, run: Run | None, kind: str) -> None:
         if run:
             self.opens[(run.repo, run.key)].append((self.clock(), kind))
