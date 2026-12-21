@@ -215,6 +215,22 @@ class Sweeps(unittest.TestCase):
         self.assertEqual(lead.question(run), "")
         self.assertEqual([e["commands"] for e in self.engine.store.history() if e["type"] == "refused"], [["git restore a.png"]])
 
+    def test_a_refusal_before_a_card_goes_back_still_shows_at_the_wait(self):
+        run = self.guided()
+        run.worktree = str(self.tools.work)
+        ask = self.engine.store.files(run) / "ask.md"
+        ask.write_text("Ask: Can I run git restore?\nWhy now: " + "word " * 30 + "\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
+        self.tools.denied = ["git restore a.png"]
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "running")
+        self.tools.denied = []
+        self.tools.statuses[run.step_agent] = "idle"
+        ask.write_text("Ask: Can I run git restore?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "waiting")
+        self.assertIn("a yes won't lift that:\n- `git restore a.png`", run.reason)
+
     def test_a_proposal_with_a_field_missing_stops_before_anything_is_done(self):
         run = self.agent_rewrites(self.guided(), [self.CLOSE, {"action": "comment", "key": "2", "why": "No text"}])
         self.assertEqual(run.status, "parked")

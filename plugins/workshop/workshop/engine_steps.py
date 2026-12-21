@@ -755,12 +755,14 @@ class Steps:
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):
+            run.refused_early += [c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early]
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, told)
             return
         if ask.exists():
             self._record_heads(run)
-            denied = self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []
+            denied = [*run.refused_early, *(c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early)]
+            run.refused_early = []
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again after the answer
             self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""))
             if denied:
