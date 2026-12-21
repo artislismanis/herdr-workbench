@@ -93,7 +93,7 @@ The Lead merges, marks drafts ready, updates branches, pushes, replies, files ti
 | Action | Permission to pick | Tried |
 | --- | --- | --- |
 | Read PRs, commit statuses, checks and Actions runs | Metadata, Commit statuses, Actions and Checks, all read | Works |
-| Read code scanning and secret scanning alerts | Code scanning and Secret scanning alerts, read | Refused with 403 "Resource not accessible by personal access token" |
+| Read code scanning and secret scanning alerts | Code scanning and Secret scanning alerts, read | Works with both set to read-only. Secret scanning read fine. Code scanning gave 404 "no analysis found", which means no scan has run on the repo |
 | Read Dependabot alerts | Dependabot alerts, read | Not tried, as alerts were off on the repo |
 | Push, open a PR, reply, review, update a branch | Contents and Pull requests write | Push, new PR, reply and branch update work |
 | Mark a draft ready | Pull requests write | Works |
