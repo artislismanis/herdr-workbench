@@ -33,7 +33,10 @@ from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_sou
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env, token_vars
 
-TOOLS = ("git", "gh", "wt", "herdr", "claude")
+TOOLS = ("git", "claude")
+MINIMUMS = {"herdr": "HERDR_MIN", "wt": "WT_MIN", "hunk": "HUNK_MIN", "gh": "GH_MIN"}  # tool: its line in pins
+RELEASES = {"herdr": "herdrdev/herdr", "wt": "max-sixty/worktrunk", "hunk": "modem-dev/hunk", "gh": "cli/cli"}
+VERSION_SECONDS = 5  # a --version call that takes longer is read as printing nothing
 LAUNCH_TIMEOUT_MS = "60000"
 RANK = ("haiku", "sonnet", "opus", "fable")  # model aliases, weakest first
 CHOSEN_BY_CLAUDE = ("best", "default", "opusplan")  # names that don't say which model answers
@@ -58,8 +61,46 @@ class Result:
     skipped: bool = False  # not run, so it neither passed nor failed
 
 
+def parse_version(output: str, tool: str = "") -> tuple[int, ...] | None:
+    """The number after the tool's own name, else the first x.y.z on any line. x.y reads as x.y.0."""
+    number = r"\d+\.\d+(?:\.\d+)?"
+    found = (tool and re.search(rf"(?<![\w]){re.escape(tool)}\s+(?:version\s+)?v?({number})", output, re.I)) or re.search(number, output)
+    text = found[1] if found and found.lastindex else found[0] if found else ""
+    return tuple(int(part) for part in (text + ".0" * (text.count(".") < 2)).split(".")) if text else None
+
+
+def minimums(pins: Path | None = None) -> dict[str, str]:
+    text = (pins or updates.CHECKOUT / "pins").read_text(encoding="utf-8")
+    return {tool: m[1] for tool, key in MINIMUMS.items() if (m := re.search(rf"^{key}=(\S+)$", text, re.M))}
+
+
+def _versioned(tool: str, minimum: str) -> Result:
+    title = f"tool {tool}"
+    path = shutil.which(tool)
+    if not path:
+        if tool == "hunk":
+            return Result(title, True, note="hunk is not on PATH, so reviews cannot open")
+        return Result(title, False, "not on PATH")
+    try:
+        printed = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VERSION_SECONDS).stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        printed = ""
+    found = parse_version(printed, tool)
+    releases = f"https://github.com/{RELEASES[tool]}/releases"
+    if not found:
+        return Result(title, True, note=f"{tool} at {path} printed no version I can read: \"{printed.splitlines()[0] if printed else ''}\". The minimum is {minimum}. Releases: {releases}")
+    shown = ".".join(map(str, found))
+    if found < parse_version(minimum):
+        return Result(title, False, f"{tool} {shown} at {path} is older than the minimum {minimum}. Upgrade from {releases}")
+    return Result(title, True, note=f"{path} {shown} (minimum {minimum})")
+
+
 def _tools() -> list[Result]:
-    return [Result(f"tool {t}", shutil.which(t) is not None, "not on PATH") for t in TOOLS]
+    pinned = minimums()
+    return [
+        *[Result(f"tool {t}", shutil.which(t) is not None, "not on PATH") for t in TOOLS],
+        *[_versioned(t, pinned[t]) for t in MINIMUMS],
+    ]
 
 
 def _skip(name: str, host: str) -> Result:
