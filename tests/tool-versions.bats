@@ -61,13 +61,43 @@ install() { run --separate-stderr "$REPO_ROOT/install.sh" "$@"; }
   done
 }
 
-@test "a version line it cannot read stops the install and shows the line" {
+@test "a version line it cannot read warns, names the line and does not stop the install" {
   rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
   stub_version wt "no numbers here"
   install
+  [ "$status" -eq 0 ]
+  grep -q 'no numbers here' <<<"$stderr"
+  ! grep -q "too old" <<<"$stderr"
+}
+
+@test "an unreadable line next to an old tool counts only the old one" {
+  rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
+  stub_version wt "no numbers here"
+  stub_version gh "gh version 2.9.0 (2024-01-01)"
+  install
   [ "$status" -ne 0 ]
-  grep -q "no numbers here" <<<"$stderr"
-  [ -z "$(ls -A "$HOME")" ]
+  grep -q "1 tool(s) too old" <<<"$stderr"
+}
+
+@test "the number after the tool's name wins over an earlier one" {
+  source "$REPO_ROOT/lib/common.sh"
+  stub_version herdr "built with rustc 1.80.0
+herdr 0.9.5"
+  [ "$(tool_version "$BATS_TEST_TMPDIR/bin/herdr")" = 0.9.5 ]
+  stub_version wt "wt v0.85.1 (go1.22.3)"
+  [ "$(tool_version "$BATS_TEST_TMPDIR/bin/wt")" = 0.85.1 ]
+  stub_version hunk "node 20.1.0"
+  [ "$(tool_version "$BATS_TEST_TMPDIR/bin/hunk")" = 20.1.0 ]
+}
+
+@test "a missing hunk warns on install and on --check" {
+  rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
+  install
+  [ "$status" -eq 0 ]
+  grep -q "hunk is not installed" <<<"$stderr"
+  install --check
+  [ "$status" -eq 0 ]
+  grep -q "hunk is not installed" <<<"$stderr"
 }
 
 @test "a version on a later line or as x.y is read" {
@@ -83,7 +113,7 @@ herdr 0.9.5"
   rm "$BATS_TEST_TMPDIR/bin/herdr" "$BATS_TEST_TMPDIR/bin/hunk"
   printf '#!/bin/sh\n[ "$1" = --version ] && sleep 30\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/wt"
   run --separate-stderr timeout 20 "$REPO_ROOT/install.sh"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 0 ]
   grep -q "wt at .* printed no version" <<<"$stderr"
 }
 
@@ -110,7 +140,7 @@ herdr 0.9.5"
   install --check
   [ "$status" -eq 0 ]
   grep -q "herdr not installed (minimum 0.9.5)" <<<"$output"
-  grep -q "hunk not installed (minimum 0.26.0)" <<<"$output"
+  grep -q "hunk is not installed (minimum 0.26.0)" <<<"$stderr"
 }
 
 @test "--rollback and --help skip the check" {

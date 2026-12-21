@@ -61,10 +61,12 @@ class Result:
     skipped: bool = False  # not run, so it neither passed nor failed
 
 
-def parse_version(output: str) -> tuple[int, ...] | None:
-    """The first x.y.z, or x.y read as x.y.0, on any line of a tool's --version output."""
-    found = re.search(r"\d+\.\d+(?:\.\d+)?", output)
-    return tuple(int(part) for part in (found[0] + ".0" * (found[0].count(".") < 2)).split(".")) if found else None
+def parse_version(output: str, tool: str = "") -> tuple[int, ...] | None:
+    """The number after the tool's own name, else the first x.y.z on any line. x.y reads as x.y.0."""
+    number = r"\d+\.\d+(?:\.\d+)?"
+    found = (tool and re.search(rf"(?<![\w]){re.escape(tool)}\s+(?:version\s+)?v?({number})", output, re.I)) or re.search(number, output)
+    text = found[1] if found and found.lastindex else found[0] if found else ""
+    return tuple(int(part) for part in (text + ".0" * (text.count(".") < 2)).split(".")) if text else None
 
 
 def minimums(pins: Path | None = None) -> dict[str, str]:
@@ -76,12 +78,14 @@ def _versioned(tool: str, minimum: str) -> Result:
     title = f"tool {tool}"
     path = shutil.which(tool)
     if not path:
-        return Result(title, False, "not on PATH", note="hunk is not on PATH, so reviews cannot open" if tool == "hunk" else "")
+        if tool == "hunk":
+            return Result(title, True, note="hunk is not on PATH, so reviews cannot open")
+        return Result(title, False, "not on PATH")
     try:
         printed = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=VERSION_SECONDS).stdout.strip()
     except (subprocess.TimeoutExpired, OSError):
         printed = ""
-    found = parse_version(printed)
+    found = parse_version(printed, tool)
     releases = f"https://github.com/{RELEASES[tool]}/releases"
     if not found:
         return Result(title, True, note=f"{tool} at {path} printed no version I can read: \"{printed.splitlines()[0] if printed else ''}\". The minimum is {minimum}. Releases: {releases}")

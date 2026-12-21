@@ -27,6 +27,10 @@ class Versions(unittest.TestCase):
         self.assertEqual(parse_version("warning: odd\nherdr 0.9.5"), (0, 9, 5))
         self.assertEqual(parse_version("herdr 1.0"), (1, 0, 0))
 
+    def test_the_number_after_the_tool_name_wins(self):
+        self.assertEqual(parse_version("rustc 1.80.0\nherdr 0.9.5", "herdr"), (0, 9, 5))
+        self.assertEqual(parse_version("node 20.1.0", "hunk"), (20, 1, 0))
+
     def test_a_line_with_no_version_reads_as_none(self):
         self.assertIsNone(parse_version("usage: herdr"))
 
@@ -88,13 +92,13 @@ class Tools(unittest.TestCase):
         self.assertTrue(r.ok)
         self.assertIn("no version I can read", r.note)
 
-    def test_a_missing_hunk_fails_as_a_run_opens_its_review_in_it(self):
+    def test_a_missing_hunk_warns_that_reviews_cannot_open(self):
         with mock.patch("workshop.doctor.shutil.which", side_effect=lambda t: None if t == "hunk" else "/x/" + t), \
              mock.patch("workshop.doctor.subprocess.run") as ran:
             ran.return_value.stdout = "9.9.9"
             found = {r.name: r for r in _tools()}
-        self.assertFalse(found["tool hunk"].ok)
-        self.assertIn("hunk", found["tool hunk"].note)
+        self.assertTrue(found["tool hunk"].ok)
+        self.assertIn("reviews cannot open", found["tool hunk"].note)
 
     def test_a_missing_tool_fails(self):
         for tool in ("herdr", "wt", "gh"):
