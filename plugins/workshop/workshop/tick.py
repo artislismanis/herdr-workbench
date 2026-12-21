@@ -310,7 +310,9 @@ def check_outcomes(engine: Engine, cfg: dict[str, Any], looked: list[Look] | Non
     looked = look_outcomes(engine, cfg) if looked is None else looked
     if not looked:
         return
-    noted = {(e["type"], e["repo"], e["pr"], e.get("fix", "")) for e in engine.store.history() if e["type"] in ("reverted", "followed_up", "reopened")}
+    history = engine.store.history()
+    noted = {(e["type"], e["repo"], e["pr"], e.get("fix", "")) for e in history if e["type"] in ("reverted", "followed_up", "reopened")}
+    auto = {(e["repo"], e["pr"]): e["source"] for e in history if e["type"] == "auto_approved"}
     state = engine.store.read(outcomes.STATE)
     closed: dict[str, float] = state.get("closed", {})  # each PR whose ticket it saw closed, and when it last did
     for look in looked:
@@ -319,6 +321,8 @@ def check_outcomes(engine: Engine, cfg: dict[str, Any], looked: list[Look] | Non
             engine.store.note(repo, key, "check_failed", reason=reason)
         if look.reverted and ("reverted", repo, pr, "") not in noted:
             engine.store.note(repo, key, "reverted", pr=pr, commit=look.reverted)
+            if source := auto.get((repo, pr)):  # the revert itself rules the source out, so this only tells you
+                engine.tools.notify(f"Workshop: {key} reverted", f"{pr} was auto-approved and is reverted, so auto-approve is off for {repo}/{source}. workshop reset-auto {repo} {source} turns it on again.")
         for fix in look.fixes:
             if ("followed_up", repo, pr, fix) not in noted:
                 engine.store.note(repo, key, "followed_up", pr=pr, fix=fix)

@@ -570,6 +570,9 @@ class FakeTools:
         return pane in self.at_work
 
     def screen(self, pane):
+        return self.screens.get(pane, "")[-300:]
+
+    def screen_text(self, pane):
         return self.screens.get(pane, "")
 
     def pane_text(self, pane):

@@ -418,8 +418,8 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and anything can run reset-auto, so only theirs do.
-        anywhere = {*own_folder_rules(Path("/w")), "Bash(*workshop reset-auto*)"}
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare, so only theirs do. Any wording of reset-auto is refused.
+        anywhere = {*own_folder_rules(Path("/w")), *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__"))}
         self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
@@ -1380,6 +1380,12 @@ class NameResolution(unittest.TestCase):
             results = _repo("r", self.cfg["repos"]["github"], {}, False, [], "agent-token-for-tests", ["api.github.com"])
         checked.assert_not_called()
         self.assert_skipped(next(r for r in results if r.name == "r token checks"), "api.github.com")
+
+    def test_the_lead_token_checks_are_skipped_without_github(self):
+        with mock.patch("workshop.doctor.lead_token_checks") as checked:
+            results = _repo("r", self.cfg["repos"]["github"], {}, False, [], missing=["api.github.com"], lead="lead-token-for-tests")
+        checked.assert_not_called()
+        self.assert_skipped(next(r for r in results if r.name == "r Lead token checks"), "api.github.com")
 
     def test_the_marking_ready_check_is_skipped_without_github(self):
         repo = self.cfg["repos"]["github"] | {"auto_approve": ["ticket"]}
