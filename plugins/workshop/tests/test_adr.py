@@ -180,8 +180,8 @@ class InTheEngine(unittest.TestCase):
     def test_a_bad_block_stops_before_anything_is_written_and_a_retry_takes_the_fix(self):
         engine = self.engine()
         run = self.agree(engine, self.talk(engine, "prepare", 1), report(body="# T\n"))
-        self.assertEqual((run.status, self.ticket.text, self.ticket.reports), ("parked", "Body", []))
-        self.assertIn("one-widget-file", run.reason)
+        self.assertEqual((run.state, self.ticket.text, self.ticket.reports), ("held", "Body", []))
+        self.assertIn("one-widget-file", run.detail)
         (engine.store.files(run) / "design.md").write_text(report())
         engine.resume(run)
         self.assertIn(TERM, self.ticket.text)
@@ -252,8 +252,8 @@ class InTheEngine(unittest.TestCase):
         ):
             with self.subTest(name):
                 engine, run = self.delivering(body, design_file)
-                self.assertEqual((run.status, self.tools.prompts), ("parked", []))
-                self.assertIn(adr.AGREED, run.reason)
+                self.assertEqual((run.state, self.tools.prompts), ("held", []))
+                self.assertIn(adr.AGREED, run.detail)
                 engine.resume(engine.store.load("r", run.key))
                 prompt = self.tools.prompts[-1][1]
                 self.assertIn("from the `glossary` and `adr` blocks in the ticket's design", prompt)

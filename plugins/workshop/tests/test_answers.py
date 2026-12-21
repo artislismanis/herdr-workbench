@@ -48,7 +48,7 @@ class Recording(Case):
     def one(self, stop, act, expected):
         self.setUp()
         run = stop()
-        question = run.reason
+        question = run.detail
         act(run)
         self.assertEqual(self.said(), [expected])
         entry = answers.entries(self.engine.store)[0]
@@ -87,7 +87,7 @@ class Recording(Case):
 
     def test_what_nobody_typed_is_not_kept(self):
         run = self.asked()
-        lead.settle(self.engine, run, {"question": run.reason, "answer": "x", "rule": "r", "suggest": ""})
+        lead.settle(self.engine, run, {"question": run.detail, "answer": "x", "rule": "r", "suggest": ""})
         self.assertEqual(self.said(), [])
         self.setUp()
         run = self.parked()  # getting here took a rule's retry
@@ -123,7 +123,7 @@ class Proposals(Case):
 
     def answered(self, repo="etl", key="DE-1", answer="By date."):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
-        run.repo, run.key, run.reason = repo, key, f"Ask: How should {repo} name migrations?"
+        run.repo, run.key, run.detail = repo, key, f"Ask: How should {repo} name migrations?"
         answers.record(self.engine.store, run, "answer", answer)
         return run
 
@@ -284,7 +284,7 @@ class Proposals(Case):
         run = lead.look(self.engine, self.engine.advance(run), {})
         self.assertIn(f"- {LINE}", self.tools.asked[-1]["prompt"])
         answered = self.events("lead_answered")[0]
-        self.assertEqual((run.status, answered["repo"], answered["rule"]), ("running", "vault", f"- {LINE}"))
+        self.assertEqual((run.state, answered["repo"], answered["rule"]), ("working", "vault", f"- {LINE}"))
 
     def test_the_question_look_never_reads_the_log(self):
         self.answered(answer="SENTINEL-ANSWER")

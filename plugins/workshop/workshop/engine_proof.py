@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import hidden
-from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
+from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Held
 from .pipeline import REPO_STANDARDS
 from .proof import criteria, regression, resolved, table_problems, weakened, weakenings
 from .review import section, with_needs_you
@@ -46,7 +46,7 @@ class Proof:
         """Runs a step that lays files and runs tests, putting the change's files back before any stop."""
         try:
             act()
-        except (Park, Offline, *STOPS) as stop:
+        except (Held, Offline, *STOPS) as stop:
             # Back to the change's files before anyone is asked, as a pass or a drop would leave them as they are.
             try:
                 if run.command_pid:
@@ -55,7 +55,7 @@ class Proof:
                 run.phase = ""
                 self._restore_proof(run)
             except STOPS as failed:
-                raise Park(f"{stop}\n\nThe worktree still holds the base's files, as putting them back failed: {failed}. {self._how_to_restore(run)}") from failed
+                raise Held(word_of(stop), f"{stop}\n\nThe worktree still holds the base's files, as putting them back failed: {failed}. {self._how_to_restore(run)}") from failed
             raise
 
     def _restore_proof(self, run: Run) -> None:
@@ -105,7 +105,7 @@ class Proof:
         if problems:
             self._proof_done(run, step, problems)
         elif kept := self.tools.in_the_way(work, run.proof_tree, run.proof_base):
-            raise Park(f"The proof's base run would write over files that git doesn't hold for this change, such as ignored ones: {', '.join(kept)}. Move them out of {work}, then retry.")
+            raise Held("proof", f"The proof's base run would write over files that git doesn't hold for this change, such as ignored ones: {', '.join(kept)}. Move them out of {work}, then retry.")
         else:
             run.proof_laid, run.proof_test = True, test[0]  # pinned, so both runs are of the one test
             self.save(run)  # before a file moves, so a tick killed here still puts them back
@@ -130,7 +130,7 @@ class Proof:
         paths = list(dict.fromkeys(Path(name).as_posix() for entry in self._hidden_tests(run) for name in entry["files"]))
         if kept := hidden.in_the_way(work, paths, run.hidden_laid):
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
-            raise Park(f"The hidden tests go where files are that proof didn't put there: {', '.join(kept)}. Nothing was overwritten. Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test.")
+            raise Held("proof", f"The hidden tests go where files are that proof didn't put there: {', '.join(kept)}. Nothing was overwritten. Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test.")
         run.hidden_laid = sorted({*run.hidden_laid, *paths})
         self.save(run)  # before a file is written, so a tick killed here doesn't take its own copies for someone else's
         hidden.lay(folder, work, paths)
@@ -175,7 +175,7 @@ class Proof:
         if rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, "FAILED", f"See {report}.")
             return True
-        raise Park(f"{step['id']} failed. See {report}.")
+        raise Held("failed", f"{step['id']} failed. See {report}.")
 
     def _say_weakened(self, run: Run, step: dict[str, Any]) -> None:
         """Lists under Needs you what someone else's PR weakens in its tests, as nothing can be sent back. The whole PR, as one still in it still matters."""
@@ -229,14 +229,14 @@ class Proof:
             named = ", ".join(f"{path} (blob {blob})" if blob else f"{path} (gone)" for path, blob in edited)
             lost = f"\n\nThese files changed while the base's were laid: {named}. The change's files were put back over them. `git cat-file -p <blob> > <path>` gets an edit back."
         if not result:
-            raise Park(f"The proof's {side} run ended without a readable exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.{lost}")
+            raise Held("proof", f"The proof's {side} run ended without a readable exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.{lost}")
         if edited:
-            raise Park(f"The proof's {side} run can't be trusted, as the files under it changed. Retry to run it again.{lost}")
+            raise Held("proof", f"The proof's {side} run can't be trusted, as the files under it changed. Retry to run it again.{lost}")
         self._restore_proof(run)
         now = self.tools.proof_snapshot(work)
         if now != run.proof_tree:
             touched = ", ".join(self.tools.touched(work, run.proof_tree, now))
-            raise Park(
+            raise Held("proof-changed", 
                 f"The proof's {side} run {CHANGED}: {touched}. The files before it are tree {run.proof_tree}, and now {now}. "
                 f"`git diff {run.proof_tree} {now}` shows the changes, `git show {run.proof_tree}:<path> > <path>` restores a file, and delete one that's new."
             )
@@ -261,7 +261,7 @@ class Proof:
         for at, entry in enumerate(self._hidden_tests(run)):
             result = _exit_result(hidden.command_file(self.store.files(run), f"proof-hidden-{at}", "exit"))
             if not result:
-                raise Park("A hidden test's run no longer has a readable exit code. Retry to run it again.")
+                raise Held("proof", "A hidden test's run no longer has a readable exit code. Retry to run it again.")
             if result != "0":
                 ended = "ran past its time limit" if result == "timeout" else f"fails, with exit code {result}"
                 problems.append(f"{self._done_line(run, entry['line'])}: its hidden test {ended}.")
@@ -276,7 +276,7 @@ class Proof:
             return
         results = {name: _exit_result(files / f"proof-{name}.exit") for name in ("base", "head")}
         if not results["base"]:  # read again, as a crash since can have emptied it
-            raise Park("The proof's base run no longer has a readable exit code. Retry to run it again.")
+            raise Held("proof", "The proof's base run no longer has a readable exit code. Retry to run it again.")
         problems = [GREEN_AT_BASE] if results["base"] == "0" else []
         if results["head"] != "0":
             problems.append("With the change the test " + ("ran past its time limit." if results["head"] == "timeout" else f"fails, with exit code {results['head']}."))
@@ -357,7 +357,7 @@ class Proof:
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
-            raise Park(f"{step['id']} failed. See {report}.")
+            raise Held("failed", f"{step['id']} failed. See {report}.")
 
     def _unverified(self, run: Run, events: list[dict[str, Any]]) -> list[str]:
         """A line for each criterion the builder couldn't check, and for a bug's proof that couldn't run."""

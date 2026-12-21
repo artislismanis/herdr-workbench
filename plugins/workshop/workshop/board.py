@@ -245,7 +245,7 @@ class Board:
 
     def stop_report(self, run: Run) -> tuple[str, str]:
         """What the stopped step wrote, so the reason for stopping needs no second look."""
-        if (run.status not in ("parked", "waiting") and run.landed != "dropped") or run.over_budget or run.current is None:  # a budget stop's reason is the spend, which the finished report would hide
+        if (not run.stopped and run.landed != "dropped") or run.over_budget or run.current is None:  # a budget stop's reason is the spend, which the finished report would hide
             return "", ""
         step = run.current
         if step.get("proposals"):
@@ -271,7 +271,7 @@ class Board:
         if run is None:
             return []
         events = [e for e in self.events if (e["repo"], e["key"]) == ref]
-        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run, events) if run.status == "done" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run, events), self.merging.get(run.pr))
+        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run, events) if run.state == "done" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run, events), self.merging.get(run.pr))
 
     def budget(self, run: Run, events: list[dict[str, Any]]) -> str:
         found = self.engine.budget(run, events)
@@ -280,7 +280,7 @@ class Board:
     def alive(self, run: Run, width: int) -> list[Line]:
         """What the running step last did, read from files only, so a redraw costs nothing."""
         step = run.current
-        if run.status != "running" or step is None or not run.phase:
+        if not run.going or step is None or not run.phase:
             return []
         now, files = time.time(), self.store.files(run)
         try:
@@ -630,7 +630,7 @@ class Board:
         pr = next((p for p in self.snapshot.get("prs", {}).get("items", []) if p["url"] == url), None)
         if pr is None or not pr["mine"] or pr["checks"] not in FAILING:
             return ""
-        return "" if any(r.fixing and r.pr == url and r.status != "done" for r in self.runs) else url
+        return "" if any(r.fixing and r.pr == url and r.state != "done" for r in self.runs) else url
 
     def mergeable(self, lines: list[Line]) -> str:
         """Your open PR, from its row or the delivery that made it."""
@@ -672,9 +672,9 @@ class Board:
 
     def run_actions(self, run: Run | None) -> dict[int, str]:
         """The same two keys wherever a run stops. The box says what an answer does there."""
-        if run is not None and run.your_turn:
+        if run is not None and run.talking:
             return {DROP: "d drop"}
-        if run is None or run.status not in ("parked", "waiting"):
+        if run is None or not run.stopped:
             return {}
         return {ANSWER: "a answer", DROP: "d drop"}
 
@@ -690,17 +690,17 @@ class Board:
             count = len(listed_prs(self.store.files(run)))
             options = [(f"Approve and merge the {count} PR{'s' * (count != 1)} listed", "merge-listed", ""), *options]
         report = self.stop_report(run)[1]
-        overview, said = decisions(run.reason)
+        overview, said = decisions(run.detail)
         if not said:
             overview, said = decisions(report)
         fits = [f"Overview: {overview}"] * bool(overview) + [*self.listed_heads(run)]
         if not options and any("Bottom line" in item for item in said):  # a recommendation can be taken with a key, not only typed back
             options = [("Agree", command, "Agreed, go with your recommendation")]
         if not said:
-            return [Ask(named(run), run.reason.splitlines()[0], (*fits, *self.plain_lines(report)), tuple(options), typed, command)]
+            return [Ask(named(run), run.detail.splitlines()[0], (*fits, *self.plain_lines(report)), tuple(options), typed, command)]
         if len(said) == 1:
             added = [line for line in report.splitlines() if line.startswith(PROPOSAL_LINES)] if (run.current or {}).get("proposals") else []
-            return [Ask(named(run), said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
+            return [Ask(named(run), said[0].get("Ask", run.detail.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
         agree = (("Agree", *options[0][1:]),) if options else ()
         return [Ask(named(run), f"{n} of {len(said)}: {item.get('Ask', '')}", (*fits, *(f"{label}: {item[label]}" for label in BRIEF if label in item)), agree, "Say what to do instead", command) for n, item in enumerate(said, 1)]
 
@@ -753,7 +753,7 @@ class Board:
     def step_ask(self, run: Run, note: str) -> Ask | None:
         """Which step a change typed at a gate goes back to, asked where the gate sends it somewhere and there's another step to choose."""
         step = run.current or {}
-        if run.status != "waiting" or step.get("kind") not in ("gate", "ci") or step.get("proposals"):
+        if not run.planned or step.get("kind") not in ("gate", "ci") or step.get("proposals"):
             return None
         usual = step.get("then", {}).get("FAILED" if step["kind"] == "ci" else "REJECTED", {}).get("goto", "")
         others = [target for target in self.engine.targets(run) if target != usual] if usual else []
@@ -1023,7 +1023,7 @@ class Board:
         times = [found.get("polled_at", 0) for found in sources.values() if found.get("polled_at")]
         age = f"updated {ago(self.clock() - min(times))} ago" if times else "not updated yet"
         failed = [name for name, found in sources.items() if found.get("error")]
-        held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "")
+        held = self.engine.throttle.hold_new(len([r for r in self.runs if r.going])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "")
         return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow"), Span(f"   workshop is {behind} behind: workshop update, or u" if (behind := len(self.engine.store.read(UPDATE).get("missing", []))) else "", "yellow"), Span("   workshop updated: quit and reopen the board to run it" if self.reopen else "", "yellow")])
 
     def repo_chips(self) -> list[Line]:

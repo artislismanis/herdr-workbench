@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .engine_base import CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, Park, STOPS
+from .engine_base import CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, Held, STOPS
 from .pipeline import contract_text
 from .store import Run
 
@@ -128,7 +128,7 @@ class Premise:
         run.phase = ""
         if not run.reviewing:
             self._let_go_of_step(run)
-        raise Park(f"{key}'s fixes failed twice on one premise, and its diagnostic didn't support a different one. See {report}.")
+        raise Held("premise", f"{key}'s fixes failed twice on one premise, and its diagnostic didn't support a different one. See {report}.")
 
     def _record_attempt(self, run: Run, step: dict[str, Any]) -> None:
         """A finished fix, which counts as failed until the check that sent it passes."""

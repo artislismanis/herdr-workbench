@@ -100,7 +100,7 @@ class Recording(base.SendBack):
 
     def test_a_send_back_with_no_cause_runs_as_before(self):
         run = self.engine.reject(self.delivered(), "No cause given", to="tasks")
-        self.assertEqual((run.current["id"], run.status), ("tasks", "running"))
+        self.assertEqual((run.current["id"], run.state), ("tasks", "working"))
         self.assertIn("No cause given", (self.kept() / "feedback.md").read_text())
         self.assertEqual(stats_data(self.engine.store.history(), {})["send_back_causes"]["self-review"], {"unset": 1})
 

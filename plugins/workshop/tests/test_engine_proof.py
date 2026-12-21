@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from fakes import Case, Ticket, edited, to_draft
-from workshop.engine_base import CI_SETTLE, Park
+from workshop.engine_base import CI_SETTLE, Held
 from workshop.pipeline import load, prompt_text
 
 WEAKENED = {
@@ -40,7 +40,7 @@ class Table(Case):
     def sent_back(self, rows):
         """What the proof said, having sent this table's report back to the builder."""
         run = self.to_proof(built(rows))
-        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertEqual((run.current["id"], run.state), ("implement", "working"))
         self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])
         self.assertIn(str(self.kept() / "proof.md"), self.tools.prompts[-1][1])
         self.assertIn("VERDICT: FAILED", self.file("proof.md"))
@@ -58,8 +58,8 @@ class Table(Case):
         run = self.engine.store.load("repo", "DE-1")
         run = self.finish_agent(run, run.step_agent, "implement", built(failing))
         run = self.finish_agent(run, run.step_agent, "implement", built(failing))
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
-        self.assertIn("after 2 rounds", run.reason)
+        self.assertEqual((run.state, run.current["id"]), ("held", "proof"))
+        self.assertIn("after 2 rounds", run.detail)
 
     def test_a_pass_with_no_evidence_is_sent_back(self):
         self.assertIn("Keeps the lines: a pass needs evidence.", self.sent_back("| Keeps the lines | pass | — |"))
@@ -90,7 +90,7 @@ class Table(Case):
         self.engine._say_unverified(run, next(s for s in run.pipeline["steps"] if s["id"] == "ai-review"))
         self.assertEqual(self.file("ai-review.md"), review)
         self.assertIn("- Unverified: Says so", self.engine.handover(run))
-        self.assertEqual((run.status, self.tools.created), ("done", 1))
+        self.assertEqual((run.state, self.tools.created), ("done", 1))
 
     def test_a_re_review_gets_the_disputes_without_the_verdicts(self):
         run = self.to_proof()
@@ -173,7 +173,7 @@ class Table(Case):
         run = self.to_proof("Done.")
         run = self.finish_agent(run, run.step_agent, "implement", "Done.")
         run = self.finish_agent(run, run.step_agent, "implement", "Done.")
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "proof"))
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
 
 
@@ -184,7 +184,7 @@ class Weakened(Case):
         return self.finish_agent(run, run.step_agent, "implement", built(regression=TEST))
 
     def assert_sent_back(self, run, line):
-        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertEqual((run.current["id"], run.state), ("implement", "working"))
         self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])  # fix-proof.md
         self.assertIn(f"`{line}`", (self.kept() / "proof.md").read_text(encoding="utf-8"))
 
@@ -210,7 +210,7 @@ class Weakened(Case):
         run = self.to_proof("ci")
         run = self.finish_agent(run, run.step_agent, "implement", built())
         run = self.finish_agent(run, run.step_agent, "implement", built())
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "proof"))
         run = self.engine.accept(run)
         self.assertEqual(run.current["id"], "ai-review")
 
@@ -236,7 +236,7 @@ class Weakened(Case):
                 run = self.engine.accept(run)
                 self.tools.test_diff = edited(line, new)
                 run = ci_fix(run)
-                self.assertEqual((run.current["id"], run.status), ("proof", "parked"))  # the pass came after both rounds, so it's yours again
+                self.assertEqual((run.current["id"], run.state), ("proof", "held"))  # the pass came after both rounds, so it's yours again
                 self.assertEqual(run.flagged_tests, [f"tests/test_a.py: {new}"])
 
 
@@ -276,7 +276,7 @@ class Proving(Case):
 
     def sent_back(self, run):
         """What the proof said, having sent the work back to the builder."""
-        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertEqual((run.current["id"], run.state), ("implement", "working"))
         self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])
         return self.file("proof.md")
 
@@ -369,7 +369,7 @@ class Bugs(Proving):
         run = self.engine.advance(run)  # asks for the verdict line first
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.assertTrue(self.engine.accept(run).bug)
 
     def test_a_redo_from_after_the_tasks_still_needs_the_proof(self):
@@ -387,8 +387,8 @@ class Bugs(Proving):
     def test_a_file_of_yours_where_the_base_has_one_stops_the_run_before_anything_is_laid(self):
         self.tools.blocked = ["config.json"]
         run = self.to_proof()
-        self.assertEqual((run.status, run.proof_laid, self.tools.laid, self.tools.commands), ("parked", False, [], []))
-        self.assertIn("config.json", run.reason)
+        self.assertEqual((run.state, run.proof_laid, self.tools.laid, self.tools.commands), ("held", False, [], []))
+        self.assertIn("config.json", run.detail)
         self.tools.blocked = []
         self.assertEqual(self.engine.retry(run).phase, "proof-base")
 
@@ -439,8 +439,8 @@ class Bugs(Proving):
         run = self.to_proof()
         self.tools.dead = {4242}
         run = self.past_the_limit(run)
-        self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1], self.tools.stopped), ("parked", False, "head-tree", []))
-        self.assertIn("ended without a readable exit code", run.reason)
+        self.assertEqual((run.state, run.proof_laid, self.tools.laid[-1], self.tools.stopped), ("held", False, "head-tree", []))
+        self.assertIn("ended without a readable exit code", run.detail)
         self.tools.dead = set()
         self.assertEqual(self.engine.retry(run).phase, "proof-base")
 
@@ -454,24 +454,24 @@ class Bugs(Proving):
                         run = self.ran(run, "base", 1)
                     (self.kept() / f"proof-{side}.exit").write_text(said, encoding="utf-8")
                     run = self.engine.advance(run)  # the command is still there, so it may be mid-write
-                    self.assertEqual((run.status, run.phase), ("running", f"proof-{side}"))
+                    self.assertEqual((run.state, run.phase), ("working", f"proof-{side}"))
                     self.tools.dead = {4242}
                     run = self.engine.advance(run)
-                    self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1]), ("parked", False, "head-tree"))
-                    self.assertIn("without a readable exit code", run.reason)
+                    self.assertEqual((run.state, run.proof_laid, self.tools.laid[-1]), ("held", False, "head-tree"))
+                    self.assertIn("without a readable exit code", run.detail)
 
     def test_an_exit_file_still_empty_past_the_limit_isnt_a_timeout(self):
         run = self.to_proof()
         (self.kept() / "proof-base.exit").write_text("", encoding="utf-8")
         run = self.past_the_limit(run)
-        self.assertEqual((run.status, self.tools.stopped, len(self.tools.commands)), ("parked", [4242], 1))
+        self.assertEqual((run.state, self.tools.stopped, len(self.tools.commands)), ("held", [4242], 1))
 
     def test_a_base_result_emptied_during_the_head_run_parks(self):
         run = self.ran(self.to_proof(), "base", 0)
         (self.kept() / "proof-base.exit").write_text("", encoding="utf-8")
         run = self.ran(run, "head", 0)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
-        self.assertIn("base run no longer has a readable exit code", run.reason)
+        self.assertEqual((run.state, run.current["id"]), ("held", "proof"))
+        self.assertIn("base run no longer has a readable exit code", run.detail)
 
     def test_the_repos_qa_minutes_limit_each_run(self):
         self.engine.qa_minutes_for = lambda run: 90
@@ -549,9 +549,9 @@ class Interrupted(Proving):
         run = self.to_proof()
         self.tools.proof_trees, self.tools.touched_files = ["other-tree"], ["coverage.xml"]
         run = self.ran(run, "base", 1)
-        self.assertEqual((run.status, run.proof_laid), ("parked", False))
+        self.assertEqual((run.state, run.proof_laid), ("held", False))
         for words in ("coverage.xml", "head-tree", "other-tree", "git show head-tree:<path>", "would land in the PR"):
-            self.assertIn(words, run.reason)
+            self.assertIn(words, run.detail)
 
     def test_an_edit_made_while_the_base_was_laid_parks_and_names_where_its_kept(self):
         for dead in (set(), {4242}):
@@ -560,9 +560,9 @@ class Interrupted(Proving):
                 run = self.to_proof()
                 self.tools.edited_under, self.tools.dead = [("add.py", "1a2b3c"), ("gone.txt", "")], dead
                 run = self.past_the_limit(run) if dead else self.ran(run, "base", 1)
-                self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1], len(self.tools.commands)), ("parked", False, "head-tree", 1))
+                self.assertEqual((run.state, run.proof_laid, self.tools.laid[-1], len(self.tools.commands)), ("held", False, "head-tree", 1))
                 for words in ("add.py (blob 1a2b3c)", "gone.txt (gone)", "git cat-file -p <blob> > <path>"):
-                    self.assertIn(words, run.reason)
+                    self.assertIn(words, run.detail)
 
     def test_a_stop_during_the_base_run_puts_the_files_back_and_a_pass_moves_on_with_them(self):
         def fails(pid):
@@ -571,7 +571,7 @@ class Interrupted(Proving):
         run = self.to_proof()
         self.tools.stop_command = fails  # past its limit, and it can't be stopped
         run = self.past_the_limit(run)
-        self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1]), ("parked", True, "base-tree"))
+        self.assertEqual((run.state, run.proof_laid, self.tools.laid[-1]), ("held", True, "base-tree"))
         del self.tools.stop_command
         run = self.engine.accept(run)
         self.assertEqual((run.current["id"], run.proof_laid, self.tools.laid[-1], self.tools.stopped), ("ai-review", False, "head-tree", [4242]))
@@ -582,22 +582,22 @@ class Interrupted(Proving):
 
         self.tools.start_command = fails
         run = self.to_proof()
-        self.assertEqual((run.status, run.proof_laid, self.tools.laid), ("parked", False, ["base-tree", "head-tree"]))
+        self.assertEqual((run.state, run.proof_laid, self.tools.laid), ("held", False, ["base-tree", "head-tree"]))
 
     def test_files_that_cant_be_put_back_are_never_read_or_committed(self):
         run = self.to_proof()
         self.tools.lay_fails = True
         run = self.ran(run, "base", 1)
-        self.assertEqual((run.status, run.proof_laid), ("parked", True))
-        self.assertIn("git checkout head-tree -- .", run.reason)
-        with self.assertRaises(Park):
+        self.assertEqual((run.state, run.proof_laid), ("held", True))
+        self.assertIn("git checkout head-tree -- .", run.detail)
+        with self.assertRaises(Held):
             self.engine._commit(run, self.tools.work, "DE-1")
         run = self.engine.accept(run)
-        self.assertEqual((run.status, self.tools.commits), ("parked", []))
-        self.assertIn("Putting the change's files back", run.reason)
+        self.assertEqual((run.state, self.tools.commits), ("held", []))
+        self.assertIn("Putting the change's files back", run.detail)
         self.tools.lay_fails = False
         run = self.engine.retry(run)
-        self.assertEqual((run.status, run.proof_laid, self.tools.laid[-1]), ("running", False, "head-tree"))
+        self.assertEqual((run.state, run.proof_laid, self.tools.laid[-1]), ("working", False, "head-tree"))
 
     def test_dropping_a_run_puts_the_files_back(self):
         self.engine.drop(self.unrestored())
@@ -630,7 +630,7 @@ class Interrupted(Proving):
         shutil.rmtree(run.worktree)
         self.tools.worktree = fails
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.worktree, run.proof_laid, self.tools.stopped), ("parked", "", False, [4242]))
+        self.assertEqual((run.state, run.worktree, run.proof_laid, self.tools.stopped), ("held", "", False, [4242]))
         self.engine.drop(run)
         self.assertEqual(self.tools.laid, ["base-tree"])
 

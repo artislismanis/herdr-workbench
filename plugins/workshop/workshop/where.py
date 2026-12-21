@@ -20,7 +20,7 @@ def _next(run: Run, at: int) -> str:
 
 
 def _spent(run: Run, step: dict[str, Any], rule: dict[str, Any]) -> bool:
-    """The engine parks once a route has been taken more than `max` times."""
+    """The engine holds the run once a route has been taken more than `max` times."""
     return run.loops.get(step["id"], 0) >= rule["max"]
 
 
@@ -28,20 +28,20 @@ def _used(run: Run, step: dict[str, Any], rule: dict[str, Any]) -> str:
     return f"{run.loops.get(step['id'], 0)} of {rule['max']} used"
 
 
-PARKS = "parks the run, and a person decides"
+HOLDS = "holds the run, and a person decides"
 
 
 def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:
     """Where one result of a step goes, as `_follow` takes it, and as the other kinds of step take it with no rule."""
     if rule is None:
-        stops = step["kind"] in FAILS or (step["kind"] == "command" and verdict == "FAILED")  # these park where an agent's verdict goes on
-        return PARKS if stops else f"goes on to {_next(run, run.index_of(step['id']))}"
+        stops = step["kind"] in FAILS or (step["kind"] == "command" and verdict == "FAILED")  # these hold where an agent's verdict goes on
+        return HOLDS if stops else f"goes on to {_next(run, run.index_of(step['id']))}"
     if "park" in rule:
-        return PARKS
+        return HOLDS
     if "hand" in rule:
         return f"waits for a person, in a step called {step['id']}-by-hand"
     if "wait" in rule:
-        return PARKS + f", as all {rule['max']} tries are used" if _spent(run, step, rule) else f"runs {step['id']} again after a wait ({_used(run, step, rule)})"
+        return HOLDS + f", as all {rule['max']} tries are used" if _spent(run, step, rule) else f"runs {step['id']} again after a wait ({_used(run, step, rule)})"
     ends = f", and the run ends after {rule['last']}" if "last" in rule else ""
     if "goto" not in rule:
         return f"ends the run after {rule['last']}"
@@ -49,7 +49,7 @@ def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | 
         return f"would go to {rule['goto']}, which this pipeline doesn't have"
     if run.index_of(rule["goto"]) <= run.index_of(step["id"]):
         if _spent(run, step, rule):
-            return PARKS + f", as all {rule['max']} rounds are used"
+            return HOLDS + f", as all {rule['max']} rounds are used"
         return f"goes back to {rule['goto']} ({_used(run, step, rule)}){ends}"
     return f"skips ahead to {rule['goto']}{ends}"
 
@@ -59,10 +59,10 @@ def _opened(run: Run, step: dict[str, Any]) -> list[str]:
     ids = [s["id"] for s in run.pipeline["steps"]]
     lines = [f"- the PR opens: goes on to {_next(run, run.index_of(step['id']))}"]
     if "pr-text" in ids:
-        lines.append(f"- the PR text is refused: " + (PARKS + ", as its round is used" if run.loops.get(step["id"], 0) >= 1 else "goes back to pr-text (0 of 1 used)"))
+        lines.append(f"- the PR text is refused: " + (HOLDS + ", as its round is used" if run.loops.get(step["id"], 0) >= 1 else "goes back to pr-text (0 of 1 used)"))
     if "implement" in ids:
         left = run.loops.get(step["id"], 0)
-        lines.append("- a commit check refuses the work: " + (PARKS + ", as all 2 rounds are used" if left >= 2 else f"goes back to implement ({left} of 2 used)"))
+        lines.append("- a commit check refuses the work: " + (HOLDS + ", as all 2 rounds are used" if left >= 2 else f"goes back to implement ({left} of 2 used)"))
     return lines
 
 
@@ -76,19 +76,19 @@ def _sent_back(run: Run) -> str:
 
 
 def _state(run: Run) -> str:
-    if run.status in ("done", "parked"):
-        return "finished" if run.status == "done" else "parked"
-    if run.status == "waiting":
-        return "waiting for a person"
+    if run.state == "done":
+        return "finished"
+    if run.state == "held":
+        return f"held, {run.reason}"
     if run.wake_at:
-        return "waiting to run again later"
+        return "working, and it runs again later"
     return "working" if run.phase else "not started"  # the phases between are a step under way: prompted, a check running, a push watched
 
 
 def text(run: Run, folder: Path) -> str:
     steps = run.pipeline["steps"]
     step = run.current
-    reason = " ".join(run.reason.replace(f"{folder}/", "").replace(str(folder), "the run folder").split())[:REASON]
+    reason = " ".join(run.detail.replace(f"{folder}/", "").replace(str(folder), "the run folder").split())[:REASON]
     lines = ["# Where this run stands", "", f"Pipeline `{run.pipeline.get('name', '')}`, its steps in order:", ""]
     for at, one in enumerate(steps):
         lines.append(f"{at + 1}. `{one['id']}`" + (" <- the run is here" if one is step else " (this run stops before it)" if at >= _end(run) else ""))
@@ -97,11 +97,11 @@ def text(run: Run, folder: Path) -> str:
         lines.append("Now: finished. No step is left to run.")
     else:
         lines.append(f"Now: `{step['id']}`, {_state(run)}.")
-        if reason and run.status in ("parked", "waiting"):
+        if reason and run.stopped:
             lines.append(f"Why: {reason}")
         if run.reworking and (note := _sent_back(run)):
             lines.append(note)
-    started = bool(run.phase) or run.status in ("waiting", "parked") or bool(run.wake_at)  # a step under way, stopped partway or waiting has begun
+    started = bool(run.phase) or run.stopped or bool(run.wake_at)  # a step under way, stopped partway or waiting has begun
     kept = run.kept()
     ran = [s["id"] for s in steps if s["id"] in kept]
     later = [s["id"] for s in steps[: _end(run)] if s["id"] not in kept and not (s is step and started)]
@@ -121,7 +121,7 @@ def text(run: Run, folder: Path) -> str:
             lines += _opened(run, step)
         elif not step.get("verdict"):
             lines.append(f"- any other result: goes on to {_next(run, run.step)}")
-        if run.status == "parked":
+        if run.failing:
             lines += ["", f"A person retries from the board, which runs `{step['id']}` again, or answers the stop another way."]
     return "\n".join(lines) + "\n"
 

@@ -72,7 +72,7 @@ class Proved(Hidden):
         run = self.to_proof()
         run = self.ran(run, "hidden-0", 1, f">{CODE}\nE   AssertionError")
         run = self.ran(run, "hidden-1", "timeout")
-        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertEqual((run.current["id"], run.state), ("implement", "working"))
         self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])
         proof = self.file("proof.md")
         self.assertIn("Done line 1, 'A locked account is refused.': its hidden test fails, with exit code 1.", proof)
@@ -130,15 +130,15 @@ class Proved(Hidden):
     def test_a_restart_of_the_run_still_knows_its_own_copies(self):
         self.both(self.to_proof(), 1)
         run = self.build(self.to_implement(restart=True))
-        self.assertEqual((run.status, run.phase), ("running", "proof-hidden-0"))
+        self.assertEqual((run.state, run.phase), ("working", "proof-hidden-0"))
 
     def test_a_file_proof_didnt_put_there_is_never_written_over(self):
         run = self.to_implement()
         self.copy("test_stays.py").parent.mkdir(parents=True)
         self.copy("test_stays.py").write_text("the builder's", encoding="utf-8")
         run = self.build(run)
-        self.assertEqual((run.status, run.current["id"], self.tools.commands), ("parked", "proof", []))
-        self.assertIn("tests/test_stays.py. Nothing was overwritten.", run.reason)
+        self.assertEqual((run.state, run.current["id"], self.tools.commands), ("held", "proof", []))
+        self.assertIn("tests/test_stays.py. Nothing was overwritten.", run.detail)
         self.assertEqual(self.copy("test_stays.py").read_text(encoding="utf-8"), "the builder's")
         self.assertFalse(self.copy().exists())
         self.copy("test_stays.py").unlink()
@@ -148,8 +148,8 @@ class Proved(Hidden):
         run = self.to_implement()
         (self.tools.work / "tests").write_text("a file", encoding="utf-8")
         run = self.build(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("put there: tests.", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("put there: tests.", run.detail)
 
     def test_the_tests_are_pinned_and_a_reload_carries_on(self):
         run = self.to_proof()
@@ -164,7 +164,7 @@ class Proved(Hidden):
         run = self.both(self.to_proof(), 1)
         for _ in range(2):
             run = self.both(self.build(run), 1)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "proof"))
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
         self.assertTrue(self.copy().is_file())
 
@@ -172,7 +172,7 @@ class Proved(Hidden):
         run = self.to_implement()
         for _ in range(3):
             run = self.build(run, "Done.")
-        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "proof"))
         run = self.engine.accept(run)
         self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
         self.assertIn("didn't run, as the proof stopped before them.", self.file("ai-review.md"))
@@ -182,7 +182,7 @@ class Proved(Hidden):
         self.assertEqual(run.phase, "proof-base")
         run = self.ran(run, "base", 1)
         run = self.ran(run, "head", 0)
-        self.assertEqual((run.phase, run.status), ("proof-hidden-0", "running"))
+        self.assertEqual((run.phase, run.state), ("proof-hidden-0", "working"))
         run = self.both(run)
         self.assertEqual((run.current["id"], len(self.tools.commands)), ("ai-review", 4))
         self.assertIn("red at the base, green with the change.", self.file("proof.md"))
@@ -219,7 +219,7 @@ class Proved(Hidden):
 class RetriedBack(Hidden):
     def stopped(self):
         run = self.to_proof()
-        run.status, run.reason = "parked", "The proof stopped."
+        run.state, run.detail = "held", "The proof stopped."
         self.engine.save(run)
         return run
 
@@ -229,7 +229,7 @@ class RetriedBack(Hidden):
         (self.kept() / "proof.md").write_text("old proof\n", encoding="utf-8")
         self.source.get = lambda key: Ticket(key, "Title", "A rule settled later")
         run = self.engine.retry(run, "The rule changed", to="acceptance-tests")
-        self.assertEqual((run.current["id"], run.status), ("acceptance-tests", "running"))
+        self.assertEqual((run.current["id"], run.state), ("acceptance-tests", "working"))
         self.assertIn("A rule settled later", self.file("brief.md"))
         self.assertIn("The rule changed", self.file("feedback.md"))
         self.assertFalse((self.kept() / "hidden-tests").exists())

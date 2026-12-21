@@ -13,15 +13,15 @@ from .tools import KILL_GRACE
 class Rules:
     """The part of the engine that applies rule retries to a stop."""
 
-    def _stopped(self, run: Run, step: dict[str, Any], reason: str) -> None:
-        """A stop a rule can clear is tried again, and nobody hears of it. Any other parks the run."""
+    def _stopped(self, run: Run, step: dict[str, Any], word: str, reason: str) -> None:
+        """A stop a rule can clear is tried again, and nobody hears of it. Any other holds the run, with `word` as its reason."""
         if rule := self._rule_for(run, step, reason):
             try:
                 self._apply_rule(run, step, rule, reason)
                 return
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"{rule.name} rule: {failed}")
-        self._park(run, reason)
+        self._hold(run, word, reason)
 
     def _rule_for(self, run: Run, step: dict[str, Any], reason: str) -> Rule | None:
         rule = match(reason)

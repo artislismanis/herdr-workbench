@@ -10,7 +10,7 @@ from typing import Any
 
 from . import cost, livecheck
 from .checkouts import mark_merged
-from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, ENVIRONMENTS, FIX_PR, LIVE_CHECK_STEP, NO_STEPS, PROD_CHECK, Park, STOPS
+from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, ENVIRONMENTS, FIX_PR, LIVE_CHECK_STEP, NO_STEPS, PROD_CHECK, Held, STOPS
 from .review import section
 from .shell import ToolError
 from .store import Run, stamp
@@ -71,8 +71,8 @@ class Landing:
                 self._restore_proof(run)  # a delivery's checkout outlives its fix
                 self._let_go(run, keep=False)
                 self._end_wait(run)
-                run.status, run.landed, run.reason, run.phase = "done", how, "", ""
-                run.held, run.blocked_at, run.command_pid, run.preflighting = "", 0.0, 0, False
+                run.state, run.landed, run.reason, run.detail, run.phase = "done", how, "", "", ""
+                run.blocked_at, run.command_pid, run.preflighting = 0.0, 0, False
                 self.store.event(run, "landed", state=how)
                 self.save(run)
                 self._release(run)
@@ -139,7 +139,7 @@ class Landing:
             (self.store.files(run) / "release.md").write_text("\n".join(["# Release steps", "", *steps, ""]), encoding="utf-8")
             run.pipeline["steps"].append({"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"})
             run.step = len(run.pipeline["steps"]) - 1
-            self._wait(run, "It's in prod, and it has release steps to do by hand.")
+            self._hold(run, "release", "It's in prod, and it has release steps to do by hand.")
             self.save(run)
             return
         self._landed(run)
@@ -180,6 +180,7 @@ class Landing:
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"prod: {failed}")
         run.wake_at = self.clock() + later["wait"]
+        self._later(run)
         return True
 
     def _check_after_merge(self, run: Run, pr: dict[str, Any]) -> bool:
@@ -187,7 +188,7 @@ class Landing:
         if any(s["id"] == "after-merge" for s in run.pipeline["steps"]) or not AFTER_MERGE.search(pr.get("body", "")):
             return False
         run.pipeline["steps"].append(dict(AFTER_MERGE_STEP))
-        run.step, run.status, run.phase, run.landed = len(run.pipeline["steps"]) - 1, "running", "", ""
+        run.step, run.state, run.reason, run.detail, run.phase, run.landed = len(run.pipeline["steps"]) - 1, "working", "", "", "", ""
         self.store.event(run, "after_merge")
         self.save(run)
         return True
@@ -215,7 +216,7 @@ class Landing:
         if why := livecheck.problem(cfg, check, self.tools.file_at(repo, commit, check["recipe"]) is not None):
             return [f"The live check did not start: {why} Nothing was spent.", *steps]
         if why := livecheck.behind_reason(repo, commit):
-            run.reason = why  # the run stays as it is and lands again on a later tick
+            run.detail = why  # the run stays as it is and lands again on a later tick
             self.save(run)
             return None
         where = livecheck.folder(self.store, run.repo, run.key)
@@ -223,7 +224,7 @@ class Landing:
         livecheck.write_config(where, check["repo"], cfg["repos"][check["repo"]], livecheck.overlay_of(check["overlay"]), cfg.get("github"))
         (where / "check.json").write_text(json.dumps({**check, "by_hand": by_hand, "commit": commit, "installed": livecheck.installed_commit()}), encoding="utf-8")
         run.pipeline["steps"].append(dict(LIVE_CHECK_STEP))
-        run.step, run.status, run.phase, run.landed = len(run.pipeline["steps"]) - 1, "running", "", ""
+        run.step, run.state, run.reason, run.detail, run.phase, run.landed = len(run.pipeline["steps"]) - 1, "working", "", "", "", ""
         self.store.event(run, "live_check", scratch=check["repo"], recipe=check["recipe"], budget=check["budget"])
         self.save(run)
         return None
@@ -257,12 +258,12 @@ class Landing:
         if not (where / livecheck.OVER).exists() and self.live_spent(run) >= check["budget"]:
             (where / livecheck.OVER).write_text("", encoding="utf-8")
             for one in inside.all():
-                if not one.landed and (one.status == "running" or self._live_stopped(one)):  # one waiting at its draft PR has delivered
+                if not one.landed and (one.going or self._live_stopped(one)):  # one waiting at its draft PR has delivered
                     self._live_workshop(run, where, "drop", one.key)
         elif not (where / livecheck.OVER).exists() and not self.throttle.hold_steps():
             self._live_workshop(run, where, "tick")
         runs = inside.all()
-        if (where / livecheck.OVER).exists() or runs and not any(r.status == "running" for r in runs):
+        if (where / livecheck.OVER).exists() or runs and not any(r.going for r in runs):
             self._live_done(run, run.current)
         return run
 
@@ -275,23 +276,23 @@ class Landing:
     @staticmethod
     def _live_stopped(one: Run) -> bool:
         """A run inside that ended without delivering, or stopped to ask a person. One waiting at its draft PR has delivered."""
-        return one.status == "parked" or one.landed in ("dropped", "closed") or one.status == "waiting" and not one.pr
+        return one.failing or one.landed in ("dropped", "closed") or one.planned and not one.pr
 
     def _live_done(self, run: Run, step: dict[str, Any]) -> None:
         """Ends the check: workshop reads the runs inside and decides the verdict, writes `live-check.md`, says it on the ticket, and ends the run or keeps its `release` gate."""
         where = livecheck.folder(self.store, run.repo, run.key)
         check = livecheck.read_check(where)
         if check is None:
-            self._wait(run, "The live check lost its `check.json`, so workshop can't read the runs inside.")
+            self._hold(run, "live", "The live check lost its `check.json`, so workshop can't read the runs inside.")
             self.save(run)
             return
         runs, spent = livecheck.inner(where).all(), self.live_spent(run)
         stopped = [r for r in runs if self._live_stopped(r)]
         for one in runs:
-            if one.status == "running" and not (where / livecheck.OVER).exists():
+            if one.going and not (where / livecheck.OVER).exists():
                 self._live_workshop(run, where, "drop", one.key)
-        verdict = "OVER_BUDGET" if (where / livecheck.OVER).exists() else "FAILED" if not runs or stopped or any(r.status == "running" for r in runs) else "PASS"
-        rows = [f"- `{r.key}`: {r.label}" + (f", {r.pr}" if r.pr else "") + (f", stopped: {r.reason}" if r in stopped and r.reason else "") for r in runs] or ["- no run was started"]
+        verdict = "OVER_BUDGET" if (where / livecheck.OVER).exists() else "FAILED" if not runs or stopped or any(r.going for r in runs) else "PASS"
+        rows = [f"- `{r.key}`: {r.label}" + (f", {r.pr}" if r.pr else "") + (f", stopped: {r.detail}" if r in stopped and r.detail else "") for r in runs] or ["- no run was started"]
         report = self.store.files(run) / "live-check.md"
         said = report.read_text(encoding="utf-8") if report.exists() else ""
         said = "\n".join(line for line in said.splitlines() if not line.startswith("VERDICT:")).strip()
@@ -314,11 +315,11 @@ class Landing:
         run.pipeline["steps"].append({"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"})
         run.step = len(run.pipeline["steps"]) - 1
         self._tidy(run)
-        self._wait(run, "The live check passed, and it has release steps to do by hand." if verdict == "PASS" else f"The live check ended as {verdict}.")
+        self._hold(run, "release" if verdict == "PASS" else "live", "The live check passed, and it has release steps to do by hand." if verdict == "PASS" else f"The live check ended as {verdict}.")
         self.save(run)
 
     def _landed(self, run: Run) -> None:
-        run.status, run.landed = "done", "merged"
+        run.state, run.landed = "done", "merged"
         self.store.event(run, "landed", state=run.landed)
         self._move(run, "merged")
         self.save(run)
@@ -329,7 +330,7 @@ class Landing:
         # What drop keeps for you: not a checkout that's gone already, nor a prepare's or sweep's, which never holds work.
         held = run.landed == "dropped" and not (run.preparing or run.sweeping) and run.worktree and Path(run.worktree).is_dir()
         refused = (
-            f"is {run.label}, not done" if run.status != "done"
+            f"is {run.label}, not done" if run.state != "done"
             else "is waiting for you to finish it" if run.with_you
             else "was dropped, so its worktree is yours to keep or delete" if held
             else "has a PR still in review, which needs its checkout" if not (over or run.on_a_pr)
@@ -400,9 +401,9 @@ class Landing:
             found = json.loads(asked.read_text(encoding="utf-8"))
             branch, title, body = (found[name].strip() for name in ("branch", "title", "body"))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as bad:
-            raise Park(f"{asked} needs branch, title and body, each as text, so no PR was opened.") from bad
+            raise Held("report", f"{asked} needs branch, title and body, each as text, so no PR was opened.") from bad
         if not branch or not title or branch.removeprefix("refs/heads/") == run.base or branch.startswith("-") or ":" in branch:
-            raise Park(f"{asked} needs a title and a branch of the fix's own, not {run.base}, so no PR was opened.")
+            raise Held("report", f"{asked} needs a title and a branch of the fix's own, not {run.base}, so no PR was opened.")
         work = Path(run.worktree)
         url = self.tools.find_pr(work, branch) or self.tools.create_pr(work, branch, run.base, title, body)
         text = report.read_text(encoding="utf-8")

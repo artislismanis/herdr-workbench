@@ -88,7 +88,7 @@ class MergeActs(Configured, Case):
 
     def delivered(self):
         run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         return run
 
     def fixed(self, run):
@@ -117,11 +117,11 @@ class MergeActs(Configured, Case):
         self.assertTrue(self.engine.store.exists("repo", "conflict-9"))
         for _ in range(3):
             fix = self.engine.store.load("repo", "conflict-9")
-            if fix.status == "running" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
+            if fix.state == "working" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
                 self.fixed(fix)
             self.tick(act)
             fix = self.engine.store.load("repo", "conflict-9")
-            self.assertNotIn(fix.status, ("waiting", "parked"), fix.reason)
+            self.assertNotIn(fix.state, ("held", "held"), fix.detail)
             if self.tools.pushes > pushed:
                 self.tools.stale, self.tools.mergeable = 0, "MERGEABLE"
             self.now += 3600

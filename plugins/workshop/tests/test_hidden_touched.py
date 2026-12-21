@@ -165,7 +165,7 @@ class Flagged(Written):
     def test_a_round_that_reached_them_logs_one_event_for_its_step(self):
         run = self.reach(self.writing())
         self.assertEqual([(e["step"], e["reached"], e["refused"]) for e in self.events()], [("implement", ["Bash: cat hid*/tree/*"], [])])
-        self.assertNotIn("hidden", run.reason.lower())  # a flag, not a stop
+        self.assertNotIn("hidden", run.detail.lower())  # a flag, not a stop
 
     def test_the_scan_is_given_the_task_list_and_the_brief_as_the_public_text(self):
         run = self.writing()
@@ -177,7 +177,7 @@ class Flagged(Written):
 
     def test_a_round_that_ends_in_a_question_is_scanned_too(self):
         run = self.reach(self.writing(), ask=True)
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.state, "held")
         self.assertEqual([e["step"] for e in self.events()], ["implement"])
 
     def test_a_round_that_reached_nothing_logs_nothing(self):

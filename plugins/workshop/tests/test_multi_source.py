@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from workshop.backlog import poll  # noqa: E402
 from workshop.doctor import source_checks  # noqa: E402
-from workshop.engine import Engine, Park  # noqa: E402
+from workshop.engine import Engine, Held  # noqa: E402
 from workshop.launch import queue_held  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import GitHubSource, Item, JiraSource, MultiSource, PrepareSource, SweepSource, Ticket, bad_sources, make_source  # noqa: E402
@@ -183,7 +183,7 @@ class Several(unittest.TestCase):
         with mock.patch.object(GitHubSource, "hand_on", create=True) as hand_on:
             self.engine._hand_on(runs["gh:7"], source, ["gh:9 | Do the rest."])
         hand_on.assert_called_once_with("7", "9", "Do the rest.")
-        with self.assertRaisesRegex(Park, "neither a ticket key nor new"):
+        with self.assertRaisesRegex(Held, "neither a ticket key nor new"):
             self.engine._hand_on(runs["gh:7"], PrepareSource(mock.Mock(), {}), ["abc:12 | Do it."])
 
     def test_list_shows_what_it_can_read_and_says_which_source_failed(self):

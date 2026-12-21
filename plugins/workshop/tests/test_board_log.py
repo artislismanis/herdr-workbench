@@ -39,7 +39,7 @@ class Logged(unittest.TestCase):
         self.stop("1")
 
     def stop(self, key):
-        self.store.save(run(key, "parked", reason="Stuck", pane=f"w{key}:p1"))
+        self.store.save(run(key, "held", reason="other", detail="Stuck", pane=f"w{key}:p1"))
         with mock.patch("workshop.store.now", return_value=self.stopped_at):
             self.store.note("r", key, "parked", reason="Stuck")
         self.board.seen = None
@@ -82,7 +82,7 @@ class Logged(unittest.TestCase):
         self.assertEqual([e["what"] for e in self.logged("board_ask")], ["shown", "peeked"])
         self.board.press(27)
         self.board.press(ord("q"))
-        self.store.save(run("2", "running"))
+        self.store.save(run("2", "working"))
         self.board.seen = None
         self.board.reload()
         self.board.enter(("r", "2"))

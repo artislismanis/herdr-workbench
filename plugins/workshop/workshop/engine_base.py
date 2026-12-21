@@ -222,8 +222,8 @@ def pr_text(path: Path, key: str, headings: list[str], built: str = "") -> tuple
     return title, body, "\n".join(problems)
 
 
-AFTER_MERGE_STEP = {"id": "after-merge", "stage": "Deploy", "kind": "agent", "prompt": "after-merge.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "LATER", "PERSON", "FAILED"], "then": {"LATER": {"wait": 6 * 3600, "max": 3}, "PERSON": {"hand": "Only you can do the checks left after the merge. The report says what to check, and when."}, "FAILED": {"park": "A check after the merge failed."}}}
-RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "model": "sonnet", "advisor": "opus", "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it."}}}
+AFTER_MERGE_STEP = {"id": "after-merge", "stage": "Deploy", "kind": "agent", "prompt": "after-merge.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "LATER", "PERSON", "FAILED"], "then": {"LATER": {"wait": 6 * 3600, "max": 3}, "PERSON": {"hand": "Only you can do the checks left after the merge. The report says what to check, and when."}, "FAILED": {"park": "A check after the merge failed.", "reason": "other"}}}
+RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "model": "sonnet", "advisor": "opus", "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it.", "reason": "restack"}}}
 RESTACKS = 3  # conflicts an agent resolves for one run before it waits on you
 ENVIRONMENTS = {"main": "prod", "master": "prod", "dev": "preprod", "preprod": "preprod"}  # a repo can name its own
 NO_STEPS = {"none", "n/a", "nothing", "no"}
@@ -266,7 +266,7 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
             else ""
         )
         if wrong:
-            raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.")
+            raise Held("report", f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.")
         owned.setdefault(int(number), []).extend(paths)
     return owned
 
@@ -282,7 +282,7 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
 
 
 def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]]) -> None:
-    """Parks where two PRs that can run at the same time own one path."""
+    """Holds the run where two PRs that can run at the same time own one path."""
     waits_on: dict[int, set[int]] = {}
     for n in range(1, len(parts) + 1):
         before = blocked_by(parts, n)
@@ -294,7 +294,7 @@ def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]
                 for theirs in owned.get(n, []):
                     if _within(theirs, ours) or _within(ours, theirs):
                         both = max(ours, theirs, key=len)  # the file, or the folder inside the other one
-                        raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
+                        raise Held("report", f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
 
 
 def size_named(choice: str) -> str:
@@ -325,8 +325,17 @@ def _risk_line(rated: dict[str, Any]) -> str:
     return f"- Risk: {nth}{suffix} percentile of {rated['past']} past runs here"
 
 
-class Park(Exception):
-    """Stop here for a person. The message says why."""
+class Held(Exception):
+    """Stop here for a person. `reason` is a word from REASONS, and the message is what they read."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+
+
+def word_of(stop: Exception) -> str:
+    """The reason word for whatever stopped a step: its own, or one for a tool's error or any other."""
+    return stop.reason if isinstance(stop, Held) else "tool" if isinstance(stop, ToolError) else "other"
 
 
 REFUSED = "The settings refused the agent"

@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from .reasons import FAILURE, of
+
 
 def label_for(label: str) -> str:
     return f"{label}-quarantined"
@@ -28,10 +30,10 @@ def _outcome(run: list[dict[str, Any]]) -> tuple[str, str]:
         return "skip", ""
     if any(e["type"] == "finished" for e in run):
         return "success", ""
-    stops = [e for e in run if e["type"] in ("parked", "dropped")]
+    stops = [e for e in run if e["type"] == "dropped" or e["type"] == "held" and of(e["reason"]).type == FAILURE]
     if not stops:
         return "skip", ""
-    return ("rejected", "") if stops[-1].get("yours") else ("failed", stops[-1]["reason"])
+    return ("rejected", "") if stops[-1].get("yours") else ("failed", stops[-1].get("detail", stops[-1]["reason"]))
 
 
 def latest(history: list[dict[str, Any]], repo: str, key: str) -> str:

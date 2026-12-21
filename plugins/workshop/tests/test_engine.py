@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.__main__ import advance_all  # noqa: E402
-from workshop.engine import PREFIX, PROMPT_MINUTES, STEP_TIMEOUT, Engine, Park  # noqa: E402
+from workshop.engine import PREFIX, PROMPT_MINUTES, STEP_TIMEOUT, Engine, Held  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
@@ -40,7 +40,7 @@ class Briefs(unittest.TestCase):
         self.tools.statuses[run.agent] = "idle"
         self.tools.pending = {"bsovfcepf"}
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.step, run.phase), ("running", 0, "prompted"))
+        self.assertEqual((run.state, run.step, run.phase), ("working", 0, "prompted"))
         self.tools.pending = set()
         (self.engine.store.files(run) / "tasks.md").write_text("Tasks.\n\nVERDICT: READY\n")
         self.assertEqual(self.engine.advance(run).step, 1)
@@ -67,14 +67,14 @@ class Briefs(unittest.TestCase):
     def test_the_sidebar_follows_the_run(self):
         run = self.finish("Tasks.\n\nVERDICT: READY\n")
         self.assertEqual(self.tools.marked[run.pane], "working $0.25")
-        self.engine.save(replace(run, status="parked"))
+        self.engine.save(replace(run, state="held", reason="other"))
         self.assertEqual(self.tools.marked[run.pane], "fix $0.25")
-        self.engine.save(replace(run, status="done", landed="merged"))
+        self.engine.save(replace(run, state="done", landed="merged"))
         self.assertEqual(self.tools.marked[run.pane], "")
 
     def test_a_report_for_a_gate_without_a_brief_goes_back_once(self):
         run = self.finish("Tasks.\n\nVERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"]), ("running", "tasks"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "tasks"))
         self.assertIn("yours has none", self.tools.prompts[-1][1])
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
@@ -180,7 +180,7 @@ class DeliveryRounds(unittest.TestCase):
         self.built()
         self.tools.statuses[self.run.step_agent] = "idle"
         self.run = self.engine.advance(self.run)
-        self.assertEqual((self.run.status, self.run.reviewed), ("parked", ""))
+        self.assertEqual((self.run.state, self.run.reviewed), ("held", ""))
         self.engine.resume(self.run)
         self.assertIn("Check every requirement", self.tools.prompts[-1][1])
 
@@ -230,7 +230,7 @@ class CustomSteps(unittest.TestCase):
 
     def test_a_prompt_that_is_nowhere_stops_the_start_before_the_claim(self):
         (self.root / ".workshop" / "prompts" / "audit.md").unlink()
-        with self.assertRaisesRegex(Park, "no prompt called audit.md"):
+        with self.assertRaisesRegex(Held, "no prompt called audit.md"):
             self.engine.start("r", "1", self.root, "main", self.STEPS, self.source)
         self.assertEqual(self.source.claimed, [])
 
@@ -329,14 +329,14 @@ class PushAfterRebase(Case):
     def test_someone_elses_push_is_never_replaced(self):
         run, self.tools.ancestor = self.opened(), False
         self.tools.tips = {"workshop/de-1": "theirs"}
-        with self.assertRaisesRegex(Park, "Someone else pushed"):
+        with self.assertRaisesRegex(Held, "Someone else pushed"):
             self.engine._push(run, self.root)
         self.assertFalse(getattr(self.tools, "forced", []))
 
     def test_a_worktree_on_another_branch_parks_before_the_push(self):
         run = self.opened()
         self.tools.on_branch = "workshop/de-1-pdf"
-        with self.assertRaisesRegex(Park, "on workshop/de-1-pdf, not workshop/de-1"):
+        with self.assertRaisesRegex(Held, "on workshop/de-1-pdf, not workshop/de-1"):
             self.engine._push(run, self.root)
         self.assertEqual((self.tools.pushes, run.pushed), (0, "old"))
 
@@ -349,7 +349,7 @@ class HappyPath(Case):
     def test_a_ticket_reaches_a_draft_pr_and_reports_it(self):
         run = self.to_verify()
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertEqual(self.tools.commits, ["DE-1: Title"])
         self.assertEqual(self.source.finished, ["DE-1"])
         self.assertIn("Draft PR ready", self.source.reports[-1])
@@ -366,12 +366,12 @@ class HappyPath(Case):
 
     def test_an_agent_still_working_leaves_the_run_where_it_is(self):
         run = self.engine.advance(self.start())
-        self.assertEqual((run.status, run.current["id"]), ("running", "tasks"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "tasks"))
 
 class Restart(Case):
     def test_a_ticket_with_a_run_isnt_replaced_by_accident(self):
         self.start()
-        with self.assertRaisesRegex(Park, "already has a run"):
+        with self.assertRaisesRegex(Held, "already has a run"):
             self.start()
         self.assertEqual(self.tools.worktrees, 1)
 
@@ -384,7 +384,7 @@ class Restart(Case):
 class Parking(Case):
     def test_a_missing_git_identity_stops_before_claiming(self):
         self.tools.identity = False
-        with self.assertRaises(Park):
+        with self.assertRaises(Held):
             self.start()
         self.assertEqual(self.source.claimed, [])
 
@@ -397,7 +397,7 @@ class Parking(Case):
 
     def test_a_blocked_agent_parks_the_run_and_says_so_once(self):
         run = self.at_a_prompt(self.start())
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.engine.advance(run)
         self.assertEqual(len([r for r in self.source.reports if "Started" not in r]), 1)
 
@@ -413,19 +413,19 @@ class Parking(Case):
 
     def test_a_blocked_plan_parks(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "Too vague\nVERDICT: BLOCKED\n")
-        self.assertIn("clarifying", run.reason)
+        self.assertIn("clarifying", run.detail)
 
     def test_an_invented_verdict_is_asked_for_once_then_parks(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: MAYBE\n")
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.state, "working")
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
-        self.assertIn("tasks gave no valid verdict.", run.reason)
+        self.assertIn("tasks gave no valid verdict.", run.detail)
         self.assertEqual(sum("no valid verdict line" in p[1] for p in self.tools.prompts), 1)
 
     def test_a_missing_verdict_is_asked_for_once_and_the_step_moves_on(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "Tasks.\n")
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.state, "working")
         self.assertIn("no valid verdict line", self.tools.prompts[-1][1])
         self.assertIn("`READY`", self.tools.prompts[-1][1])
         run = self.finish_agent(run, run.agent, "tasks", "VERDICT: READY\n")
@@ -452,7 +452,7 @@ class Parking(Case):
         self.tools.ahead_count = 0
         run = self.to_verify()
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertIn("changed nothing", run.reason)
+        self.assertIn("changed nothing", run.detail)
         self.assertEqual(self.tools.pushes, 0)
 
 class Recovers(Case):
@@ -466,7 +466,7 @@ class Recovers(Case):
         shutil.rmtree(self.tools.work)
         self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.phase, self.tools.worktrees, Path(run.worktree).is_dir()), ("running", "prompted", 2, True))
+        self.assertEqual((run.state, run.phase, self.tools.worktrees, Path(run.worktree).is_dir()), ("working", "prompted", 2, True))
         self.assertEqual([e["path"] for e in self.events("worktree_gone")], [str(self.tools.work)])
 
     def test_a_worktree_removed_mid_talk_is_made_again_and_the_talk_starts_afresh(self):
@@ -475,21 +475,21 @@ class Recovers(Case):
         shutil.rmtree(self.tools.work)
         self.tools.branch_kept = False
         run = engine.advance(run)
-        self.assertEqual((run.status, run.phase, self.tools.worktrees, len(self.events("worktree_gone"))), ("running", "prompted", 2, 1))
+        self.assertEqual((run.state, run.phase, self.tools.worktrees, len(self.events("worktree_gone"))), ("working", "prompted", 2, 1))
 
     def test_a_worktree_gone_with_its_branch_and_commits_parks(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         shutil.rmtree(self.tools.work)
         self.tools.branch_kept = False
         run = self.park_gone(run)
-        self.assertIn("its commits are lost", run.reason)
+        self.assertIn("its commits are lost", run.detail)
         self.assertEqual(self.tools.worktrees, 1)
 
     def test_a_read_only_steps_stray_files_are_put_back_and_its_report_taken(self):
         run = self.start()
         self.tools.changed = ["?? notes.md", " M src/a.py"]
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"], self.tools.discarded, self.tools.changed), ("running", "implement", ["notes.md", "src/a.py"], []))
+        self.assertEqual((run.state, run.current["id"], self.tools.discarded, self.tools.changed), ("working", "implement", ["notes.md", "src/a.py"], []))
         self.assertEqual(self.events("discarded")[0]["paths"], ["notes.md", "src/a.py"])
 
     def test_a_run_parked_on_a_pane_prompt_goes_on_once_the_agent_has_finished(self):
@@ -505,7 +505,7 @@ class Recovers(Case):
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         advance_all(self.engine)
         run = self.engine.store.find("DE-1")
-        self.assertEqual((run.status, run.current["id"], len(self.events("unparked")), self.events("intervened")), ("running", "implement", 1, []))
+        self.assertEqual((run.state, run.current["id"], len(self.events("unparked")), self.events("intervened")), ("working", "implement", 1, []))
 
     def test_gh_unable_to_reach_github_leaves_the_step_for_the_next_tick(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("copilot"), self.source)
@@ -514,7 +514,7 @@ class Recovers(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         with mock.patch.object(self.tools, "copilot", side_effect=Offline("gh api failed: error connecting to api.github.com")):
             run = self.engine.advance(run)
-        self.assertEqual((run.status, run.phase, self.tools.notes), ("running", "asked", []))
+        self.assertEqual((run.state, run.phase, self.tools.notes), ("working", "asked", []))
         self.assertEqual(self.events("offline")[0]["step"], "copilot")
         self.tools.copilot_reviewed = True
         self.assertEqual(self.engine.advance(run).status, "done")
@@ -530,7 +530,7 @@ class Recovers(Case):
 class Guard(Case):
     def test_a_colleagues_edit_stops_the_ticket_before_it_is_claimed(self):
         self.source.guard_reason = "last changed by bob"
-        with self.assertRaisesRegex(Park, "bob"):
+        with self.assertRaisesRegex(Held, "bob"):
             self.start()
         self.assertEqual(self.source.claimed, [])
 
@@ -546,7 +546,7 @@ class ClosedTicket(Case):
         run = self.to_verify()
         self.source.is_closed = True
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
-        self.assertEqual((run.status, run.landed), ("done", "dropped"))
+        self.assertEqual((run.state, run.landed), ("done", "dropped"))
         self.assertIn("Dropped. The ticket was closed.", self.source.reports[-1])
         self.assertEqual((self.tools.pushes, self.tools.created, self.tools.commits, acted(self.engine)), (0, 0, [], []))
 
@@ -563,7 +563,7 @@ class ClosedTicket(Case):
         asked = self.source.closed_asked
         for _ in range(3):
             run = self.engine.advance(run)
-        self.assertEqual((run.status, run.phase, self.source.closed_asked), ("running", "prompted", asked))
+        self.assertEqual((run.state, run.phase, self.source.closed_asked), ("working", "prompted", asked))
 
     def test_a_held_step_asks_once_not_every_tick(self):
         self.throttle.held = "held"
@@ -580,7 +580,7 @@ class ClosedTicket(Case):
         self.source.closed_fails = True
         asked = self.source.closed_asked
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", "prompted"))
+        self.assertEqual((run.state, run.current["id"], run.phase), ("working", "implement", "prompted"))
         self.assertEqual(self.source.closed_asked, asked + 1)
         self.assertIn("check_failed", [e["type"] for e in self.engine.store.events(run)])
 
@@ -590,7 +590,7 @@ class ClosedTicket(Case):
         self.source.is_closed = True
         asked = self.source.closed_asked
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"], self.source.closed_asked), ("running", "implement", asked))
+        self.assertEqual((run.state, run.current["id"], self.source.closed_asked), ("working", "implement", asked))
 
 class Telling(Case):
     def test_a_parked_run_notifies(self):
@@ -701,8 +701,8 @@ class Steps(Case):
         run = self.start_with(self.pipeline(minutes=5))
         self.now += 5 * 60 + 1
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("time limit", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("time limit", run.detail)
 
     def test_a_step_within_its_limit_keeps_going(self):
         run = self.start_with(self.pipeline(minutes=5))
@@ -778,7 +778,7 @@ class ModelAndEffort(Case):
     def test_self_review_gets_the_shared_agents_settings_back_while_it_lives(self):
         run = self.to_verify()
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual((run.status, self.tools.started.count("ws-fd420d-de-1")), ("done", 1))
+        self.assertEqual((run.state, self.tools.started.count("ws-fd420d-de-1")), ("done", 1))
         self.assertEqual(self.tools.kept[-1], (None, "opus", "", "high", "1h"))
         self.assertEqual(self.engine.store.read("local-settings.json")[run.worktree]["wrote"], self.tools.local)
 
@@ -792,7 +792,7 @@ class ModelAndEffort(Case):
     def test_self_review_with_no_shared_step_runs_as_planning_does(self):
         run = self.run_of("implement", "open-pr")
         run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertEqual(self.started("ws-fd420d-de-1"), ("opus", "high", "", "1h"))
 
 class Generated(unittest.TestCase):

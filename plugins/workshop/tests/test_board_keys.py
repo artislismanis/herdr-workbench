@@ -47,13 +47,13 @@ class Backlog(unittest.TestCase):
             self.assertIn("skipped: last edited", joined(backlog(self.snapshot, {"r/3": "last edited by them"}, lambda repo, key: False, width)))
 
     def test_a_ticket_being_prepared_shows_what_it_needs_and_opens_the_run(self):
-        talk = run("prep-2", preparing=True, your_turn=True)
+        talk = run("prep-2", preparing=True, state="held", reason="talk")
         lines = backlog(self.snapshot, {}, lambda repo, key: False, WIDE, preparing={"r/2": talk})
         self.assertIn("decide", joined(lines))
         self.assertIn(("r", "prep-2"), [ref for line in lines for _, ref in refs(line)])
 
     def test_a_ticket_being_prepared_waits_on_the_backlog_tab(self):
-        talk = run("prep-2", preparing=True, your_turn=True)
+        talk = run("prep-2", preparing=True, state="held", reason="talk")
         self.assertEqual([w.tab for w in waiting([talk], [], lambda r: False, [])], ["Backlog"])
 
     def test_shows_a_failed_source(self):
@@ -137,7 +137,7 @@ class Keys(unittest.TestCase):
         return next((left, top) for top, left, _, action in self.board.regions if action == wanted)
 
     def test_a_budget_stop_shows_the_spend_not_the_finished_report(self):
-        found = run("1", status="waiting", over_budget=True, reason="It has spent $23.10 of its $20.00 budget: plan $23.10.", pane="w1:p1")
+        found = run("1", state="held", over_budget=True, reason="budget", detail="It has spent $23.10 of its $20.00 budget: plan $23.10.", pane="w1:p1")
         self.store.save(found)
         report = self.store.files(found) / f"{found.current['id']}.md"
         report.write_text("## Needs you\n\n- Something from the report\n", encoding="utf-8")
@@ -148,11 +148,11 @@ class Keys(unittest.TestCase):
         self.assertIn("$23.10 of $20.00 budget", text.replace("It has spent $23.10 of its $20.00 budget", ""))
         self.board.engine.budget_for.return_value = 20
         [card] = self.board.cards(found)
-        self.assertEqual((card.question, card.context, card.options[0]), (found.reason, (), ("Carry on, with another $20.00", "pass", "")))
+        self.assertEqual((card.question, card.context, card.options[0]), (found.detail, (), ("Carry on, with another $20.00", "pass", "")))
         self.assertEqual(self.board.stop_report(found), ("", ""))
 
     def notified(self, key, at):
-        self.store.save(run(key, status="waiting", reason="Ask: which?"))
+        self.store.save(run(key, state="held", reason="gate", detail="Ask: which?"))
         self.store.write(FOCUS, {"ref": ["r", key], "at": at})
         self.board.reload()
 
@@ -255,7 +255,7 @@ class Keys(unittest.TestCase):
 
     def test_the_selection_follows_the_run_when_rows_reorder(self):
         self.board.press(curses.KEY_DOWN)
-        self.store.save(run("1", "parked", pane="w1:p1"))
+        self.store.save(run("1", "held", reason="other", pane="w1:p1"))
         self.board.seen = None
         self.board.reload()
         self.assertEqual(self.board.selected(self.board.lines(100)), ("r", "2"))
@@ -279,20 +279,20 @@ class Keys(unittest.TestCase):
         self.tools.assert_not_called()
 
     def test_what_a_step_was_told_stays_off_the_board(self):
-        found = run("1", "parked")
+        found = run("1", "held", reason="other")
         self.store.save(found)
         for name in ("build.md", "prompt-build.md"):
             (self.store.files(found) / name).write_text("x", encoding="utf-8")
         self.assertEqual([Path(p).name for p in self.board.reports(found)], ["build.md"])
 
     def test_tabs_show_what_needs_attention(self):
-        self.store.save(run("1", "parked"))
+        self.store.save(run("1", "held", reason="other"))
         self.board.seen = None
         self.board.reload()
         self.assertIn(" ▸ Delivery 1 ", self.board.header().text)
 
     def test_preparing_is_not_delivery(self):
-        self.store.save(run("prep-2", preparing=True, your_turn=True))
+        self.store.save(run("prep-2", preparing=True, state="held", reason="talk"))
         self.board.seen = None
         self.board.reload()
         self.assertEqual([key for key in self.delivering() if key.startswith('prep-')], [])
@@ -354,7 +354,7 @@ class Keys(unittest.TestCase):
         self.assertIn("Went back", self.board.message)
         self.assertFalse(self.board.reopen)
 
-    def stopped(self, status="parked", step=0):
+    def stopped(self, state="held", reason="other", step=0):
         self.store.save(run("1", status, step=step, reason="Stuck", pane="w1:p1"))
         self.board.seen = None
         self.board.reload()
@@ -388,7 +388,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.sent(), ("retry", "r/1"))
 
     def test_a_run_that_lists_prs_offers_to_approve_and_merge_them(self):
-        self.stopped(status="waiting")
+        self.stopped(state="held", reason="gate")
         (self.store.files(self.board.runs[0]) / "merges.md").write_text("https://github.com/o/r/pull/1\nhttps://github.com/o/r/pull/2\n", encoding="utf-8")
         (self.store.files(self.board.runs[0]) / "merge-heads.json").write_text('{"https://github.com/o/r/pull/1": "abc1234def"}', encoding="utf-8")
         self.board.press(ord("a"))
@@ -398,7 +398,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.sent(), ("merge-listed", "r/1"))
 
     def test_heads_that_changed_under_an_open_card_arent_merged(self):
-        self.stopped(status="waiting")
+        self.stopped(state="held", reason="gate")
         folder = self.store.files(self.board.runs[0])
         (folder / "merges.md").write_text("https://github.com/o/r/pull/1\n", encoding="utf-8")
         (folder / "merge-heads.json").write_text('{"https://github.com/o/r/pull/1": "abc1234def"}', encoding="utf-8")
@@ -409,7 +409,7 @@ class Keys(unittest.TestCase):
         self.assertIn("changed since this card opened", self.board.message)
 
     def answered_with_lead(self, left):
-        self.stopped(status="waiting")
+        self.stopped(state="held", reason="gate")
         self.board.press(ord("a"))
         self.type_in("Use dev")
         with mock.patch("workshop.board.question", return_value="Stuck"), mock.patch("workshop.board.left", return_value=left):
@@ -441,8 +441,8 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.board.choice, 1)
 
     def test_the_status_line_says_which_repo_the_pile_is_in(self):
-        self.store.save(run("3", "parked"))
-        self.store.save(Run(repo="q", key="9", repo_path="/", base="main", pipeline=PIPELINE, status="parked"))
+        self.store.save(run("3", "held", reason="other"))
+        self.store.save(Run(repo="q", key="9", repo_path="/", base="main", pipeline=PIPELINE, state="held", reason="other"))
         self.board.seen = None
         self.board.reload()
         self.board.tab = 0
@@ -607,14 +607,14 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.board.viewing, path)
 
     def test_the_status_follows_the_title_and_pr(self):
-        lines = texts(drill(run(status="done", opened=True, pr="http://p/1"), [], "T", "", "/f", 90, handover="- New flag\nRecommendation: approve"))
+        lines = texts(drill(run(state="done", opened=True, pr="http://p/1"), [], "T", "", "/f", 90, handover="- New flag\nRecommendation: approve"))
         self.assertTrue(lines[1].startswith("PR:"))
         self.assertIn("waiting", lines[2])
         self.assertLess(2, next(i for i, t in enumerate(lines) if "Recommendation" in t))
 
     def draft(self):
         self.board.engine.reviewable.return_value = self.board.engine.review_ready.return_value = True
-        self.store.save(run("7", status="done", pr="http://p/7", pane="w1:p1"))
+        self.store.save(run("7", state="done", pr="http://p/7", pane="w1:p1"))
         self.board.picked = ("r", "7")
         self.board.seen = None
         self.board.reload()
@@ -670,7 +670,7 @@ class Keys(unittest.TestCase):
             thread.call_args.kwargs["target"]()
         self.tools.workshop.assert_called_once_with("pr", url, "--claimed")
         self.tools.workshop.reset_mock()
-        self.store.save(run("pr-7", status="done", pr=url, reviewing=True))
+        self.store.save(run("pr-7", state="done", pr=url, reviewing=True))
         self.board.seen = None
         self.board.reload()
         self.assertIn("m claim", self.board.footer().text)
@@ -681,7 +681,7 @@ class Keys(unittest.TestCase):
 
     def test_a_review_shows_on_review_and_not_on_delivery(self):
         self.on_pr()
-        self.store.save(run("pr-7", status="running", pr=self.board.picked[1], reviewing=True))
+        self.store.save(run("pr-7", state="working", pr=self.board.picked[1], reviewing=True))
         self.board.seen = None
         self.board.reload()
         self.assertIn("working", joined(self.board.listing(WIDE)))
@@ -690,7 +690,7 @@ class Keys(unittest.TestCase):
 
     def test_the_detail_gives_the_recommendation(self):
         self.on_pr()
-        self.store.save(run("pr-7", status="done", pr=self.board.picked[1], reviewing=True))
+        self.store.save(run("pr-7", state="done", pr=self.board.picked[1], reviewing=True))
         self.board.engine.handover.return_value = "Intent: x\nRecommendation: approve. It only adds a file."
         self.board.seen = None
         self.board.reload()
@@ -705,16 +705,16 @@ class Keys(unittest.TestCase):
         self.assertEqual(draft.label, "in review")
 
     def test_a_talk_waiting_for_you_needs_you(self):
-        talking = run("prep-5", "running", your_turn=True, preparing=True)
+        talking = run("prep-5", "working", state="held", reason="talk", preparing=True)
         text = joined(deliveries([talking], [], lambda r: "", WIDE))
         self.assertIn("Needs you 1", text)
         self.assertNotIn("With agents", text)
 
     def test_a_merge_moves_a_ticket_to_operate(self):
-        self.store.save(run("8", status="done", pr="u", deployed="preprod"))
-        self.store.save(run("9", status="done", pr="v", landed="merged"))
-        self.store.save(run("sweep-docs-1", status="waiting", sweeping="docs"))
-        self.store.save(run("3", status="waiting"))
+        self.store.save(run("8", state="done", pr="u", deployed="preprod"))
+        self.store.save(run("9", state="done", pr="v", landed="merged"))
+        self.store.save(run("sweep-docs-1", state="held", reason="gate", sweeping="docs"))
+        self.store.save(run("3", state="held", reason="gate"))
         self.board.seen = None
         self.board.reload()
         self.assertEqual({"3", "8", "9", "sweep-docs-1"} & self.delivering(), {"3"})
@@ -726,7 +726,7 @@ class Keys(unittest.TestCase):
 
     def test_a_delivered_draft_stays_on_delivery_until_you_let_it_go(self):
         self.on_pr()
-        self.store.save(run("9", status="done", pr=self.board.picked[1]))
+        self.store.save(run("9", state="done", pr=self.board.picked[1]))
         self.board.engine.reviewable.return_value = True
         self.board.seen = None
         self.board.reload()
@@ -735,7 +735,7 @@ class Keys(unittest.TestCase):
     def test_drafts_arent_in_review_unless_a_run_is_on_one(self):
         self.on_pr(state="draft")
         self.assertEqual(self.board.pr_items(), [])
-        self.store.save(run("pr-7", status="running", pr=self.board.picked[1], reviewing=True))
+        self.store.save(run("pr-7", state="working", pr=self.board.picked[1], reviewing=True))
         self.board.seen = None
         self.board.reload()
         self.assertEqual(len(self.board.pr_items()), 1)
@@ -767,8 +767,8 @@ class Keys(unittest.TestCase):
         self.assertNotIn("o link", self.board.footer().text)
 
     def test_now_lists_runs_and_prs_in_one_order_and_each_once(self):
-        self.store.save(run("3", "parked", pr="u"))
-        self.store.save(run("4", "waiting"))
+        self.store.save(run("3", "held", reason="other", pr="u"))
+        self.store.save(run("4", "held", reason="gate"))
         self.store.save(run("5", "done", pr="z"))
         self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 200.0, "error": "", "items": [pr("u"), pr("v"), pr("w", mine=True, state="approved")]}})
         self.board.seen = None
@@ -782,8 +782,8 @@ class Keys(unittest.TestCase):
         self.assertLess(rows.index(("#pr", "w")), rows.index(("#pr", "v")))
 
     def test_now_rows_say_which_tab_they_belong_to(self):
-        self.store.save(run("4", "waiting"))
-        self.store.save(run("6", "waiting", sweeping="docs"))
+        self.store.save(run("4", "held", reason="gate"))
+        self.store.save(run("6", "held", reason="gate", sweeping="docs"))
         self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 200.0, "error": "", "items": [pr("u")]}})
         self.board.seen = None
         self.board.reload()
@@ -841,7 +841,7 @@ class Keys(unittest.TestCase):
 
     def test_a_claimed_review_offers_no_claim(self):
         self.on_pr()
-        self.store.save(run("pr-7", status="done", pr=self.board.picked[1], reviewing=True, claimed=True))
+        self.store.save(run("pr-7", state="done", pr=self.board.picked[1], reviewing=True, claimed=True))
         self.board.seen = None
         self.board.reload()
         self.assertNotIn("m claim", self.board.footer().text)
@@ -964,7 +964,7 @@ class Keys(unittest.TestCase):
 
     def test_a_delivered_draft_with_failing_ci_offers_a_fix_from_delivery(self):
         self.on_pr(url="https://example.test/pr/9", mine=True, state="draft", checks="ERROR")
-        self.store.save(run("9", status="done", pr="https://example.test/pr/9"))
+        self.store.save(run("9", state="done", pr="https://example.test/pr/9"))
         self.board.engine.delivered.return_value = True
         self.board.seen = None
         self.board.reload()
@@ -982,7 +982,7 @@ class Keys(unittest.TestCase):
         self.board.engine.review_ready.return_value = True
         self.on_pr(state="re-review")
         url = self.board.picked[1]
-        self.store.save(run("pr-7", status="done", pr=url))
+        self.store.save(run("pr-7", state="done", pr=url))
         self.board.seen = None
         self.board.reload()
         self.assertIn("a ai review", self.board.footer().text)
@@ -1177,7 +1177,7 @@ class Keys(unittest.TestCase):
 
     def test_a_filter_narrows_the_list_and_its_keys_are_only_typing(self):
         self.board.tab = DELIVERY
-        self.store.save(run("2", "parked", pane="w2:p1"))
+        self.store.save(run("2", "held", reason="other", pane="w2:p1"))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("/"))
@@ -1202,7 +1202,7 @@ class Keys(unittest.TestCase):
     def test_a_tab_gets_a_dot_when_something_new_needs_you_there(self):
         new = lambda: [self.board.header().spans[n - 1].text.split()[1] for n, span in enumerate(self.board.header().spans) if span.style == "row-yellow"]  # noqa: E731
         self.assertEqual(new(), [])
-        self.store.save(run("3", "parked"))
+        self.store.save(run("3", "held", reason="other"))
         self.board.seen = None
         self.board.reload()
         self.assertEqual(new(), ["Delivery"])
@@ -1223,7 +1223,7 @@ class Keys(unittest.TestCase):
         self.assertNotIn("p prepare", self.board.footer().text)
 
     def test_your_turn_counts_as_waiting_on_you_and_can_be_dropped(self):
-        self.store.save(Run(repo="r", key="prep-7", repo_path="/", base="main", pipeline=PIPELINE, preparing=True, your_turn=True))
+        self.store.save(Run(repo="r", key="prep-7", repo_path="/", base="main", pipeline=PIPELINE, preparing=True, state="held", reason="talk"))
         self.board.seen = None
         self.board.reload()
         self.board.tab = BACKLOG
@@ -1232,7 +1232,7 @@ class Keys(unittest.TestCase):
 
     def at_gate(self):
         steps = [{"id": "tasks", "kind": "agent"}, {"id": "approve", "kind": "gate", "report": "tasks", "ask": "Are these the right tasks?", "go": "Start building"}]
-        found = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason="Are these the right tasks?")
+        found = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, state="held", step=1, reason="gate", detail="Are these the right tasks?")
         self.store.save(found)
         (self.store.files(found) / "tasks.md").write_text("Add the flag in main.\n\nVERDICT: READY\n", encoding="utf-8")
         self.board.seen = None
@@ -1242,7 +1242,7 @@ class Keys(unittest.TestCase):
 
     def test_a_change_at_a_gate_can_go_back_to_a_step_you_choose(self):
         steps = [{"id": "tasks", "kind": "agent"}, {"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci", "then": {"FAILED": {"goto": "implement"}}}]
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=2, reason="Push the fix?"))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, state="held", step=2, reason="gate", detail="Push the fix?"))
         self.board.seen = None
         self.board.reload()
         self.board.tab = DELIVERY
@@ -1259,7 +1259,7 @@ class Keys(unittest.TestCase):
 
     def test_leaving_the_step_picker_keeps_your_words_on_the_reject_card(self):
         steps = [{"id": "tasks", "kind": "agent"}, {"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci", "then": {"FAILED": {"goto": "implement"}}}]
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=2, reason="Push the fix?"))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, state="held", step=2, reason="gate", detail="Push the fix?"))
         self.board.seen = None
         self.board.reload()
         self.board.tab = DELIVERY
@@ -1378,7 +1378,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.board.asking.question, "2 of 2: Add -w?")
 
     def asked(self, reason):
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}, status="waiting", reason=reason))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}, state="held", reason="gate", detail=reason))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
@@ -1389,7 +1389,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.sent(), ("retry", "r/1", "Agreed, go with your recommendation"))
 
     def test_the_reviews_call_offers_its_recommendation_or_a_pass(self):
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "ai-review", "kind": "agent"}]}, status="parked", reason="The AI review needs your call. See /ai-review.md."))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "ai-review", "kind": "agent"}]}, state="held", reason="review-call", detail="The AI review needs your call. See /ai-review.md."))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
@@ -1410,7 +1410,7 @@ class Keys(unittest.TestCase):
         self.assertNotIn("Agree", joined(self.board.note(100)))
 
     def test_a_question_from_an_agent_can_be_a_brief(self):
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}, status="waiting", reason="plan asks: What: Two APIs\nAsk: Which one?"))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": [{"id": "plan", "kind": "agent"}]}, state="held", reason="asks", detail="plan asks: What: Two APIs\nAsk: Which one?"))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
@@ -1439,7 +1439,7 @@ class Keys(unittest.TestCase):
 
     def test_a_proposal_offers_do_skip_or_your_words(self):
         steps = [{"id": "sweep", "kind": "agent"}, {"id": "decide", "kind": "gate", "report": "sweep", "proposals": True, "go": "Do it", "change": "Tell the agent what to do instead"}]
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason="1 of 2: Close 3?"))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, state="held", step=1, reason="gate", detail="1 of 2: Close 3?"))
         self.board.engine.proposal.return_value = "Why: Already done."
         self.board.engine._proposals.return_value = [{"action": "close", "key": "3", "why": "Already done."}]
         self.board.seen = None
@@ -1455,7 +1455,7 @@ class Keys(unittest.TestCase):
 
     def at_a_push_decision(self):
         steps = [{"id": "fix-conflict", "kind": "agent"}, {"id": "ci", "kind": "ci"}]
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason="The conflict fix is ready"))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, state="held", step=1, reason="ready", detail="The conflict fix is ready"))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
@@ -1479,7 +1479,7 @@ class Keys(unittest.TestCase):
 
     def question(self, reason="1 of 2: Close 3?"):
         steps = [{"id": "sweep", "kind": "agent"}, {"id": "decide", "kind": "gate", "report": "sweep", "proposals": True}]
-        found = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", step=1, reason=reason)
+        found = Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, state="held", step=1, reason="gate", detail=reason)
         self.store.save(found)
         self.board.engine.proposal.return_value = "Why: It's done."
         self.board.engine._proposals.return_value = [{"action": "close", "key": "3", "why": "Why."}] * 2
@@ -1509,8 +1509,8 @@ class Keys(unittest.TestCase):
         self.question()
         self.board.press(ord("a"))
         self.sent()
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline=PIPELINE, status="done", landed="swept"))
-        self.store.save(Run(repo="r", key="2", repo_path="/", base="main", pipeline=PIPELINE, status="waiting", reason="Next"))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline=PIPELINE, state="done", landed="swept"))
+        self.store.save(Run(repo="r", key="2", repo_path="/", base="main", pipeline=PIPELINE, state="held", reason="gate", detail="Next"))
         self.board.seen = None
         self.board.reload()
         self.board.carry_on()
@@ -1535,7 +1535,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(next(line for line in card if "It's done" in line.text).style, "")
 
     def test_no_workspace_means_no_g(self):
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline=PIPELINE, status="waiting", reason="x"))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline=PIPELINE, state="held", reason="gate", detail="x"))
         self.board.seen = None
         self.board.reload()
         self.assertNotIn("g workspace", self.board.footer().text)
@@ -1554,7 +1554,7 @@ class Keys(unittest.TestCase):
 
     def test_a_question_needs_words(self):
         steps = [{"id": "plan", "kind": "agent"}]
-        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, status="waiting", reason="Which one?"))
+        self.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": steps}, state="held", reason="gate", detail="Which one?"))
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
@@ -1763,7 +1763,7 @@ class Panel(Mouse):
         self.assertIn("Workflow", joined(self.board.panel(self.wide())))
 
     def test_a_stopped_run_explains_itself_with_no_click(self):
-        self.store.save(run("1", "parked", pane="w1:p1", reason="Stuck"))
+        self.store.save(run("1", "held", reason="other", pane="w1:p1", detail="Stuck"))
         (self.store.files(run("1")) / "plan.md").write_text("The real reason\n", encoding="utf-8")
         self.board.seen = None
         self.board.reload()
@@ -1783,7 +1783,7 @@ class Panel(Mouse):
         self.assertEqual((self.board.picked, self.board.open), (("r", "2"), None))
 
     def test_a_stopped_run_has_its_buttons_on_the_bottom_row_only(self):
-        self.store.save(run("1", "parked", pane="w1:p1"))
+        self.store.save(run("1", "held", reason="other", pane="w1:p1"))
         self.board.seen = None
         self.board.reload()
         width = self.wide()

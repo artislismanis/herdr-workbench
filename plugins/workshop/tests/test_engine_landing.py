@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.boardview import doing, full_pile, heading  # noqa: E402
-from workshop.engine import PROD_CHECK, Engine, Park  # noqa: E402
+from workshop.engine import PROD_CHECK, Engine, Held  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Ticket  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -29,7 +29,7 @@ class Deploy(unittest.TestCase):
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
 
     def delivered(self, **fields):
-        run = Run(repo="r", key="7", repo_path=str(self.root), base="dev", pipeline=to_draft(), status="done", step=5, pr=self.URL, opened=True, worktree=str(self.tools.work), **fields)
+        run = Run(repo="r", key="7", repo_path=str(self.root), base="dev", pipeline=to_draft(), state="done", step=5, pr=self.URL, opened=True, worktree=str(self.tools.work), **fields)
         self.tools.work.mkdir(exist_ok=True)
         self.engine.store.save(run)
         return run
@@ -53,7 +53,7 @@ class Deploy(unittest.TestCase):
         self.merged("dev")
         run = self.engine.land(self.delivered())
         self.assertEqual((run.worktree, len(self.tools.removed)), ("", 1))
-        self.assertEqual((run.status, run.landed), ("done", ""))
+        self.assertEqual((run.state, run.landed), ("done", ""))
 
     def test_it_lands_once_it_reaches_prod(self):
         self.merged("dev")
@@ -76,7 +76,7 @@ class Deploy(unittest.TestCase):
         for body in ("## For reviewer\n\n- [ ] After merge, the runs list each pin.", "## After merge\n\n- Read the alerts."):
             self.merged("dev", body)
             run = self.engine.land(self.delivered())
-            self.assertEqual((run.status, run.current["id"], run.deployed, run.worktree), ("running", "after-merge", "preprod", ""))
+            self.assertEqual((run.state, run.current["id"], run.deployed, run.worktree), ("working", "after-merge", "preprod", ""))
 
     def test_the_checks_start_from_a_new_branch_off_the_base(self):
         self.merged("dev", "## After merge\n\n- x")
@@ -99,7 +99,7 @@ class Deploy(unittest.TestCase):
     def test_the_checks_are_added_once(self):
         self.merged("dev", "## After merge\n\n- x")
         run = self.engine.land(self.delivered())
-        run.status = "done"
+        run.state = "done"
         self.engine.land(run)
         self.assertEqual([s["id"] for s in run.pipeline["steps"]].count("after-merge"), 1)
 
@@ -108,7 +108,7 @@ class Deploy(unittest.TestCase):
         run = self.engine.land(self.delivered())
         run.step += 1
         self.engine._finish(run)
-        self.assertEqual((run.status, run.landed), ("done", ""))
+        self.assertEqual((run.state, run.landed), ("done", ""))
         self.tools.reaches = True
         self.engine.clock = lambda: 1000.0 + PROD_CHECK
         run = self.engine.land(run)
@@ -136,8 +136,8 @@ class Deploy(unittest.TestCase):
         created.assert_called_once_with(mock.ANY, "fix/pins", "dev", "Fix the pins", "Fixes a check.")
         report = (files / "after-merge.md").read_text()
         self.assertTrue(report.endswith("Draft PR for the fix: https://example.test/o/r/pull/8\n\nVERDICT: FAILED\n"), report)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("A check after the merge failed", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("A check after the merge failed", run.detail)
 
     def test_one_already_open_isnt_opened_twice(self):
         run, files = self.checked(self.FIX)
@@ -156,8 +156,8 @@ class Deploy(unittest.TestCase):
                 with mock.patch.object(self.tools, "create_pr") as created:
                     run = self.engine.advance(run)
                 created.assert_not_called()
-                self.assertEqual((run.status, run.current["id"]), ("parked", "after-merge"))
-                self.assertIn("no PR was opened", run.reason)
+                self.assertEqual((run.state, run.current["id"]), ("held", "after-merge"))
+                self.assertIn("no PR was opened", run.detail)
 
     def test_a_new_round_starts_without_the_last_ones_file(self):
         run, files = self.checked(None, "LATER")
@@ -176,7 +176,7 @@ class Deploy(unittest.TestCase):
         self.assertEqual(run.phase, "")
         for _ in range(2):
             self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
-        with self.assertRaises(Park):
+        with self.assertRaises(Held):
             self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
 
     def test_a_check_that_waits_gives_up_its_checkout_and_gets_a_new_one_to_try_again(self):
@@ -198,7 +198,7 @@ class Deploy(unittest.TestCase):
             self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
         self.engine.clock = lambda: 1000.0 + 6 * 3600
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.phase, run.wake_at), ("running", "", 1000.0 + 12 * 3600))
+        self.assertEqual((run.state, run.phase, run.wake_at), ("working", "", 1000.0 + 12 * 3600))
         self.tools.reaches = True
         self.engine.clock = lambda: 1000.0 + 12 * 3600
         run = self.engine.advance(run)
@@ -228,9 +228,9 @@ class Deploy(unittest.TestCase):
         self.engine._follow(run, step, step["then"]["PERSON"], "PERSON", "")
         self.assertEqual((run.current["id"], run.current["kind"], run.worktree, run.wake_at), ("after-merge-by-hand", "gate", "", 0.0))
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.state, "held")
         run = self.engine.approve(run)
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
 
     def test_a_step_waiting_to_try_again_can_be_dropped_or_passed(self):
         self.merged("dev", "## After merge\n\n- x")
@@ -239,14 +239,14 @@ class Deploy(unittest.TestCase):
         self.engine._follow(run, step, step["then"]["LATER"], "LATER", "")
         self.engine.save(run)
         run = self.engine.accept(run)
-        self.assertEqual((run.status, run.wake_at), ("done", 0.0))
+        self.assertEqual((run.state, run.wake_at), ("done", 0.0))
         run = self.engine.land(self.delivered())
         self.engine._follow(run, run.current, run.current["then"]["LATER"], "LATER", "")
         with self.assertRaises(KeyError):
             self.engine.retry(run)
         moves = list(self.source.moves)
         run = self.engine.drop(run)
-        self.assertEqual((run.status, run.landed, run.worktree, self.source.moves), ("done", "", "", moves))
+        self.assertEqual((run.state, run.landed, run.worktree, self.source.moves), ("done", "", "", moves))
 
     def test_a_merge_still_waiting_for_prod_is_logged_once_across_ticks(self):
         self.merged("dev")
@@ -398,7 +398,7 @@ class Deploy(unittest.TestCase):
     def test_release_steps_on_the_pr_wait_for_you_at_prod(self):
         self.merged("main", "What changed\n\n## Release steps\n\n- Refresh the data\n\n## Other\n\nx")
         run = self.engine.land(self.delivered())
-        self.assertEqual((run.status, run.landed, run.deployed, run.current["id"]), ("waiting", "", "prod", "release"))
+        self.assertEqual((run.state, run.landed, run.deployed, run.current["id"]), ("held", "", "prod", "release"))
         self.assertIn("Refresh the data", (self.engine.store.files(run) / "release.md").read_text())
         self.assertNotIn("merged", self.source.moves)
         self.assertIn("They're done", self.engine.next_action(run))
@@ -431,7 +431,7 @@ class Deploy(unittest.TestCase):
         run = self.engine.wait_on_data(run)
         check_tickets(self.engine)  # what each tick does
         run = self.engine.store.load("r", "7")
-        self.assertEqual((run.status, run.landed, run.current["id"], heading(run), doing(run)), ("waiting", "", "release", "With people", "waiting"))
+        self.assertEqual((run.state, run.landed, run.current["id"], heading(run), doing(run)), ("held", "", "release", "With people", "held"))
         self.assertNotIn("merged", self.source.moves)
         self.assertEqual(full_pile([run], [], 1), "")
         self.assertTrue(self.engine.facts(run)["report"].endswith("release.md"))
@@ -440,15 +440,15 @@ class Deploy(unittest.TestCase):
     def test_a_go_after_waiting_on_data_ends_it(self):
         self.merged("main", "## Release steps\n\n- Run the backfill\n")
         run = self.engine.approve(self.engine.wait_on_data(self.engine.land(self.delivered())))
-        self.assertEqual((run.status, run.landed, run.on_data, self.source.moves[-1]), ("done", "merged", False, "merged"))
+        self.assertEqual((run.state, run.landed, run.on_data, self.source.moves[-1]), ("done", "merged", False, "merged"))
 
     def test_a_no_after_waiting_on_data_needs_you_again(self):
         self.merged("main", "## Release steps\n\n- Run the backfill\n")
         run = self.engine.reject(self.engine.wait_on_data(self.engine.land(self.delivered())), "The backfill failed")
-        self.assertEqual((run.status, run.on_data, heading(run)), ("parked", False, "Needs you"))
+        self.assertEqual((run.state, run.on_data, heading(run)), ("held", False, "Needs you"))
 
     def test_only_steps_after_the_merge_can_wait_on_data(self):
-        run = replace(self.delivered(), status="waiting", pipeline={"steps": [{"id": "approve", "kind": "gate", "report": "plan"}]}, step=0)
+        run = replace(self.delivered(), state="held", reason="gate", pipeline={"steps": [{"id": "approve", "kind": "gate", "report": "plan"}]}, step=0)
         self.assertEqual([label for label, _, _ in self.engine.choices(run)[0]], ["Accept it"])
         with self.assertRaisesRegex(KeyError, "isn't at release steps"):
             self.engine.wait_on_data(run)
@@ -456,13 +456,13 @@ class Deploy(unittest.TestCase):
     def test_your_go_on_the_steps_ends_it(self):
         self.merged("main", "## Release steps\n\n- Refresh the data\n")
         run = self.engine.approve(self.engine.land(self.delivered()))
-        self.assertEqual((run.status, run.landed, run.label, self.source.moves[-1]), ("done", "merged", "in prod", "merged"))
+        self.assertEqual((run.state, run.landed, run.label, self.source.moves[-1]), ("done", "merged", "in prod", "merged"))
         self.assertFalse([r for r in self.source.reports if "Draft PR" in r])
 
     def test_a_step_that_went_wrong_at_release_can_come_back(self):
         self.merged("main", "## Release steps\n\n- Refresh the data\n")
         run = self.engine.reject(self.engine.land(self.delivered()), "The refresh failed")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.assertEqual(self.engine.retry(run).status, "waiting")
         self.assertEqual(self.engine.approve(run).landed, "merged")
 

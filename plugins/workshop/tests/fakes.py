@@ -765,7 +765,7 @@ class Case(unittest.TestCase):
         for _ in range(2):
             self.tools.statuses[run.step_agent or run.agent] = "gone"
             run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         return run
 
 TEMPLATE = "## Description\n<!-- what and why -->\n\n## Related Issue\n<!-- the ticket -->\n"

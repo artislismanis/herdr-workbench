@@ -289,7 +289,7 @@ class Reconcile(Case):
         self.merge()
         self.look(DEVIATION)
         run = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)
-        run.status = "done"
+        run.state = "done"
         self.engine.save(run)
         self.assertIn("brief is written again", reconcile.decide(self.engine, CFG, "apply", "1"))
         self.assertTrue(self.store.load("repo", "DE-2").brief_changed)
@@ -322,7 +322,7 @@ class Restack(Reconcile):
 
     def setUp(self):
         super().setUp()
-        self.lower = self.run_of("DE-1", status="done")
+        self.lower = self.run_of("DE-1", state="done")
         (self.store.files(self.lower) / "implement.md").write_text("## Others rely on\n\n`Table.read` reads it.\n", encoding="utf-8")
 
     def move(self, key="DE-2", below="DE-1", was="a1", now="a2", kind="restacked", merged=False, head="b2"):
@@ -363,7 +363,7 @@ class Restack(Reconcile):
     def test_a_stack_with_no_design_is_looked_at_too(self):
         self.tracker.bodies["DE-7"] = "Part seven."
         workstreams.split(self.store, "repo", [("DE-6", ""), ("DE-7", "DE-6")], "")
-        self.run_of("DE-6", status="done")
+        self.run_of("DE-6", state="done")
         self.move("DE-7", "DE-6")
         self.look({"entries": [], "proposals": []})
         self.assertEqual(len(self.tools.asked), 1)

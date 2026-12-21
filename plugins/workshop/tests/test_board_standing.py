@@ -10,8 +10,8 @@ from test_board_regression import GATED, HOUR, MERGED, Standing, make
 
 class StaleAsks(Standing):
     def stale(self):
-        helper = make("reply-723", "waiting", pr="u", replying=True, reason="Which?")
-        delivery = make("5", "waiting", pr="v", opened=True, pipeline=GATED, step=1, reason="Merge?")
+        helper = make("reply-723", "held", reason="gate", pr="u", replying=True, detail="Which?")
+        delivery = make("5", "held", reason="gate", pr="v", opened=True, pipeline=GATED, step=1, detail="Merge?")
         return helper, delivery, [pr("u", mine=True, **MERGED), pr("v", mine=True, **MERGED)]
 
     def test_a_settle_holds_once_the_merged_pr_leaves_the_snapshot(self):
@@ -31,7 +31,7 @@ class StaleAsks(Standing):
         helper, delivery, prs = self.stale()
         self.put(helper, delivery, prs=prs)
         self.board.waiting()
-        helper.status = "running"
+        helper.state = "working"
         self.put(helper, delivery, prs=prs)
         self.board.waiting()
         self.assertNotIn("r/reply-723", self.store.read(SETTLED))
@@ -52,7 +52,7 @@ class ByTime(Standing):
 
     def test_what_waits_on_a_person_never_settles_by_time(self):
         draft = make("9", "done", pr="u")
-        data = make("10", "waiting", on_data=True, merged_by="me", deployed="prod", pr="v", opened=True)
+        data = make("10", "held", reason="gate", on_data=True, merged_by="me", deployed="prod", pr="v", opened=True)
         preprod = make("11", "done", deployed="preprod", merged_by="me", pr="x", opened=True)
         reviewers = make("12", "done", pr="w", opened=True)
         self.put(draft, data, preprod, reviewers, prs=[pr("w", mine=True, move="others", state="awaiting review"), pr("u", mine=True, move="you", state="draft")], moved=["9", "10", "11", "12"])
@@ -63,7 +63,7 @@ class ByTime(Standing):
 
 class Snoozing(Standing):
     def asking(self):
-        found = make("1", "waiting", reason="Which?")
+        found = make("1", "held", reason="gate", detail="Which?")
         self.put(found)
         return found
 
@@ -88,7 +88,7 @@ class Snoozing(Standing):
 class Folding(Standing):
     def test_helpers_fold_under_their_ticket_and_name_themselves(self):
         delivery = make("5", "done", pr="u")
-        helper = make("reply-5", "waiting", pr="u", replying=True, reason="Which?")
+        helper = make("reply-5", "held", reason="gate", pr="u", replying=True, detail="Which?")
         self.put(delivery, helper, prs=[pr("u", mine=True, state="draft")])
         self.assertEqual(self.under(DELIVERY, "Needs you"), [("r", "reply-5")])
         for width in (80, 120):
@@ -100,15 +100,15 @@ class Folding(Standing):
 class OneList(Standing):
     def everything(self):
         runs = [
-            make("1", "parked", reason="Broke"),
-            make("2", "waiting", reason="Which?", on_data=True, merged_by="me", deployed="prod", pr="v", opened=True),
-            make("3", "waiting", pipeline=GATED, step=1, reason="Release?", merged_by="me", pr="w", opened=True),
+            make("1", "held", reason="other", detail="Broke"),
+            make("2", "held", reason="gate", detail="Which?", on_data=True, merged_by="me", deployed="prod", pr="v", opened=True),
+            make("3", "held", reason="gate", pipeline=GATED, step=1, detail="Release?", merged_by="me", pr="w", opened=True),
             make("4", "done", pr="d"),
-            make("5", "running"),
-            make("prep-6", "waiting", preparing=True, your_turn=True),
-            make("reply-7", "waiting", pr="x", replying=True, reason="Reply?"),
+            make("5", "working"),
+            make("prep-6", "held", preparing=True, state="held", reason="talk"),
+            make("reply-7", "held", reason="gate", pr="x", replying=True, detail="Reply?"),
             make("pr-8", "done", pr="y", reviewing=True),
-            make("9", "waiting", pr="z", opened=True, reason="Merge?"),
+            make("9", "held", reason="gate", pr="z", opened=True, detail="Merge?"),
         ]
         prs = [pr("x", mine=True, state="comments to address"), pr("y"), pr("q", mine=True, state="approved"), pr("z", mine=True, state="approved"), pr("w", mine=True, **MERGED), pr("v", mine=True, **MERGED)]
         return runs, prs
@@ -170,8 +170,8 @@ class Listing(Standing):
 class Pile(Standing):
     def test_a_settled_run_is_out_of_the_pile_and_a_snoozed_one_is_in(self):
         from workshop.boardview import full_pile
-        stale = make("1", "waiting", pr="u", replying=True)
-        asleep = make("2", "waiting")
+        stale = make("1", "held", reason="gate", pr="u", replying=True)
+        asleep = make("2", "held", reason="gate")
         self.put(stale, asleep, prs=[pr("u", mine=True, **MERGED)])
         self.board.snooze(("r", "2"), "hour")
         settled = {("r", "1")}

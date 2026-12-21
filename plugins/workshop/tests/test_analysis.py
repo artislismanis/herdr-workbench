@@ -120,13 +120,13 @@ class Analysing(Case):
 
     def through(self, run, report=REPORT, places=""):
         run = self.to_gate(run, report)
-        return self.engine.approve(run, places) if run.status == "waiting" else run
+        return self.engine.approve(run, places) if run.state == "held" else run
 
 
 class Run(Analysing):
     def test_it_posts_the_report_moves_the_ticket_to_done_and_lands_with_no_pr(self):
         run = self.through(self.start())
-        self.assertEqual((run.status, run.landed, run.pr, self.tools.created), ("done", "done", "", 0))
+        self.assertEqual((run.state, run.landed, run.pr, self.tools.created), ("done", "done", "", 0))
         self.assertIn("The cache is never read.", self.source.reports[-1])
         self.assertIn("<details>", self.source.reports[-1])
         self.assertNotIn("VERDICT", self.source.reports[-1])
@@ -149,8 +149,8 @@ class Run(Analysing):
     def test_a_failed_attachment_stops_the_run_before_anything_is_posted(self):
         self.source = FakeJira(fails=True)
         run = self.through(self.start())
-        self.assertEqual(run.status, "parked")
-        self.assertIn("Attaching report.md", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("Attaching report.md", run.detail)
         self.assertNotIn("done", self.source.moves)
 
     def test_a_long_report_is_cut_short_in_the_comment(self):
@@ -164,13 +164,13 @@ class Run(Analysing):
 class Gate(Analysing):
     def test_the_gate_shows_the_summary_and_places_and_tells_the_ticket_only_that_it_waits(self):
         run = self.to_gate(self.start())
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
-        self.assertIn("The cache is never read.", run.reason)
-        self.assertIn("- slite: Data/Caching, for the team", run.reason)
-        self.assertIn("report.md", run.reason)
+        self.assertEqual((run.state, run.current["id"]), ("held", "approve"))
+        self.assertIn("The cache is never read.", run.detail)
+        self.assertIn("- slite: Data/Caching, for the team", run.detail)
+        self.assertIn("report.md", run.detail)
         self.assertNotIn("The cache is never read.", self.source.reports[-1])
         self.assertEqual(doing(run), "review")
-        self.assertNotIn("One place is enough.", run.reason.partition("Where it goes:")[2])
+        self.assertNotIn("One place is enough.", run.detail.partition("Where it goes:")[2])
         self.assertIn("`places:`", self.engine.choices(run)[1])
 
     def test_the_board_card_names_the_report_and_lists_its_summary_and_places(self):
@@ -197,7 +197,7 @@ class Gate(Analysing):
 
     def test_a_no_sends_the_report_back_to_write_up(self):
         run = self.engine.reject(self.to_gate(self.start()), "Say what it costs")
-        self.assertEqual((run.status, run.current["id"]), ("running", "write-up"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "write-up"))
         self.assertIn("The report goes back to you", self.tools.prompts[-1][1])
         self.assertIn("feedback.md", self.tools.prompts[-1][1])
         self.assertIn("Say what it costs", (self.engine.store.files(run) / "feedback.md").read_text())
@@ -271,8 +271,8 @@ class Publish(Analysing):
         good = self.engine.publishers["wiki"]
         self.engine.publishers["wiki"] = {"name": "wiki", "command": ["/no/such/post"]}
         run = self.through(self.start(), places="slite: Data\nwiki: Eng")
-        self.assertEqual(run.status, "parked")
-        self.assertIn("Publishing to wiki: Eng failed", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("Publishing to wiki: Eng failed", run.detail)
         self.engine.publishers["wiki"] = good
         run = self.engine.retry(run)
         published = [e["place"] for e in self.engine.store.events(run) if e["type"] == "published"]

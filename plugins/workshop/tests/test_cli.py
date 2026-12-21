@@ -723,7 +723,7 @@ class Status(unittest.TestCase):
     def test_json_lists_runs_held_and_skipped(self):
         state = tempfile.mkdtemp()
         engine = mock.Mock()
-        run = cli.Run("r", "7", "/x", "main", {"steps": [{"id": "implement"}]}, status="parked", reason="tests fail", pr="https://pr/1", begun=5.0)
+        run = cli.Run("r", "7", "/x", "main", {"steps": [{"id": "implement"}]}, state="held", reason="other", detail="tests fail", pr="https://pr/1", begun=5.0)
         engine.store.all.return_value = [run]
         engine.store.exists.return_value = False
         engine.throttle.hold_new.return_value = "5h pace"
@@ -760,7 +760,7 @@ class JsonOutput(unittest.TestCase):
 
     def test_answering_a_plan_gates_option_by_its_label_approves_it(self):
         engine = mock.Mock()
-        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, status="waiting", step=1)
+        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, state="held", reason="gate", step=1)
         engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "reject")
         code, _, _ = self.run_main("answer", "1", "accept it", engine=engine)
         self.assertEqual(code, 0)
@@ -769,7 +769,7 @@ class JsonOutput(unittest.TestCase):
 
     def test_waiting_on_data_at_a_gate_leaves_it_with_people(self):
         engine = mock.Mock()
-        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, status="waiting")
+        engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, state="held", reason="gate")
         with cli_patch("waited", side_effect=lambda root, work: work()):
             code, _, _ = self.run_main("answer", "1", "waiting on data", engine=engine)
         self.assertEqual(code, 0)
@@ -778,7 +778,7 @@ class JsonOutput(unittest.TestCase):
 
     def test_answering_an_agent_step_looks_the_run_up_again_once_the_lock_is_held(self):
         engine = mock.Mock()
-        before, after = a_run("1", status="waiting"), a_run("1", status="done")
+        before, after = a_run("1", state="held", reason="gate"), a_run("1", state="done")
         engine.store.find.side_effect = [before, after]
         with cli_patch("waited", side_effect=lambda root, work: work()):
             code, _, _ = self.run_main("answer", "1", "go on", engine=engine)
@@ -803,7 +803,7 @@ class JsonOutput(unittest.TestCase):
 
     def test_needs_you_lists_what_the_board_does(self):
         engine = mock.Mock()
-        engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
+        engine.store.all.return_value = [a_run("1", state="held", reason="other", detail="tests fail"), a_run("2", state="held", reason="gate", detail="needs approval"), a_run("3", state="held", reason="talk"), a_run("4", state="working"), a_run("5", state="held", reason="other", landed="dropped")]
         engine.next_action.return_value = "a on the board"
         engine.choices_data.return_value = {"options": [], "typed": {"label": "Your answer", "command": "retry"}}
         engine.store.read.return_value = {"https://github.com/o/r/pull/9": {"why": "DE-1 was rejected and is back at work", "run": "", "told": True}}
@@ -822,7 +822,7 @@ class JsonOutput(unittest.TestCase):
     def test_needs_you_says_a_draft_waits_for_self_review(self):
         engine = mock.Mock()
         url = "https://github.com/o/r/pull/7"
-        engine.store.all.return_value = [a_run("1", status="done", pr=url), a_run("2", status="done", pr=url, reviewing=True)]
+        engine.store.all.return_value = [a_run("1", state="done", pr=url), a_run("2", state="done", pr=url, reviewing=True)]
         engine.reviewable.side_effect = lambda run: not run.on_a_pr
         engine.store.read.return_value = {}
         engine.store.history.return_value = []
@@ -965,7 +965,7 @@ class Cli(unittest.TestCase):
 
     def test_tidy_refuses_a_run_that_isnt_done(self):
         self.config.write_text("[repos]\n", encoding="utf-8")
-        cli.Store(cli.state_root()).save(cli.Run("r", "7", "/x", "main", {"steps": [{"id": "implement"}]}, status="running"))
+        cli.Store(cli.state_root()).save(cli.Run("r", "7", "/x", "main", {"steps": [{"id": "implement"}]}, state="working"))
         code, err = self.run_main("tidy", "7")
         self.assertEqual((code, err), (1, "workshop: 7 is working, not done.\n"))
 

@@ -16,7 +16,7 @@ from typing import Any, cast
 from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
-from .engine import STOPS, SWEEPS, Engine, Park
+from .engine import STOPS, SWEEPS, Engine, Held
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
@@ -239,8 +239,11 @@ def bad_repo_sources(cfg: dict[str, Any]) -> str:
 def ticket_pipeline(name: str, repo: dict[str, Any]) -> dict[str, Any]:
     return load(repo.get("pipeline", "ticket"), Path(repo["path"]).expanduser(), name)
 
-class BadFloor(Park):
+class BadFloor(Held):
     """A ticket's profile floor can't be used, so the ticket is held unclaimed."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("other", detail)
 
 def floor_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
     """The floor the ticket's description asks for, read without its comments, so only those who can edit it set one. A repo's own pipeline has none."""
@@ -273,7 +276,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     try:
         floor = "" if analysing else floor_of(engine, cfg, name, key) if floor is None else floor
     except BadFloor as bad:
-        raise Park(f"{key}: {bad}") from bad
+        raise Held("other", f"{key}: {bad}") from bad
     if analysing:
         size, by = size_of(engine, cfg, name, key)
         cell, settings, pipeline = analysis(size, path, name)
@@ -301,10 +304,10 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     base = below.branch if below else repo.get("base", "main")
     try:
         run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell)
-    except Park as parked:
-        if not (cell and isinstance(parked.__cause__, PipelineError)):
+    except Held as stop:
+        if not (cell and isinstance(stop.__cause__, PipelineError)):
             raise
-        raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
+        raise Held(stop.reason, f"{where_of(cell)}: {stop}") from stop.__cause__  # a missing prompt may be in a step the cell put in
     if wants_review:
         run.wants_review = True
         engine.save(run)
@@ -376,7 +379,7 @@ def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     path = Path(repo["path"]).expanduser()
     source = CiSource(path)
     key = f"ci-{number}"
-    again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
+    again = engine.store.exists(name, key) and engine.store.load(name, key).state == "done"
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True)
 
 def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
@@ -385,7 +388,7 @@ def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     path = Path(repo["path"]).expanduser()
     source = CiSource(path)
     key = f"conflict-{number}"
-    again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
+    again = engine.store.exists(name, key) and engine.store.load(name, key).state == "done"
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("conflict_pipeline", "fix-conflict"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True, resolving=True)
 
 def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, str]:
@@ -452,16 +455,16 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
     if (size or risk) and not new:
         flag = {"S": "--small", "M": "--medium", "L": "--large"}[size] if size else f"--{risk}-risk"
         if queued:
-            raise Park(f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
-        raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size or risk to go on from its stage.")
+            raise Held("other", f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
+        raise Held("other", f"{key} is already past new, so {flag} changes nothing. Prepare it with no size or risk to go on from its stage.")
     chosen, by, rated, rated_by = "", "", "", ""
     talks = repo.get("prepare_pipeline", "prepare")  # past new, whatever its size
     if new:
         # All before any label changes, so a refusal writes nothing.
         if being_prepared(engine, name, key):
-            raise Park(f"{key} is already being prepared.")
+            raise Held("other", f"{key} is already being prepared.")
         if reason := source.guard(prep):
-            raise Park(f"{key} can't be prepared: {reason}")
+            raise Held("other", f"{key} can't be prepared: {reason}")
         held = "" if size else source.size(prep)
         chosen, by = size or held or "L", "you" if size else "label" if held else "default"
         held = "" if risk else source.risk(prep)
@@ -501,7 +504,7 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
 def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> Run:
     repo = cfg["repos"][name]
     if going := next((r for r in engine.store.all() if r.repo == name and r.sweeping == sweep and not r.landed), None):
-        raise Park(f"The {sweep} sweep on {name} is still going, as {going.key}.")
+        raise Held("other", f"The {sweep} sweep on {name} is still going, as {going.key}.")
     seen = engine.store.read(SWEEPS)
     entry = seen.setdefault(f"{name}/{sweep}", {})
     source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [], repo.get("sweep_into", ""))
@@ -531,7 +534,7 @@ def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str, key: 
     return below if depth < STACK_DEPTH else None
 
 def running(engine: Engine) -> list[Run]:
-    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at]  # a talk waits on you, so it takes no slot
+    return [r for r in engine.store.all() if r.going and not r.preparing and not r.wake_at]  # a talk waits on you, so it takes no slot
 
 def work_of(cfg: dict[str, Any]) -> Work:
     """Your hours, which any wait on you is counted in."""

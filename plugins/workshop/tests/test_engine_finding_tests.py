@@ -97,7 +97,7 @@ class FindingTests(Case):
         (self.kept() / "premise.md").write_text("PREMISE: the first cause\n")
         run = self.rework_and_land(run)
         run = self.ran(self.ran(run, 1), "timeout")
-        self.assertEqual((run.current["id"], run.status), ("implement", "running"))
+        self.assertEqual((run.current["id"], run.state), ("implement", "working"))
         self.assertIn("F1: with the change the test ran past its time limit.", self.report())
         self.assertIn("finding-tests.md", self.tools.prompts[-1][1])
         self.tools.replies = ["DIFFERENT | another cause"] * 3
@@ -105,8 +105,8 @@ class FindingTests(Case):
             (self.kept() / "premise.md").write_text(f"PREMISE: cause {n}\n")
             run = self.rework(run)
             run = self.ran(run, 1)  # the red run is kept, so this is the green one
-        self.assertEqual((run.status, run.current["id"]), ("parked", "qa"))
-        self.assertIn("after 2 rounds", run.reason)
+        self.assertEqual((run.state, run.current["id"]), ("held", "qa"))
+        self.assertIn("after 2 rounds", run.detail)
 
     def test_a_test_that_isnt_landed_goes_back(self):
         run = self.ran(self.ran(self.rework(self.review()), 1), 0)
@@ -130,7 +130,7 @@ class FindingTests(Case):
         run = self.rework_and_land(self.review())
         self.tools.dead.add(4242)
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.proof_laid), ("parked", False))
+        self.assertEqual((run.state, run.proof_laid), ("held", False))
 
     def another(self, fid):
         """A blocking finding with a test of its own, and its copy."""
@@ -222,7 +222,7 @@ class FindingTests(Case):
         run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 0)
         run = self.finish_agent(run, run.step_agent, "ai-review", "no verdict")
         run = self.finish_agent(run, run.step_agent, "ai-review", "no verdict")  # the ask for one came first
-        self.assertEqual((run.status, run.current["id"]), ("parked", "ai-review"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "ai-review"))
         self.engine.accept(run)
         self.assertFalse((self.kept() / "finding-tests.json").exists())
         self.assert_no_copy_is_left_to_hand_on()
@@ -241,8 +241,8 @@ class FindingTests(Case):
         run = self.ran(self.rework_and_land(self.review()), 1)
         self.tools.edited_under = [("a.py", "abc123")]
         run = self.ran(run, 0)
-        self.assertEqual((run.status, run.proof_laid), ("parked", False))
-        self.assertIn("green-F1 run can't be trusted", run.reason)
+        self.assertEqual((run.state, run.proof_laid), ("held", False))
+        self.assertIn("green-F1 run can't be trusted", run.detail)
 
     def test_the_rework_of_a_red_test_is_a_fix_on_a_stated_premise(self):
         run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 1)

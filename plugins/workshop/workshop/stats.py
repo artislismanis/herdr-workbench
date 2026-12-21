@@ -9,7 +9,9 @@ from typing import Any
 
 from .boardview import WORK, Work, working
 from .findings import OUTCOMES
-from .learn import ASKED, BUDGET, _kind, ledger
+from .boardlog import stop_event
+from .learn import ledger
+from .reasons import counted
 from .outcomes import Merged, merged_prs
 from .pipeline import RISKS, SIZES
 from .shadow import claims
@@ -137,7 +139,7 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
     found = []
     for e in events:
         run = (e["repo"], e["key"])
-        if e["type"] in ("parked", "waiting", "finished"):
+        if stop_event(e):
             stopped[run] = spent_at(e)
         elif e["type"] in ("lead_answered", "lead_retried", "merged", "landed", "dropped"):  # it moved on without you
             stopped.pop(run, None)
@@ -505,7 +507,7 @@ def _causes(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
 
 def _stops(events: list[dict[str, Any]]) -> dict[str, int]:
     """Why runs stopped, most first."""
-    stops = Counter(_kind(e["reason"]) for e in events if e["type"] == "parked" or e["type"] == "waiting" and re.match(f"{ASKED}|{BUDGET}", e["reason"]))
+    stops = Counter(group for e in events if e["type"] == "held" and (group := counted(e["reason"])))
     return dict(stops.most_common())
 
 

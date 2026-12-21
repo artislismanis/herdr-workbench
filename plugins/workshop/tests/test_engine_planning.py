@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_learn import DAY, FINDING, a_run, failed_rounds, found, log, put  # noqa: E402
 from workshop import lead, learn  # noqa: E402
-from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
+from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Held  # noqa: E402
 from workshop.engine_base import blocked_by, check_overlap, owned_files, part, size_named  # noqa: E402
 from workshop.launch import size_of  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
@@ -65,7 +65,7 @@ class Sweeps(unittest.TestCase):
 
     def test_nothing_changes_before_your_go(self):
         run = self.swept([self.CREATE, self.CLOSE])
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "decide"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "decide"))
         self.ticket.create.assert_not_called()
 
     def test_its_checkout_goes_once_its_agent_is_done(self):
@@ -84,14 +84,14 @@ class Sweeps(unittest.TestCase):
 
     def test_it_asks_about_one_at_a_time(self):
         run = self.swept([self.CLOSE, self.CREATE])
-        self.assertEqual(run.reason, "1 of 2: Close 1, Old?")
+        self.assertEqual(run.detail, "1 of 2: Close 1, Old?")
         self.assertEqual(self.engine.proposal(run), "Why: Done already")
         self.ticket.close.assert_not_called()
 
     def test_nothing_happens_until_every_answer_is_in(self):
         run = self.engine.approve(self.swept([self.CLOSE, self.COMMENT]))
         self.ticket.close.assert_not_called()
-        self.assertEqual((run.status, run.reason), ("waiting", "2 of 2: Comment on 2, Stale?"))
+        self.assertEqual((run.state, run.detail), ("held", "2 of 2: Comment on 2, Stale?"))
         run = self.engine.approve(run)
         self.ticket.close.assert_called_once_with("1", f"{PREFIX} Done already")
         self.ticket.report.assert_called_once_with("2", f"{PREFIX} Which one?")
@@ -99,12 +99,12 @@ class Sweeps(unittest.TestCase):
 
     def test_the_last_go_ends_it(self):
         run = self.engine.approve(self.swept([self.CREATE]))
-        self.assertEqual((run.status, run.landed), ("done", "swept"))
+        self.assertEqual((run.state, run.landed), ("done", "swept"))
         self.assertIn("docs sweep", self.ticket.create.call_args.args[1])
 
     def test_nothing_to_propose_ends_quietly(self):
         run = self.swept([])
-        self.assertEqual((run.status, run.landed, run.label), ("done", "swept", "swept"))
+        self.assertEqual((run.state, run.landed, run.label), ("done", "swept", "swept"))
         self.assertEqual(len(self.tools.removed), 1)
 
     def test_dropping_one_takes_its_checkout(self):
@@ -120,7 +120,7 @@ class Sweeps(unittest.TestCase):
         shutil.rmtree(run.worktree)
         with mock.patch.object(self.tools, "linked", side_effect=ToolError("herdr worktree failed: worktree path not found")):
             run = self.engine.drop(run, "Again")
-        self.assertEqual((run.status, run.landed, run.worktree), ("done", "dropped", ""))
+        self.assertEqual((run.state, run.landed, run.worktree), ("done", "dropped", ""))
         self.ticket.create.assert_not_called()
 
     def test_a_broken_file_is_a_stop_not_a_quiet_nothing(self):
@@ -138,7 +138,7 @@ class Sweeps(unittest.TestCase):
 
     def test_n_skips_it_and_asks_the_next(self):
         run = self.engine.reject(self.swept([self.CREATE, self.CLOSE]), "n")
-        self.assertEqual(run.reason, "2 of 2: Close 1, Old?")
+        self.assertEqual(run.detail, "2 of 2: Close 1, Old?")
         self.engine.approve(run)
         self.ticket.create.assert_not_called()
         self.ticket.close.assert_called_once()
@@ -163,9 +163,9 @@ class Sweeps(unittest.TestCase):
 
     def test_guidance_waits_for_every_answer_then_goes_to_the_agent(self):
         run = self.engine.reject(self.swept([self.CLOSE, self.COMMENT]), "Keep it open")
-        self.assertEqual((run.status, run.reason), ("waiting", "2 of 2: Comment on 2, Stale?"))
+        self.assertEqual((run.state, run.detail), ("held", "2 of 2: Comment on 2, Stale?"))
         run = self.engine.approve(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "sweep"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "sweep"))
         self.assertIn("Proposal 1: Keep it open", (self.engine.store.files(run) / "feedback.md").read_text())
         self.assertIn("answered them", self.tools.prompts[-1][1])
         self.assertNotIn("five at most", self.tools.prompts[-1][1])
@@ -185,7 +185,7 @@ class Sweeps(unittest.TestCase):
 
     def test_what_the_agent_does_with_guidance_goes_ahead_without_asking_again(self):
         run = self.agent_rewrites(self.guided(), [{"action": "comment", "key": "1", "text": "Duplicate of 2", "why": "Asked"}, self.COMMENT])
-        self.assertEqual((run.status, run.landed), ("done", "swept"))
+        self.assertEqual((run.state, run.landed), ("done", "swept"))
         self.ticket.close.assert_not_called()
         self.assertEqual([c.args for c in self.ticket.report.call_args_list], [("1", f"{PREFIX} Duplicate of 2"), ("2", f"{PREFIX} Which one?")])
 
@@ -199,8 +199,8 @@ class Sweeps(unittest.TestCase):
         (self.engine.store.files(run) / "ask.md").write_text("Which ticket do you mean?")
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "waiting")
-        self.assertIn("Which ticket", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("Which ticket", run.detail)
         self.ticket.close.assert_not_called()
 
     def test_a_question_after_a_refused_command_says_a_yes_wont_lift_it(self):
@@ -210,21 +210,21 @@ class Sweeps(unittest.TestCase):
         self.tools.denied = ["git restore a.png"]
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "waiting")
-        self.assertIn("a yes won't lift that:\n- `git restore a.png`", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("a yes won't lift that:\n- `git restore a.png`", run.detail)
         self.assertEqual(lead.question(run), "")
         self.assertEqual([e["commands"] for e in self.engine.store.history() if e["type"] == "refused"], [["git restore a.png"]])
 
     def test_a_proposal_with_a_field_missing_stops_before_anything_is_done(self):
         run = self.agent_rewrites(self.guided(), [self.CLOSE, {"action": "comment", "key": "2", "why": "No text"}])
-        self.assertEqual(run.status, "parked")
-        self.assertIn("proposal 2 has no text", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("proposal 2 has no text", run.detail)
         self.ticket.close.assert_not_called()
 
     def test_retrying_a_broken_file_asks_the_agent_again(self):
         run = self.agent_rewrites(self.guided(), [{"action": "comment", "key": "2", "why": "No text"}])
         run = self.engine.retry(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "sweep"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "sweep"))
         self.assertIn("answered them", self.tools.prompts[-1][1])
 
     def test_a_ticket_out_of_reach_isnt_touched(self):
@@ -242,8 +242,8 @@ class Sweeps(unittest.TestCase):
         self.ticket.close.assert_not_called()
         self.assertEqual(run.left_alone, ["Close 1, Old: it has a run, waiting."])
 
-    def ticket_run(self, status, landed=""):
-        self.engine.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": []}, status=status, landed=landed))
+    def ticket_run(self, state, landed=""):
+        self.engine.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": []}, state=state, landed=landed))
 
     def left_notices(self):
         return [title for title in self.tools.notes if "alone" in title]
@@ -251,7 +251,7 @@ class Sweeps(unittest.TestCase):
     def test_a_running_ticket_is_left_alone_and_says_so(self):
         run = self.swept([self.CLOSE])
         self.ticket.backlog.return_value = []  # it's claimed while it runs
-        self.ticket_run("running")
+        self.ticket_run("working")
         run = self.engine.approve(run)
         self.ticket.close.assert_not_called()
         line = "Close 1, Old: it has a run, running."
@@ -279,10 +279,10 @@ class Sweeps(unittest.TestCase):
 
     def test_whats_left_alone_survives_a_failure_and_is_told_once(self):
         run = self.swept([self.CLOSE, self.COMMENT])
-        self.ticket_run("running")
+        self.ticket_run("working")
         self.ticket.report.side_effect = ToolError("gh down")
         run = self.engine.approve(self.engine.approve(run))
-        self.assertEqual((run.status, len(run.left_alone), self.left_notices()), ("parked", 1, []))
+        self.assertEqual((run.state, len(run.left_alone), self.left_notices()), ("held", 1, []))
         self.ticket.report.side_effect = None
         run = self.engine.retry(run)
         self.assertEqual((run.landed, len(run.left_alone), len(self.left_notices())), ("swept", 1, 1))
@@ -291,7 +291,7 @@ class Sweeps(unittest.TestCase):
         run = self.engine.approve(self.swept([self.CREATE, self.CLOSE]))
         self.ticket.close.side_effect = ToolError("gh down")
         run = self.engine.approve(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.ticket.close.side_effect = None
         run = self.engine.retry(run)
         self.assertEqual(run.landed, "swept")
@@ -352,7 +352,7 @@ class Learning(unittest.TestCase):
 
     def test_the_finding_in_three_runs_is_asked_with_all_three_and_the_one_off_is_not(self):
         run = self.swept(self.ONCE, self.SAME)
-        self.assertEqual(run.reason, "1 of 1: Create a ticket: Check the tenant?")
+        self.assertEqual(run.detail, "1 of 1: Create a ticket: Check the tenant?")
         self.assertIn("From: 11, 12, 13", self.engine.proposal(run))
         self.assertEqual(self.refused(), ["a finding on one PR isn't a rule yet"])
         self.assertEqual(self.engine.approve(run).landed, "swept")
@@ -369,7 +369,7 @@ class Learning(unittest.TestCase):
     def test_a_run_without_rounds_isnt_asked(self):
         run = self.swept({**self.ONCE, "runs": ["11", "99"]}, {**self.ONCE, "runs": []}, {"action": "close", "key": "1", "why": "Done"})
         self.assertEqual(self.refused(), ["it cites runs that have no rounds: 99", "it cites no runs", "a learn sweep proposes only new tickets and standing decisions"])
-        self.assertEqual((run.status, run.landed), ("done", "swept"))
+        self.assertEqual((run.state, run.landed), ("done", "swept"))
         self.ticket.create.assert_not_called()
 
     def test_old_rounds_alone_arent_proposed_again(self):
@@ -377,7 +377,7 @@ class Learning(unittest.TestCase):
         log(self.engine.store, "sweep-learn-1", "swept", self.now - 1.4 * DAY)
         run = self.swept(self.OTHER, self.SAME)  # only PRs 12 and 13 have the other, from days before that sweep
         self.assertEqual(self.refused(), ["nothing behind it is new since the last sweep"])
-        self.assertEqual(run.reason, "1 of 1: Create a ticket: Check the tenant?")
+        self.assertEqual(run.detail, "1 of 1: Create a ticket: Check the tenant?")
 
     def corrections(self):
         return [(e["correction"], e["state"], e.get("ticket")) for e in self.engine.store.history() if e["type"] == "correction"]
@@ -385,7 +385,7 @@ class Learning(unittest.TestCase):
     def test_a_key_is_proposed_once(self):
         run = self.swept(self.SAME, {**self.SAME, "title": "Again"})
         self.assertEqual(self.refused(), ["another proposal here has the same key"])
-        run.status = "running"  # as a resume at the gate would
+        run.state = "working"  # as a resume at the gate would
         self.engine.advance(run)
         self.assertEqual(self.corrections(), [(self.SAME["key"], "proposed", None)])
         self.engine.start("r", "sweep-learn-3", self.root, "main", load("sweep-learn"), self.source, sweeping="learn")
@@ -417,7 +417,7 @@ class Learning(unittest.TestCase):
             a_run(self.engine.store, self.root, key, files=[("ai-review.md", FINDING, self.now + 60)])
         run = self.sweep_again()
         self.assertEqual(self.corrections()[-2:], [(self.SAME["key"], "released", "9"), (self.SAME["key"], "proposed", None)])
-        self.assertEqual(run.reason, "1 of 1: Create a ticket: Check the tenant?")
+        self.assertEqual(run.detail, "1 of 1: Create a ticket: Check the tenant?")
 
     def test_a_closed_markdown_ticket_releases_its_key(self):
         folder = self.root / "intents"
@@ -468,11 +468,11 @@ class Learning(unittest.TestCase):
 
     def test_nothing_left_to_ask_ends_quietly(self):
         run = self.swept(self.ONCE)
-        self.assertEqual((run.status, run.landed, run.left_alone, self.tools.notes), ("done", "swept", [], []))
+        self.assertEqual((run.state, run.landed, run.left_alone, self.tools.notes), ("done", "swept", [], []))
 
     def test_what_was_dropped_is_logged_once(self):
         run = self.swept(self.ONCE, self.SAME)
-        run.status = "running"  # as a resume at the gate would
+        run.state = "working"  # as a resume at the gate would
         self.engine.advance(run)
         self.assertEqual(len(self.refused()), 1)
 
@@ -515,9 +515,9 @@ class Learning(unittest.TestCase):
         run = self.engine.approve(self.engine.reject(self.swept(*both), "Say it shorter"))
         self.ticket.create.side_effect = ["50", ToolError("no network"), "51"]
         run = self.agent_writes(run, both)
-        self.assertEqual((run.status, run.applied), ("parked", [1]))
+        self.assertEqual((run.state, run.applied), ("held", [1]))
         self.forget(run, self.SAME["key"])
-        run.status = "running"  # as a resume would
+        run.state = "working"  # as a resume would
         run = self.engine.advance(run)
         self.assertEqual((run.landed, self.refused(), self.ticket.create.call_count), ("swept", [], 3))
 
@@ -533,7 +533,7 @@ class Learning(unittest.TestCase):
         (self.root / ".workshop" / "prompts" / "ai-review.md").write_text("Use tabs.\n")
         log(self.engine.store, "11", "claimed", self.now - 91 * DAY)
         run = self.swept(self.DELETION, {**self.DELETION, "removes": "No such rule."})
-        self.assertEqual(run.reason, "1 of 1: Create a ticket: Drop the tabs rule?")
+        self.assertEqual(run.detail, "1 of 1: Create a ticket: Drop the tabs rule?")
         self.assertNotIn("From:", self.engine.proposal(run))
         self.assertIn("isn't in the repo's rule files", self.refused()[0])
         self.engine.approve(run)
@@ -552,7 +552,7 @@ class Learning(unittest.TestCase):
     def test_a_standing_decision_shows_its_file_and_is_written_on_your_go(self):
         path = self.workflow(text="# Mine\n")
         run = self.swept(self.DECISION)
-        self.assertEqual(run.reason, "1 of 1: Add the standing decision: Scope every query to the tenant.?")
+        self.assertEqual(run.detail, "1 of 1: Add the standing decision: Scope every query to the tenant.?")
         self.assertEqual(self.engine.proposal(run).splitlines()[-2:], ["From: 11, 12, 13", f"Into: {path}"])
         self.assertEqual(self.engine.choices(run)[0][0][0], "Write it")
         self.assertEqual(path.read_text(), "# Mine\n")
@@ -564,8 +564,8 @@ class Learning(unittest.TestCase):
     def test_a_decision_that_holds_a_secret_is_left_alone_and_never_shown(self):
         path, token = self.workflow(), "ghp_" + "a1B2c3D4e5F6" * 3
         run = self.swept({**self.DECISION, "line": f"Sign in with {token}."})
-        self.assertIn("looks to hold a GitHub token", run.reason)
-        self.assertNotIn(token, run.reason + self.engine.proposal(run))
+        self.assertIn("looks to hold a GitHub token", run.detail)
+        self.assertNotIn(token, run.detail + self.engine.proposal(run))
         run = self.engine.approve(run)
         self.assertEqual((run.landed, path.read_text(), self.logged("decision_kept")), ("swept", self.CHOICES, []))
         self.assertIn("the decision holds what looks like a GitHub token", run.left_alone[0])
@@ -579,7 +579,7 @@ class Learning(unittest.TestCase):
     def test_a_standing_decision_is_removed_from_the_decisions_alone(self):
         path = self.workflow()
         run = self.swept({**self.DECISION, "line": "Use dev.", "remove": True})
-        self.assertEqual((run.reason, self.engine.choices(run)[0][0][0]), ("1 of 1: Remove the standing decision: Use dev.?", "Remove it"))
+        self.assertEqual((run.detail, self.engine.choices(run)[0][0][0]), ("1 of 1: Remove the standing decision: Use dev.?", "Remove it"))
         self.engine.approve(run)
         self.assertEqual(path.read_text(), "# Mine\n\n## Standing decisions\n\n\n## Reviews\n\n- Use dev.\n")
 
@@ -604,7 +604,7 @@ class Learning(unittest.TestCase):
         log(self.engine.store, "11", "claimed", self.now - 91 * DAY)
         gone = {"action": "decision", "line": "Use dev.", "why": "Unused", "remove": True}
         run = self.swept(gone, {**gone, "remove": False})
-        self.assertEqual(run.reason, "1 of 1: Remove the standing decision: Use dev.?")
+        self.assertEqual(run.detail, "1 of 1: Remove the standing decision: Use dev.?")
         self.assertEqual(self.refused(), ["it cites no runs"])
 
     def test_a_wrapped_decision_nothing_matched_can_be_removed(self):
@@ -648,7 +648,7 @@ class Learning(unittest.TestCase):
         run = self.swept(*four)
         for _ in range(3):
             run = self.engine.approve(run)
-        self.assertTrue(run.reason.startswith("4 of 4:"), run.reason)
+        self.assertTrue(run.detail.startswith("4 of 4:"), run.detail)
         return self.engine.reject(run, "Say it shorter"), four, path
 
     def assert_approved_three_done(self, run, path):
@@ -659,8 +659,8 @@ class Learning(unittest.TestCase):
         run, four, path = self.four_answered()
         rewritten = {**self.OTHER, "key": "review:blocking:nowhere.py"}
         run = self.agent_writes(run, [four[0], rewritten, four[2], {**four[3], "line": "Name it."}])
-        self.assertEqual(run.status, "parked")
-        self.assertIn("You approved proposal 2, Create a ticket: Other, but its rework isn't backed", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("You approved proposal 2, Create a ticket: Other, but its rework isn't backed", run.detail)
         self.assertEqual([e["decided"] for e in self.logged("not_asked")], ["do"])
         proposals = self.engine.store.files(run) / "proposals.json"
         self.assertEqual(json.loads(proposals.read_text())[1], rewritten)
@@ -674,10 +674,10 @@ class Learning(unittest.TestCase):
     def test_an_approved_item_the_rework_added_that_a_rule_rejects_is_skipped(self):
         run, four, path = self.four_answered()
         run = self.agent_writes(run, [*four[:3], {**four[3], "line": "Name it."}, {**self.DECISION, "line": "Fifth line."}])
-        self.assertTrue(run.reason.startswith("5 of 5:"), run.reason)
+        self.assertTrue(run.detail.startswith("5 of 5:"), run.detail)
         with mock.patch("workshop.learn.unbacked", lambda *_: {4: "a rule changed"}):
             run = self.engine.approve(run)
-        self.assertEqual((run.status, run.landed), ("done", "swept"), run.reason)
+        self.assertEqual((run.state, run.landed), ("done", "swept"), run.detail)
         line = "Add the standing decision: Fifth line.: you approved it, but it isn't backed: a rule changed."
         self.assertEqual([left for left in run.left_alone if "Fifth line." in left], [line])
         self.assertIn(f"Left alone: {line}", self.engine.explain(run))
@@ -692,7 +692,7 @@ class Learning(unittest.TestCase):
         self.ticket.create.side_effect = ToolError("gh down")
         with mock.patch("workshop.learn.unbacked", lambda *_: {4: "a rule changed"}):
             run = self.engine.approve(run)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.state, "held", run.detail)
         self.ticket.create.side_effect = None
         self.ticket.create.reset_mock()
         run = self.engine.retry(run)
@@ -705,12 +705,12 @@ class Learning(unittest.TestCase):
         rewritten = {**self.OTHER, "body": "Add this line to AGENTS.md."}
         fifth = {**self.DECISION, "line": "Fifth line."}
         run = self.agent_writes(run, [four[0], rewritten, four[2], {**four[3], "line": "Name it."}, fifth])
-        self.assertTrue(run.reason.startswith("5 of 5:"), run.reason)
+        self.assertTrue(run.detail.startswith("5 of 5:"), run.detail)
         with mock.patch("workshop.learn.unbacked", lambda *_: {1: "it changed", 4: "a rule changed"}):
             run = self.engine.approve(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("You approved proposal 2, Create a ticket: Other, but its rework isn't backed: it changed.", run.reason)
-        self.assertNotIn("Fifth line.", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("You approved proposal 2, Create a ticket: Other, but its rework isn't backed: it changed.", run.detail)
+        self.assertNotIn("Fifth line.", run.detail)
         self.assertEqual([e["what"] for e in self.logged("not_asked")], ["Create a ticket: Other"])
         self.assertEqual(run.left_alone, [])
         self.assertEqual(json.loads((self.engine.store.files(run) / "proposals.json").read_text())[4], fifth)
@@ -738,8 +738,8 @@ class Learning(unittest.TestCase):
         (self.engine.store.files(run) / "proposals-answered.json").unlink()  # reworked before this shipped
         self.forget(run, self.SAME["key"])
         run = self.agent_writes(run, [*four[:3], {**four[3], "line": "Name it."}])
-        self.assertEqual(run.status, "parked")
-        self.assertIn("You approved proposal 1,", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("You approved proposal 1,", run.detail)
         self.assertEqual([e["decided"] for e in self.logged("not_asked")], ["do"])
         self.ticket.create.assert_not_called()
 
@@ -752,8 +752,8 @@ class Learning(unittest.TestCase):
             with self.subTest(line):
                 self.setUp()
                 run = self.swept({**self.DECISION, "line": line})
-                self.assertEqual(run.status, "parked")
-                self.assertIn("line isn't one line", run.reason)
+                self.assertEqual(run.state, "held")
+                self.assertIn("line isn't one line", run.detail)
 
 class Prepare(unittest.TestCase):
     def setUp(self):
@@ -782,7 +782,7 @@ class Prepare(unittest.TestCase):
         for status in ("idle", "blocked", "done"):
             self.tools.statuses[run.step_agent] = status
             run = self.engine.advance(run)
-            self.assertEqual((run.status, run.label), ("running", "your turn"))
+            self.assertEqual((run.state, run.label), ("working", "your turn"))
 
     def test_your_turn_is_announced_once(self):
         run = self.start()
@@ -799,7 +799,7 @@ class Prepare(unittest.TestCase):
     def test_a_draft_without_a_verdict_is_not_agreed(self):
         run = self.start()
         run = self.agree(run, text="Still working this out\n")
-        self.assertEqual((run.status, run.current["id"], run.label), ("running", "requirements", "your turn"))
+        self.assertEqual((run.state, run.current["id"], run.label), ("working", "requirements", "your turn"))
 
     def test_an_agent_that_dies_stops_the_run(self):
         run = self.start()
@@ -808,7 +808,7 @@ class Prepare(unittest.TestCase):
 
     def test_your_yes_goes_to_the_ticket_and_the_design_follows_with_no_gate(self):
         run = self.agree(self.start())
-        self.assertEqual((run.status, run.current["id"]), ("running", "design"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "design"))
         self.assertIn("### What", self.ticket.text)
         self.assertEqual(self.ticket.tags, ["planned"])
 
@@ -847,7 +847,7 @@ class Prepare(unittest.TestCase):
         run = self.start()
         self.tools.changed = ["MM terraform/.terraform.lock.hcl"]
         run = self.agree(run)
-        self.assertEqual((run.status, self.ticket.text), ("parked", "Body"))
+        self.assertEqual((run.state, self.ticket.text), ("held", "Body"))
         self.tools.changed = []
         run = self.engine.accept(run, "only a lock file")
         self.assertTrue(self.ticket.text.startswith("## Requirements\n\n### What"))
@@ -858,7 +858,7 @@ class Prepare(unittest.TestCase):
         run = self.start()
         self.ticket.rewrite = mock.Mock(side_effect=ToolError("gh down"))
         run = self.agree(run)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "requirements"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "requirements"))
         self.assertTrue((self.engine.store.files(run) / "requirements.md").exists())
 
     def test_the_design_talk_agrees_a_size_from_the_choices_jira_offers(self):
@@ -888,7 +888,7 @@ class Prepare(unittest.TestCase):
         run = self.agree(run)
         self.ticket.rewrite = rewrite
         run = self.engine.resume(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "design"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "design"))
         self.assertIn("### What", self.ticket.text)
         self.assertFalse(any("requirements" in p[1].lower() and "brainstorm" in p[1].lower() for p in self.tools.prompts[prompts:]))
         self.assertEqual(len([e for e in self.engine.store.history() if e.get("type") == "spent" and e.get("step") == "requirements"]), 1)
@@ -901,7 +901,7 @@ class Prepare(unittest.TestCase):
         run = self.agree(self.start())
         self.tools.lost = {run.pane}
         run = self.agree(run, "design")
-        self.assertEqual((run.status, run.current["id"]), ("running", "queue"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "queue"))
 
     def test_design_is_a_fresh_agent(self):
         first = self.start()
@@ -928,7 +928,7 @@ class Prepare(unittest.TestCase):
         run = self.medium("### How\n\nLike so.\n\nQUEUE: 1\nVERDICT: READY\n")
         self.assertTrue(self.ticket.text.startswith("## Design\n\n### How"))
         self.assertEqual(self.ticket.tags, ["designed", "ai"])
-        self.assertEqual((forwarded, run.status, run.landed_as), (["designed"], "done", "queued"))
+        self.assertEqual((forwarded, run.state, run.landed_as), (["designed"], "done", "queued"))
         self.assertIn(str(self.engine.store.files(run) / "grill-plan.md"), self.tools.prompts[0][1])
 
     def test_a_medium_talk_held_back_stays_designed(self):
@@ -960,7 +960,7 @@ class Prepare(unittest.TestCase):
             self.now[0] += 10 * STEP_TIMEOUT
             self.tools.statuses[run.step_agent] = status
             run = self.engine.advance(run)
-        self.assertEqual((run.status, run.label), ("running", "your turn"))
+        self.assertEqual((run.state, run.label), ("working", "your turn"))
         self.assertEqual(len([n for n in self.tools.notes if "prep-7" in n]), 1)
         self.assertEqual(self.written(), ("Body", [], [], []))
 
@@ -968,12 +968,12 @@ class Prepare(unittest.TestCase):
         for said, talk, label in (("TALK", "grill-plan", "designed"), ("TALK_LARGE", "requirements", "planned")):
             self.setUp()
             run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-draft"), self.source, preparing=True, until=1), "draft-plan", f"VERDICT: {said}\n")
-            self.assertEqual((run.status, run.current["id"], run.current["interactive"], run.landed), ("running", talk, True, ""), said)
+            self.assertEqual((run.state, run.current["id"], run.current["interactive"], run.landed), ("working", talk, True, ""), said)
             self.assertEqual(self.written(), ("Body", [], [], []), said)
             files = self.engine.store.files(run)
             self.assertIn(f"Where `{files}/draft.md` exists, this talk follows a draft", self.tools.prompts[-1][1], said)
             run = self.agree(run, talk, "### What\n\nA thing.\n\nQUEUE: hold\nVERDICT: READY\n")
-            self.assertEqual((run.status, run.landed, self.ticket.tags), ("done", label, [label]), said)
+            self.assertEqual((run.state, run.landed, self.ticket.tags), ("done", label, [label]), said)
 
     def test_your_go_on_a_draft_writes_what_the_talks_yes_does(self):
         report = "### How\n\nLike so.\n\nHANDOFF: 9 | Do the rest.\nESTIMATE: Small\nPR: One\nPR: Two\nQUEUE: 1\nVERDICT: READY\n"
@@ -986,7 +986,7 @@ class Prepare(unittest.TestCase):
             self.ticket.add_part = lambda original, blocker, title, body: calls.append(("add_part", blocker, title, body)) or "8"
             self.source.set_estimate = lambda key, value: calls.append(("estimate", key, value))
             run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load(pipeline), self.source, preparing=True, until=1), step, report)
-            seen.append((self.written(), calls, run.status, run.landed_as))
+            seen.append((self.written(), calls, run.state, run.landed_as))
         self.assertEqual(seen[0], seen[1])
         self.assertTrue(seen[1][0][0].startswith("## Design\n\n### How"))
         self.assertEqual(seen[1][0][1], ["designed"])
@@ -1079,7 +1079,7 @@ class Prepare(unittest.TestCase):
 
         self.ticket.tag = failing
         run = self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.ticket.tag = tag
         self.engine.resume(run)
         self.assertEqual((len(filed), self.sizes(held, "8")), (1, ["size-s"]))
@@ -1095,8 +1095,8 @@ class Prepare(unittest.TestCase):
 
         self.source.set_estimate = set_estimate
         run = self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | Smal\nQUEUE: hold\nVERDICT: READY\n")
-        self.assertEqual(run.status, "parked")
-        self.assertIn("Fix that `PR:` line in the report", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("Fix that `PR:` line in the report", run.detail)
         report = self.engine.store.files(run) / "design.md"
         report.write_text(report.read_text().replace("Smal", "Small"))
         self.engine.resume(run)
@@ -1113,7 +1113,7 @@ class Prepare(unittest.TestCase):
         self.source.estimate_choices = lambda key: []
         self.source.set_estimate = set_estimate
         run = self.design("### How\n\nIn two.\n\nPR: Tests | S\nPR: Docs | S\nQUEUE: hold\nVERDICT: READY\n")
-        self.assertNotEqual(run.status, "parked", run.reason)
+        self.assertNotEqual(run.state, "held", run.detail)
         self.assertEqual((len(filed), estimates, self.sizes(held, "8")), (1, [], ["size-s"]))
 
     def test_an_estimate_choice_reads_as_the_nearest_size(self):
@@ -1144,7 +1144,7 @@ class Prepare(unittest.TestCase):
     def test_a_write_that_fails_part_way_resumes_without_filing_twice(self):
         filed, _ = self.splitting(fail_on=2)
         run = self.design(self.SPLIT)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.ticket.add_part = lambda original, blocker, title, body: filed.append((original, blocker, title, body)) or "9"
         run = self.engine.resume(run)
         self.assertEqual([(blocker, title) for _, blocker, title, _ in filed], [("7", "Pin the libraries"), ("8", "Explain the policy")])
@@ -1168,9 +1168,9 @@ class Prepare(unittest.TestCase):
                 handed, _ = self.handing()
                 report = self.owning(["One | Small (3 Days)", "Two | alone"], f"1 {paths[0]}", f"2 {paths[1]}")
                 run, untouched = self.refused(report.replace("QUEUE:", "HANDOFF: 9 | Do B.\nQUEUE:"))
-                self.assertEqual(run.status, "parked")
-                self.assertIn(f"PR 1 and PR 2 both own `{shared}`", run.reason)
-                self.assertIn("drop ` | alone` from one of them, then retry", run.reason)
+                self.assertEqual(run.state, "held")
+                self.assertIn(f"PR 1 and PR 2 both own `{shared}`", run.detail)
+                self.assertIn("drop ` | alone` from one of them, then retry", run.detail)
                 self.assertEqual((filed, sized, handed, untouched), ([], [], [], True))
                 self.assertFalse(any((self.engine.store.files(run) / name).exists() for name in ("parts.json", "handoffs.json")))
 
@@ -1181,7 +1181,7 @@ class Prepare(unittest.TestCase):
         check_overlap(chain, {1: ["x"], 2: ["y"], 3: ["x", "y"]})  # 3 waits on 1 through 2
         check_overlap(forked, {1: ["x"], 3: ["x"]})
         for pair in ((1, 2), (2, 3)):
-            with self.subTest(pair=pair), self.assertRaisesRegex(Park, f"PR {pair[0]} and PR {pair[1]} both own `x`"):
+            with self.subTest(pair=pair), self.assertRaisesRegex(Held, f"PR {pair[0]} and PR {pair[1]} both own `x`"):
                 check_overlap(forked, {n: ["x"] for n in pair})
 
     def test_a_path_covers_only_itself_and_a_folder_what_is_under_it(self):
@@ -1190,25 +1190,25 @@ class Prepare(unittest.TestCase):
             with self.subTest(first=first, second=second):
                 check_overlap(two, owned_files([f" 1 {first}", f" 2 {second}"], 2))
         for first, second in (("./x.py", "x.py"), ("`x.py`,", "y.py, x.py"), ("a/b/c.py", "a/")):
-            with self.subTest(first=first, second=second), self.assertRaises(Park):
+            with self.subTest(first=first, second=second), self.assertRaises(Held):
                 check_overlap(two, owned_files([f" 1 {first}", f" 2 {second}"], 2))
         self.assertEqual(owned_files([" 1 a.py", " 1 b/"], 2), {1: ["a.py", "b/"]})
 
     def test_a_malformed_owns_line_in_a_split_stops_and_names_it(self):
         for line in (" 3 a.py", " a.py", " 2", "", " 2 src/*.py", " 2 a?.py", " 2 a[1].py"):
-            with self.subTest(line=line), self.assertRaises(Park) as stopped:
+            with self.subTest(line=line), self.assertRaises(Held) as stopped:
                 owned_files([line], 2)
             self.assertIn(f"`OWNS:{line}`", str(stopped.exception))
         filed, _ = self.splitting()
         run, untouched = self.refused(self.owning(["One", "Two"], "2"))
-        self.assertEqual((run.status, filed, untouched), ("parked", [], True))
+        self.assertEqual((run.state, filed, untouched), ("held", [], True))
 
     def test_one_pr_takes_any_owns_line_off_the_ticket_unchecked(self):
         for prs in ([], ["The whole thing"]):
             with self.subTest(prs=prs):
                 self.setUp()
                 run = self.design(self.owning(prs, "1 src/*.py", ""))
-                self.assertNotEqual(run.status, "parked", run.reason)
+                self.assertNotEqual(run.state, "held", run.detail)
                 self.assertNotIn("OWNS", self.ticket.text)
                 self.assertNotIn("src/", self.ticket.text)
 
@@ -1223,7 +1223,7 @@ class Prepare(unittest.TestCase):
     def test_a_split_with_files_resumes_without_filing_twice(self):
         filed, _ = self.splitting(fail_on=2)
         run = self.design(self.owning(["One", "Two", "Three"], "1 a.py", "3 a.py"))
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.ticket.add_part = lambda original, blocker, title, body: filed.append((original, blocker, title, body)) or "9"
         run = self.engine.resume(run)
         self.assertEqual([title for _, _, title, _ in filed], ["Two", "Three"])
@@ -1252,14 +1252,14 @@ class Prepare(unittest.TestCase):
     def test_a_handover_to_no_ticket_stops_the_run_and_writes_nothing(self):
         handed, _ = self.handing()
         run = self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: someone else | Do B.\nVERDICT: READY\n")
-        self.assertEqual((run.status, handed, self.ticket.text), ("parked", [], "Body"))
-        self.assertIn("neither a ticket key nor new", run.reason)
+        self.assertEqual((run.state, handed, self.ticket.text), ("held", [], "Body"))
+        self.assertIn("neither a ticket key nor new", run.detail)
 
     def test_a_handover_that_fails_part_way_resumes_without_writing_twice(self):
         handed, filed = self.handing()
         self.ticket.hand_on_new = mock.Mock(side_effect=ToolError("Jira down"))
         run = self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nHANDOFF: new | C | Do C.\nVERDICT: READY\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append(title) or "12"
         self.engine.resume(run)
         self.assertEqual((len(handed), filed), (1, ["C"]))
@@ -1313,13 +1313,13 @@ class Prepare(unittest.TestCase):
         bad.mkdir(parents=True)
         (bad / "record.json").write_text("{not json", encoding="utf-8")
         run = self.agree(run, "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
-        self.assertNotEqual(run.status, "parked")
+        self.assertNotEqual(run.state, "held")
         self.assertTrue([e for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files planned")])
 
     def test_a_split_resumed_part_way_still_keeps_every_parts_files(self):
         self.splitting(fail_on=2)
         run = self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.assertEqual(self.record().get("tickets"), None)
         self.ticket.add_part = lambda original, blocker, title, body: "9"
         self.engine.resume(run)
@@ -1329,7 +1329,7 @@ class Prepare(unittest.TestCase):
         self.splitting()
         self.ticket.retitle = mock.Mock(side_effect=[ToolError("Jira down"), None])
         run = self.design(self.ALONE)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         entry = {"ticket": "r/8", "kind": "order", "text": "Moved."}
         self.engine.store.write("workstreams/r--7/record.json", self.record() | {"log": [entry], "budget": 1})
         self.engine.resume(run)
@@ -1476,18 +1476,18 @@ class Prepare(unittest.TestCase):
         run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
         self.tools.statuses.pop(run.step_agent, None)
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.your_turn, self.ticket.tags), ("done", False, ["ai"]))
+        self.assertEqual((run.state, run.talking, self.ticket.tags), ("done", False, ["ai"]))
         self.assertEqual(self.engine.store.read("queue.json"), {"r": ["3", "7"]})
 
     def test_leaving_a_design_talk_still_stops(self):
         run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=1, until=2)
         self.tools.statuses.pop(run.step_agent, None)
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
 
     def test_the_last_go_ends_the_run_with_no_pr(self):
         run = self.finished()
-        self.assertEqual((run.status, run.landed, run.pr), ("done", "designed", ""))
+        self.assertEqual((run.state, run.landed, run.pr), ("done", "designed", ""))
         self.assertEqual(self.ticket.tags, ["planned", "designed"])
         self.assertIn("## Design\n\n### How", self.ticket.text)
         self.assertEqual(self.tools.reviews, [])
@@ -1496,7 +1496,7 @@ class Prepare(unittest.TestCase):
     def test_one_stage_ends_as_that_stage(self):
         run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1)
         run = self.agree(run)
-        self.assertEqual((run.status, run.label, run.worktree), ("done", "planned", ""))
+        self.assertEqual((run.state, run.label, run.worktree), ("done", "planned", ""))
         self.assertIn("Workshop: prep-7 planned", self.tools.notes)
         self.assertEqual(self.tools.boards, [self.tools.closed_workspaces[-1]])
 
@@ -1519,7 +1519,7 @@ class RestartOnAStack(Case):
 
     def setUp(self):
         super().setUp()
-        self.engine.save(Run(repo="repo", key="DE-0", repo_path=str(self.root), base="main", pipeline=to_draft(), branch="workshop/de-0", pr="https://example.test/pr/0", status="done"))
+        self.engine.save(Run(repo="repo", key="DE-0", repo_path=str(self.root), base="main", pipeline=to_draft(), branch="workshop/de-0", pr="https://example.test/pr/0", state="done"))
         self.tools.tips = {"workshop/de-0": "abc123"}  # the PR below stays put, so the first restack moves nothing
         self.tools.ancestor = False
 
@@ -1535,7 +1535,7 @@ class RestartOnAStack(Case):
     def test_a_branch_with_commits_of_its_own_stays_where_it_is(self):
         self.start()
         self.tools.own = 2
-        with self.assertRaisesRegex(Park, "commits of its own on main"):
+        with self.assertRaisesRegex(Held, "commits of its own on main"):
             self.restart()
         self.assertEqual((self.source.claimed, self.engine.store.load("repo", "DE-1").base), (["DE-1"], "main"))
         self.assertFalse(hasattr(self.tools, "reset"))

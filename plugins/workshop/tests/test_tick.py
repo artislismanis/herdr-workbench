@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli, tools  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
-from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
+from workshop.engine import APPROVALS, WATCH, Engine, Held  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
 from workshop.merging import cancel, finish_merges, fix_first, forget_updates, merge  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
@@ -140,7 +140,7 @@ class FinishMerges(unittest.TestCase):
         """Your go waits on conflict-9, which pushed pushed, while the PR's head is head."""
         entry = self.engine.store.read(MERGING)[self.URL]
         self.engine.store.write(MERGING, {self.URL: entry | {"fixing": "conflict-9", "fixed": ""}})
-        fixer = mock.Mock(key="conflict-9", landed="", status="running", pushed=pushed)
+        fixer = mock.Mock(key="conflict-9", landed="", state="working", pushed=pushed)
         self.head = head
         with mock.patch.object(self.engine.store, "load", return_value=fixer):
             return self.finish()
@@ -398,8 +398,8 @@ class FinishMerges(unittest.TestCase):
         self.engine.store.write(MERGING, {self.URL: entry | {"run": "r/DE-1"}})
         return folder
 
-    def working(self, status="running", reviewing=False, key="DE-9"):
-        self.engine.store.all = mock.Mock(return_value=[mock.Mock(key=key, repo="r", pr=self.URL, status=status, reviewing=reviewing)])
+    def working(self, state="working", reviewing=False, key="DE-9"):
+        self.engine.store.all = mock.Mock(return_value=[mock.Mock(key=key, repo="r", pr=self.URL, state=state, going=state == "working", reviewing=reviewing)])
 
     def assert_untouched(self):
         for name in ("mark_ready", "update_branch", "merge", "approve"):
@@ -445,11 +445,11 @@ class FinishMerges(unittest.TestCase):
         self.assertIn("DE-9 is working on the PR", self.engine.answer.call_args.args[1])
 
     def test_only_a_run_at_running_on_its_own_pr_counts(self):
-        for status, reviewing, key in (("done", False, "DE-9"), ("waiting", False, "DE-9"), ("parked", False, "DE-9"), ("running", True, "DE-9"), ("running", False, "DE-1")):
-            with self.subTest(status=status, reviewing=reviewing, key=key):
+        for state, reviewing, key in (("done", False, "DE-9"), ("held", False, "DE-9"), ("working", True, "DE-9"), ("working", False, "DE-1")):
+            with self.subTest(state=state, reviewing=reviewing, key=key):
                 self.setUp()
                 self.listed()
-                self.working(status, reviewing, key)  # the last is the run that listed it
+                self.working(state, reviewing, key)  # the last is the run that listed it
                 self.finish()
                 self.tools.merge.assert_not_called()  # a listed PR goes on to its run, which merges it
                 self.assertEqual(self.notices(), {})
@@ -624,15 +624,15 @@ class Filling(unittest.TestCase):
         self.assertEqual(printed.getvalue().splitlines(), ["r: starting 3"])
 
     def test_a_full_pile_starts_nothing_until_it_clears(self):
-        stopped = mock.Mock(status="parked", pr="u", preparing=False, on_data=False, landed="", merged_by="", operating=False)
+        stopped = mock.Mock(state="held", reason="other", pr="u", preparing=False, on_data=False, landed="", merged_by="", operating=False)
         self.assertEqual(self.tick(["1"], max_waiting=1, pile=[stopped]), [])
         self.assertEqual(self.tick(["1"], max_waiting=2, pile=[stopped]), ["1"])
 
     def open_pr(self, **more):
-        return mock.Mock(**{"repo": "r", "status": "done", "pr": "u", "preparing": False, "on_a_pr": False, "landed": "", "merged_by": ""} | more)
+        return mock.Mock(**{"repo": "r", "state": "done", "pr": "u", "preparing": False, "on_a_pr": False, "landed": "", "merged_by": ""} | more)
 
     def test_max_open_prs_holds_a_repos_new_tickets_and_says_why(self):
-        for run in (self.open_pr(), self.open_pr(status="running", current={"kind": "ci"})):
+        for run in (self.open_pr(), self.open_pr(state="working", current={"kind": "ci"})):
             skipped = {}
             self.assertEqual(self.tick(["1"], pile=[run], repos={"r": {"max_open_prs": 1}}, skipped=skipped), [])
             self.assertEqual(skipped, {"r/1": "1 open PRs, at max_open_prs"})
@@ -653,8 +653,8 @@ class Filling(unittest.TestCase):
 
 class Refresh(unittest.TestCase):
     def test_a_talk_whose_agent_has_gone_is_noticed(self):
-        talk = mock.Mock(status="running", phase="prompted", current={"interactive": True})
-        working = mock.Mock(status="running", phase="prompted", current={"interactive": False})
+        talk = mock.Mock(state="working", phase="prompted", current={"interactive": True})
+        working = mock.Mock(state="working", phase="prompted", current={"interactive": False})
         engine = mock.Mock()
         engine.store.all.return_value = [talk, working]
         cli.advance_talks(engine)
@@ -663,11 +663,11 @@ class Refresh(unittest.TestCase):
 class CheckingTickets(unittest.TestCase):
     def test_a_run_that_landing_another_ended_isnt_acted_on_from_the_older_list(self):
         store = Store(Path(tempfile.mkdtemp()))
-        runs = [cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status=status, blocked_at=blocked) for key, status, blocked in (("7", "done", 0.0), ("ci-7", "parked", 1.0))]
+        runs = [cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", state=state, reason="other" if state == "held" else "", blocked_at=blocked) for key, state, blocked in (("7", "done", 0.0), ("ci-7", "held", 1.0))]
         for run in runs:
             store.save(run)
         engine = mock.Mock(store=store)
-        engine.land.side_effect = lambda run: store.save(cli.Run(**{**vars(runs[1]), "status": "done", "landed": "merged", "blocked_at": 0.0}))
+        engine.land.side_effect = lambda run: store.save(cli.Run(**{**vars(runs[1]), "state": "done", "reason": "", "landed": "merged", "blocked_at": 0.0}))
         cli.check_tickets(engine)
         engine.unblock.assert_not_called()
         self.assertEqual(engine.land.call_count, 1)
@@ -675,7 +675,7 @@ class CheckingTickets(unittest.TestCase):
     def test_a_green_fix_is_followed_until_its_pr_ends(self):
         store = Store(Path(tempfile.mkdtemp()))
         for key, landed in (("ci-7", "green"), ("ci-8", "merged")):
-            store.save(cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", status="done", fixing=True, landed=landed))
+            store.save(cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, pr="u", state="done", fixing=True, landed=landed))
         engine = mock.Mock(store=store)
         cli.check_tickets(engine)
         self.assertEqual([c.args[0].key for c in engine.follow_green.call_args_list], ["ci-7"])
@@ -712,7 +712,7 @@ class Watching(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def save(self, key, **fields):
-        self.engine.store.save(cli.Run(**{"repo": "r", "key": key, "repo_path": str(self.root), "base": "main", "pipeline": {"steps": []}, "status": "done", "pr": self.URL, "worktree": str(self.root), "branch": f"workshop/{key}", "agent": f"ws-{key}", **fields}))
+        self.engine.store.save(cli.Run(**{"repo": "r", "key": key, "repo_path": str(self.root), "base": "main", "pipeline": {"steps": []}, "state": "done", "pr": self.URL, "worktree": str(self.root), "branch": f"workshop/{key}", "agent": f"ws-{key}", **fields}))
 
     def look(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -745,7 +745,7 @@ class Watching(unittest.TestCase):
     def test_a_dropped_fix_isnt_started_again_until_the_pr_moves(self):
         self.look()
         self.tools.heads = ["pushed"]  # by the fix, which then stopped for you
-        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        self.save("ci-7", state="held", reason="other", fixing=True, worktree="", pane="")
         self.engine.drop(self.engine.store.load("r", "ci-7"))
         self.assertEqual(len(self.look()), 1)
         self.tools.mergeable = "CONFLICTING"
@@ -755,7 +755,7 @@ class Watching(unittest.TestCase):
 
     def test_a_fix_is_dropped_even_if_the_prs_head_cant_be_read(self):
         self.look()
-        self.save("ci-7", status="parked", fixing=True, worktree="", pane="")
+        self.save("ci-7", state="held", reason="other", fixing=True, worktree="", pane="")
         with mock.patch.object(self.tools, "checks", side_effect=ToolError("gh is down")):
             self.assertEqual(self.engine.drop(self.engine.store.load("r", "ci-7")).landed, "dropped")
 
@@ -832,7 +832,7 @@ class Watching(unittest.TestCase):
         self.assertEqual(self.engine.store.read(APPROVALS)[self.URL]["lost"], ["ana", "bo"])
 
     def test_only_an_open_delivery_is_watched(self):
-        for fields in ({"status": "running"}, {"landed": "merged"}, {"merged_by": "me"}, {"replying": True}):
+        for fields in ({"state": "working"}, {"landed": "merged"}, {"merged_by": "me"}, {"replying": True}):
             with self.subTest(**fields):
                 self.save("7", **fields)
                 self.assertEqual((self.look(), self.entry()), ([], None))
@@ -851,7 +851,7 @@ class Watching(unittest.TestCase):
             self.tools.behind = 1
 
         def another():
-            self.save("reply-7", status="running", replying=True)
+            self.save("reply-7", state="working", replying=True)
 
         for guard in (working, rework, uncommitted, unpushed, another):
             with self.subTest(guard.__name__):
@@ -870,20 +870,20 @@ class Watching(unittest.TestCase):
         self.assertEqual(len(self.look()), 1)
 
     def test_full_slots_or_a_held_throttle_start_nothing_but_a_full_pile_does(self):
-        self.save("8", status="running", pr="")
+        self.save("8", state="working", pr="")
         self.cfg["max_active"] = 1
         self.assertEqual(self.look(), [])
         self.cfg |= {"max_active": 2, "max_waiting": 1}
         self.throttle.hold_new = lambda active: "held"
         self.assertEqual(self.look(), [])
         self.throttle.hold_new = lambda active: ""
-        self.save("9", status="parked", pr="other")
+        self.save("9", state="held", reason="other", pr="other")
         self.assertEqual(len(self.look()), 1)
 
     def test_each_start_takes_a_slot_the_next_pr_sees(self):
         self.save("8", pr=self.URL[:-1] + "8")
         self.cfg["max_active"] = 1
-        with cli_patch("begin_fix_ci", side_effect=lambda engine, cfg, url: (self.started.append(url), self.save("ci-7", status="running", fixing=True))):
+        with cli_patch("begin_fix_ci", side_effect=lambda engine, cfg, url: (self.started.append(url), self.save("ci-7", state="working", fixing=True))):
             self.assertEqual(self.look(), [self.URL])
 
     def test_a_start_that_fails_says_why_goes_on_and_isnt_tried_again(self):
@@ -1005,7 +1005,7 @@ class Watching(unittest.TestCase):
         self.assertEqual(self.look()[-1], ("reply", self.URL))
 
     def test_the_read_made_before_the_lock_is_only_for_watched_prs(self):
-        self.save("8", pr="building", status="running")
+        self.save("8", pr="building", state="working")
         engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
         cli.warm_watched(engine, self.cfg)
         engine.tools.read_watched.assert_called_once_with([self.URL], [])
@@ -1039,7 +1039,7 @@ class Watching(unittest.TestCase):
 
 class WarmTickets(unittest.TestCase):
     def test_a_merges_own_record_is_read_before_the_lock_only_until_its_logged(self):
-        runs = [cli.Run("r", key, "/r", "main", {"steps": []}, status="done", pr=key, merged_by=by) for key, by in (("new", ""), ("logged", "me"))]
+        runs = [cli.Run("r", key, "/r", "main", {"steps": []}, state="done", pr=key, merged_by=by) for key, by in (("new", ""), ("logged", "me"))]
         engine = mock.Mock(prod_due=lambda run: True)
         engine.store.all.return_value = runs
         engine.tools.warm.return_value = {"state": "MERGED", "baseRefName": "main"}
@@ -1276,14 +1276,14 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(self.skipped, {"r/1": "profiles.S-low: ticket.implement: unknown keys ['foo']"})
 
     def test_a_missing_prompt_under_a_cell_names_the_cell(self):
-        missing = Park(self.NO_PROMPT)
+        missing = Held(self.NO_PROMPT)
         missing.__cause__ = PipelineError(self.NO_PROMPT)
         self.engine.start.side_effect = [missing, mock.Mock()]
         self.assertEqual(self.cells({}), ["1", "2"])
         self.assertEqual(self.skipped, {"r/1": f"profiles.S-low: {self.NO_PROMPT}"})
 
     def test_a_missing_prompt_arrives_as_a_park_and_names_the_pipeline_too(self):
-        missing = Park(self.NO_PROMPT)
+        missing = Held(self.NO_PROMPT)
         missing.__cause__ = PipelineError(self.NO_PROMPT)
         self.errors = {"r/1": missing}
         self.fill()
@@ -1292,25 +1292,25 @@ class FailedStarts(unittest.TestCase):
 
     def test_a_reason_that_names_the_pipeline_or_isnt_about_it_is_left_as_it_is(self):
         named = ("/p/ticket.toml: bad", "no pipeline called ticket", "ticket: steps is a list of step names", "ticket.implement: unknown keys ['foo']", "profiles.S-low: rounds is a whole number")
-        for error in (*map(PipelineError, named), Park("Set git user.name first")):
+        for error in (*map(PipelineError, named), Held("Set git user.name first")):
             self.errors = {"r/1": error}
             self.fill()
             self.assertEqual(self.skipped["r/1"], str(error))
 
     def test_it_is_said_again_only_when_the_reason_changes_or_it_has_started_since(self):
-        self.errors = {"r/1": Park("first")}
+        self.errors = {"r/1": Held("first")}
         self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, first"])
         self.assertEqual(self.fill(), [])
         self.assertEqual(self.skipped, {"r/1": "first"})
-        self.errors = {"r/1": Park("second")}
+        self.errors = {"r/1": Held("second")}
         self.assertEqual(self.fill(), ["r: 1 didn't start, second"])
         self.errors = {}
         self.assertEqual(self.fill(), ["r: started 1"])
-        self.errors = {"r/1": Park("second")}
+        self.errors = {"r/1": Held("second")}
         self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, second"])
 
     def test_a_tick_that_leaves_a_ticket_out_forgets_what_was_said_of_it(self):
-        self.errors = {"r/1": Park("first")}
+        self.errors = {"r/1": Held("first")}
         self.fill()
         self.ready = {"r": []}
         self.fill()
@@ -1318,7 +1318,7 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(len(self.fill()), 2)
 
     def test_a_ticket_a_full_tick_never_reached_isnt_said_again(self):
-        self.errors = {"r/2": Park("first")}
+        self.errors = {"r/2": Held("first")}
         self.assertIn("r: 2 didn't start, first", self.fill())
         self.fill(max_active=0)  # no room at all
         self.engine.store.exists.return_value = False
@@ -1329,7 +1329,7 @@ class FailedStarts(unittest.TestCase):
 
     def test_the_other_repos_the_sweeps_and_the_work_after_the_lock_still_happen(self):
         self.ready = {"r": ["1"], "s": ["2"]}
-        self.errors = {"r/1": Park("first")}
+        self.errors = {"r/1": Held("first")}
         quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score", "sync_checkouts")
         with (
             self.patched(),

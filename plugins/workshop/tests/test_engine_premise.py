@@ -109,12 +109,12 @@ class RedThreeTimes(OnAPr):
         run = self.engine.advance(run)
         self.assertEqual((run.current["id"], run.phase, run.premises["fix-ci"][-1]["premise"]), ("ci", "pushed", "the clock is wrong"))
         run = self.later(run)
-        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
+        self.assertIn("ci still says FAILED after 2 rounds", run.detail)
 
     def test_a_loop_gets_one_diagnostic(self):
         run = self.gated("a stale cache", "a stale cache", "SUPPORTED | yes")
         run = self.fix(self.diagnose(run))
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         run = self.later(self.engine.retry(run))
         self.assertEqual((run.current["id"], len(run.premises["fix-ci"])), ("fix-ci", 3))
         self.assertIn(FIX_CI, self.sent())
@@ -124,8 +124,8 @@ class RedThreeTimes(OnAPr):
         run = self.gated("a stale cache", "a flaky cache", reply)
         run = self.diagnose(run, **diagnosis)
         report = (self.files(run) / "fix-ci.md").read_text()
-        self.assertEqual(run.status, "parked")
-        self.assertIn("failed twice on one premise", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("failed twice on one premise", run.detail)
         self.assertIn("## Needs you", report)
         self.assertIn("1. a stale cache\n2. a flaky cache\n", report)
         self.assertIn(why, report)
@@ -154,7 +154,7 @@ class RedThreeTimes(OnAPr):
         self.tools.tree = "edited"
         run = self.diagnose(run)
         self.assertIn("It changed files", (self.files(run) / "fix-ci.md").read_text())
-        self.assertEqual((run.status, len(self.tools.asked)), ("parked", 1))
+        self.assertEqual((run.state, len(self.tools.asked)), ("held", 1))
 
     def test_a_long_output_is_cut_in_the_report_from_the_middle(self):
         run = self.stops("no", "UNSUPPORTED | no", text=f"PREMISE: x\n\n## Diagnostic\n\n$ make test\n{'.' * 9000}\nAssertionError\n")
@@ -182,7 +182,7 @@ class RedThreeTimes(OnAPr):
         run = self.gated()
         self.tools.statuses[run.agent] = "gone"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, len(self.events(run, "rule_retried")), len(self.tools.asked)), ("running", 1, 1))
+        self.assertEqual((run.state, len(self.events(run, "rule_retried")), len(self.tools.asked)), ("working", 1, 1))
         self.assertEqual(sum(DIAGNOSE in text for _, text in self.tools.prompts), 2)
 
     def test_a_diagnostic_round_ends_on_its_premise_where_herdr_cant_tell(self):
@@ -244,7 +244,7 @@ class Loops(Case):
         run = self.implement(self.qa(self.start()), "a stale cache")
         run = self.implement(self.qa(run), "a stale cache")
         run = self.qa(run)
-        self.assertIn("qa still says FAILED after 2 rounds", run.reason)  # the cap is as it was
+        self.assertIn("qa still says FAILED after 2 rounds", run.detail)  # the cap is as it was
         return run
 
     def sent(self):

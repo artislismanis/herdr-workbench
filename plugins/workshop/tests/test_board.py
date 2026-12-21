@@ -38,7 +38,7 @@ class LeadOnUsage(unittest.TestCase):
 
 class Names(unittest.TestCase):
     def test_a_stop_says_what_you_do_about_it(self):
-        self.assertEqual((run(status="waiting").label, run(status="parked").label), ("decide", "fix"))
+        self.assertEqual((run(state="held", reason="gate").label, run(state="held", reason="other").label), ("decide", "fix"))
 
 class Text(unittest.TestCase):
     def test_controls_never_reach_the_terminal(self):
@@ -54,7 +54,7 @@ class Text(unittest.TestCase):
         self.assertEqual(cell("日本語", 4), "日… ")
 
     def test_a_dropped_run_opens_at_the_step_it_stopped(self):
-        lines = texts(drill(run(status="done", landed="dropped", step=1), [], "", "", "/f", 80))
+        lines = texts(drill(run(state="done", landed="dropped", step=1), [], "", "", "/f", 80))
         self.assertTrue(any(t.startswith("◐ verify") for t in lines))
 
     def test_a_wait_after_leaving_draft_doesnt_claim_the_branch_was_updated(self):
@@ -68,13 +68,13 @@ class Text(unittest.TestCase):
         self.assertIn("Merge only after: DE-1 has built in both targets.", lines)
 
     def test_a_dropped_run_shows_where_it_stopped(self):
-        found = run(status="done", landed="dropped", step=1)
+        found = run(state="done", landed="dropped", step=1)
         self.assertEqual([stage_state(found, g)[0] for g in stage_groups(found.pipeline["steps"])][:2], ["●", "◐"])
 
     def test_the_step_strip_shows_where_a_run_is(self):
         marks = lambda found: [stage_state(found, g)[0] for g in stage_groups(found.pipeline["steps"])]  # noqa: E731
         self.assertEqual(marks(run(step=1))[:3], ["●", "◐", "○"])
-        self.assertEqual(marks(run(status="done", step=3))[:3], ["●", "●", "●"])
+        self.assertEqual(marks(run(state="done", step=3))[:3], ["●", "●", "●"])
 
 class PullDetail(unittest.TestCase):
     def test_threads_and_comments_show_with_what_blocks_in_red(self):
@@ -98,7 +98,7 @@ class PullDetail(unittest.TestCase):
 
 class Deliveries(unittest.TestCase):
     def test_what_needs_you_comes_first(self):
-        lines = deliveries([run("1"), run("2", "parked", reason="It broke"), run("3", "waiting", reason="Which API?")], [], lambda r: "Title", WIDE)
+        lines = deliveries([run("1"), run("2", "held", reason="other", detail="It broke"), run("3", "held", reason="asks", detail="Which API?")], [], lambda r: "Title", WIDE)
         self.assertEqual([line.run.key for line in lines if line.run], ["2", "3", "1"])
         self.assertIn("Needs you 2", joined(lines))
 
@@ -178,7 +178,7 @@ class Deliveries(unittest.TestCase):
         self.assertEqual([line.run.key for line in deliveries(runs, events, lambda r: "", WIDE, now, keep_hours=72, expanded=True) if line.run], ["7", "6", "5"])
 
     def test_rows_stay_inside_the_width(self):
-        lines = deliveries([run(reason="x" * 300, status="parked")], [], lambda r: "y" * 300, 120)
+        lines = deliveries([run(detail="x" * 300, state="held", reason="other")], [], lambda r: "y" * 300, 120)
         self.assertLessEqual(max(columns(line.text) for line in lines if line.run), 120)
 
     def test_the_log_leaves_out_cost_lines_and_marks_trouble(self):
@@ -230,21 +230,21 @@ class Ages(unittest.TestCase):
     def test_only_what_waits_on_you_is_coloured(self):
         start = datetime(2026, 11, 9, 8).timestamp()
         events = [{"type": "parked", "repo": "r", "key": k, "at": self.stamp(start)} for k in ("1", "2")]
-        lines = [line for line in deliveries([run("1", "parked"), run("2")], events, lambda r: "", WIDE, start + 5 * 3600) if line.run]
+        lines = [line for line in deliveries([run("1", "held", reason="other"), run("2")], events, lambda r: "", WIDE, start + 5 * 3600) if line.run]
         ages = {line.run.key: next(span.style for span in line.spans if span.text.strip() == "5h") for line in lines}
         self.assertEqual(ages, {"1": "yellow", "2": "dim"})
 
     def test_a_talk_leaves_the_wait_as_long_as_it_was(self):
         start = datetime(2026, 11, 9, 8).timestamp()
         events = [{"type": "parked", "repo": "r", "key": "1", "at": self.stamp(start)}, {"type": "intervened", "repo": "r", "key": "1", "at": self.stamp(start + 4 * 3600), "what": "talk", "step": "plan"}]
-        stopped = run("1", "parked")
+        stopped = run("1", "held", reason="other")
         for lines in (deliveries([stopped], events, lambda r: "", WIDE, start + 5 * 3600), now_view([stopped], [], lambda pr: None, lambda r: "", [], events, start + 5 * 3600, WIDE)):
             self.assertIn("5h", next(line for line in lines if line.run).text)
         self.assertEqual(waiting([stopped], [], lambda r: False, events)[0].since, self.stamp(start))
         self.assertEqual([line.text.split()[-1] for line in recent(events, 5)], ["parked"])
 
     def test_a_run_waiting_on_reviewers_names_you_as_its_author(self):
-        line = next(line for line in deliveries([run(status="done", pr="u", opened=True)], [], lambda r: "", WIDE) if line.run)
+        line = next(line for line in deliveries([run(state="done", pr="u", opened=True)], [], lambda r: "", WIDE) if line.run)
         self.assertNotIn("reviewers", line.text)
 
     def test_a_run_row_shows_its_prs_ci(self):
@@ -254,19 +254,19 @@ class Ages(unittest.TestCase):
 
 class Drill(unittest.TestCase):
     def test_a_staged_timeline_starts_under_a_heading(self):
-        staged = run(status="done", step=3, reviewing=True, pr="u")
+        staged = run(state="done", step=3, reviewing=True, pr="u")
         staged.pipeline = {"name": "x", "steps": [{"id": "qa", "kind": "command", "stage": "Test"}, {"id": "ai-review", "kind": "agent", "stage": "Review"}]}
         lines = texts(timeline(staged, [], ("/f/brief.md",), 100))
         self.assertTrue(lines[0].startswith(" PR   done"))
 
     def test_a_stage_whose_step_failed_says_so(self):
-        staged = run(status="done", step=2, reviewing=True, pr="u")
+        staged = run(state="done", step=2, reviewing=True, pr="u")
         staged.pipeline = {"name": "x", "steps": [{"id": "qa", "kind": "command", "stage": "Test"}, {"id": "ai-review", "kind": "agent", "stage": "Review"}]}
         lines = texts(timeline(staged, [event("step", step="qa", state="done", verdict="FAILED")], (), 100))
         self.assertTrue(any(t.startswith(" Test   done with findings") for t in lines))
 
     def test_a_checked_verdict_is_solid_an_agents_hollow_and_yours_unmarked(self):
-        staged = run(status="done", step=4)
+        staged = run(state="done", step=4)
         staged.pipeline = {"name": "x", "steps": [{"id": "qa", "kind": "command"}, {"id": "ai-review", "kind": "agent"}, {"id": "build", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}
         done = [event("step", step=s, state="done", verdict=v) for s, v in (("qa", "PASS"), ("ai-review", "PASS"), ("build", ""), ("approve", "APPROVED"))]
         lines = texts(timeline(staged, done, (), 100))
@@ -292,7 +292,7 @@ class Drill(unittest.TestCase):
         self.assertTrue(any(t.startswith("◐ pr") for t in lines))
 
     def test_a_gate_waiting_on_you_counts_up(self):
-        gated = run(step=1, status="waiting")
+        gated = run(step=1, state="held", reason="gate")
         gated.pipeline = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}
         done = [event("step", step="plan", state="running", at="2026-10-31T12:00:00Z"), event("step", step="plan", state="done", at="2026-10-31T12:05:00Z")]
         now = datetime.fromisoformat("2026-10-31T15:05:00Z").timestamp()
@@ -316,7 +316,7 @@ class Drill(unittest.TestCase):
 
     def test_rows_under_a_step_follow_the_tree(self):
         steps = [{"id": "a", "kind": "agent", "prompt": "implement.md", "stage": "Build"}, {"id": "b", "kind": "agent", "prompt": "ai-review.md", "stage": "Build"}]
-        staged = run(step=0, status="parked")
+        staged = run(step=0, state="held", reason="other")
         staged.pipeline = {"name": "x", "steps": steps}
         lines = texts(drill(staged, [], "", "", "/f", 90, ("/f/a.md", "/f/notes.json", "/f/brief.md"), ("a.md", "## Findings\n- Broken\n")))
         self.assertTrue(any(t.startswith(" │   ┌ Findings") for t in lines))
@@ -330,7 +330,7 @@ class Drill(unittest.TestCase):
 
     def test_a_stage_shows_its_status_and_total(self):
         steps = [{"id": "a", "kind": "agent", "stage": "Build"}, {"id": "b", "kind": "agent", "stage": "Build"}, {"id": "c", "kind": "agent", "stage": "Test"}]
-        staged = run(step=2, status="parked")
+        staged = run(step=2, state="held", reason="other")
         staged.pipeline = {"name": "x", "steps": steps}
         spent = [event("claimed", at="2026-10-31T12:00:00Z"), event("step", step="a", state="done", at="2026-10-31T12:01:00Z"), event("spent", step="a", minutes=1.0, usd=0.1), event("step", step="b", state="done", at="2026-10-31T12:03:00Z"), event("spent", step="b", minutes=2.0, usd=0.2, at="2026-10-31T12:03:00Z")]
         lines = drill(staged, spent, "", "", "/f", 80)
@@ -346,7 +346,7 @@ class Drill(unittest.TestCase):
         self.assertTrue(any(t.startswith("○ ") or t.startswith("◐ ") for t in lines))
 
     def test_a_stopped_run_says_why_and_what_next(self):
-        lines = texts(drill(run(status="parked", reason="word " * 40), [], "", "workshop resume 1", "/f", 40))
+        lines = texts(drill(run(state="held", reason="other", detail="word " * 40), [], "", "workshop resume 1", "/f", 40))
         self.assertTrue(all(len(t) <= 40 for t in lines[2:6]))
         self.assertIn("Then: workshop resume 1", lines)
 
@@ -357,13 +357,13 @@ class Drill(unittest.TestCase):
         self.assertEqual(joined(lines[:9]).count("title"), 8)
 
     def test_a_stopped_step_shows_its_report(self):
-        lines = drill(run(status="parked"), [], "", "", "/f", 80, stopped=("verify.md", "## Needs you\nIs this right?"))
+        lines = drill(run(state="held", reason="other"), [], "", "", "/f", 80, stopped=("verify.md", "## Needs you\nIs this right?"))
         self.assertIn("Is this right?", joined(lines[:6]))
 
     report = "# Review\n\n## Findings\n- Nothing was built.\n\n## Needs you\n- Is an empty change right?\n\nVERDICT: CHANGES_NEEDED\n"
 
     def stopped_view(self, **fields):
-        return drill(run(status="parked", step=1, reason="Ran out of rounds", **fields), [], "T", "", "/f", 90, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md", "/f/brief.md"), ("verify.md", self.report))
+        return drill(run(state="held", step=1, reason="other", detail="Ran out of rounds", **fields), [], "T", "", "/f", 90, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md", "/f/brief.md"), ("verify.md", self.report))
 
     def test_needs_you_comes_before_the_steps(self):
         where = texts(self.stopped_view())
@@ -371,7 +371,7 @@ class Drill(unittest.TestCase):
 
     def test_subheadings_stay_in_their_section(self):
         text = "## Findings\n### Critical\n- Broken\n## Needs you\n- Decide\n"
-        self.assertIn("Broken", joined(drill(run(status="parked", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", text))))
+        self.assertIn("Broken", joined(drill(run(state="held", reason="other", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", text))))
 
     def test_a_narrow_panel_keeps_the_report_in_view(self):
         row = next(line for line in self.stopped_view_at(56) if line.text.startswith("◐ verify"))
@@ -379,15 +379,15 @@ class Drill(unittest.TestCase):
         self.assertIn("+2 older", row.text)
 
     def stopped_view_at(self, width):
-        return drill(run(status="parked", step=1, reason="R"), [], "T", "", "/f", width, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md"), ("verify.md", self.report))
+        return drill(run(state="held", step=1, reason="other", detail="R"), [], "T", "", "/f", width, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md"), ("verify.md", self.report))
 
     def test_a_report_without_needs_you_falls_back_to_the_reason(self):
-        lines = drill(run(status="parked", reason="Timed out"), [], "", "", "/f", 80, stopped=("plan.md", "No headings here"))
+        lines = drill(run(state="held", reason="other", detail="Timed out"), [], "", "", "/f", 80, stopped=("plan.md", "No headings here"))
         self.assertIn("  Timed out", texts(lines))
 
     def test_nothing_under_needs_you_counts_as_empty(self):
         text = "## Needs you\nNothing.\n"
-        self.assertIn("  Timed out", texts(drill(run(status="parked", reason="Timed out"), [], "", "", "/f", 80, stopped=("plan.md", text))))
+        self.assertIn("  Timed out", texts(drill(run(state="held", reason="other", detail="Timed out"), [], "", "", "/f", 80, stopped=("plan.md", text))))
 
     def test_the_stopped_step_shows_findings_in_place(self):
         where = texts(self.stopped_view())
@@ -404,18 +404,18 @@ class Drill(unittest.TestCase):
         self.assertIn("▸ verify.md", row.text)
 
     def test_older_rounds_name_their_round(self):
-        lines = drill(run(status="parked", step=1), [], "", "", "/f", 90, ("/f/verify.md", "/f/verify-2.md"), earlier=True)
+        lines = drill(run(state="held", reason="other", step=1), [], "", "", "/f", 90, ("/f/verify.md", "/f/verify-2.md"), earlier=True)
         self.assertIn("round 2", next(line.text for line in lines if "verify-2.md" in line.text))
 
     def test_ticket_files_say_what_they_are(self):
         self.assertIn("ticket", joined(self.stopped_view()))
 
     def test_a_dropped_run_still_shows_why_it_stopped(self):
-        lines = drill(run(status="done", landed="dropped", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", self.report))
+        lines = drill(run(state="done", landed="dropped", step=1), [], "", "", "/f", 90, ("/f/verify.md",), ("verify.md", self.report))
         self.assertIn("Nothing was built", joined(lines))
 
     def test_earlier_rounds_expand_newest_first(self):
-        lines = drill(run(status="parked", step=1), [], "", "", "/f", 90, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md"), earlier=True)
+        lines = drill(run(state="held", reason="other", step=1), [], "", "", "/f", 90, ("/f/verify.md", "/f/verify-1.md", "/f/verify-2.md"), earlier=True)
         rows = [line.path for line in lines if line.path]
         self.assertEqual(rows, ["/f/verify.md", "/f/verify-2.md", "/f/verify-1.md"])
 
@@ -429,17 +429,17 @@ class Drill(unittest.TestCase):
         self.assertFalse(any("Ticket and notes" in t for t in where))
 
     def stopped_view_with_notes(self):
-        return drill(run(status="parked", step=1), [], "T", "", "/f", 90, ("/f/verify.md", "/f/notes.json", "/f/brief.md"), ("verify.md", self.report))
+        return drill(run(state="held", reason="other", step=1), [], "T", "", "/f", 90, ("/f/verify.md", "/f/notes.json", "/f/brief.md"), ("verify.md", self.report))
 
     def test_a_ticket_stage_heads_the_ticket_and_counts_in_the_strip(self):
-        staged = run(status="done", step=3)
+        staged = run(state="done", step=3)
         staged.pipeline = {**PIPELINE, "ticket_stage": "Intake"}
         where = texts(drill(staged, [], "T", "", "/f", 90, ("/f/brief.md",)))
         self.assertTrue(any(t.startswith(" Intake   done") for t in where))
 
 
     def test_each_file_sits_with_the_step_that_wrote_it(self):
-        done = run(status="done", step=3)
+        done = run(state="done", step=3)
         events = [event("step", step="plan", state="running"), event("answered", step="plan"), event("step", step="verify", state="running")]
         files = ("/f/brief.md", "/f/answers.md", "/f/rework-plan.md")
         where = texts(drill(done, events, "T", "", "/f", 90, files))
@@ -610,18 +610,18 @@ class PRs(unittest.TestCase):
 
     def test_away_from_you_a_pr_is_waiting_or_how_it_ended(self):
         for state in ("needs review", "changes requested", "re-review requested", "approved"):
-            self.assertEqual(pull_status(pr(state=state, move="others"), None)[0], "waiting")
+            self.assertEqual(pull_status(pr(state=state, move="others"), None)[0], "held")
         self.assertEqual(pull_status(pr(state="merged", move="done"), None)[0], "merged")
         self.assertEqual(pull_status(pr(state="closed", move="done"), None)[0], "closed")
 
     def test_every_run_says_one_of_the_words(self):
-        for found in (run(status="running"), run(status="parked"), run(status="waiting"), run(status="done", pr="u"), run(status="done", pr="u", landed="merged"), run(status="done", pr="u", landed="merged", deployed="prod"), run(status="done", landed="dropped"), run(status="done", pr="u", reviewing=True, reviewed="a", posted="a")):
+        for found in (run(state="working"), run(state="held", reason="other"), run(state="held", reason="gate"), run(state="done", pr="u"), run(state="done", pr="u", landed="merged"), run(state="done", pr="u", landed="merged", deployed="prod"), run(state="done", landed="dropped"), run(state="done", pr="u", reviewing=True, reviewed="a", posted="a")):
             self.assertIn(doing(found), WORDS)
-        self.assertEqual(doing(run(status="done", pr="u", landed="merged", deployed="prod")), "done")
-        self.assertEqual(doing(run(status="done", pr="u", deployed="preprod")), "preprod")
-        self.assertEqual(doing(run(status="running", pr="u", deployed="preprod")), "working")
-        self.assertEqual(doing(run(status="running", pr="u", deployed="preprod", wake_at=9.0)), "waiting")
-        self.assertEqual(doing(run(status="done", pr="u", opened=True)), "waiting")
+        self.assertEqual(doing(run(state="done", pr="u", landed="merged", deployed="prod")), "done")
+        self.assertEqual(doing(run(state="done", pr="u", deployed="preprod")), "preprod")
+        self.assertEqual(doing(run(state="working", pr="u", deployed="preprod")), "working")
+        self.assertEqual(doing(run(state="working", pr="u", deployed="preprod", wake_at=9.0)), "held")
+        self.assertEqual(doing(run(state="done", pr="u", opened=True)), "held")
 
     def test_waiting_on_you_says_what_you_do_next(self):
         moves = {("needs review", False): "review", ("re-review requested", False): "review", ("changes requested", True): "respond", ("re-review", True): "respond", ("checks failing", True): "fix", ("approved", True): "merge"}
@@ -634,17 +634,17 @@ class PRs(unittest.TestCase):
 
     def test_needs_you_is_in_the_order_to_clear_it(self):
         items = [pr("new"), pr("theirs", state="re-review"), pr("feedback", mine=True, state="changes requested"), pr("ask", mine=True, state="re-review"), pr("merge", mine=True, state="approved"), pr("old", updated="2026-10-01T10:00:00Z"), pr("stopped"), pr("waits"), pr("draft")]
-        runs = {"stopped": run("pr-1", "parked", pr="stopped", reviewing=True), "waits": run("pr-2", "waiting", pr="waits", reviewing=True), "draft": run("pr-3", "done", pr="draft", reviewing=True)}
+        runs = {"stopped": run("pr-1", "held", reason="other", pr="stopped", reviewing=True), "waits": run("pr-2", "held", reason="gate", pr="waits", reviewing=True), "draft": run("pr-3", "done", pr="draft", reviewing=True)}
         lines = pulls({"prs": {"error": "", "items": items}}, WIDE, lambda p: runs.get(p["url"]))
         self.assertEqual([line.pr["url"] for line in lines if line.pr], ["stopped", "waits", "draft", "merge", "feedback", "ask", "old", "new", "theirs"])
         self.assertEqual([line.text.split()[1] for line in lines if line.pr], ["fix", "decide", "check", "merge", "respond", "respond", "review", "review", "review"])
 
     def test_delivery_needs_you_goes_the_same_way(self):
-        rows = [line.run.key for line in deliveries([run("1", "done", pr="u"), run("2", "waiting"), run("3", "parked")], [], lambda r: "", WIDE) if line.run]
+        rows = [line.run.key for line in deliveries([run("1", "done", pr="u"), run("2", "held", reason="gate"), run("3", "held", reason="other")], [], lambda r: "", WIDE) if line.run]
         self.assertEqual(rows, ["3", "2", "1"])
 
     def test_the_pile_counts_what_needs_you_once(self):
-        runs = [run("pr-7", "done", pr="u", reviewing=True), run("9", "parked"), run("8")]
+        runs = [run("pr-7", "done", pr="u", reviewing=True), run("9", "held", reason="other"), run("8")]
         items = [pr("u"), pr("v"), pr("w", "others"), pr("x", state="draft")]
         self.assertEqual(full_pile(runs, items, 3), "3 waiting on you")
         self.assertEqual(full_pile(runs, items, 4), "")
@@ -700,7 +700,7 @@ class PRs(unittest.TestCase):
     def test_a_posted_review_goes_by_whose_move_it_is(self):
         posted = run("pr-7", "done", pr="u", reviewing=True, reviewed="abc", posted="abc")
         self.assertIn("With people 1", joined(pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted)))
-        self.assertIn("waiting", next(line for line in pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted) if line.pr).text)
+        self.assertIn("held", next(line for line in pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted) if line.pr).text)
 
     def test_the_detail_leads_with_the_next_move_then_the_briefing(self):
         done = run("pr-7", "done", pr="u", reviewing=True)
@@ -841,27 +841,27 @@ class Strip(unittest.TestCase):
         self.assertEqual(self.marks(step=1), [("◐", "green"), ("○", "dim"), ("○", "dim")])
 
     def test_finished_stages_are_green(self):
-        self.assertEqual(self.marks(status="done", step=4), [("●", "green")] * 3)
+        self.assertEqual(self.marks(state="done", step=4), [("●", "green")] * 3)
 
     def test_a_stopped_stage_is_red(self):
-        self.assertEqual(self.marks(status="parked", step=2), [("●", "green"), ("◐", "red"), ("○", "dim")])
+        self.assertEqual(self.marks(state="held", reason="other", step=2), [("●", "green"), ("◐", "red"), ("○", "dim")])
 
     def test_waiting_on_a_person_is_amber(self):
-        self.assertEqual(self.marks(status="waiting", step=0)[0], ("◐", "yellow"))
+        self.assertEqual(self.marks(state="held", reason="gate", step=0)[0], ("◐", "yellow"))
 
     def test_a_stage_that_went_round_again_stays_amber(self):
-        self.assertEqual(self.marks(status="done", step=4, loops={"c": 1}), [("●", "green"), ("●", "yellow"), ("●", "green")])
+        self.assertEqual(self.marks(state="done", step=4, loops={"c": 1}), [("●", "green"), ("●", "yellow"), ("●", "green")])
 
     def test_each_stage_has_a_word(self):
-        staged = run(status="done", step=4, loops={"c": 1})
+        staged = run(state="done", step=4, loops={"c": 1})
         staged.pipeline = {"name": "x", "steps": self.STEPS}
         self.assertEqual([stage_state(staged, g)[2] for g in stage_groups(self.STEPS)], ["done", "done after rework", "done"])
 
     def test_attempt_counters_arent_rework(self):
-        self.assertEqual(self.marks(status="done", step=4, loops={"c#": 2})[1], ("●", "green"))
+        self.assertEqual(self.marks(state="done", step=4, loops={"c#": 2})[1], ("●", "green"))
 
     def test_a_dropped_stage_is_red(self):
-        self.assertEqual(self.marks(status="done", landed="dropped", step=2)[1], ("◐", "red"))
+        self.assertEqual(self.marks(state="done", landed="dropped", step=2)[1], ("◐", "red"))
 
 class Errors(unittest.TestCase):
     def test_only_the_first_line_of_a_tools_error_shows(self):
@@ -869,8 +869,8 @@ class Errors(unittest.TestCase):
 
 class Statuses(unittest.TestCase):
     def test_waiting_on_people_and_finished_work_dont_look_like_buttons(self):
-        self.assertEqual(run_style(run(status="done")), "on-others")
-        self.assertEqual(run_style(run(status="done", landed="dropped")), "dim")
+        self.assertEqual(run_style(run(state="done")), "on-others")
+        self.assertEqual(run_style(run(state="done", landed="dropped")), "dim")
         self.assertEqual(block("dim"), "dim")
 
 class Colours(unittest.TestCase):

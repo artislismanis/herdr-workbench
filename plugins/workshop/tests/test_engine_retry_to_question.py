@@ -14,12 +14,12 @@ class RetryToFromAQuestion(Hidden):
         (self.kept() / "ask.md").write_text("Which way?\n", encoding="utf-8")
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "waiting")
+        self.assertEqual(run.state, "held")
         run = self.engine.retry(run, "The rule changed", to="acceptance-tests")
         self.assertFalse((self.kept() / "ask.md").exists())
         self.write_tests(ENTRIES)
         run = self.finish_agent(run, run.step_agent, "acceptance-tests", "VERDICT: READY\n")
-        self.assertNotIn("Which way?", run.reason)
+        self.assertNotIn("Which way?", run.detail)
         self.assertEqual(run.current["id"], "implement")
 
 

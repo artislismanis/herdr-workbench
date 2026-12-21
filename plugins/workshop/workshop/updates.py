@@ -82,7 +82,7 @@ def guard_clone(checkout: Path, link: Path) -> None:
 def guard_agents(store: Store, tools: Tools) -> None:
     """Refuses while any agent of any run is working, whatever the run's own status."""
     for found in store.all():
-        if found.status == "done":
+        if found.state == "done":
             continue
         for agent in dict.fromkeys(name for name in (found.agent, found.step_agent) if name):
             try:

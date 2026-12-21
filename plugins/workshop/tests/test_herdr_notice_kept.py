@@ -35,7 +35,7 @@ class NoticeKept(unittest.TestCase):
 
     def test_a_refresh_with_an_open_talk_and_a_silent_herdr_tells_the_board(self):
         store, tool = Store(Path(tempfile.mkdtemp())), Tools()
-        talk = mock.Mock(status="running", phase="prompted", current={"interactive": True})
+        talk = mock.Mock(state="working", phase="prompted", current={"interactive": True})
 
         def advance(run):
             with self.assertRaises(Unanswered):

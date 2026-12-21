@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine import Engine, Park  # noqa: E402
+from workshop.engine import Engine, Held  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
 from workshop.store import Run  # noqa: E402
@@ -19,7 +19,7 @@ class Concluding(Case):
             run = self.finish_agent(run, f"ws-fd420d-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
             run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-3", "ai-review", "VERDICT: CHANGES_NEEDED\n")
-        self.assertEqual((run.status, run.current["id"]), ("parked", "ai-review"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "ai-review"))
         return run
 
     def test_a_talk_opens_beside_the_stopped_run_and_leaves_it_stopped(self):
@@ -37,25 +37,25 @@ class Concluding(Case):
         self.assertEqual(self.engine.talk(run), "w9:p1")
 
     def test_a_running_run_has_nothing_to_talk_through(self):
-        with self.assertRaises(Park):
+        with self.assertRaises(Held):
             self.engine.talk(self.to_verify())
 
     def test_retry_with_guidance_gets_fresh_rounds_and_the_note_is_kept(self):
         run = self.engine.retry(self.parked_after_rounds(), "Use v2")
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.state, "working")
         self.assertNotIn("ai-review", run.loops)
         self.assertIn("A: Use v2", (self.kept() / "answers.md").read_text(encoding="utf-8"))
         self.assertIn("[ai] Retrying ai-review. Use v2", self.source.reports)
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-4", "ai-review", "VERDICT: CHANGES_NEEDED\n")
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "implement"))
 
     def test_retry_without_a_note_runs_the_step_again(self):
         run = self.engine.retry(self.parked_after_rounds())
-        self.assertEqual((run.status, run.phase), ("running", "prompted"))
+        self.assertEqual((run.state, run.phase), ("working", "prompted"))
 
     def test_pass_moves_on_past_a_reviewer(self):
         run = self.engine.accept(self.parked_after_rounds(), "Fine by me")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertIn("[ai] Passed ai-review by hand. Fine by me", self.source.reports)
 
     def test_pass_refuses_a_gate(self):
@@ -66,7 +66,7 @@ class Concluding(Case):
 
     def test_drop_ends_the_run_and_keeps_it_on_record(self):
         run = self.engine.drop(self.parked_after_rounds(), "Not needed")
-        self.assertEqual((run.status, run.landed, run.reason, run.blocked_at, self.source.moves[-1]), ("done", "dropped", "Not needed", 0.0, "dropped"))
+        self.assertEqual((run.state, run.landed, run.detail, run.blocked_at, self.source.moves[-1]), ("done", "dropped", "Not needed", 0.0, "dropped"))
         self.assertIn("[ai] Dropped. Not needed", self.source.reports)
 
     def test_a_running_run_cant_be_concluded(self):
@@ -114,19 +114,19 @@ class Resume(Case):
         self.engine = self.fresh_engine()
         run = self.engine.store.find("DE-1")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertEqual(self.tools.worktrees, 1)
 
     def test_a_failed_commit_parks_and_resume_finishes_without_rerunning_agents(self):
         self.tools.commit_fails = True
         run = self.to_verify()
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "parked")
-        self.assertIn("empty ident name", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("empty ident name", run.detail)
         prompts = len(self.tools.prompts)
         self.tools.commit_fails = False
         run = self.engine.resume(run)
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertEqual(len([p for p in self.tools.prompts if "self-review" not in p[1]]), prompts)
 
     def test_a_resume_moves_the_ticket_back_from_blocked(self):
@@ -148,7 +148,7 @@ class Resume(Case):
 
     def test_resume_checks_a_live_agent_instead_of_prompting_it_again(self):
         run = self.start()
-        run.status, run.reason = "parked", "herdr not found"
+        run.state, run.detail = "held", "herdr not found"
         prompts = len(self.tools.prompts)
         (self.kept() / "tasks.md").write_text("VERDICT: READY\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
@@ -159,14 +159,14 @@ class Resume(Case):
 
     def test_resume_starts_the_step_again_when_its_agent_has_gone(self):
         run = self.start()
-        run.status = "parked"
+        run.state = "held"
         self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.resume(run)
         self.assertEqual(self.tools.started.count("ws-fd420d-de-1"), 2)
 
     def test_a_step_started_again_opens_a_new_pane_when_you_closed_its_own(self):
         run = self.start()
-        run.status, run.pane = "parked", "w9:pW"
+        run.state, run.pane = "held", "w9:pW"
         self.tools.lost = {"w9:pW"}
         self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.resume(run)
@@ -174,8 +174,8 @@ class Resume(Case):
 
     def test_a_new_pane_for_a_shared_checkout_leaves_the_pane_of_the_other_run_alone(self):
         run = self.start()
-        self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", status="done"))
-        run.status, run.pane = "parked", "w9:pW"
+        self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", state="done"))
+        run.state, run.pane = "held", "w9:pW"
         self.tools.lost = {"w9:pW"}
         self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.resume(run)
@@ -183,8 +183,8 @@ class Resume(Case):
 
     def test_a_pane_another_run_holds_is_no_pane_for_this_one(self):
         run = self.start()
-        self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", status="done"))
-        run.status = "parked"
+        self.engine.store.save(Run(repo=run.repo, key="DE-9", repo_path=run.repo_path, base="main", pipeline=run.pipeline, worktree=run.worktree, pane="p1", state="done"))
+        run.state = "held"
         self.tools.statuses.pop("ws-fd420d-de-1")
         run = self.engine.resume(run)
         self.assertEqual(run.pane, "p2")
@@ -253,7 +253,7 @@ class Interventions(Case):
         for action in (self.engine.approve, self.engine.retry, self.engine.accept, self.engine.drop, lambda run: self.engine.resume(run, person=True), lambda run: self.engine.answer(run, "x"), lambda run: self.engine.reject(run, "x")):
             with self.assertRaises(KeyError):
                 action(run)
-        with self.assertRaises(Park):
+        with self.assertRaises(Held):
             self.engine.talk(run)
         self.assertEqual(acted(self.engine), [])
 
@@ -341,25 +341,25 @@ class DialogOnPrompt(Interventions):
         run = self.asked()
         self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, self.DIALOG
         run = self.engine.answer(run, "v2")
-        self.assertEqual(run.status, "parked")
-        self.assertIn("auto-mode settings dialog", run.reason)
-        self.assertIn("esc", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("auto-mode settings dialog", run.detail)
+        self.assertIn("esc", run.detail)
 
     def test_a_failed_retry_at_the_dialog_parks_naming_it(self):
         run = self.parked()
         self.tools.prompt_fails, self.tools.screens[run.pane] = "herdr agent failed: timeout", self.DIALOG
         self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.retry(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("auto-mode settings dialog", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("auto-mode settings dialog", run.detail)
 
     def test_another_failed_prompt_keeps_the_error_and_adds_the_pane(self):
         run = self.asked()
         self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, "Allow edit? | 1. Yes 2. No"
         run = self.engine.answer(run, "v2")
-        self.assertIn("agent_blocked", run.reason)
-        self.assertIn("Allow edit? | 1. Yes 2. No", run.reason)
-        self.assertNotIn("auto-mode", run.reason)
+        self.assertIn("agent_blocked", run.detail)
+        self.assertIn("Allow edit? | 1. Yes 2. No", run.detail)
+        self.assertNotIn("auto-mode", run.detail)
 
 
 class Facts(Case):
@@ -377,12 +377,12 @@ class Facts(Case):
         self.assertEqual([set(o) for o in facts["choices"]["options"]], [{"label", "command", "words"}])
         self.assertEqual(facts["choices"]["options"][0]["command"], "approve")
         self.assertEqual(facts["choices"]["typed"]["command"], "reject")
-        self.assertEqual((facts["why"], facts["next"]), (run.reason, self.engine.next_action(run)))
+        self.assertEqual((facts["why"], facts["next"]), (run.detail, self.engine.next_action(run)))
         self.assertEqual(set(facts["cost"]), {"rounds", "total"})
 
     def test_your_turn_sends_you_to_herdr_not_to_the_board(self):
         run = self.start()
-        run.your_turn = True
+        run.state, run.detail = "held", "talk"
         self.assertEqual(self.engine.next_action(run), "It's waiting for you in herdr workspace DE-1")
 
     def test_a_running_run_has_nothing_to_answer(self):

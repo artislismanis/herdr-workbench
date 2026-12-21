@@ -33,7 +33,7 @@ class GoEnds(Case):
 
     def delivered(self):
         run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         return run
 
     def ended(self, why):
@@ -106,7 +106,7 @@ class GoEnds(Case):
 
     def test_with_merge_in_act_a_conflict_fix_keeps_the_go_and_moves_it_to_the_fix(self):
         run = self.fixing()
-        self.assertEqual((run.status, self.finish()["fixing"], self.engine.store.read(DROPPED)), ("waiting", "conflict-9", {}))
+        self.assertEqual((run.state, self.finish()["fixing"], self.engine.store.read(DROPPED)), ("held", "conflict-9", {}))
         run = self.engine.approve(run)
         self.tools.ci = OnAPr.GREEN
         self.now += CI_SETTLE + 1
@@ -140,7 +140,7 @@ class GoEnds(Case):
                 self.tools.parents = fails
                 self.engine.store.write(UPDATES, {URL: [["x", "b1"]]})
                 run = self.fixing(seen="a1")
-                self.assertEqual((run.status, self.tools.pushes), ("parked", pushed[0]))
+                self.assertEqual((run.state, self.tools.pushes), ("held", pushed[0]))
                 self.assertEqual((self.finish()["fixing"], self.engine.store.read(DROPPED)), ("conflict-9", {}))
 
     def test_with_merge_in_act_a_dropped_conflict_fix_ends_the_go(self):
@@ -153,7 +153,7 @@ class GoEnds(Case):
         self.go(self.delivered())
         self.engine.store.write(MERGING, {})  # the go comes after the first fix began
         first = self.engine.start("repo", "conflict-9", self.root, "main", load("fix-conflict"), self.source, pr=URL, fixing=True, resolving=True)
-        first.status = "done"  # the first conflict fix pushed and passed its checks
+        first.state = "done"  # the first conflict fix pushed and passed its checks
         self.engine.save(first)
         fixed = self.tools.head(self.root)  # where the first fix moved the go
         self.engine.store.write(MERGING, {URL: {"approved": "a1", "from": fixed, "base": "b1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 1, "run": "", "fixing": "conflict-9", "fixed": fixed, "ready": True}})
@@ -228,7 +228,7 @@ class GoEnds(Case):
         self.tools.ci = OnAPr.GREEN
         self.now += CI_SETTLE + 1
         run = self.engine.advance(self.engine.store.load("repo", "conflict-9"))
-        self.assertEqual((run.status, run.step), ("parked", step))
+        self.assertEqual((run.state, run.step), ("held", step))
         self.assertEqual(self.engine.store.read(MERGING)[URL]["fixed"], "")
 
     def test_a_review_of_someone_elses_pr_leaves_a_go_alone(self):

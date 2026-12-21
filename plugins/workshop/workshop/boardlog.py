@@ -4,15 +4,19 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import Any
 
+from .reasons import WORKING, of
 from .store import Run, Store
 from .usage import spent_at
 
-STOPPED = ("parked", "waiting", "finished")
+
+def stop_event(event: dict[str, Any]) -> bool:
+    """A stop that waits on you, or the end of a run. A usage limit or a LATER keeps a run working, so it's no stop."""
+    return event["type"] == "finished" or event["type"] == "held" and of(event["reason"]).type != WORKING
 
 
 def stopped_at(events: list[dict[str, Any]]) -> tuple[str, float | None]:
     """When the run last stopped, as logged and in seconds. Empty where no stop was logged."""
-    last = next((e for e in reversed(events) if e["type"] in STOPPED), None)
+    last = next((e for e in reversed(events) if stop_event(e)), None)
     return (last["at"], spent_at(last)) if last else ("", None)
 
 

@@ -85,7 +85,7 @@ class Scratchpads(unittest.TestCase):
 
     def test_a_run_dropped_keeps_its_worktree_and_loses_its_scratchpads(self):
         pad = self.session("a", [self.files()])
-        run = self.engine.drop(self.run_of(status="parked", landed=""), "no longer needed")
+        run = self.engine.drop(self.run_of(state="held", reason="other", landed=""), "no longer needed")
         self.assertEqual((self.gone(pad), run.worktree, self.tools.removed), ([True], str(self.tools.work), []))
 
     def test_a_kept_worktree_still_loses_its_scratchpads(self):

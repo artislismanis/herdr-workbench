@@ -111,7 +111,7 @@ class Written(unittest.TestCase):
         self.assertIn("Now: `tasks`, working.", read(self.engine, run))
 
     def test_when_the_run_finishes_it_says_so(self):
-        run = self.ticket(step=len(load("ticket")["steps"]), status="done", last=["copilot", "PASS"])
+        run = self.ticket(step=len(load("ticket")["steps"]), state="done", last=["copilot", "PASS"])
         self.engine.save(run)
         text = read(self.engine, run)
         self.assertIn("Now: finished.", text)
@@ -167,7 +167,7 @@ class WriteFails(unittest.TestCase):
         self.tools.titles.clear()
 
     def test_the_save_finishes_and_says_what_failed(self):
-        self.run.reason = "saved anyway"
+        self.run.detail = "saved anyway"
         self.engine.save(self.run)
         self.assertEqual(self.engine.store.load("r", "7").reason, "saved anyway")
         self.assertIn("p1", self.tools.marked)
@@ -235,7 +235,7 @@ class Routes(unittest.TestCase):
 
     def test_a_parked_run_says_why_and_what_a_retry_runs(self):
         run = self.run_of([{"id": "a", **self.AGENT}])
-        run.status, run.reason = "parked", f"Stuck. See {self.root}/a.md."
+        run.state, run.detail = "held", f"Stuck. See {self.root}/a.md."
         text = where.text(run, self.root)
         self.assertIn("Now: `a`, parked.", text)
         self.assertIn("Why: Stuck. See a.md.", text)
@@ -279,9 +279,9 @@ class Routes(unittest.TestCase):
             self.engine._follow(run, steps[1], steps[1]["then"]["NO"], "NO", "")
             run.step = 1
         self.assertIn("- NO: parks the run, and a person decides, as all 2 rounds are used", where.text(run, self.root))
-        from workshop.engine import Park  # noqa: PLC0415
+        from workshop.engine import Held  # noqa: PLC0415
 
-        with self.assertRaises(Park):
+        with self.assertRaises(Held):
             self.engine._follow(run, steps[1], steps[1]["then"]["NO"], "NO", "")
         self.assertIn("as all 2 rounds are used", where.text(run, self.root))
 
@@ -327,7 +327,7 @@ class ParkedOnAPr(OnAPr):
         self.tools.statuses[run.agent] = "idle"
         run = self.engine.advance(run)
         text = (files / where.WHERE).read_text()
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.assertIn("Now: `fix-ci`, parked.", text)
         self.assertIn("Why: CI needs something only a person can do.", text)
         self.assertIn("runs `fix-ci` again", text)
@@ -421,17 +421,17 @@ class Recorded(unittest.TestCase):
         return run
 
     def test_a_first_implement_that_is_working_or_parked_does_not_say_nothing_is_built(self):
-        run = self.at(self.start(), "implement", phase="prompted", status="running")
+        run = self.at(self.start(), "implement", phase="prompted", state="working")
         text = read(self.engine, run)
         self.assertIn("Now: `implement`, working.", text)
         self.assertNotIn("Nothing has been built", text)
         self.assertNotIn("Not run yet: `implement`", text)
-        self.engine._park(run, "implement ran past its time limit.")
+        self.engine._hold(run, "time-limit", "implement ran past its time limit.")
         self.engine.save(run)
         self.assertNotIn("Nothing has been built", read(self.engine, run))
 
     def test_a_question_in_the_first_round_does_not_say_nothing_is_built(self):
-        run = self.at(self.start(), "implement", phase="prompted", status="waiting", reason="Which one?")
+        run = self.at(self.start(), "implement", phase="prompted", state="held", reason="gate", detail="Which one?")
         self.assertNotIn("Nothing has been built", read(self.engine, run))
 
     def test_reply_after_fixed_does_not_say_nothing_is_built(self):
@@ -439,7 +439,7 @@ class Recorded(unittest.TestCase):
         self.assertNotIn("Nothing has been built", read(self.engine, run))
 
     def test_a_step_passed_by_hand_is_recorded_as_run(self):
-        run = self.at(self.start(), "implement", phase="prompted", status="parked", reason="implement ran past its time limit.")
+        run = self.at(self.start(), "implement", phase="prompted", state="held", reason="time-limit", detail="implement ran past its time limit.")
         run = self.by_hand(run)
         self.assertEqual(run.last, ["implement", "passed by hand"])
         self.assertIn("implement", run.ran)
@@ -448,12 +448,12 @@ class Recorded(unittest.TestCase):
         self.assertNotIn("Nothing has been built", text)
 
     def test_a_step_passed_by_hand_ends_its_send_back(self):
-        run = self.at(self.start(), "implement", phase="prompted", status="parked", reason="stopped", reworking=["ai-review", "implement", "1"])
+        run = self.at(self.start(), "implement", phase="prompted", state="held", reason="other", detail="stopped", reworking=["ai-review", "implement", "1"])
         run = self.by_hand(run)
         self.assertNotIn("Sent back by", read(self.engine, run))
 
     def test_a_rejected_gate_is_the_last_result_and_was_run(self):
-        run = self.at(self.start("reply"), "approve", status="waiting", reason="Is this the right rework?")
+        run = self.at(self.start("reply"), "approve", state="held", reason="gate", detail="Is this the right rework?")
         run = self.engine.reject(run, "no")
         self.assertEqual(run.last, ["approve", "REJECTED"])
         text = read(self.engine, run)
@@ -462,7 +462,7 @@ class Recorded(unittest.TestCase):
         self.assertNotIn("Not run yet: `approve`", text)
 
     def test_a_run_saved_before_the_record_was_kept_lists_the_steps_before_it_as_run(self):
-        run = self.at(self.start(), "ci", phase="pushed", status="running")
+        run = self.at(self.start(), "ci", phase="pushed", state="working")
         run.ran, run.last = [], []
         self.engine.save(run)
         text = read(self.engine, run)
@@ -473,7 +473,7 @@ class Recorded(unittest.TestCase):
 
     def old(self, step, **fields):
         """A run saved before the record was kept: nothing in ran, last or reworking."""
-        run = self.at(self.start(), step, phase="prompted", status="running", **fields)
+        run = self.at(self.start(), step, phase="prompted", state="working", **fields)
         run.ran, run.last, run.reworking = [], [], []
         self.engine.save(run)
         return run
@@ -494,7 +494,7 @@ class Recorded(unittest.TestCase):
 
     def test_an_old_run_keeps_its_earlier_steps_after_a_pass_by_hand(self):
         run = self.old("ai-review")
-        run.status, run.reason = "parked", "stuck"
+        run.state, run.detail = "held", "stuck"
         run = self.by_hand(run)
         self.assertIn("Already run: `tasks`, `implement`, `qa`, `proof`, `ai-review`", read(self.engine, run))
 
@@ -538,7 +538,7 @@ class Recorded(unittest.TestCase):
     def test_an_answer_in_a_rework_round_keeps_the_round(self):
         run = self.at(self.start(), "ai-review", phase="prompted")
         run = self.ended_with(run, "CHANGES_NEEDED")
-        run.phase, run.status, run.reason = "prompted", "waiting", "Which one?"
+        run.phase, run.state, run.detail = "prompted", "held", "Which one?"
         self.engine.save(run)
         run = self.engine.answer(run, "that one")
         self.assertIn("Sent back by ai-review, round 1 of 2.", read(self.engine, run))

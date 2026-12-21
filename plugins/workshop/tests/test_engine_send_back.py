@@ -39,7 +39,7 @@ class SendBack(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", f"{FINDING}VERDICT: CHANGES_NEEDED\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         return run
 
     def events(self, kind):
@@ -49,7 +49,7 @@ class SendBack(Case):
         run = self.at_gate()
         self.seed()
         run = self.engine.reject(run, "The plan is wrong", to="tasks")
-        self.assertEqual((run.current["id"], run.status), ("tasks", "running"))
+        self.assertEqual((run.current["id"], run.state), ("tasks", "working"))
         self.assertIn("The plan is wrong", (self.kept() / "feedback.md").read_text())
         self.assert_set_aside()
         self.assertIn("A person rejected your task list", (self.kept() / "prompt-tasks-2.md").read_text())
@@ -83,7 +83,7 @@ class SendBack(Case):
         for name in ("notes.json", "notes-1.json"):
             (self.kept() / name).write_text('[{"file": "a.py", "line": 2, "note": "Old"}]')
         run = self.engine.reject(run, "Wrong approach", to="tasks")
-        self.assertEqual((run.current["id"], run.status, run.opened), ("tasks", "running", False))
+        self.assertEqual((run.current["id"], run.state, run.opened), ("tasks", "working", False))
         self.assertEqual(self.tools.drafted, run.pr)
         self.assertEqual(self.source.moves[-1], "working")
         self.assertEqual([p.name for p in self.kept().glob("ai-review*")], [])

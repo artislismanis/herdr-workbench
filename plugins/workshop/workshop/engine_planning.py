@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import adr, leaks, learn, workstreams
-from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
+from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, PROPOSAL_FIELDS, Held, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
 from .pipeline import workflow_source
 from .review import decisions
@@ -89,7 +89,7 @@ class Planning:
         try:
             return adr.agreed(report.read_text(encoding="utf-8"), glossary.read_text(encoding="utf-8", errors="replace") if glossary.is_file() else "")
         except ValueError as wrong:
-            raise Park(f"The report's glossary or ADR proposals can't be used: {wrong}. Fix it in {report}, then retry.") from wrong
+            raise Held("report", f"The report's glossary or ADR proposals can't be used: {wrong}. Fix it in {report}, then retry.") from wrong
 
     def _keep_agreed(self, run: Run, record: dict[str, Any]) -> None:
         """In workshop's own state, as the ticket's text can be changed by others after your yes. A later talk replaces it."""
@@ -106,14 +106,14 @@ class Planning:
         if not record:
             if not run.adr_note and adr.agreed_on(self.source_for(run).get(run.key)):
                 run.adr_note = adr.UNSAVED  # so a retry goes on, and stops here only once
-                raise Park(f"The ticket's design has a glossary or ADRs, but workshop has no saved copy of them in {adr.AGREED}, so it can't commit them. Copy the entry from the machine that had the talk and retry. Or check the design's text and retry, and the builder writes them from it.")
+                raise Held("commit", f"The ticket's design has a glossary or ADRs, but workshop has no saved copy of them in {adr.AGREED}, so it can't commit them. Copy the entry from the machine that had the talk and retry. Or check the design's text and retry, and the builder writes them from it.")
             return
         try:
             written, left = adr.write(work, record)
         except (OSError, ValueError) as wrong:
-            raise Park(f"The agreed glossary and ADRs weren't written: {wrong}. Fix that in {work}, then retry.") from wrong
+            raise Held("commit", f"The agreed glossary and ADRs weren't written: {wrong}. Fix that in {work}, then retry.") from wrong
         if held := self.tools.commit_all(work, f"Record the glossary terms and ADRs agreed for {run.key}"):
-            raise Park(f"The agreed glossary and ADRs look like they hold a secret: {', '.join(held)}. Take it out in {work}, then retry.")
+            raise Held("safety", f"The agreed glossary and ADRs look like they hold a secret: {', '.join(held)}. Take it out in {work}, then retry.")
         run.adr_note = adr.builder_note(written, left)
         self.store.event(run, "adrs_written", paths=written)
 
@@ -147,7 +147,7 @@ class Planning:
             words = target.replace(",", " ").split()  # an agent writes "new, repo" as often as "new repo"
             fresh = words[:1] == ["new"]
             if not fresh and not re.fullmatch(prefix + r"(?:#?[A-Za-z][\w]*-\d+|#?\d+)", target):
-                raise Park(f"A HANDOFF line names {target!r}, which is neither a ticket key nor new. Fix that line in the report, then retry.")
+                raise Held("report", f"A HANDOFF line names {target!r}, which is neither a ticket key nor new. Fix that line in the report, then retry.")
             what = " | ".join(rest[1:] if fresh else rest)
             if line not in done:
                 if fresh:
@@ -200,7 +200,7 @@ class Planning:
             try:
                 getattr(source, "set_estimate", lambda key, value: None)(key, size)
             except ValueError as refused:
-                raise Park(f"PR {n}'s size wasn't set on {key}: {refused}. Fix that `PR:` line in the report, then retry.") from refused
+                raise Held("report", f"PR {n}'s size wasn't set on {key}: {refused}. Fix that `PR:` line in the report, then retry.") from refused
 
     def in_order(self, repo: str, keys: list[str]) -> list[str]:
         return sorted(keys, key=lambda key: self.queue_place(repo, key))
@@ -346,7 +346,7 @@ class Planning:
         if not self.store.exists(repo, key):
             return ""
         found = self.store.load(repo, key)
-        return "" if found.status == "done" else f"it has a run, {found.status}"
+        return "" if found.state == "done" else f"it has a run, {found.label}"
 
     def _settle(self, run: Run, step: dict[str, Any]) -> None:
         """Your answers are collected first. Guidance is a decision, not a draft, so the agent acts on it and nothing is asked again unless it has a real question."""
@@ -356,7 +356,7 @@ class Planning:
             self._propose(run, proposals)
         if run.sent < len(proposals):
             self._tidy(run)  # its agent has finished, so there's nothing in the workspace for you
-            self._wait(run, self._question(run))
+            self._hold(run, "gate", self._question(run))
             return
         if "guide" in run.decided.values() and not run.revised:
             files = self.store.files(run)
@@ -420,7 +420,7 @@ class Planning:
         if stops:
             was = answered or proposals  # named as you saw it
             named = " ".join(f"You approved proposal {place + 1}, {self._what(run, was[place])}, but its rework isn't backed: {why[place]}." for place in stops)
-            raise Park(f"{named} Drop the sweep, or put the version you approved back in {self.store.files(run) / 'proposals.json'} and retry.")
+            raise Held("report", f"{named} Drop the sweep, or put the version you approved back in {self.store.files(run) / 'proposals.json'} and retry.")
         for place in approved:  # added by the rework, or it would have stopped above
             run.left_alone.append(f"{self._what(run, proposals[place])}: you approved it, but it isn't backed: {why[place]}.")
         if approved:
@@ -436,10 +436,10 @@ class Planning:
         run.decided[str(run.sent + 1)] = choice
         run.sent += 1
         if run.sent < len(self._proposals(run)):
-            run.reason = self._question(run)
+            run.detail = self._question(run)
             self.save(run)
             return run
-        run.status, run.reason = "running", ""
+        run.state, run.reason, run.detail = "working", "", ""
         self.save(run)
         return self.advance(run)
 
@@ -467,7 +467,7 @@ class Planning:
         work = Path(old.worktree)
         if not self.tools.contains(work, self.tools.tip(work, base)):  # moved by hand already, or by a restart that stopped part way
             if self.tools.own_commits(work, old.below_head or f"origin/{old.base}"):
-                raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {base} for {below}. Move it by hand, or drop the run and start it again.")
+                raise Held("stack", f"{old.branch} has commits of its own on {old.base}, so it can't move onto {base} for {below}. Move it by hand, or drop the run and start it again.")
             self.tools.reset_onto(work, base)
         return self.tools.fork_point(work, base)
 

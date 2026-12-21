@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import __main__ as cli  # noqa: E402
 from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
-from workshop.engine import Park  # noqa: E402
+from workshop.engine import Held  # noqa: E402
 from workshop.launch import adrs_for, budget_for  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -39,7 +39,7 @@ class StackOn(unittest.TestCase):
         return cli.stack_on(engine, {"stack": True} if repo is None else repo, "r", reason)
 
     def layer(self, key, below="", **fields):
-        return cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, branch=f"workshop/{key.lower()}", status="done", below=below, **{"pr": "u", **fields})
+        return cli.Run(repo="r", key=key, repo_path="/x", base="main", pipeline={"steps": []}, branch=f"workshop/{key.lower()}", state="done", below=below, **{"pr": "u", **fields})
 
     def test_a_ticket_starts_on_its_blockers_open_pr(self):
         below = self.layer("DE-0")
@@ -140,7 +140,7 @@ class SweepByHand(unittest.TestCase):
         self.assertTrue(self.begin([mock.Mock(repo="r", sweeping="docs", landed="dropped")], exists=True)["restart"])
 
     def test_one_still_going_is_not_doubled(self):
-        with self.assertRaisesRegex(cli.Park, "still going"):
+        with self.assertRaisesRegex(cli.Held, "still going"):
             self.begin([mock.Mock(repo="r", sweeping="docs", landed="", key="sweep-docs-19700101")])
 
 class SweepBrief(unittest.TestCase):
@@ -184,7 +184,7 @@ class Sweeping(unittest.TestCase):
         self.assertEqual(self.due(30, "monthly"), 1)
 
     def test_a_sweep_waits_for_a_free_slot(self):
-        self.engine.store.all.return_value = [mock.Mock(status="running", preparing=False, sweeping="", landed="", repo="r", wake_at=0.0)]
+        self.engine.store.all.return_value = [mock.Mock(state="working", preparing=False, sweeping="", landed="", repo="r", wake_at=0.0)]
         self.assertEqual(self.due(max_active=1), 0)
 
     def test_limits_hold_a_sweep_back(self):
@@ -192,7 +192,7 @@ class Sweeping(unittest.TestCase):
         self.assertEqual(self.due(), 0)
 
     def test_an_unanswered_sweep_isnt_joined_by_another(self):
-        self.engine.store.all.return_value = [mock.Mock(status="waiting", preparing=False, sweeping="docs", landed="", repo="r")]
+        self.engine.store.all.return_value = [mock.Mock(state="held", reason="gate", preparing=False, sweeping="docs", landed="", repo="r")]
         self.assertEqual(self.due(30), 0)
 
     def test_a_manual_sweep_never_starts_by_itself(self):
@@ -291,7 +291,7 @@ class Preparing(unittest.TestCase):
         self.assertTrue(self.begin("r/7").kwargs["restart"])
 
     def test_preparing_never_takes_a_delivery_slot(self):
-        self.engine.store.all.return_value = [mock.Mock(status="running", preparing=True), mock.Mock(status="running", preparing=False, wake_at=0.0)]
+        self.engine.store.all.return_value = [mock.Mock(state="working", preparing=True), mock.Mock(state="working", preparing=False, wake_at=0.0)]
         self.assertEqual(len(cli.running(self.engine)), 1)
 
     def test_a_ticket_being_prepared_isnt_started(self):
@@ -462,7 +462,7 @@ class PreparingBySize(Sized):
         self.assertEqual(self.started(), ["queue"])
 
     def refused(self, why):
-        with self.assertRaisesRegex((Park, KeyError), why):
+        with self.assertRaisesRegex((Held, KeyError), why):
             self.begin("S")
         self.assertEqual((self.tagged(), self.events("sized")), ([], []))
 
@@ -545,7 +545,7 @@ class PreparingBySize(Sized):
 
     def test_a_risk_on_a_ticket_past_new_is_refused(self):
         self.inner.labels.return_value = ["planned"]
-        with self.assertRaisesRegex(Park, "already past new, so --high-risk changes nothing"):
+        with self.assertRaisesRegex(Held, "already past new, so --high-risk changes nothing"):
             self.begin(risk="high")
         self.assertEqual((self.tagged(), self.events("rated")), ([], []))
 
@@ -640,7 +640,7 @@ class SizingATicket(Sized):
 
     def test_a_ticket_being_prepared_isnt_read(self):
         self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
-        with self.assertRaisesRegex(Park, "already being prepared"):
+        with self.assertRaisesRegex(Held, "already being prepared"):
             cli.size_ticket(self.engine, self.CFG, "r/7", self.root)
         self.engine.tools.claude.assert_not_called()
 
@@ -733,7 +733,7 @@ class WatchSettings(unittest.TestCase):
 
 class DroppedReply(unittest.TestCase):
     def test_a_dropped_reply_can_start_again(self):
-        for run, restart in ((cli.Run("r", "reply-7", "/x", "main", {"steps": []}, status="done", replying=True, landed="dropped"), True), (None, False)):
+        for run, restart in ((cli.Run("r", "reply-7", "/x", "main", {"steps": []}, state="done", replying=True, landed="dropped"), True), (None, False)):
             engine = mock.Mock()
             engine.store.exists.return_value = run is not None
             engine.store.load.return_value = run
@@ -961,7 +961,7 @@ class BeginByProfile(unittest.TestCase):
 
     def test_a_floor_that_isnt_a_cell_refuses_the_start_unclaimed(self):
         engine = mock.Mock()
-        with self.assertRaisesRegex(Park, "7: the line 'profile-floor: M-meduim' names no cell: they are S-low, .*L-high"):
+        with self.assertRaisesRegex(Held, "7: the line 'profile-floor: M-meduim' names no cell: they are S-low, .*L-high"):
             self.begin(body="profile-floor: M-meduim", engine=engine)
         engine.start.assert_not_called()
 

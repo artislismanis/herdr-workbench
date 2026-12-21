@@ -76,7 +76,7 @@ class Opening(Case):
         self.tools.diff = ToolError("git diff failed: bad revision")
         run = self.opened()
         failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files")]
-        self.assertEqual((run.status, self.tools.created, self.counts()), ("done", 1, []))
+        self.assertEqual((run.state, self.tools.created, self.counts()), ("done", 1, []))
         self.assertEqual(failed, ["files outside the plan: git diff failed: bad revision"])
 
     def test_a_second_sign_off_without_a_parts_list_drops_the_old_one_and_so_logs_nothing(self):
@@ -127,7 +127,7 @@ class Opening(Case):
         (bad / "record.json").write_text("{not json", encoding="utf-8")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("files")]
-        self.assertEqual((run.status, self.tools.created, self.counts(), len(failed)), ("done", 1, [], 1))
+        self.assertEqual((run.state, self.tools.created, self.counts(), len(failed)), ("done", 1, [], 1))
 
 
 class Editing(Case):
@@ -160,10 +160,10 @@ class Editing(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\n## Description\n\nWhy.\n\n## Related Issue\n\nDE-1\n\n## How to revert\n\nRevert the squash commit.", encoding="utf-8")
         run = self.finish_agent(run, "ws-fd420d-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
-        self.assertEqual((run.status, self.counts()), ("parked", []))
+        self.assertEqual((run.state, self.counts()), ("held", []))
         self.tools.edit_pr = edit
         run = self.engine.retry(run)
-        self.assertEqual((run.status, self.counts()), ("done", [1]))
+        self.assertEqual((run.state, self.counts()), ("done", [1]))
 
 
 def event(kind, key, at="2026-12-05T10:00:00Z", **more):

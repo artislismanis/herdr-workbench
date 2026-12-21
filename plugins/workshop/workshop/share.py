@@ -14,7 +14,7 @@ from . import cost
 from .causes import CAUSES, CAUSE_SOURCES
 from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
-from .learn import STOPPED
+from .reasons import GROUPS
 from .pipeline import RISKS, SHIPPED, SIZES, blocks
 from .shell import ToolError, run
 from .stats import _by, _causes, _count, _drafted, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
@@ -47,7 +47,7 @@ STEPS = {*blocks(), "lead", "workstream-lead", "score", "self-review", "handover
 SOURCES = {"ticket", *(path.stem.removeprefix("sweep-") for path in SHIPPED.glob("sweep-*.toml"))}
 CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {f"analysis-{size}" for size in SIZES} | {"none"}
 MODELS = set(cost.RATES)
-STOP_KINDS = {kind for kind, _ in STOPPED} | {"other"}
+STOP_KINDS = set(GROUPS)
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 WEEK = re.compile(r"\d{4}-W\d{2}")
 KINDS = {"blocking", "note", "needs you", "pre-existing"}

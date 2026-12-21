@@ -10,7 +10,7 @@ LOG = "answers.jsonl"
 
 def record(store: Store, run: Run, act: str, answer: str) -> None:
     """Called before the run moves on, while its reason is still the question you were answering."""
-    entry = {"id": len(entries(store)) + 1, "at": now(), "repo": run.repo, "key": run.key, "path": run.repo_path, "act": act, "question": run.reason, "answer": answer}
+    entry = {"id": len(entries(store)) + 1, "at": now(), "repo": run.repo, "key": run.key, "path": run.repo_path, "act": act, "question": run.detail, "answer": answer}
     with (store.root / LOG).open("a", encoding="utf-8") as log:
         log.write(json.dumps(entry) + "\n")
 

@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from . import answers, leaks, learn
-from .engine import CHANGED, REFUSED, REVIEW_CALL, STOPS, Engine
+from .engine import STOPS, Engine
 from .learn import add_decision, decisions
 from .pipeline import workflow_source
-from .engine_base import MOVED, RETRY_AFTER, UNMERGED
+from .engine_base import RETRY_AFTER
+from .reasons import ANSWER, RETRY, of
 from .shell import ToolError
 from .store import Run, write_json
 from .tools import UsageLimit
@@ -23,8 +24,6 @@ GUIDANCE = 20_000  # characters of each of the repo's AGENTS.md and CLAUDE.md, e
 TAIL = 8_000  # characters from the end of a stopped step's report, where the failure is
 PROPOSED = "lead-proposals.json"  # the standing decisions it proposed, and how you answered them
 RECENT, PART = 50, 600  # the answers a proposing look reads, and the characters of each question or answer
-# Stops only a person can clear, and loops that ran out of rounds: a retry would hand those a fresh set.
-PERSON = ("Rejected at", "trust prompt", "is waiting for an answer in its pane", MOVED, UNMERGED, "is checked out in", "changed tracked files", "still says", "failed twice on one premise", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", REVIEW_CALL, "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", "preflight failed", "preflight didn't finish", "preflight process died", CHANGED)
 
 ASK = """You are the lead engineer on a team. An agent building a change stopped to ask a person a question. Answer it only if the person's standing decisions, or the repo's own AGENTS.md or CLAUDE.md, already settle it. Otherwise leave it for the person, with the answer you'd suggest.
 
@@ -55,7 +54,7 @@ Reply with only a JSON object:
 {{"answer": "the answer to give the agent, or empty", "rule": "the line you used, word for word, or empty", "suggest": "your suggested answer when you leave it for the person, or empty"}}"""
 
 
-STOPPED = """You are the lead engineer on a team. A step of a run stopped, and workshop parked the run for a person. Decide whether running the step once more would get it through: a test that hung once, an agent that went away or a check that timed out. Read the files below to see what went wrong.
+STOPPED = """You are the lead engineer on a team. A step of a run stopped, and workshop held the run for a person. Decide whether running the step once more would get it through: a test that hung once, an agent that went away or a check that timed out. Read the files below to see what went wrong.
 
 Retry only when the cause looks passing, or when a short note to the step would fix it. Leave it for the person when it needs their judgement, when the same failure would come back, or when you can't tell. A retry never merges, posts to people or overrides a reviewer.
 
@@ -98,17 +97,17 @@ Reply with only a JSON object, with an empty list where nothing qualifies:
 def question(run: Run) -> str:
     """Only an agent's own question. A gate, a stopped step, a spent budget or a merge offer is the person's."""
     step = run.current
-    if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or REFUSED in run.reason:
+    if not run.planned or of(run.reason).lead != ANSWER or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive"):
         return ""  # a refused command needs the person's hands, and a look can only say so
-    return run.reason
+    return run.detail
 
 
 def stopped(run: Run) -> str:
-    """A step that stopped on its own. A gate, a talk with you or a stop only you can clear stays yours."""
+    """A step that stopped on its own. A gate, a talk with you, a loop out of rounds or a stop only you can clear stays yours."""
     step = run.current
-    if run.status != "parked" or step is None or step["kind"] == "gate" or step.get("interactive") or any(word in run.reason for word in PERSON):
+    if not run.failing or of(run.reason).lead != RETRY or step is None or step["kind"] == "gate" or step.get("interactive"):
         return ""
-    return run.reason
+    return run.detail
 
 
 def spent_today(engine: Engine, step: str = "lead") -> float:
@@ -300,7 +299,7 @@ def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
 def suggestion(engine: Engine, run: Run) -> str:
     """What the lead agent would answer, for a question it left with you."""
     seen = seen_of(engine.store.files(run))
-    return seen.get("suggest", "") if seen.get("question") == run.reason else ""
+    return seen.get("suggest", "") if seen.get("question") == run.detail else ""
 
 
 def remember(run: Run, asked: str, text: str) -> None:
@@ -322,7 +321,7 @@ def unsettled(engine: Engine, run: Run) -> str:
 def left(engine: Engine, run: Run) -> bool:
     """The lead agent looked at this question and left it for you."""
     seen = seen_of(engine.store.files(run))
-    return seen.get("question") == run.reason and not seen.get("answer")
+    return seen.get("question") == run.detail and not seen.get("answer")
 
 
 def consult_proposals(engine: Engine, settings: dict[str, Any]) -> dict[str, Any] | None:

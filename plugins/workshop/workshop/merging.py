@@ -102,7 +102,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     mark_merged(engine.store, repo, engine.clock())
     if held and not held["run"]:  # a listed PR's stays, so the tick still tells its run
         drop(engine, url)
-    if done := next((r for r in engine.store.all() if r.pr == url and r.status == "done" and not r.landed), None):
+    if done := next((r for r in engine.store.all() if r.pr == url and r.state == "done" and not r.landed), None):
         engine.land(done)  # at once, rather than at the next tick
     return f"Merged {url}" + (" with admin override." if admin else ".")
 
@@ -212,7 +212,7 @@ def fix_first(engine: Engine, cfg: dict[str, Any], url: str, head: str, checks: 
     key = f"conflict-{number}"
     before = engine.store.read(MERGING).get(url)
     wait_for(engine, url, {"approved": pending["approved"] if pending else head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": pending["checks"] if pending else [c["name"] for c in checks], "since": engine.clock(), "rounds": pending["rounds"] if pending else 0, "run": run, "fixing": key, "fixed": ""})
-    if not (engine.store.exists(name, key) and (fixer := engine.store.load(name, key)).status != "done" and not fixer.landed):
+    if not (engine.store.exists(name, key) and (fixer := engine.store.load(name, key)).state != "done" and not fixer.landed):
         try:
             begin_fix_conflict(engine, cfg, url)  # its checkout ends the go written above where it holds a commit you didn't see
         except BaseException:
@@ -402,7 +402,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         give_up(engine, cfg, url, pending, why)
     elif pending.get("fixing") and not pending["fixed"]:
         fixer = engine.store.load(repo_of(cfg, url)[0], pending["fixing"])
-        if fixer.landed or fixer.status == "done":
+        if fixer.landed or fixer.state == "done":
             give_up(engine, cfg, url, pending, f"{fixer.key} ended with no fix that passed its checks.")
         elif head not in (pending["from"], fixer.pushed) and not updated:
             pushed_over(engine, cfg, url, pending, head)
@@ -438,7 +438,7 @@ def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str, fixing:
     """Why your go ended, where the PR is a draft again or a run of its own is working on it. The run that listed it never stops it, nor the conflict fix the go waits for."""
     if pr["isDraft"]:
         return "Your go ended, as the PR is a draft again."
-    if worker := next((r for r in engine.store.all() if r.pr == url and r.status == "running" and not r.reviewing and r.key != fixing and listed not in (r.key, f"{r.repo}/{r.key}")), None):
+    if worker := next((r for r in engine.store.all() if r.pr == url and r.going and not r.reviewing and r.key != fixing and listed not in (r.key, f"{r.repo}/{r.key}")), None):
         return f"Your go ended, as {worker.key} is working on the PR."
     return ""
 

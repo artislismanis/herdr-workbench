@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import workstreams
-from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MERGING, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
+from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MERGING, MOVED, PUSHES, Held, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
 from .review import section
 from .rules import FLAKY
 from .shell import Offline, ToolError
@@ -21,12 +21,12 @@ class Keeping:
 
     def restack(self, run: Run) -> Run:
         """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent or a proof works in the checkout, or another run is live on its PR, such as a fix."""
-        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.phase.startswith("proof-") or run.proof_laid or run.your_turn or run.over_budget or self.other_run(run) or not self.store.exists(run.repo, run.below):
+        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.phase.startswith("proof-") or run.proof_laid or run.talking or run.over_budget or self.other_run(run) or not self.store.exists(run.repo, run.below):
             return run
         below = self.store.load(run.repo, run.below)
         if below.landed in ("closed", "dropped"):
-            if run.status != "parked":
-                self._park(run, f"The PR for {run.below} below it is {below.landed}, so this branch has nothing to sit on. Drop it, or move it onto the base by hand.")
+            if not run.failing:
+                self._hold(run, "stack-gone", f"The PR for {run.below} below it is {below.landed}, so this branch has nothing to sit on. Drop it, or move it onto the base by hand.")
                 self.save(run)
             return run
         merged = bool(below.merged_by)
@@ -73,7 +73,7 @@ class Keeping:
 
     def other_run(self, run: Run) -> bool:
         """Whether another live run is on this one's PR, perhaps in the same checkout. A merge offer isn't at work on it: a push ends the offer."""
-        return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" and not r.offered for r in self.store.all())
+        return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.state != "done" and not r.offered for r in self.store.all())
 
     def _hold_approvals(self, repo: str, key: str, pr: str) -> None:
         """Notes who approves a PR that's about to be pushed, and each one stacked above it, as GitHub may dismiss those once its base moves. A later tick compares."""
@@ -96,12 +96,12 @@ class Keeping:
     def _resolve(self, run: Run, onto: str, moved: tuple[str, str, str, bool]) -> None:
         """A fresh agent resolves the conflict, as a step slotted in before whatever's next."""
         if sum(s["id"] == "restack" for s in run.pipeline["steps"]) >= RESTACKS:
-            self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto origin/{onto} {run.below_head} in {run.worktree}.")
+            self._hold(run, "stack-conflict", f"Moving onto {onto} hit a conflict again. Run git rebase --onto origin/{onto} {run.below_head} in {run.worktree}.")
             self.save(run)
             return
         (self.store.files(run) / "onto.md").write_text(f"git fetch origin {onto} && git rebase --onto origin/{onto} {run.below_head}\n", encoding="utf-8")
         run.pipeline["steps"].insert(run.step, dict(RESTACK_STEP))
-        run.status, run.phase = "running", ""
+        run.state, run.reason, run.detail, run.phase = "working", "", "", ""
         self.store.event(run, "conflict", onto=onto, below=moved[0], was=moved[1], now=moved[2], merged=moved[3])
         self.save(run)
 
@@ -119,7 +119,7 @@ class Keeping:
             return Path(held.worktree), held.branch
         path, branch = self.tools.pr_worktree(Path(run.repo_path), run.pr.rsplit("/", 1)[-1], run.base)
         if path.resolve() == Path(run.repo_path).resolve():
-            raise Park(f"{branch} is checked out in {run.repo_path}. Switch that checkout to another branch, then try again.")
+            raise Held("checked-out", f"{branch} is checked out in {run.repo_path}. Switch that checkout to another branch, then try again.")
         return path, branch
 
     def _sharing(self, run: Run) -> Run | None:
@@ -145,9 +145,9 @@ class Keeping:
         work = Path(run.worktree)
         if run.phase == "":
             if self.tools.merging(work):  # committing now would stage the conflict markers
-                raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
+                raise Held("conflict-tool", f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
             if run.resolving and not self.tools.contains(work, run.base_tip):  # said FIXED or passed by hand, the PR would still conflict
-                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge origin/{run.base} in {work} and commit it, then retry, or drop this run and run workshop fix-conflict again.")
+                raise Held("unmerged", f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge origin/{run.base} in {work} and commit it, then retry, or drop this run and run workshop fix-conflict again.")
             what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.resolving else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
             self._commit(run, work, message)
             unpushed = self.tools.unpushed(work, run.branch)
@@ -156,7 +156,7 @@ class Keeping:
             alone = shown and run.resolving and "fix" in self.acts and not self._stacked(run)
             if config or shown and not alone:  # a draft too, as a fix has no handover to carry it
                 why = f"changes check config: {', '.join(config)}" if config else "is ready, and the PR is open to your team"
-                self._wait(run, f"The {what} fix {why}. Check it, then push it or say what to change.")
+                self._hold(run, "ready", f"The {what} fix {why}. Check it, then push it or say what to change.")
                 try:
                     self.tools.open_review(run.pane, work, f"origin/{run.branch}", True)
                 except STOPS as failed:  # the diff is in the workspace either way
@@ -172,7 +172,7 @@ class Keeping:
         self._note_checks(run, checks)
         if head != (ours := self.tools.head(work)):
             if not self._workshops_update(run.pr, head, lambda sha: sha == ours):
-                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.")
+                raise Held("pushed", f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.")
             self._move_to(run, work, head)
             return
         state = ci_state(checks)
@@ -191,7 +191,7 @@ class Keeping:
             return
         if state in ("pending", "none"):
             if self.clock() > deadline:
-                raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes." if state == "pending" else "No checks ran on the fix.")
+                raise Held("ci", f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes." if state == "pending" else "No checks ran on the fix.")
             return
         verdict = "PASS" if state == "passed" else "FAILED"
         if verdict == "PASS":
@@ -203,11 +203,11 @@ class Keeping:
             self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""
         elif run.fixing and (spent := self._still_red(run, head, checks)):  # before the round limit, whose stop wouldn't say what each try did
-            raise Park(spent)
+            raise Held("watch", spent)
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
-            raise Park(f"CI still fails. See {report}.")
+            raise Held("rounds", f"CI still fails. See {report}.")
 
     def _carry_go(self, run: Run) -> None:
         """With `merge` in `[lead] act`, your go on the PR waits through this conflict fix."""
@@ -262,12 +262,12 @@ class Keeping:
         if not (theirs or self._workshops_update(run.pr, tip, partial(self.tools.contains, work))):
             if tip == run.pushed or self.tools.made_here(work, tip):
                 return  # the fix rewrote its own history, which _push settles
-            raise Park(f"The PR's head is {tip[:7]}, which workshop didn't put there, so {MOVED}. Nothing was pushed. Look before going on.")
+            raise Held("pushed", f"The PR's head is {tip[:7]}, which workshop didn't put there, so {MOVED}. Nothing was pushed. Look before going on.")
         try:
             self.tools.merge_in(work, tip)
         except Conflict as failed:
             said = " ".join(str(failed).split())[:300]
-            raise Park(f"Merging the PR's head, {tip[:7]}, {UNMERGED}, so nothing was pushed. Run git merge origin/{run.branch} in {work}, commit it, then retry. Git said: {said}") from failed
+            raise Held("unmerged", f"Merging the PR's head, {tip[:7]}, {UNMERGED}, so nothing was pushed. Run git merge origin/{run.branch} in {work}, commit it, then retry. Git said: {said}") from failed
 
     def _move_to(self, run: Run, work: Path, head: str) -> None:
         """Brings the checkout to the PR's new head, so a later fix pushes on top of it, and waits for that commit's checks as after a push."""
@@ -276,7 +276,7 @@ class Keeping:
         except Offline:
             raise
         except ToolError as failed:
-            raise Park(f"Couldn't move {work} to the PR's head, {head[:7]}: {failed}") from failed
+            raise Held("commit", f"Couldn't move {work} to the PR's head, {head[:7]}: {failed}") from failed
         self._start_draft_ci(run, work)
         run.started_at, run.watch_until = self.clock(), 0.0
 
@@ -311,7 +311,7 @@ class Keeping:
         try:
             self.tools.rerun_checks(Path(run.worktree), links)
         except STOPS as failed:
-            raise Park(f"The failed checks couldn't be rerun: {failed}") from failed
+            raise Held("tool", f"The failed checks couldn't be rerun: {failed}") from failed
         run.rerun_red = ""  # only once it's done, so a retry reruns them
         run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
         return True
@@ -335,14 +335,14 @@ class Keeping:
             return
         if run.phase == "":
             if not self.tools.ask_copilot(work, run.pr):
-                raise Park("GitHub didn't request a Copilot review, so Copilot isn't on for this repo. Set copilot = false under this repo's [review] table.")
+                raise Held("copilot-tool", "GitHub didn't request a Copilot review, so Copilot isn't on for this repo. Set copilot = false under this repo's [review] table.")
             run.phase, run.started_at = "asked", self.clock()
             self.store.event(run, "step", step=step["id"], state="running")
             return
         reviewed, threads = self.tools.copilot(work, run.pr, run.started_at - 60)  # GitHub's clock and this one differ a little
         if not reviewed:
             if self.clock() - run.started_at > step.get("minutes", COPILOT_MINUTES) * 60:
-                raise Park(f"Copilot hasn't reviewed the draft after {step.get('minutes', COPILOT_MINUTES)} minutes. Retry asks it again.")
+                raise Held("copilot-tool", f"Copilot hasn't reviewed the draft after {step.get('minutes', COPILOT_MINUTES)} minutes. Retry asks it again.")
             return
         if not threads:
             report.write_text("Copilot reviewed the draft and left no threads.\n\nVERDICT: PASS\n", encoding="utf-8")
@@ -355,7 +355,7 @@ class Keeping:
         if rule := step.get("then", {}).get("COMMENTS"):
             self._follow(run, step, rule, "COMMENTS", f"See {report}.")
         else:
-            raise Park(f"Copilot left {len(threads)} threads. See {report}.")
+            raise Held("copilot", f"Copilot left {len(threads)} threads. See {report}.")
 
     def _answer_copilot(self, run: Run, step: dict[str, Any], replies: Path) -> None:
         """The fixes are pushed by now, so each reply can say what changed."""
@@ -372,7 +372,7 @@ class Keeping:
             else:
                 left.append(f"`{thread['path']}:{thread['line']}`")
         if left:
-            raise Park(f"Copilot threads still open with no reply: {', '.join(left)}.")
+            raise Held("copilot", f"Copilot threads still open with no reply: {', '.join(left)}.")
         self.store.event(run, "step", step=step["id"], state="done", verdict="ANSWERED")
         run.step, run.phase = run.step + 1, ""
 
@@ -430,7 +430,7 @@ class Keeping:
         pushed = bool(self.tools.unpushed(work, run.branch))
         if pushed:
             if (state := self.tools.pr_state(run.pr)["state"]) != "OPEN":
-                raise Park(f"The PR is {state.lower()}, so workshop won't push to it.")
+                raise Held("push", f"The PR is {state.lower()}, so workshop won't push to it.")
             if not run.fixing:
                 self._push(run, work)
                 self.store.event(run, "pushed")
@@ -450,7 +450,7 @@ class Keeping:
         """A fix's push counts against its issue on a watched PR, however the fix was started, and says how to undo it."""
         entry, issue = self.watched(run.pr), self._issue(run)
         if entry and len(tries := entry["pushes"].get(issue, [])) >= PUSHES:
-            raise Park(self._three_pushes(run, tries, ", so workshop won't push a fourth"))
+            raise Held("watch", self._three_pushes(run, tries, ", so workshop won't push a fourth"))
         self._take_in(run, work, theirs)
         old = self.tools.remote_tip(work, run.branch)
         if entry:

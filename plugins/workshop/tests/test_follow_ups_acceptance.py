@@ -189,7 +189,7 @@ class FollowUps(unittest.TestCase):
     def merged(self, key="DE-1", findings=None, at=None):
         """A run whose PR merged, with the findings its reviews left, logged as a merge logs it."""
         at = at if at is not None else self.now - 60
-        run = Run(repo=self.NAME, key=key, repo_path=str(self.repo), base="main", pipeline=to_draft(), pr=f"https://github.com/acme/{self.NAME}/pull/{len(self.engine.store.all()) + 1}", status="done", landed="merged", merged_by="someone")
+        run = Run(repo=self.NAME, key=key, repo_path=str(self.repo), base="main", pipeline=to_draft(), pr=f"https://github.com/acme/{self.NAME}/pull/{len(self.engine.store.all()) + 1}", state="done", landed="merged", merged_by="someone")
         run.step = len(run.pipeline["steps"]) - 1
         self.engine.store.save(run)
         folder = self.engine.store.files(run)

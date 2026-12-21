@@ -7,6 +7,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Callable
 
+from .reasons import FAILURE, REASONS, of
 from .review import section
 
 KINDS = ("agent", "gate", "command", "proof", "draft_pr", "ci", "copilot")
@@ -24,7 +25,7 @@ COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
 FAILS = {"gate": ["REJECTED"], "ci": ["FAILED"], "proof": ["FAILED"], "copilot": ["COMMENTS"]}  # the one verdict a step of that kind can route, as it has no verdict list
 CI_KEYS = {"id", "stage", "kind", "minutes", "then"}  # a proof step takes the same
-RULE_KEYS = {"goto", "max", "prompt", "park", "last"}
+RULE_KEYS = {"goto", "max", "prompt", "park", "reason", "last"}
 SHIPPED = Path(__file__).resolve().parent.parent / "pipelines"
 STEPS = SHIPPED.parent / "steps.toml"  # workshop's steps, which pipelines list by name
 MARK = "<!-- workshop -->"  # above it, how to do the step, which a repo or you can replace; below, how it reports back
@@ -174,6 +175,8 @@ def _check_rule(where: str, rule: Any, ids: set[str]) -> None:
         raise PipelineError(f"{where}: a rule takes only {sorted(RULE_KEYS)}")
     if ("goto" in rule) == ("park" in rule) and not set(rule) == {"last"}:
         raise PipelineError(f"{where}: a rule needs exactly one of goto or park, or only a last step")
+    if "reason" in rule and ("park" not in rule or rule["reason"] not in REASONS or of(rule["reason"]).type != FAILURE):
+        raise PipelineError(f"{where}: reason goes with park, and names a failure in workshop/reasons.py: {rule['reason']}")
     if "last" in rule and ("park" in rule or rule["last"] not in ids):
         raise PipelineError(f"{where}: last names the step a route ends on, after a goto or alone: {rule['last']}")
     if "goto" in rule:

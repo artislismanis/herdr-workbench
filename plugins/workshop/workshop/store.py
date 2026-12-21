@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .events import check
+from .reasons import PLANNED, TALK, of
 
-ACTIVE = ("running", "parked")
+ACTIVE = ("working", "held")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare, until it's used
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
 HERDR = "herdr.json"  # why herdr gave no answer in the last tick that asked, empty when it did
-NAMES = {"running": "working", "waiting": "decide", "parked": "fix"}  # what you do about it, which is what the screen says
+NAMES = {"working": "working", "held": "held"}  # what the screen says of a run that isn't done
 
 
 @dataclass
@@ -28,9 +29,9 @@ class Run:
     commands: dict[str, str | list[str]] = field(default_factory=dict)  # the repo's, by step id, and preflight
     step: int = 0
     phase: str = ""  # "" before a step starts, "prompted" while an agent or command works on it
-    status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
-    reason: str = ""
-    held: str = ""  # why the throttle is keeping the next step back
+    state: str = "working"  # working, held (for a person, by a failure, a plan or a talk) or done
+    reason: str = ""  # a word from REASONS: why it's held, or what keeps a working run back
+    detail: str = ""  # the sentence a person reads about that reason
     merge_after: str = ""  # an order you set: its PR merges only once this is true
     worktree: str = ""
     branch: str = ""
@@ -49,8 +50,8 @@ class Run:
     baseline: list[str] = field(default_factory=list)
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
-    hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
-    hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
+    hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run was last held on
+    hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer hold it
     next_prompt: str = ""
     brief_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
@@ -79,7 +80,6 @@ class Run:
     claimed: bool = False  # others can see this review is yours
     noticed: list[str] = field(default_factory=list)  # what others did on the PR, once told
     preparing: bool = False  # a talk about a ticket, so it delivers nothing and writes only on your go
-    your_turn: bool = False  # an interactive step's agent is waiting for you, as planned
     on_data: bool = False  # its release steps or after-merge checks wait on data, so it waits with people until you answer
     told: str = ""  # the interactive step you've been told about
     environments: dict[str, str] = field(default_factory=dict)  # the repo's, branch to environment, if it names its own
@@ -156,7 +156,42 @@ class Run:
         if self.deployed == "prod" and self.landed == "merged":
             return "in prod"
         finished = "replied" if self.replied else "drafted" if self.with_you else "posted" if self.on_a_pr else "in review"
-        return self.landed or self.deployed or (finished if self.status == "done" else "your turn" if self.your_turn else NAMES[self.status])
+        return self.landed or self.deployed or (finished if self.state == "done" else NAMES[self.state])
+
+    @property
+    def shown(self) -> str:
+        """What herdr's sidebar says: `held!` and the reason for a failure, `held:` and the reason for any other hold."""
+        return f"held{'!' if self.failing else ':'} {self.reason}" if self.state == "held" else self.label
+
+    @property
+    def going(self) -> bool:
+        """Its steps are being worked on: working, or a talk whose agent waits on your turn."""
+        return self.state == "working" or self.talking
+
+    @property
+    def talking(self) -> bool:
+        """An interactive step's agent is waiting for you, as planned."""
+        return self.state == "held" and of(self.reason).type == TALK
+
+    @property
+    def stopped(self) -> bool:
+        """Held for a person by a failure or a plan, not by a talk."""
+        return self.state == "held" and not self.talking
+
+    @property
+    def failing(self) -> bool:
+        """Held because something went wrong."""
+        return self.state == "held" and of(self.reason).type not in (PLANNED, TALK)
+
+    @property
+    def planned(self) -> bool:
+        """Held for a person as planned: a gate, a question, a budget or a release."""
+        return self.state == "held" and of(self.reason).type == PLANNED
+
+    @property
+    def limited(self) -> bool:
+        """Working, but the usage limits keep its next step back."""
+        return self.state == "working" and self.reason == "limit"
 
     @property
     def on_a_pr(self) -> bool:
@@ -166,7 +201,7 @@ class Run:
     @property
     def with_you(self) -> bool:
         """Done, and waiting in hunk: a review or reply until you send it, a delivery until your self-review lets it go."""
-        if self.status != "done" or self.landed:
+        if self.state != "done" or self.landed:
             return False
         if self.on_a_pr:
             return not self.replied and not (self.posted and self.posted == self.reviewed)
@@ -207,12 +242,12 @@ class Run:
             self.reworking = []
 
 
-RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn")
+RUN_FIELDS = ("repo", "key", "label", "state", "reason", "detail", "pr", "landed", "branch", "worktree", "begun")
 
 
 def run_fields(run: Run) -> dict[str, Any]:
-    """The one shape of a run that status, needs-you and explain print as JSON, so a session reads each the same way. New fields may be added; none are renamed or removed."""
-    return {f: getattr(run, f) for f in RUN_FIELDS[:-1]} | {"step": run.current["id"] if run.current else "", "your_turn": run.your_turn}
+    """The one shape of a run that status, needs-you and explain print as JSON, so a session reads each the same way. A field is renamed or removed only with a script that rewrites what was saved."""
+    return {f: getattr(run, f) for f in RUN_FIELDS} | {"step": run.current["id"] if run.current else ""}
 
 
 def run_from(text: str) -> Run:

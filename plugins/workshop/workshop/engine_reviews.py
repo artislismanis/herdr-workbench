@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, causes, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Held, STOPS, _is_security, _review_files, _risk_line, hidden_notes
 from .pipeline import approvals_source
 from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
@@ -19,10 +19,10 @@ class Reviews:
         """Moves the review checkout to the PR's head. Only what the last review left there, so nothing of yours goes."""
         work = Path(run.worktree)
         if self.tools.tracked_changes(work) or self.tools.head(work) != reviewed:
-            raise Park(f"{work} has changed since the last review, so it can't follow the PR. Put it back, or remove it and the run.")
+            raise Held("setup", f"{work} has changed since the last review, so it can't follow the PR. Put it back, or remove it and the run.")
         self.tools.follow_pr(work, run.branch, run.base)
         if self.tools.head(work) == reviewed:
-            raise Park(f"{run.key} has no new commits since the last review.")
+            raise Held("nothing", f"{run.key} has no new commits since the last review.")
         # After a force-push the old commit says nothing about what changed, so it's a full review again.
         run.reviewed = reviewed if self.tools.contains(work, reviewed) else ""
 
@@ -87,14 +87,14 @@ class Reviews:
         text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
         found, said = findings(text), (verdicts(text) or [""])[-1]
         if found is None or not run.read_head:
-            raise Park(f"{report} has no readable `## Findings` section, so its verdict isn't acted on.")
+            raise Held("report", f"{report} has no readable `## Findings` section, so its verdict isn't acted on.")
         blocking = list(self.blocking(run))
         if said != "PASS" and not blocking:
-            raise Park(f"{report} says {said or 'nothing'} with no blocking finding.")
+            raise Held("report", f"{report} says {said or 'nothing'} with no blocking finding.")
         self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED" if blocking else "PASS", blocking=blocking, head=run.read_head)
         self._release(run)
         if blocking:
-            run.status, run.landed = "done", "reviewed"
+            run.state, run.landed = "done", "reviewed"
             self.save(run)
             return
         notes = [f"{f['id']}: {f['summary']}" for f in found if f["kind"] != "blocking"]
@@ -115,7 +115,7 @@ class Reviews:
         for name in ("ask.md", MERGES, MERGE_HEADS):
             (self.store.files(run) / name).unlink(missing_ok=True)
         self.store.event(run, "answered")
-        run.status, run.reason, run.landed, run.blocked_at = "done", "", "reviewed", 0.0
+        run.state, run.reason, run.detail, run.landed, run.blocked_at = "done", "", "", "reviewed", 0.0
         self.save(run)
         if "Not merged" in text:
             self.tools.notify(f"Workshop: {run.key} wasn't merged", f"{run.pr} was not merged. {text}")
@@ -180,7 +180,7 @@ class Reviews:
 
     def send_replies(self, run: Run) -> Run:
         """Your go: fixes first, so a reply that says fixed is true when it lands. Sent ones are recorded, so a retry doesn't repeat them."""
-        if not run.replying or run.status != "done":
+        if not run.replying or run.state != "done":
             raise KeyError(f"{run.key} has no replies waiting")
         work = Path(run.worktree)
         self._commit(run, work, f"Address review comments on {run.key.removeprefix('reply-')}")
@@ -303,7 +303,7 @@ class Reviews:
             notes = self.store.files(run) / name
             self._keep_earlier(notes)
             notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
-        run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""
+        run.state, run.reason, run.detail, run.step, run.phase = "working", "", "", run.index_of("implement"), ""
         run.next_prompt, run.sent_back = "rework.md", ""
         self.save(run)
         return self.advance(run)

@@ -22,7 +22,7 @@ from .boardview import DONE_HOURS, Standing, Work, heading
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine_base import DATA_WAIT, DROPPED
-from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
+from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Held
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
@@ -71,7 +71,7 @@ def each(root: Path, command: str, items: list[str], act: Callable[[str], None])
     for item in items:
         try:
             take_turn(root, lambda: act(item), f"{command} {item}")
-        except (Park, PipelineError, ToolError, KeyError) as stop:
+        except (Held, PipelineError, ToolError, KeyError) as stop:
             print(f"workshop: {item}: {stop.args[0] if isinstance(stop, KeyError) and stop.args else stop}", file=sys.stderr)
             failed = 1
     return failed
@@ -102,7 +102,7 @@ def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> 
     entry = {"ticket": f"{name}/{key}", "size": "", "why": "", "label": False, "risk": "", "risk_why": "", "risk_label": False, "ask": new}
     if new:
         if being_prepared(engine, name, key):
-            raise Park(f"{key} is already being prepared.")
+            raise Held("other", f"{key} is already being prepared.")
         reads = (("size", sizing, source.size, "why", "label"), ("risk", risk, source.risk, "risk_why", "risk_label"))
         for step, reader, held_of, why, labelled in reads:
             if held := held_of(prep):
@@ -165,7 +165,7 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
-        print(f"{run.label:9} {run.repo}/{run.key} {step} {run.held or run.reason or run.pr}")
+        print(f"{run.label:9} {run.repo}/{run.key} {step} {f'{run.reason}: {run.detail}' if run.reason else run.detail or run.pr}")
     if held:
         print(f"held     new tickets: {held}")
     if proposed := lead.pending(engine):
@@ -188,7 +188,7 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
         print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()]}, indent=2))
         return
     for run in runs:
-        why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else run.reason
+        why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else f"{run.reason}: {run.detail}"
         print(f"{run.label:9} {run.repo}/{run.key} {why}\n          {engine.next_action(run)}")
     for url, notice in dropped.items():
         print(f"{'dropped':9} {url} {notice['why']}")
@@ -364,7 +364,7 @@ def main(argv: list[str]) -> int:
                 run_update(engine, root)
             case "sweep":
                 if no_room(engine, cfg):
-                    raise Park("Not now: every slot is busy, or the limits are holding new work.")
+                    raise Held("other", "Not now: every slot is busy, or the limits are holding new work.")
                 waited(root, lambda: print(engine.explain(begin_sweep(engine, cfg, argv[1], argv[2]))))
             case "review":
                 waited(root, lambda: print(self_review(engine, engine.store.find(argv[1]))))
@@ -387,9 +387,9 @@ def main(argv: list[str]) -> int:
                 waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), " ".join(argv[2:]) if to else argv[2], to))))
             case "answer":
                 run = engine.store.find(argv[1])
-                if run.status == "waiting" and run.current and run.current["kind"] == "gate" and argv[2].strip().lower() == DATA_WAIT.lower():  # its option's command is this one
+                if run.planned and run.current and run.current["kind"] == "gate" and argv[2].strip().lower() == DATA_WAIT.lower():  # its option's command is this one
                     waited(root, lambda: print(engine.explain(engine.wait_on_data(engine.store.find(argv[1])))))
-                elif run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
+                elif run.planned and run.current and run.current["kind"] in ("gate", "ci"):
                     # A stop that offers options: an option's label runs its command, and any other text is the typed answer.
                     options, _, typed = engine.choices(run)
                     chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
@@ -473,7 +473,7 @@ def main(argv: list[str]) -> int:
             case "lead":
                 engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []), cfg.get("lead", {}).get("name", tools.LEAD_TAB))
         return 0
-    except (Park, PipelineError, ToolError, KeyError) as stop:
+    except (Held, PipelineError, ToolError, KeyError) as stop:
         print(f"workshop: {stop.args[0] if isinstance(stop, KeyError) and stop.args else stop}", file=sys.stderr)  # a KeyError quotes its message
         return 1
 

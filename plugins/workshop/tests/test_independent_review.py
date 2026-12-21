@@ -107,10 +107,10 @@ class Review(Case):
     def test_a_clean_verdict_is_offered_for_merge_at_the_commit_it_read(self):
         run = self.review(CLEAN)
         folder = self.engine.store.files(run)
-        self.assertEqual((run.status, run.offered), ("waiting", True))
+        self.assertEqual((run.state, run.offered), ("held", True))
         self.assertEqual(MERGES and (folder / MERGES).read_text(encoding="utf-8").split(), [URL])
         self.assertEqual(json.loads((folder / MERGE_HEADS).read_text(encoding="utf-8")), {URL: run.read_head})
-        self.assertIn("a name could be clearer", run.reason)
+        self.assertIn("a name could be clearer", run.detail)
         verdict = [e for e in self.engine.store.history() if e["type"] == "independent_verdict"]
         self.assertEqual([(e["verdict"], e["blocking"], e["head"]) for e in verdict], [("PASS", [], run.read_head)])
         self.assertEqual(self.replies, [])
@@ -119,7 +119,7 @@ class Review(Case):
         run = self.review(CLEAN)
         before = len(self.tools.prompts)
         run = self.engine.answer(run, "Approved and merged.", who="Workshop, on the person's go,")
-        self.assertEqual((run.status, run.landed), ("done", "reviewed"))
+        self.assertEqual((run.state, run.landed), ("done", "reviewed"))
         self.assertEqual(len(self.tools.prompts), before)
         self.assertFalse((self.engine.store.files(run) / MERGES).exists())
 
@@ -136,7 +136,7 @@ class Review(Case):
 
     def test_a_report_with_no_findings_section_is_not_acted_on(self):
         run = self.review("VERDICT: PASS\n")
-        self.assertEqual(run.status, "parked")
+        self.assertEqual(run.state, "held")
         self.assertFalse(run.offered)
 
     def test_a_pass_with_a_blocking_finding_is_not_offered(self):
@@ -191,7 +191,7 @@ class Real(Case):
 
     def test_a_stopped_review_whose_delivery_restarted_is_closed_by_the_tick(self):
         delivery, run = self.started()
-        run.status = "waiting"
+        run.state = "held"
         self.engine.save(run)
         delivery.reviewed_by = ""
         self.engine.save(delivery)
@@ -205,7 +205,7 @@ class Real(Case):
         self.tools.statuses["agent-1"] = "idle"
         (self.engine.store.files(run) / "independent-review.md").write_text("VERDICT: PASS\n", encoding="utf-8")
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.step_pane), ("parked", ""))
+        self.assertEqual((run.state, run.step_pane), ("held", ""))
 
 
 class Offer(unittest.TestCase):

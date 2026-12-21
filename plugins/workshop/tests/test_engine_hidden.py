@@ -52,7 +52,7 @@ class Written(Case):
         self.assertIn("`test` command, which gets one test's id as `$TEST`: none is set", prompt)
         self.leave(GOOD)
         run = self.finish(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "implement"))
 
     def test_a_rejected_plan_is_revised_and_approved_before_tests_are_written(self):
         empty = self.root / "none"
@@ -112,11 +112,11 @@ class Written(Case):
         run = self.writing()
         self.leave(GOOD[:1])
         run = self.finish(run)
-        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "acceptance-tests", "prompted"))
+        self.assertEqual((run.state, run.current["id"], run.phase), ("working", "acceptance-tests", "prompted"))
         self.assertIn("Done line 2 has neither tests nor a reason: The message reads well.", self.tools.prompts[-1][1])
         run = self.finish(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("Done line 2", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("Done line 2", run.detail)
 
     def test_put_right_after_being_told_it_moves_on(self):
         run = self.writing()
@@ -150,8 +150,8 @@ class Written(Case):
     def test_blocked_stops_for_a_person_without_a_word_about_the_format(self):
         run = self.writing()
         run = self.finish(run, "Nothing to test against.\n\nVERDICT: BLOCKED\n")
-        self.assertEqual(run.status, "parked")
-        self.assertIn("No tests could be written", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("No tests could be written", run.detail)
 
 
 class Problems(Case):

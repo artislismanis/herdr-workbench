@@ -14,7 +14,7 @@ class SecondCheck(base.Release):
         self.land(base.LINE)
         advance_all(self.engine)
         run = self.engine.store.load("r", "7")
-        self.assertEqual((run.status, run.current["id"]), ("running", "live-check"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "live-check"))
 
 
 if __name__ == "__main__":

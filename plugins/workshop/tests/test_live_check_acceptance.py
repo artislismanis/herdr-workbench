@@ -69,7 +69,7 @@ class Case(unittest.TestCase):
         self.source.get = lambda key: Ticket(key, "T", full, description=description)
         self.tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED", "headRefOid": "one", "baseRefName": "main", "body": pr_body, "mergeCommit": {"oid": COMMIT}}
         self.tools.work.mkdir(exist_ok=True)
-        self.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), status="done", step=5, pr=URL, opened=True, worktree=str(self.tools.work)))
+        self.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), state="done", step=5, pr=URL, opened=True, worktree=str(self.tools.work)))
 
     def ticks(self, description, times=1, pr_body="", after=""):
         self.merged(description, pr_body, after)
@@ -92,14 +92,14 @@ class Case(unittest.TestCase):
 
     def assert_waits(self, run):
         """A check that can't start: it waits at the release gate, with a reason in `release.md`, and no agent was started or prompted."""
-        self.assertEqual((run.status, run.current["id"], run.landed), ("waiting", "release", ""))
+        self.assertEqual((run.state, run.current["id"], run.landed), ("held", "release", ""))
         self.assertTrue((self.store.files(run) / "release.md").read_text(encoding="utf-8").strip())
         self.assertEqual((self.tools.started, self.tools.prompts, self.tools.launches), ([], [], {}))
         self.assertNotIn("merged", self.source.moves)
 
     def assert_by_hand(self, run, line):
         """It waits at the release gate, with the line there as a step for the person, and nothing was spent on a check."""
-        self.assertEqual((run.status, run.current["id"]), ("waiting", "release"))
+        self.assertEqual((run.state, run.current["id"]), ("held", "release"))
         self.assertNotIn("live-check", [s["id"] for s in run.pipeline["steps"]])
         self.assertEqual(self.checks_logged(), [])
         self.assertIn(line.lstrip("- "), (self.store.files(run) / "release.md").read_text(encoding="utf-8"))

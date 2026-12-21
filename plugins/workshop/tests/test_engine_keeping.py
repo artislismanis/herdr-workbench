@@ -43,7 +43,7 @@ class FixingCi(OnAPr):
                 self.setUp()
                 self.tools.test_diffs["origin/their-branch"] = edited("time.sleep(1)")
                 run = self.agent_says(self.start(commands=commands), "FIXED")
-                self.assertEqual((run.current["id"], run.status, self.tools.commands, self.tools.pushes), ("fix-ci", "running", [], 0))
+                self.assertEqual((run.current["id"], run.state, self.tools.commands, self.tools.pushes), ("fix-ci", "working", [], 0))
                 said = (self.engine.store.files(run) / "qa.md").read_text()
                 self.assertIn("tests/test_a.py: sleep added to an existing test: `time.sleep(1)`", said)
                 self.assertIn("Take each of these out and fix the cause", said)
@@ -53,20 +53,20 @@ class FixingCi(OnAPr):
         run = self.start()
         for _ in range(3):
             run = self.agent_says(run, "FIXED")
-        self.assertEqual((run.current["id"], run.status), ("qa", "parked"))
+        self.assertEqual((run.current["id"], run.state), ("qa", "held"))
         run = self.engine.accept(run)
         self.assertEqual((run.current["id"], self.tools.pushes), ("ci", 1))
         self.tools.ci = self.RED
         run = self.later(run)
         self.assertEqual(run.current["id"], "fix-ci")
         run = self.agent_says(run, "FIXED")
-        self.assertEqual((run.current["id"], run.status), ("ci", "running"))
+        self.assertEqual((run.current["id"], run.state), ("ci", "working"))
 
     def test_a_fix_that_changes_check_config_waits_even_on_a_draft(self):
         self.tools.edited_checks["origin/their-branch"] = ["pytest.ini"]
         run = self.agent_says(self.start(), "FIXED")
-        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
-        self.assertIn("The CI fix changes check config: pytest.ini. Check it", run.reason)
+        self.assertEqual((run.state, self.tools.pushes), ("held", 0))
+        self.assertIn("The CI fix changes check config: pytest.ini. Check it", run.detail)
         run = self.engine.approve(run)
         self.assertEqual((self.tools.pushes, run.phase), (1, "pushed"))
 
@@ -80,7 +80,7 @@ class FixingCi(OnAPr):
         self.assertEqual(self.engine.advance(run).current["id"], "ci")  # too soon to count what CI says
         self.tools.ci = self.GREEN
         run = self.later(run)
-        self.assertEqual((run.status, run.label, self.tools.removed), ("done", "green", [self.tools.work]))
+        self.assertEqual((run.state, run.label, self.tools.removed), ("done", "green", [self.tools.work]))
         self.assertIn("Workshop: ci-7 green", self.tools.notes)
 
     def test_a_fix_in_the_deliverys_checkout_keeps_the_tickets_name_on_its_workspace(self):
@@ -91,12 +91,12 @@ class FixingCi(OnAPr):
     def test_once_your_team_can_see_the_pr_the_fix_waits_for_your_go(self):
         self.tools.pr = {"isDraft": False}
         run = self.agent_says(self.start(), "FIXED")
-        self.assertEqual((run.status, run.label, self.tools.pushes), ("waiting", "decide", 0))
+        self.assertEqual((run.state, run.label, self.tools.pushes), ("held", "decide", 0))
         self.assertEqual(self.tools.reviews, [("p1", "origin/their-branch")])
         self.assertEqual(self.engine.choices(run)[0], [("Push it", "approve", "")])
         run = self.engine.approve(run)
         self.assertEqual(acted(self.engine), [("approve", "ci")])
-        self.assertEqual((run.status, self.tools.pushes, run.phase), ("running", 1, "pushed"))
+        self.assertEqual((run.state, self.tools.pushes, run.phase), ("working", 1, "pushed"))
 
     def test_saying_what_to_change_sends_it_back_to_the_agent(self):
         self.tools.pr = {"isDraft": False}
@@ -114,8 +114,8 @@ class FixingCi(OnAPr):
         self.assertIn("CI is failing on", self.tools.prompts[-1][1])
         for _ in range(2):
             run = self.later(self.agent_says(run, "FIXED"))
-        self.assertEqual(run.status, "parked")
-        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("ci still says FAILED after 2 rounds", run.detail)
 
     def test_a_rerun_pushes_nothing_and_waits_for_the_checks(self):
         self.tools.behind = 0
@@ -140,7 +140,7 @@ class FixingCi(OnAPr):
         run = self.agent_says(self.start(), "RERUN")
         self.assertEqual((self.tools.reruns, run.current["id"]), ([], "ci"))
         run = self.later(run)
-        self.assertEqual((self.tools.reruns, run.status, run.current["id"]), ([[self.ACTIONS["link"]]], "running", "ci"))
+        self.assertEqual((self.tools.reruns, run.state, run.current["id"]), ([[self.ACTIONS["link"]]], "working", "ci"))
         self.assertEqual(self.engine.advance(run).current["id"], "ci")  # the old result is still showing
         self.tools.ci = [self.PASSED]
         self.assertEqual((self.later(run).status, len(self.tools.reruns)), ("done", 1))
@@ -149,7 +149,7 @@ class FixingCi(OnAPr):
         azure = {"name": "ci-pipeline", "state": "FAILURE", "link": "https://dev.azure.com/org/proj/_build/results?buildId=9"}
         self.tools.behind, self.tools.ci = 0, [azure, self.OTHER, self.PASSED]
         run = self.later(self.agent_says(self.start(), "RERUN"))
-        self.assertEqual((self.tools.reruns, run.status, run.current["id"]), ([[azure["link"]]], "running", "ci"))
+        self.assertEqual((self.tools.reruns, run.state, run.current["id"]), ([[azure["link"]]], "working", "ci"))
 
     def test_a_rerun_waits_for_the_rest_of_the_workflow(self):
         running = {"name": "e2e", "state": "IN_PROGRESS", "link": "https://github.com/o/r/actions/runs/5/job/8"}
@@ -163,10 +163,10 @@ class FixingCi(OnAPr):
 
         self.tools.rerun_checks = rerun
         run = self.later(self.agent_says(self.start(), "RERUN"))
-        self.assertEqual((run.status, run.current["id"], reran), ("running", "ci", []))
+        self.assertEqual((run.state, run.current["id"], reran), ("working", "ci", []))
         self.tools.ci = [self.ACTIONS, running | {"state": "SUCCESS"}]
         run = self.later(run)
-        self.assertEqual((run.status, run.current["id"], reran), ("running", "ci", [[self.ACTIONS["link"]]]))
+        self.assertEqual((run.state, run.current["id"], reran), ("working", "ci", [[self.ACTIONS["link"]]]))
 
     def test_a_workflow_still_running_at_the_limit_leaves_the_failure_to_the_agent(self):
         self.tools.behind, self.tools.ci = 0, [self.ACTIONS, self.ACTIONS | {"state": "IN_PROGRESS"}]
@@ -186,7 +186,7 @@ class FixingCi(OnAPr):
                 self.setUp()
                 self.tools.behind, self.tools.ci = 0, checks
                 run = self.later(self.agent_says(self.start(), "RERUN"))
-                self.assertEqual((self.tools.reruns, run.status), ([], "running"))
+                self.assertEqual((self.tools.reruns, run.state), ([], "working"))
 
     def test_a_fix_reruns_nothing(self):
         self.tools.ci = [self.ACTIONS]
@@ -197,8 +197,8 @@ class FixingCi(OnAPr):
         self.tools.behind, self.tools.ci = 0, [self.ACTIONS]
         self.tools.rerun_checks = mock.Mock(side_effect=ToolError("gh run failed: can't be rerun"))
         run = self.later(self.agent_says(self.start(), "RERUN"))
-        self.assertEqual((run.status, run.current["id"]), ("parked", "ci"))
-        self.assertIn("couldn't be rerun: gh run failed", run.reason)
+        self.assertEqual((run.state, run.current["id"]), ("held", "ci"))
+        self.assertIn("couldn't be rerun: gh run failed", run.detail)
         self.tools.rerun_checks = mock.Mock()
         self.later(self.engine.retry(run))
         self.tools.rerun_checks.assert_called_once()
@@ -231,22 +231,22 @@ class FixingCi(OnAPr):
                 self.tools.ci = checks
                 run = self.later(run, 61 * 60)
                 if checks:  # pending is watched for longer first
-                    self.assertEqual(run.status, "running")
+                    self.assertEqual(run.state, "working")
                     run = self.later(run, 31 * 60)
-                self.assertEqual(run.status, "parked")
-                self.assertIn(why, run.reason)
+                self.assertEqual(run.state, "held")
+                self.assertIn(why, run.detail)
 
     def test_what_only_a_person_can_fix_stops_with_the_agents_report(self):
         run = self.agent_says(self.start(), "NEEDS_YOU")
-        self.assertEqual((run.status, self.tools.pushes), ("parked", 0))
-        self.assertIn("only a person can do", run.reason)
+        self.assertEqual((run.state, self.tools.pushes), ("held", 0))
+        self.assertIn("only a person can do", run.detail)
 
     def test_someone_elses_push_stops_it_rather_than_go_on(self):
         run = self.agent_says(self.start(), "FIXED")
         self.tools.ci, self.tools.ci_head = self.GREEN, "theirs1"
         run = self.later(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("someone else has pushed", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("someone else has pushed", run.detail)
 
     def pushed(self, **extra):
         run = self.agent_says(self.start(**extra), "FIXED")
@@ -270,9 +270,9 @@ class FixingCi(OnAPr):
                 if not waiting:
                     merging.drop(self.engine, self.URL)
                 run = self.later(run)
-                self.assertEqual((run.status, run.current["id"], self.tools.head(self.tools.work)), ("running", "ci", "merged1"))
+                self.assertEqual((run.state, run.current["id"], self.tools.head(self.tools.work)), ("working", "ci", "merged1"))
                 run = self.engine.advance(run)  # too soon to say the new commit has no checks
-                self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+                self.assertEqual((run.state, run.current["id"]), ("working", "ci"))
                 self.tools.ci = self.GREEN
                 self.assertEqual(self.later(run).status, "done")
 
@@ -281,7 +281,7 @@ class FixingCi(OnAPr):
         self.update("merged1")
         self.update("merged2")
         run = self.later(run)
-        self.assertEqual((run.status, self.tools.head(self.tools.work)), ("running", "merged2"))
+        self.assertEqual((run.state, self.tools.head(self.tools.work)), ("working", "merged2"))
 
     def test_red_on_the_updated_head_goes_back_to_the_agent_and_pushes_again(self):
         run = self.pushed()
@@ -291,7 +291,7 @@ class FixingCi(OnAPr):
         run = self.later(run)
         self.assertEqual(run.current["id"], "fix-ci")
         run = self.agent_says(run, "FIXED")
-        self.assertEqual((run.status, run.current["id"], self.tools.pushes), ("running", "ci", 2))
+        self.assertEqual((run.state, run.current["id"], self.tools.pushes), ("working", "ci", 2))
 
     def test_a_drafts_ci_is_started_on_the_updated_head(self):
         run = self.pushed(commands={"ci": "make ci"})
@@ -303,8 +303,8 @@ class FixingCi(OnAPr):
         run = self.pushed()
         self.update(parents=[self.tools.ci_head, "theirs1"])
         run = self.later(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("someone else has pushed", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("someone else has pushed", run.detail)
 
     def stopped(self):
         run = self.pushed()
@@ -315,13 +315,13 @@ class FixingCi(OnAPr):
         run = self.stopped()
         self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["answer", "pass"])
         run = self.engine.answer(run, "That was me")
-        self.assertEqual((run.status, self.tools.head(self.tools.work)), ("running", "theirs1"))
+        self.assertEqual((run.state, self.tools.head(self.tools.work)), ("working", "theirs1"))
         self.assertIn("That was me", (self.engine.store.files(run) / "answers.md").read_text())
         self.assertEqual(self.later(run).status, "done")
 
     def test_pass_moves_on_from_the_stopped_ci_step(self):
         run = self.engine.accept(self.stopped())
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertIn(("pass", "ci"), acted(self.engine))
 
     def test_the_lead_agent_cant_answer_it(self):
@@ -334,11 +334,11 @@ class FixingCi(OnAPr):
         self.update()
         with mock.patch.object(self.tools, "follow_pr", side_effect=ToolError("local changes to a.py")):
             run = self.later(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("local changes to a.py", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("local changes to a.py", run.detail)
 
     def test_a_pr_workshop_delivered_is_fixed_in_its_checkout_which_stays(self):
-        delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=str(self.root / "delivered"), branch="workshop/7", pr=self.URL, status="done")
+        delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=str(self.root / "delivered"), branch="workshop/7", pr=self.URL, state="done")
         (self.root / "delivered").mkdir()
         self.engine.store.save(delivery)
         run = self.agent_says(self.start(), "FIXED")
@@ -360,8 +360,8 @@ class FixingCi(OnAPr):
     def test_your_own_checkout_is_never_taken_over(self):
         self.tools.pr_worktree = lambda repo, number, base: (self.root, "my-branch")
         run = self.start()
-        self.assertEqual(run.status, "parked")
-        self.assertIn(f"my-branch is checked out in {self.root}", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn(f"my-branch is checked out in {self.root}", run.detail)
 
     def test_one_failure_is_enough_and_skipped_checks_pass(self):
         self.assertEqual([ci_state(c) for c in ([], [{"state": "SUCCESS"}, {"state": "NEUTRAL"}, {"state": "SKIPPED"}], [{"state": "PENDING"}, {"state": "SUCCESS"}], [{"state": "IN_PROGRESS"}, {"state": "ERROR"}])], ["none", "passed", "pending", "failed"])
@@ -400,8 +400,8 @@ class ThreePushes(OnAPr):
 
     def test_after_the_third_it_stops_listing_each_try_and_starts_no_agent(self):
         run = self.stuck()
-        self.assertEqual((run.status, self.tools.pushes, len(self.tools.prompts)), ("parked", 3, 3))
-        self.assertTrue(run.reason.startswith("watch: three pushes haven't settled CI. See "))
+        self.assertEqual((run.state, self.tools.pushes, len(self.tools.prompts)), ("held", 3, 3))
+        self.assertTrue(run.detail.startswith("watch: three pushes haven't settled CI. See "))
         report = (self.engine.store.files(run) / "ci.md").read_text()
         for number, said in enumerate(("Fixed the typo", "Pinned the version", "Raised the timeout"), 1):
             self.assertIn(f"- Try {number}, commit one. Stayed red: test.\n  - {said}", report)
@@ -422,18 +422,18 @@ class ThreePushes(OnAPr):
         self.stuck()
         self.tools.pr = {"isDraft": False}
         run = self.agent_says(self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, restart=True, pr=self.URL, fixing=True), "FIXED")
-        self.assertEqual((run.status, self.tools.pushes), ("waiting", 3))
+        self.assertEqual((run.state, self.tools.pushes), ("held", 3))
         run = self.engine.approve(run)
-        self.assertEqual((run.status, self.tools.pushes), ("parked", 3))
-        self.assertIn("won't push a fourth", run.reason)
+        self.assertEqual((run.state, self.tools.pushes), ("held", 3))
+        self.assertIn("won't push a fourth", run.detail)
         self.assertEqual(self.engine.store.load("r", "ci-7").status, "parked")
 
     def test_a_retry_that_isnt_yours_keeps_the_count(self):
         run = self.stuck()
         self.tools.behind = 0  # it's all pushed, so the retry only looks at CI again
         run = self.later(self.engine.retry(run, "Try again", person=False))
-        self.assertEqual((run.status, self.pushes(), self.tools.pushes, len(self.tools.prompts)), ("parked", 3, 3, 3))
-        self.assertIn("watch: three pushes", run.reason)
+        self.assertEqual((run.state, self.pushes(), self.tools.pushes, len(self.tools.prompts)), ("held", 3, 3, 3))
+        self.assertIn("watch: three pushes", run.detail)
 
     def test_your_retry_gives_the_issue_its_pushes_back(self):
         run = self.stuck()
@@ -456,14 +456,14 @@ class ThreePushes(OnAPr):
     def test_an_unwatched_pr_stops_at_its_round_limit_as_before(self):
         self.engine.store.write(WATCH, {})
         run = self.stuck()
-        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
+        self.assertIn("ci still says FAILED after 2 rounds", run.detail)
         self.assertEqual(self.engine.store.read(WATCH), {})
 
     def test_a_pr_that_isnt_open_is_never_pushed_to(self):
         self.tools.pr = {"state": "MERGED"}
         run = self.agent_says(self.start(), "FIXED")
-        self.assertEqual((run.status, self.tools.pushes), ("parked", 0))
-        self.assertIn("The PR is merged, so workshop won't push to it", run.reason)
+        self.assertEqual((run.state, self.tools.pushes), ("held", 0))
+        self.assertIn("The PR is merged, so workshop won't push to it", run.detail)
 
 class StopOnMerge(OnAPr):
     """A delivery's PR ends while a fix is at work in its checkout."""
@@ -473,7 +473,7 @@ class StopOnMerge(OnAPr):
     def setUp(self):
         super().setUp()
         (self.root / "delivered").mkdir()
-        self.delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=str(self.root / "delivered"), branch="workshop/7", pane="p1", pr=self.URL, status="done")
+        self.delivery = Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=str(self.root / "delivered"), branch="workshop/7", pane="p1", pr=self.URL, state="done")
         self.engine.store.save(self.delivery)
 
     def ends(self, state):
@@ -488,7 +488,7 @@ class StopOnMerge(OnAPr):
                 run = self.start()
                 self.tools.removed.clear()
                 fix, delivery = self.ends(state)
-                self.assertEqual((fix.status, fix.landed, fix.worktree, delivery.landed), ("done", state.lower(), "", state.lower()))
+                self.assertEqual((fix.state, fix.landed, fix.worktree, delivery.landed), ("done", state.lower(), "", state.lower()))
                 self.assertEqual((self.tools.closed, self.tools.removed), (["p2"], [self.root / "delivered"]))
                 self.assertEqual(self.engine.advance(fix).landed, state.lower())
                 self.assertEqual(self.tools.pushes, 0)
@@ -520,13 +520,13 @@ class GoneCheckout(OnAPr):
 
     def deliver(self):
         self.gone = str(self.root / "delivered")
-        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=self.gone, branch="workshop/7", pr=self.URL, status="done"))
+        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.root), base="main", pipeline=to_draft(), worktree=self.gone, branch="workshop/7", pr=self.URL, state="done"))
 
     def start(self, key, pipeline, restart=False):
         return self.engine.start("r", key, self.root, "main", load(pipeline), self.source, pr=self.URL, fixing=True, resolving=key.startswith("conflict"), restart=restart)
 
     def recovered(self, run, pipeline):
-        self.assertEqual((run.status, run.phase, run.current["id"], run.worktree, run.branch), ("running", "prompted", pipeline, str(self.tools.work), "their-branch"), run.reason)
+        self.assertEqual((run.state, run.phase, run.current["id"], run.worktree, run.branch), ("working", "prompted", pipeline, str(self.tools.work), "their-branch"), run.detail)
         self.assertTrue(Path(run.worktree).is_dir())
 
     def went(self):
@@ -556,7 +556,7 @@ class GoneCheckout(OnAPr):
             with self.subTest(pipeline):
                 self.setUp()
                 self.deliver()
-                self.engine.store.save(Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=load(pipeline), worktree=self.gone, branch="workshop/7", pr=self.URL, fixing=True, status="done"))
+                self.engine.store.save(Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=load(pipeline), worktree=self.gone, branch="workshop/7", pr=self.URL, fixing=True, state="done"))
                 self.recovered(self.start(key, pipeline, restart=True), pipeline)
                 self.assertEqual(self.went(), [self.gone])
 
@@ -565,7 +565,7 @@ class GoneCheckout(OnAPr):
             with self.subTest(pipeline):
                 self.setUp()
                 self.deliver()
-                parked = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=load(pipeline), worktree=self.gone, branch="workshop/7", pr=self.URL, fixing=True, status="parked")
+                parked = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=load(pipeline), worktree=self.gone, branch="workshop/7", pr=self.URL, fixing=True, state="held", reason="other")
                 self.engine.store.save(parked)
                 self.recovered(self.engine.retry(parked), pipeline)
                 self.assertEqual(self.went(), [self.gone])
@@ -577,11 +577,11 @@ class GoneCheckout(OnAPr):
         delivery.worktree = str(self.tools.work)  # `wt switch pr:<N>` gives a review the delivery's checkout
         self.engine.store.save(delivery)
         run = self.engine.start("r", "pr-7", self.root, "main", load("review"), self.source, pr=self.URL)
-        self.assertEqual((run.reviewing, run.worktree), (True, str(self.tools.work)), run.reason)
+        self.assertEqual((run.reviewing, run.worktree), (True, str(self.tools.work)), run.detail)
         self.tools.work.rmdir()
         self.tools.statuses[run.agent] = "gone"
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.phase, run.worktree), ("running", "prompted", str(self.tools.work)), run.reason)
+        self.assertEqual((run.state, run.phase, run.worktree), ("working", "prompted", str(self.tools.work)), run.detail)
         self.assertTrue(self.tools.work.is_dir())
         self.assertEqual(self.went(), [str(self.tools.work)])
 
@@ -628,7 +628,7 @@ class FixingConflicts(OnAPr):
         self.update()
         run = self.later(run, CI_NONE + 1)  # the look that finds the update
         run = self.later(run)  # no checks yet on a commit only just seen
-        self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "ci"))
         self.assertEqual(self.later(run, CI_NONE).status, "done")
 
     def test_a_skip_the_base_brings_in_doesnt_block_and_one_the_resolution_adds_does(self):
@@ -657,13 +657,13 @@ class FixingConflicts(OnAPr):
         run = self.start()
         self.tools.edited_checks = {"origin/their-branch": ["pytest.ini", "tox.ini"], run.base_tip: ["tox.ini"]}
         run = self.agent_says(run, "FIXED")
-        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
-        self.assertIn("The conflict fix changes check config: tox.ini. Check it", run.reason)
+        self.assertEqual((run.state, self.tools.pushes), ("held", 0))
+        self.assertIn("The conflict fix changes check config: tox.ini. Check it", run.detail)
 
     def test_a_conflict_sent_to_you_pushes_nothing_and_shows_both_sides(self):
         run = self.agent_says(self.start(), "NEEDS_YOU", self.SIDES)
-        self.assertEqual((run.status, self.tools.pushes, self.tools.commits), ("parked", 0, []))
-        self.assertIn("A conflict needs your call", run.reason)
+        self.assertEqual((run.state, self.tools.pushes, self.tools.commits), ("held", 0, []))
+        self.assertIn("A conflict needs your call", run.detail)
         self.assertIn("main has `retry(3)`, this branch `retry(5)`", (self.engine.store.files(run) / "fix-conflict.md").read_text())
         self.assertEqual(lead.stopped(run), "")
 
@@ -684,8 +684,8 @@ class FixingConflicts(OnAPr):
     def test_a_merge_left_unfinished_commits_and_pushes_nothing(self):
         self.tools.in_merge = True
         run = self.agent_says(self.start(), "FIXED")
-        self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
-        self.assertIn("A merge is still in progress", run.reason)
+        self.assertEqual((run.state, self.tools.commits, self.tools.pushes), ("held", [], 0))
+        self.assertIn("A merge is still in progress", run.detail)
 
     def test_a_fix_without_the_base_merged_in_is_never_pushed_or_ended_green(self):
         for verdict in ("FIXED", "NEEDS_YOU"):
@@ -695,8 +695,8 @@ class FixingConflicts(OnAPr):
                 run = self.agent_says(self.start(), verdict)
                 if verdict == "NEEDS_YOU":
                     run = self.engine.accept(run)
-                self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
-                self.assertIn("origin/main isn't merged into this branch", run.reason)
+                self.assertEqual((run.state, self.tools.commits, self.tools.pushes), ("held", [], 0))
+                self.assertIn("origin/main isn't merged into this branch", run.detail)
                 self.assertEqual(lead.stopped(run), "")
         self.tools.ancestor = True  # merged by hand
         self.assertEqual(self.engine.retry(run).current["id"], "ci")
@@ -713,8 +713,8 @@ class FixingConflicts(OnAPr):
     def test_an_open_prs_resolved_conflict_waits_for_your_go(self):
         self.tools.pr = {"isDraft": False}
         run = self.agent_says(self.start(), "FIXED")
-        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
-        self.assertIn("The conflict fix is ready", run.reason)
+        self.assertEqual((run.state, self.tools.pushes), ("held", 0))
+        self.assertIn("The conflict fix is ready", run.detail)
 
     def fixed_alone(self, acts, config=False):
         """A resolved conflict on an open PR, with `[lead] act` set to acts. With config, the fix changes `tox.ini`."""
@@ -727,7 +727,7 @@ class FixingConflicts(OnAPr):
 
     def test_with_fix_in_act_an_open_prs_resolved_conflict_pushes_without_your_go(self):
         run = self.fixed_alone({"fix"})
-        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "pushed", 1))
+        self.assertEqual((run.state, run.phase, self.tools.pushes), ("working", "pushed", 1))
         self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("fix", self.URL)])
 
     def test_with_fix_in_act_these_conflict_fixes_still_wait_for_your_go(self):
@@ -738,16 +738,16 @@ class FixingConflicts(OnAPr):
                     self.engine.start("r", "DE-8", self.root, "main", load("fix-ci"), self.source, pr=self.URL, below="DE-6")
                 self.tools.stacked = {"stacked on GitHub": True, "stack unread": ToolError("gh: HTTP 502")}.get(why, False)
                 run = self.fixed_alone(acts, config=why == "config")
-                self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+                self.assertEqual((run.state, self.tools.pushes), ("held", 0))
                 self.assertNotIn("lead_acted", [e["type"] for e in self.engine.store.history()])
 
     def test_with_fix_in_act_a_stack_read_that_goes_offline_pushes_nothing_until_the_next_tick(self):
         self.tools.stacked = Offline("gh: offline")
         run = self.fixed_alone({"fix"})
-        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "", 0))
+        self.assertEqual((run.state, run.phase, self.tools.pushes), ("working", "", 0))
         self.tools.stacked = False
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "pushed", 1))
+        self.assertEqual((run.state, run.phase, self.tools.pushes), ("working", "pushed", 1))
 
     def answered(self, run, text):
         """`workshop answer`, run through the CLI's main against this engine."""
@@ -762,18 +762,18 @@ class FixingConflicts(OnAPr):
         return self.agent_says(self.start(), "FIXED")
 
     def test_your_go_at_a_ci_stop_is_kept_whether_or_not_the_push_parks(self):
-        for state, status in (("OPEN", "running"), ("CLOSED", "parked")):
+        for state, status in (("OPEN", "working"), ("CLOSED", "held")):
             with self.subTest(state=state):
                 self.setUp()
                 run = self.waiting_for_your_go()
                 self.tools.pr = {"isDraft": False, "state": state}
-                self.assertEqual(self.engine.approve(run).status, status)
+                self.assertEqual(self.engine.approve(run).state, status)
                 self.assertEqual([(e["act"], e["answer"]) for e in answers.entries(self.engine.store)], [("approve", "approve")])
 
     def test_answering_push_it_pushes_the_conflict_fix_once(self):
         run = self.answered(self.waiting_for_your_go(), " push IT ")
         self.assertEqual(self.tools.pushes, 1)
-        self.assertNotEqual(run.status, "waiting")
+        self.assertNotEqual(run.state, "held")
         self.assertEqual(acted(self.engine), [("approve", "ci")])
 
     def test_any_other_answer_at_that_stop_sends_the_fix_back_and_pushes_nothing(self):
@@ -804,8 +804,8 @@ class FixingConflicts(OnAPr):
         self.assertIn("conflicts with its base branch", self.tools.prompts[-1][1])
         for _ in range(2):
             run = self.later(self.agent_says(run, "FIXED"))
-        self.assertEqual(run.status, "parked")
-        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("ci still says FAILED after 2 rounds", run.detail)
 
 class MovedBeforeThePush(OnAPr):
     """The PR's head moves while a conflict fix hasn't pushed yet."""
@@ -846,7 +846,7 @@ class MovedBeforeThePush(OnAPr):
                 run = self.start()
                 self.update()
                 run = self.agent_says(run, "FIXED")
-                self.assertEqual((run.status, run.current["id"], run.phase, *self.sent()), ("running", "ci", "pushed", ["merged1"], 1, []))
+                self.assertEqual((run.state, run.current["id"], run.phase, *self.sent()), ("working", "ci", "pushed", ["merged1"], 1, []))
                 self.tools.ci = self.GREEN
                 self.assertEqual(self.later(run).label, "green")
 
@@ -856,7 +856,7 @@ class MovedBeforeThePush(OnAPr):
         run = self.agent_says(self.start(), "FIXED")
         self.update()
         run = self.engine.approve(run)
-        self.assertEqual((run.status, run.phase, *self.sent()), ("running", "pushed", ["merged1"], 1, []))
+        self.assertEqual((run.state, run.phase, *self.sent()), ("working", "pushed", ["merged1"], 1, []))
 
     def test_several_updates_in_a_row_are_all_followed(self):
         self.on("their-branch")
@@ -872,8 +872,8 @@ class MovedBeforeThePush(OnAPr):
         self.update()
         self.tools.merge_fails = True
         run = self.agent_says(run, "FIXED")
-        self.assertEqual((run.status, *self.sent()), ("parked", [], 0, []))
-        self.assertIn("Merge conflict in a.py", run.reason)
+        self.assertEqual((run.state, *self.sent()), ("held", [], 0, []))
+        self.assertIn("Merge conflict in a.py", run.detail)
         self.assertEqual(lead.stopped(run), "")
         with self.assertRaises(KeyError):
             self.engine.accept(run)
@@ -889,8 +889,8 @@ class MovedBeforeThePush(OnAPr):
                     else:
                         self.moved("theirs1")
                     run = self.agent_says(run, "FIXED")
-                    self.assertEqual((run.status, *self.sent()), ("parked", [], 0, []))
-                    self.assertIn("someone else has pushed", run.reason)
+                    self.assertEqual((run.state, *self.sent()), ("held", [], 0, []))
+                    self.assertIn("someone else has pushed", run.detail)
 
     def test_only_you_can_clear_that_stop(self):
         run = self.foreign()
@@ -904,32 +904,32 @@ class MovedBeforeThePush(OnAPr):
             with self.subTest(branch):
                 run = self.foreign(branch)
                 run = self.engine.answer(run, "That was me")
-                self.assertEqual((run.status, run.phase, *self.sent()), ("running", "pushed", ["theirs1"], 1, []))
+                self.assertEqual((run.state, run.phase, *self.sent()), ("working", "pushed", ["theirs1"], 1, []))
                 self.assertIn("That was me", (self.engine.store.files(run) / "answers.md").read_text())
 
     def test_answer_where_you_pushed_the_fix_yourself_follows_the_head(self):
         run = self.foreign()
         self.tools.behind, self.tools.ci_head = 0, "theirs1"
         run = self.engine.answer(run, "I pushed both")
-        self.assertEqual((run.status, run.phase, self.tools.head(self.tools.work), self.tools.pushes), ("running", "pushed", "theirs1", 0))
+        self.assertEqual((run.state, run.phase, self.tools.head(self.tools.work), self.tools.pushes), ("working", "pushed", "theirs1", 0))
 
     def test_an_answer_that_cant_merge_stops_again_with_only_a_retry(self):
         run = self.foreign()
         self.tools.merge_fails = True
         run = self.engine.answer(run, "That was me")
-        self.assertEqual((run.status, self.tools.pushes), ("parked", 0))
+        self.assertEqual((run.state, self.tools.pushes), ("held", 0))
         self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["retry"])
 
     def test_pass_moves_on_without_pushing(self):
         run = self.foreign()
         run = self.engine.accept(run)
-        self.assertEqual((run.status, *self.sent()), ("done", [], 0, []))
+        self.assertEqual((run.state, *self.sent()), ("done", [], 0, []))
 
     def test_pass_stays_refused_at_another_stop_before_the_push(self):
         self.on("their-branch")
         self.tools.ancestor = False
         run = self.agent_says(self.start(), "FIXED")
-        self.assertIn("isn't merged into this branch", run.reason)
+        self.assertIn("isn't merged into this branch", run.detail)
         self.assertEqual([command for _, command, _ in self.engine.choices(run)[0]], ["retry"])
         with self.assertRaises(KeyError):
             self.engine.accept(run)
@@ -998,7 +998,7 @@ class TicketCi(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
+        self.assertEqual((run.state, run.current["id"], run.phase), ("working", "ci", "pushed"))
         return run
 
     def test_a_delivery_that_changes_check_config_still_pushes_its_draft(self):
@@ -1055,7 +1055,7 @@ class TicketCi(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
         (self.kept() / "pr.md").write_text("DE-1 Move the facts\n\nWhy.\n\n## How to revert\n\nRevert the squash commit.", encoding="utf-8")
         run = self.finish_agent(run, "ws-fd420d-de-1-pr-text-1", "pr-text", "VERDICT: READY\n")
-        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "ci", "pushed"))
+        self.assertEqual((run.state, run.current["id"], run.phase), ("working", "ci", "pushed"))
         return run
 
     def test_a_ci_rerun_with_no_change_skips_both_ai_review_and_pr_text(self):
@@ -1098,7 +1098,7 @@ class TicketCi(Case):
     def test_a_retry_runs_the_review_again(self):
         run = self.at_ci_on_one_tree()
         run.step, run.phase = run.index_of("ai-review"), ""
-        run.status, run.reason = "parked", "stopped"
+        run.state, run.detail = "held", "stopped"
         run = self.engine.retry(run)
         self.assertEqual((run.passed, run.current["id"], run.step_agent), ({}, "ai-review", "ws-fd420d-de-1-ai-review-2"))
 
@@ -1120,7 +1120,7 @@ class TicketCi(Case):
         run = self.at_ci()
         self.tools.ci = self.GREEN
         run = self.later(run)
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertEqual(self.tools.ci_started, [])
         self.assertIn("Draft PR ready", self.source.reports[-1])
 
@@ -1161,7 +1161,7 @@ class TicketCi(Case):
         run = self.at_ci()
         self.assertEqual(self.later(run).current["id"], "ci")
         run = self.later(run, CI_NONE)
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertIn("No checks ran on the draft", (self.kept() / "ci.md").read_text(encoding="utf-8"))
 
     def test_red_goes_back_to_the_builder_then_stops_naming_the_checks(self):
@@ -1174,8 +1174,8 @@ class TicketCi(Case):
             run = self.finish_agent(run, run.step_agent, "implement")
             run = self.finish_agent(run, f"ws-fd420d-de-1-ai-review-{attempt}", "ai-review", "VERDICT: PASS\n")
         run = self.later(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("ci still says FAILED after 2 rounds", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("ci still says FAILED after 2 rounds", run.detail)
         self.assertIn("- test: FAILURE https://ci.test/1", (self.kept() / "ci.md").read_text(encoding="utf-8"))
 
 class TicketCopilot(Case):
@@ -1199,7 +1199,7 @@ class TicketCopilot(Case):
         run = self.engine.advance(self.at_copilot())
         self.assertEqual(run.current["id"], "copilot")  # still waiting for Copilot
         run = self.reviewed(run)
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
 
     def test_threads_go_to_the_builder_then_each_is_answered_and_resolved(self):
         run = self.reviewed(self.at_copilot(), self.THREAD)
@@ -1209,7 +1209,7 @@ class TicketCopilot(Case):
         (self.kept() / "copilot-replies.json").write_text(json.dumps([{"thread": "T1", "reply": "Fixed: the loop keeps the last row."}]))
         run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertEqual(self.tools.answered_threads, {"T1": (11, "[ai] Fixed: the loop keeps the last row.")})
         self.assertEqual(self.tools.copilot_asked, 1)
 
@@ -1218,8 +1218,8 @@ class TicketCopilot(Case):
         (self.kept() / "copilot-replies.json").write_text("[]")
         run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "parked")
-        self.assertIn("`a.py:3`", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("`a.py:3`", run.detail)
         self.assertTrue((self.kept() / "copilot-replies-posted.json").exists())
 
     def test_a_repo_without_copilot_stops_at_once(self):
@@ -1228,8 +1228,8 @@ class TicketCopilot(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         run = self.finish_agent(run, run.step_agent, "implement")
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "parked")
-        self.assertIn("Copilot isn't on for this repo", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("Copilot isn't on for this repo", run.detail)
 
     def test_no_review_in_time_stops_the_run(self):
         run = self.at_copilot()
@@ -1239,8 +1239,8 @@ class TicketCopilot(Case):
         run = self.engine.advance(run)
         self.now += 21 * 60
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("Copilot hasn't reviewed the draft after 20 minutes", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("Copilot hasn't reviewed the draft after 20 minutes", run.detail)
 
 class RulePatterns(unittest.TestCase):
     def test_each_rule_takes_its_own_stop_and_no_other(self):
@@ -1295,13 +1295,13 @@ class RetryRules(Case):
         return len(self.tools.notes), len(self.source.reports), self.source.moves.count("blocked")
 
     def taken(self, run, rule, before):
-        self.assertEqual((run.status, run.reason, self.heard()), ("running", "", before))
+        self.assertEqual((run.state, run.detail, self.heard()), ("working", "", before))
         self.assertEqual([e["rule"] for e in self.ruled()], [rule.name])
 
     def parks(self, run, words):
-        self.assertEqual(run.status, "parked")
-        self.assertIn(words, run.reason)
-        self.assertEqual((self.tools.notes[-1], self.source.moves[-1], lead.stopped(run)), ("Workshop: DE-1 needs you", "blocked", run.reason))
+        self.assertEqual(run.state, "held")
+        self.assertIn(words, run.detail)
+        self.assertEqual((self.tools.notes[-1], self.source.moves[-1], lead.stopped(run)), ("Workshop: DE-1 needs you", "blocked", run.detail))
 
     def later(self, run, seconds):
         self.now += seconds
@@ -1320,7 +1320,7 @@ class RetryRules(Case):
     def test_a_busy_pane_is_tried_again(self):
         waited = self.waits(1)
         run = self.start()
-        self.assertEqual((run.status, run.phase, self.tools.started, waited), ("running", "prompted", ["ws-fd420d-de-1"], [5]))
+        self.assertEqual((run.state, run.phase, self.tools.started, waited), ("working", "prompted", ["ws-fd420d-de-1"], [5]))
         self.assertEqual((self.tools.notes, self.source.moves.count("blocked")), ([], 0))
         [retried] = self.ruled()
         self.assertEqual((retried["rule"], retried["step"], retried["until"]), (rules.BUSY, "tasks", self.now + 5))
@@ -1370,7 +1370,7 @@ class RetryRules(Case):
         run, before = self.start(), self.heard()
         self.tools.api_failed = (self.LOST, True)
         run = self.ends_turn(run)
-        self.assertEqual((run.status, run.reason, self.heard()), ("running", "", before))
+        self.assertEqual((run.state, run.detail, self.heard()), ("working", "", before))
         self.assertEqual([(e["rule"], e["until"]) for e in self.ruled()], [("API error", self.now + 60)])
         self.assertEqual(len(self.tools.prompts), 1)
         run = self.later(run, 60)
@@ -1391,7 +1391,7 @@ class RetryRules(Case):
         closed = len(self.tools.closed)
         self.tools.api_failed = (self.LOST, True)
         run = self.later(self.ends_turn(run), 60)
-        self.assertEqual((run.status, run.phase, run.step_agent, len(self.tools.closed)), ("running", "prompted", "ws-fd420d-de-1-ai-review-2", closed + 1))
+        self.assertEqual((run.state, run.phase, run.step_agent, len(self.tools.closed)), ("working", "prompted", "ws-fd420d-de-1-ai-review-2", closed + 1))
         self.assertEqual([e["rule"] for e in self.ruled()], ["API error"])
 
     def test_a_usage_limit_is_not_retried(self):
@@ -1407,7 +1407,7 @@ class RetryRules(Case):
 
     def test_a_missing_report_with_no_api_error_parks_as_before(self):
         run = self.ends_turn(self.start())
-        self.assertEqual((run.status, run.reason, self.ruled()), ("parked", "tasks finished without writing tasks.md.", []))
+        self.assertEqual((run.state, run.detail, self.ruled()), ("held", "tasks finished without writing tasks.md.", []))
 
     def test_a_talks_gone_agent_is_yours(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}, self.source)
@@ -1453,7 +1453,7 @@ class RetryRules(Case):
                 else:
                     run = self.gone(run) if how == "gone" else self.later(run, STEP_TIMEOUT + 1)
                 agent, again = self.tools.prompts[-1]
-                self.assertEqual((run.status, agent, len(self.ruled())), ("running", "ws-fd420d-de-1-implement-3", 1))
+                self.assertEqual((run.state, agent, len(self.ruled())), ("working", "ws-fd420d-de-1-implement-3", 1))
                 self.assertEqual(again.replace("implement-3.md`", "implement-2.md`"), first)  # only the prompt's own name moves on
                 for words in (str(self.kept() / "ai-review.md"), str(self.kept() / "implement-1.md")):
                     self.assertIn(words, again)
@@ -1538,7 +1538,7 @@ class RetryRules(Case):
         run = self.later(run, 61 * 60)
         self.taken(run, rules.CI, before)
         run = self.later(run, 29 * 60)
-        self.assertEqual((run.status, run.phase, (self.tools.pushes, len(self.tools.ci_started))), ("running", "pushed", done))
+        self.assertEqual((run.state, run.phase, (self.tools.pushes, len(self.tools.ci_started))), ("working", "pushed", done))
         self.parks(self.later(run, 2 * 60), "CI hasn't finished after 91 minutes")
 
     def test_a_check_that_passes_in_the_longer_watch_goes_on(self):
@@ -1565,7 +1565,7 @@ class RetryRules(Case):
                 run = self.at(step)
                 setattr(self.tools, call, mock.Mock(side_effect=ToolError("gh pr failed: HTTP 503")))
                 run = self.later(run, CI_SETTLE + 1)
-                self.assertEqual((run.status, run.phase, run.wake_at, self.tools.copilot_asked), ("running", phase, self.now + 300, int(step == "copilot")))
+                self.assertEqual((run.state, run.phase, run.wake_at, self.tools.copilot_asked), ("working", phase, self.now + 300, int(step == "copilot")))
 
     def test_a_github_error_where_a_second_go_could_repeat_or_drop_something_parks(self):
         down = ToolError("gh api failed: HTTP 502")
@@ -1595,7 +1595,7 @@ class RetryRules(Case):
         self.assertEqual((run.phase, self.tools.started, [n[:2] for n in self.tools.nudges]), ("prompted", ["ws-fd420d-de-1"], [("ws-fd420d-de-1", run.pane)]))
         run = self.later(run, self.QUIET)
         self.parks(run, "Agent ws-fd420d-de-1 showed nothing new for 20 minutes")
-        self.assertIn("Its pane: ✻ Thinking… (32m 10s)", run.reason)
+        self.assertIn("Its pane: ✻ Thinking… (32m 10s)", run.detail)
         self.assertEqual(len(self.tools.nudges), 1)
 
     def test_a_quiet_pane_that_still_moves_is_left_alone(self):
@@ -1603,29 +1603,29 @@ class RetryRules(Case):
         for second in range(2, 5):
             self.tools.panes[run.pane] = f"({second}s)"
             run = self.later(run, 10 * 60)
-        self.assertEqual((run.status, self.tools.nudges, self.ruled()), ("running", [], []))
+        self.assertEqual((run.state, self.tools.nudges, self.ruled()), ("working", [], []))
 
     def test_a_new_commit_counts_as_moving(self):
         run = self.frozen(self.start())
         self.tools.heads = ["two"]
         run = self.later(run, self.QUIET)
-        self.assertEqual((run.status, self.tools.nudges), ("running", []))
+        self.assertEqual((run.state, self.tools.nudges), ("working", []))
 
     def test_a_pane_that_cant_be_read_is_no_evidence(self):
         run = self.later(self.later(self.start(), self.QUIET), self.QUIET)
-        self.assertEqual((run.status, self.tools.nudges), ("running", []))
+        self.assertEqual((run.state, self.tools.nudges), ("working", []))
 
     def test_an_agent_waiting_on_its_own_background_work_isnt_quiet(self):
         run = self.frozen(self.start())
         self.tools.statuses["ws-fd420d-de-1"], self.tools.pending = "idle", {"task"}
         run = self.later(run, self.QUIET)
-        self.assertEqual((run.status, self.tools.nudges), ("running", []))
+        self.assertEqual((run.state, self.tools.nudges), ("working", []))
 
     def test_a_talk_that_freezes_is_told_to_carry_on(self):
         talk = {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}
         run = self.frozen(self.engine.start("repo", "DE-1", self.root, "main", talk, self.source))
         run = self.later(run, self.QUIET)
-        self.assertEqual((run.status, [n[0] for n in self.tools.nudges]), ("running", ["ws-fd420d-de-1"]))
+        self.assertEqual((run.state, [n[0] for n in self.tools.nudges]), ("working", ["ws-fd420d-de-1"]))
         self.assertNotIn("report", self.tools.nudges[0][2])  # in a talk, the report ends it, which needs your yes
 
     def test_quiet_minutes_comes_from_the_config(self):
@@ -1640,7 +1640,7 @@ class RetryRules(Case):
         self.tools.statuses["ws-fd420d-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
         self.assertEqual(self.later(run, 0).status, "running")
         run = self.later(run, self.PROMPT)
-        self.assertEqual((run.status, run.reason), ("parked", "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Allow edit? | 1. Yes 2. No. It had said blocked for 10 minutes."))
+        self.assertEqual((run.state, run.detail), ("held", "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Allow edit? | 1. Yes 2. No. It had said blocked for 10 minutes."))
 
     def test_a_blocked_pane_that_still_moves_isnt_at_a_prompt(self):
         run = self.start()
@@ -1648,7 +1648,7 @@ class RetryRules(Case):
         for second in range(4):
             self.tools.panes[run.pane] = f"({second}s)"
             run = self.later(run, 5 * 60)
-        self.assertEqual(run.status, "running")
+        self.assertEqual(run.state, "working")
 
     def test_prompt_minutes_comes_from_the_config(self):
         self.engine.prompt_minutes = 2
@@ -1675,8 +1675,8 @@ class RetryRules(Case):
         run = self.later(run, 60)
         run = self.later(run, 2 * STEP_TIMEOUT)
         self.parks(run, "tasks passed its deadline of 90 minutes, twice its time limit.")
-        self.assertIn("It had said unknown for 90 minutes. Its pane: line one | ⎿  Running tests…", run.reason)
-        self.assertIsNone(rules.match(run.reason))
+        self.assertIn("It had said unknown for 90 minutes. Its pane: line one | ⎿  Running tests…", run.detail)
+        self.assertIsNone(rules.match(run.detail))
 
     def test_the_deadline_outlasts_a_rule_restart_but_not_your_retry(self):
         run = self.to_verify()
@@ -1710,16 +1710,16 @@ class BlockedAtTrust(RetryRules):
 
     def test_the_trust_prompt_parks_in_words_naming_it_and_the_checkout(self):
         run = self.blocked()
-        self.assertEqual((run.status, self.source.moves[-1]), ("parked", "blocked"))
-        self.assertIn("trust prompt", run.reason)
-        self.assertIn(run.repo_path, run.reason)
-        self.assertNotIn("agent_not_ready", run.reason)
-        self.assertNotIn('{"error"', run.reason)
+        self.assertEqual((run.state, self.source.moves[-1]), ("held", "blocked"))
+        self.assertIn("trust prompt", run.detail)
+        self.assertIn(run.repo_path, run.detail)
+        self.assertNotIn("agent_not_ready", run.detail)
+        self.assertNotIn('{"error"', run.detail)
 
     def test_another_screen_is_not_called_the_trust_prompt(self):
         run = self.blocked("Select a model | 1. Sonnet")
         self.parks(run, "agent_not_ready")
-        self.assertNotIn("trust prompt", run.reason)
+        self.assertNotIn("trust prompt", run.detail)
 
     def test_the_lead_agent_leaves_it_to_the_person(self):
         run = self.blocked()
@@ -1733,7 +1733,7 @@ class BlockedAtTrust(RetryRules):
         start = self.tools.start_agent
         self.tools.start_agent = lambda *a, **k: (starts.append(list(self.tools.closed)), start(*a, **k))[1]
         run = self.engine.retry(run)
-        self.assertEqual((starts, run.status, run.step, self.tools.closed), ([["p1"]], "running", 0, ["p1"]))
+        self.assertEqual((starts, run.state, run.step, self.tools.closed), ([["p1"]], "working", 0, ["p1"]))
         self.assertEqual((self.tools.started, run.phase, run.pane), ([run.agent], "prompted", "p2"))
 
     def test_a_retry_replaces_a_pane_herdr_reports_at_work_while_blocked_at_the_trust_prompt(self):
@@ -1741,7 +1741,7 @@ class BlockedAtTrust(RetryRules):
         self.fixed()
         self.tools.at_work.add(run.pane)
         run = self.engine.retry(run)
-        self.assertEqual((run.status, run.pane, self.tools.closed), ("running", "p2", ["p1"]))
+        self.assertEqual((run.state, run.pane, self.tools.closed), ("working", "p2", ["p1"]))
 
     def test_a_retry_with_a_note_and_a_resume_close_it_too(self):
         for how in (lambda run: self.engine.retry(run, "go"), lambda run: self.engine.resume(run, person=True)):
@@ -1750,7 +1750,7 @@ class BlockedAtTrust(RetryRules):
                 run = self.blocked()
                 self.fixed()
                 run = how(run)
-                self.assertEqual((self.tools.closed, run.status, run.pane), (["p1"], "running", "p2"))
+                self.assertEqual((self.tools.closed, run.state, run.pane), (["p1"], "working", "p2"))
 
     def test_an_agent_answered_in_its_pane_is_used_as_it_is(self):
         run = self.blocked()
@@ -1763,12 +1763,12 @@ class BlockedAtTrust(RetryRules):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
         run = self.later(self.later(run, 0), 10 * 60 + 1)  # the first call starts the prompt timer
-        self.assertEqual(run.status, "parked")
-        self.assertTrue(run.reason.startswith("Agent ws-fd420d-de-1 is waiting for an answer in its pane"))
+        self.assertEqual(run.state, "held")
+        self.assertTrue(run.detail.startswith("Agent ws-fd420d-de-1 is waiting for an answer in its pane"))
         self.tools.closed.clear()
         started = len(self.tools.started)
         run = self.engine.retry(run)
-        self.assertEqual((self.tools.closed, run.pane, len(self.tools.started), run.status), ([], "p1", started, "running"))
+        self.assertEqual((self.tools.closed, run.pane, len(self.tools.started), run.state), ([], "p1", started, "working"))
 
 
 class FlakyChecks(Case):
@@ -1827,7 +1827,7 @@ class Stacked(Case):
     """A ticket blocked by another starts on top of that one's open PR, and follows it until it merges."""
 
     def below(self, **changes):
-        run = Run(repo="repo", key="DE-0", repo_path=str(self.root), base="main", pipeline=to_draft(), branch="workshop/de-0", pr="https://example.test/pr/0", status="done")
+        run = Run(repo="repo", key="DE-0", repo_path=str(self.root), base="main", pipeline=to_draft(), branch="workshop/de-0", pr="https://example.test/pr/0", state="done")
         for name, value in changes.items():
             setattr(run, name, value)
         self.engine.save(run)
@@ -1839,7 +1839,7 @@ class Stacked(Case):
 
     def stacked(self, **changes):
         run = self.start()
-        run.phase, run.status = "", "done"
+        run.phase, run.state = "", "done"
         for name, value in changes.items():
             setattr(run, name, value)
         self.engine.save(run)
@@ -1934,22 +1934,22 @@ class Stacked(Case):
         self.assertEqual((run.base, run.below, run.below_head), ("main", "", ""))
 
     def test_a_run_stopped_for_its_budget_is_left_alone(self):
-        run = self.stacked(status="waiting", over_budget=True)
+        run = self.stacked(state="held", reason="gate", over_budget=True)
         self.tools.tips = {"workshop/de-0": "new"}
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
-        self.assertEqual((run.status, run.over_budget, hasattr(self.tools, "moved")), ("waiting", True, False))
+        self.assertEqual((run.state, run.over_budget, hasattr(self.tools, "moved")), ("held", True, False))
         self.assertNotIn("restack", [s["id"] for s in run.pipeline["steps"]])
 
     def test_it_never_moves_while_an_agent_works_in_the_checkout(self):
-        run = self.stacked(status="running", phase="prompted")
+        run = self.stacked(state="working", phase="prompted")
         self.tools.tips = {"workshop/de-0": "new"}
         self.engine.restack(run)
         self.assertFalse(hasattr(self.tools, "moved"))
 
     def test_it_never_moves_while_a_fix_is_live_on_its_pr(self):
         run = self.stacked(pr="https://example.test/pr/1")
-        fix = Run(repo="repo", key="ci-1", repo_path=str(self.root), base="workshop/de-0", pipeline=to_draft(), pr=run.pr, status="waiting", fixing=True)
+        fix = Run(repo="repo", key="ci-1", repo_path=str(self.root), base="workshop/de-0", pipeline=to_draft(), pr=run.pr, state="held", reason="gate", fixing=True)
         self.engine.save(fix)
         self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
         self.engine.restack(run)
@@ -1961,7 +1961,7 @@ class Stacked(Case):
 
     def test_before_its_pr_opens_other_runs_without_one_dont_hold_it(self):
         run = self.stacked()
-        self.engine.save(Run(repo="repo", key="DE-9", repo_path=str(self.root), base="main", pipeline=to_draft(), status="running"))
+        self.engine.save(Run(repo="repo", key="DE-9", repo_path=str(self.root), base="main", pipeline=to_draft(), state="working"))
         self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
         self.engine.restack(run)
         self.assertEqual(self.tools.moved, [("workshop/de-0", "abc123")])
@@ -2073,7 +2073,7 @@ class Stacked(Case):
 
     def test_the_snapshot_covers_the_prs_stacked_above_the_one_pushed(self):
         for key, below, number in (("DE-2", "DE-1", 2), ("DE-3", "DE-2", 3)):
-            self.engine.save(Run(repo="repo", key=key, repo_path=str(self.root), base="main", pipeline=to_draft(), pr=f"https://example.test/pr/{number}", status="done", below=below))
+            self.engine.save(Run(repo="repo", key=key, repo_path=str(self.root), base="main", pipeline=to_draft(), pr=f"https://example.test/pr/{number}", state="done", below=below))
         urls = [f"https://example.test/pr/{n}" for n in (0, 1, 2, 3)]
         self.restacked_with_approvals({url: ["ana"] for url in urls})
         self.assertEqual(sorted(self.engine.store.read(APPROVALS)), urls[1:])
@@ -2098,12 +2098,12 @@ class Stacked(Case):
         self.tools.tips = {"workshop/de-0": "new"}
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "restack"))
+        self.assertEqual((run.state, run.current["id"]), ("working", "restack"))
         self.assertIn("git rebase --onto origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
         run = self.engine.advance(run)
         reports, kept = len(self.source.reports), len(self.tools.kept)
         run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertEqual(len(self.tools.kept), kept + 1)  # self-review's agent resumes on its own settings, not the restack's
         lead = run.pipeline["steps"][0]
         self.assertEqual(self.tools.kept[-1][1:], (lead.get("model", ""), lead.get("advisor", ""), lead.get("effort", "medium"), "1h"))
@@ -2129,9 +2129,9 @@ class Stacked(Case):
         (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
         run = self.engine.rework(run)
         verdicts = {"ai-review": "VERDICT: PASS\n"}
-        while run.status == "running" and run.current and run.current["kind"] == "agent":
+        while run.state == "working" and run.current and run.current["kind"] == "agent":
             run = self.finish_agent(run, run.step_agent or run.agent, run.current["id"], verdicts.get(run.current["id"], "done"))
-        self.assertEqual((run.status, run.reason, run.current and run.current["id"]), ("done", "", None))
+        self.assertEqual((run.state, run.detail, run.current and run.current["id"]), ("done", "", None))
         self.assertEqual(self.tools.prompts[-1][0], "ws-fd420d-de-1")
         self.assertIn("Rework round 1 has landed: implement done", self.tools.prompts[-1][1])
         self.assertFalse(self.engine.store.load("repo", "DE-1").reworked)
@@ -2144,7 +2144,7 @@ class Stacked(Case):
         (self.kept() / "rework.md").write_text("Rename x to y.", encoding="utf-8")
         run = self.engine.rework(run)
         verdicts = {"ai-review": "VERDICT: PASS\n"}
-        while run.status == "running" and run.current and run.current["kind"] == "agent":
+        while run.state == "working" and run.current and run.current["kind"] == "agent":
             run = self.finish_agent(run, run.step_agent or run.agent, run.current["id"], verdicts.get(run.current["id"], "done"))
         self.assertIn("Draft PR ready", self.source.reports[-1])
         self.assertGreater(len(self.source.reports), reports)
@@ -2173,9 +2173,9 @@ class Stacked(Case):
         run = self.engine.advance(self.engine.restack(run))
         run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
         self.assertEqual(sorted(p.name for p in self.kept().glob("onto*.md")), ["onto-1.md"])
-        run.status, run.step = "running", len(run.pipeline["steps"]) - 1
+        run.state, run.step = "working", len(run.pipeline["steps"]) - 1
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         self.assertNotIn("ws-fd420d-de-1-restack-2", str(self.tools.__dict__))
 
     def test_repeated_conflicts_wait_on_you(self):
@@ -2184,15 +2184,15 @@ class Stacked(Case):
         self.tools.tips = {"workshop/de-0": "new"}
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("conflict again", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("conflict again", run.detail)
 
     def test_a_closed_pr_below_stops_it(self):
         run = self.stacked()
         self.below(landed="closed")
         run = self.engine.restack(run)
-        self.assertEqual(run.status, "parked")
-        self.assertIn("nothing to sit on", run.reason)
+        self.assertEqual(run.state, "held")
+        self.assertIn("nothing to sit on", run.detail)
 
 if __name__ == "__main__":
     unittest.main()

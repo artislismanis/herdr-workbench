@@ -11,7 +11,7 @@ from .backlog import poll
 from .boardview import DONE_HOURS, Standing
 from .chat import CHAT
 from .checkouts import sync_checkouts
-from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
+from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Held
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of
 from .merging import finish_merges, forget_updates
@@ -46,7 +46,7 @@ def start_sweeps(engine: Engine, cfg: dict[str, Any]) -> None:
             print(f"{name}: starting the {sweep} sweep")
             try:
                 begin_sweep(engine, cfg, name, sweep)
-            except (Park, PipelineError, *STOPS) as failed:
+            except (Held, PipelineError, *STOPS) as failed:
                 print(f"{name}: {sweep} sweep didn't start: {failed}")
 
 def check_chat(engine: Engine, cfg: dict[str, Any], root: Path | None = None) -> None:
@@ -91,7 +91,7 @@ def advance_talks(engine: Engine) -> None:
     """Cheap enough for a refresh: one look at each talk's agent, so one you closed is noticed without the timer."""
     engine.tools.begin_tick()
     for run in engine.store.all():
-        if run.status == "running" and run.phase == "prompted" and run.current and run.current.get("interactive"):
+        if run.going and run.phase == "prompted" and run.current and run.current.get("interactive"):
             engine.advance(run)
     note_herdr(engine)
 
@@ -99,9 +99,9 @@ def advance_all(engine: Engine) -> None:
     engine.tools.begin_tick()
     for run in engine.store.all():
         run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
-        if run.status == "running":
+        if run.going:
             engine.live_tick(run)  # a live check's own step: the runs inside move, and the check can end here
-        if run.status == "running":
+        if run.going:
             engine.advance(run)
     note_herdr(engine)
 
@@ -114,7 +114,7 @@ def warm_tickets(engine: Engine) -> None:
             except STOPS:
                 pass
             continue
-        if run.status != "done" or not run.pr or run.landed or not engine.prod_due(run):
+        if run.state != "done" or not run.pr or run.landed or not engine.prod_due(run):
             continue
         try:
             pr = engine.tools.warm("pr_state", run.pr)
@@ -130,12 +130,12 @@ def check_tickets(engine: Engine) -> None:
         run = engine.store.load(found.repo, found.key)  # landing a delivery ends its fix runs, which an older copy would undo
         if run.reviewing and not run.claimed and not run.landed:
             run = engine.watch(run)
-        if run.independent and not run.landed and run.status in ("parked", "waiting") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
+        if run.independent and not run.landed and run.stopped and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
             engine.drop(run, "the delivery run it reviews has restarted", person=False)  # nothing is left to read its ticket from
             continue
         if run.blocked_at:
             engine.advance(engine.unblock(run))
-        elif run.status == "done" and run.pr and not run.landed:
+        elif run.state == "done" and run.pr and not run.landed:
             engine.land(run)
         elif run.fixing and run.landed == "green" and run.pr:
             engine.follow_green(run)
@@ -432,7 +432,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
             print(f"{run.repo}: starting the {what} on {run.pr}")
             try:
                 begin_it(engine, cfg, run.pr)
-            except (Park, PipelineError, *STOPS) as failed:
+            except (Held, PipelineError, *STOPS) as failed:
                 print(f"{run.repo}: the {what} on {run.pr} didn't start: {failed}")
                 engine.store.event(run, "check_failed", reason=f"The {what} didn't start: {failed}")
                 engine.tools.notify(f"Workshop: {run.key}'s {what} didn't start", f"{failed} {run.pr}")
@@ -448,7 +448,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         print(f"{run.repo}: starting the independent review of {run.pr}")
         try:
             begin_independent(engine, cfg, run)
-        except (Park, PipelineError, *STOPS) as failed:
+        except (Held, PipelineError, *STOPS) as failed:
             engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
     for run in engine.store.all():
@@ -463,7 +463,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         try:
             begin_reply(engine, cfg, run.pr, "\n\n".join(found.values()))
             engine.store.event(run, "independent_reply", pr=run.pr, findings=list(found))
-        except (Park, PipelineError, *STOPS) as failed:
+        except (Held, PipelineError, *STOPS) as failed:
             engine.store.event(run, "check_failed", reason=f"The reply to the independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the reply to {run.key} didn't start", f"{failed} {run.pr}")
 
@@ -581,7 +581,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
 def why_unstarted(pipeline: str, failed: Exception) -> str:
     """The error, after the pipeline's name where the fault is the pipeline's and its text doesn't name it or a profile cell."""
     said = str(failed)
-    faulty = isinstance(failed, PipelineError) or isinstance(failed.__cause__, PipelineError)  # a missing prompt arrives as a Park
+    faulty = isinstance(failed, PipelineError) or isinstance(failed.__cause__, PipelineError)  # a missing prompt arrives as Held
     named = said.startswith((f"{pipeline}:", f"{pipeline}.", "profiles.", "profiles ")) or f"{pipeline}.toml" in said or said.endswith(f" {pipeline}")
     return f"{pipeline} pipeline: {said}" if faulty and not named else said
 
@@ -635,7 +635,7 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                 print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
             try:
                 begin(engine, cfg, name, key, below=below, floor=floor)
-            except (Park, PipelineError) as failed:  # both come before the claim, so the next tick can just try again
+            except (Held, PipelineError) as failed:  # both come before the claim, so the next tick can just try again
                 skipped[ticket] = failing[ticket] = why_unstarted(pipeline, failed)
                 if said.get(ticket) != failing[ticket]:
                     print(f"{name}: {key} didn't start, {failing[ticket]}")

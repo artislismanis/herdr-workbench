@@ -46,7 +46,7 @@ class FinishWaits(unittest.TestCase):
 class ApproveAReply(unittest.TestCase):
     def setUp(self):
         self.engine = mock.Mock()
-        self.run_ = cli.Run("r", "reply-7", "/x", "main", {"steps": []}, worktree="/w", pr="https://pr/7", replying=True, status="done")
+        self.run_ = cli.Run("r", "reply-7", "/x", "main", {"steps": []}, worktree="/w", pr="https://pr/7", replying=True, state="done")
 
     def test_approve_on_a_drafted_reply_shows_the_finish_preview(self):
         self.engine.store.find.return_value = self.run_

@@ -22,7 +22,7 @@ class PartPrepBriefApplied(Reconcile):
         both.start()
         self.addCleanup(both.stop)
         self.tracker.note = lambda key, origin, text: (self.tracker.notes.append((key, origin, text)), self.tracker.bodies.__setitem__(key, noted(self.tracker.bodies[key], origin, text)))  # a note lands in the body, as on a real tracker
-        prep = self.run_of("prep-DE-2", status="done")
+        prep = self.run_of("prep-DE-2", state="done")
         (self.store.files(prep) / "brief.md").write_text(f"See the design. {OLD}\n", encoding="utf-8")
         self.merge()
         self.look(DEVIATION)

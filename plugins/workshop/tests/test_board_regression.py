@@ -16,8 +16,8 @@ GATED = {"name": "x", "steps": [{"id": "build", "kind": "agent", "prompt": "task
 MERGED = {"state": "merged", "move": "done"}
 
 
-def make(key, status="running", **fields):
-    return Run(repo="r", key=key, repo_path="/", base="main", **{"pipeline": PIPELINE, **fields}, status=status)
+def make(key, state="working", **fields):
+    return Run(repo="r", key=key, repo_path="/", base="main", **{"pipeline": PIPELINE, **fields}, state=state)
 
 
 class Standing(unittest.TestCase):
@@ -61,7 +61,7 @@ class Standing(unittest.TestCase):
 
 class AfterTheMerge(Standing):
     def release(self, **fields):
-        return make("649", "waiting", **{"pr": "u", "opened": True, "merged_by": "them", "deployed": "preprod", "pipeline": GATED, "step": 1, "reason": "Release?", **fields})
+        return make("649", "held", reason="gate", **{"pr": "u", "opened": True, "merged_by": "them", "deployed": "preprod", "pipeline": GATED, "step": 1, "reason": "Release?", **fields})
 
     def test_a_real_ask_after_the_merge_shows_once_on_operate_and_on_now(self):
         self.put(self.release(), prs=[pr("u", mine=True, **MERGED)])
@@ -79,8 +79,8 @@ class AfterTheMerge(Standing):
 
 class StaleAsks(Standing):
     def stale(self):
-        helper = make("reply-723", "waiting", pr="u", replying=True, reason="Which?")
-        delivery = make("5", "waiting", pr="v", opened=True, pipeline=GATED, step=1, reason="Merge?")
+        helper = make("reply-723", "held", reason="gate", pr="u", replying=True, detail="Which?")
+        delivery = make("5", "held", reason="gate", pr="v", opened=True, pipeline=GATED, step=1, detail="Merge?")
         return helper, delivery, [pr("u", mine=True, **MERGED), pr("v", mine=True, **MERGED)]
 
     def test_a_helper_and_a_delivery_waiting_on_a_merged_pr_settle(self):

@@ -160,7 +160,7 @@ class InTheEngine(Case):
     def test_a_talk_gets_the_read_only_token_before_any_resume_and_is_closed_when_a_builder_starts(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(json.loads(self.tools.local)["env"], {"GH_TOKEN": "build"})
-        self.engine._park(run, "Stopped for something else")
+        self.engine._hold(run, "other", "Stopped for something else")
         self.engine.talk(run)
         self.assertEqual((json.loads(self.tools.local)["env"], run.talk_pane, run.agent_kind), ({"GH_TOKEN": "read"}, "p2", "stale"))
         run = self.engine.retry(run)
@@ -168,14 +168,14 @@ class InTheEngine(Case):
 
     def test_a_talk_beside_a_read_only_agent_leaves_the_settings_and_the_agent_alone(self):
         run = self.start()
-        self.engine._park(run, "Stopped for something else")
+        self.engine._hold(run, "other", "Stopped for something else")
         self.tools.kinds.clear()
         self.engine.talk(run)
         self.assertEqual((self.tools.kinds, run.talk_pane, run.agent_kind), ([], "p2", "read"))
 
     def builder_stopped_with_a_talk(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.engine._park(run, "A question")
+        self.engine._hold(run, "other", "A question")
         self.engine.talk(run)
         return run
 
@@ -217,7 +217,7 @@ class InTheEngine(Case):
     def test_with_the_key_unset_a_talk_and_the_agents_stay_as_they_were(self):
         self.tools.read_token = ""
         run = self.start()
-        self.engine._park(run, "Stopped for something else")
+        self.engine._hold(run, "other", "Stopped for something else")
         self.engine.talk(run)
         run = self.engine.retry(run)
         self.assertEqual((self.tools.kinds, run.talk_pane, run.agent_kind, self.tools.closed), ([("start", True)], "", "", []))

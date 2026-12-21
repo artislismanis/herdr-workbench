@@ -8,7 +8,7 @@ from workshop.learn import _kind
 
 PLUGIN = Path(__file__).resolve().parent.parent
 CLI_ONLY = {"launch.py", "__main__.py"}  # their refusals reach the command line and never park a run
-PLACE = {"Park": 0, "_park": 1, "_stopped": 2}  # where the reason sits among the arguments
+PLACE = {"Held": 0, "_park": 1, "_stopped": 2}  # where the reason sits among the arguments
 PASSED_ON = {"str(stop)", "reason"}  # a reason raised elsewhere, which is checked there
 DYNAMIC = {
     "self._prompt_failed(": ["build failed: x", "build failed: x. The agent sits at the auto-mode settings dialog. Press esc in its pane, then retry.", "build failed: x. The pane shows: y"],
@@ -51,7 +51,7 @@ def parks() -> list[str]:
 
 
 def reasons() -> list[tuple[str, str]]:
-    """Each reason the code parks a run for, as (where, text), from `Park(...)`, `_park(...)` and `_stopped(...)`."""
+    """Each reason the code parks a run for, as (where, text), from `Held(...)`, `_park(...)` and `_stopped(...)`."""
     engine_base = constants(ast.parse((PLUGIN / "workshop/engine_base.py").read_text(encoding="utf-8")))
     found = []
     for path in sorted((PLUGIN / "workshop").glob("*.py")):

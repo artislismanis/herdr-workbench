@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .cost import breakdown, total
-from .engine_base import BUDGET_NOTICE, Park, SETTINGS, STOPS, _same_json, hooks_of
+from .engine_base import BUDGET_NOTICE, Held, SETTINGS, STOPS, _same_json, hooks_of
 from .quarantine import label_for, latest, outcomes, standing, streak
 from .shell import write_private
 from .sources import owner
@@ -40,7 +40,7 @@ class Safety:
         stops = self.budget_stops(run)
         if share >= 1 and stoppable and stops:
             run.phase, run.over_budget = "finished", True
-            self._wait(run, f"It has spent ${spent:.2f} of its ${run.budget_from + limit:.2f} budget: {breakdown(events)}.")
+            self._hold(run, "budget", f"It has spent ${spent:.2f} of its ${run.budget_from + limit:.2f} budget: {breakdown(events)}.")
             self._block(run)
             return True
         if share >= 1 and not stops and not run.budget_spent_told:
@@ -59,7 +59,7 @@ class Safety:
             run.budget_from, run.over_budget, run.budget_told, run.budget_spent_told = total(self.store.events(run)), False, False, False
 
     def _maybe_quarantine(self, run: Run) -> None:
-        """Looked at as a ticket's run parks, is dropped or finishes. A failure is only logged, as it mustn't stop what the run is doing."""
+        """Looked at as a ticket's run is held, is dropped or finishes. A failure is only logged, as it mustn't stop what the run is doing."""
         if run.on_a_pr or run.preparing or run.sweeping:
             return
         try:
@@ -100,7 +100,7 @@ class Safety:
         found = self.tools.secrets_committed(Path(run.worktree), since, run.base)
         run.unchecked = ""  # told once: a retry or pass goes on
         if found:
-            raise Park(
+            raise Held("secret", 
                 f"{step['id']} committed what looks like a secret: {', '.join(found)}. To take it out, rewrite the commits in {run.worktree}, "
                 f"such as with git reset --soft {since}, then commit again without the secret. Then retry. A retry or pass without that keeps it. "
                 "If the agent already pushed it, workshop can only report it: rewriting here doesn't take it back, so change the secret."
@@ -126,21 +126,21 @@ class Safety:
         return untrusted
 
     def _guard_hooks(self, run: Run) -> None:
-        """Parks the run before an agent starts in a checkout whose hooks changed."""
+        """Holds the run before an agent starts in a checkout whose hooks changed."""
         try:
             untrusted = self._untrusted_hooks(run)
         except STOPS as failed:
-            raise Park(f"The hooks in {run.worktree} couldn't be checked: {failed}") from failed
+            raise Held("safety", f"The hooks in {run.worktree} couldn't be checked: {failed}") from failed
         run.hooks_pending = list(untrusted)
         if untrusted:
             where = ", ".join(sorted({place for places in untrusted.values() for place in places}))
-            raise Park(
+            raise Held("hooks", 
                 f"{where} adds or changes hooks, which run outside the deny list. Restore the file in {run.worktree} and retry, "
                 "or retry as it is to accept these hooks. Only a retry from the board or the command line accepts them."
             )
 
     def _accept_hooks(self, run: Run) -> None:
-        """Only what you were told about and is still there: hooks that changed since park it again."""
+        """Only what you were told about and is still there: hooks that changed since hold it again."""
         try:
             found = self._untrusted_hooks(run)
         except STOPS:

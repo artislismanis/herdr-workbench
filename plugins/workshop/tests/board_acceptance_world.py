@@ -104,7 +104,7 @@ class World(unittest.TestCase):
         """At the release gate, once workshop has handled the merge and it's in prod."""
         pipeline = copy.deepcopy(TICKET)
         pipeline["steps"].append(dict(RELEASE))
-        return self.add(key, pipeline=pipeline, step=len(pipeline["steps"]) - 1, status="waiting", reason="It's in prod, and it has release steps to do by hand.", **fields)
+        return self.add(key, pipeline=pipeline, step=len(pipeline["steps"]) - 1, state="held", reason="release", detail="It's in prod, and it has release steps to do by hand.", **fields)
 
     def after_merge(self, key, **fields):
         """At the gate the after-merge step leaves for checks only a person can do, with no environment set."""
@@ -112,7 +112,7 @@ class World(unittest.TestCase):
         pipeline["steps"].append(dict(AFTER_MERGE_STEP))
         rule = AFTER_MERGE_STEP["then"]["PERSON"]["hand"]
         pipeline["steps"].append({"id": "after-merge-by-hand", "stage": "Deploy", "kind": "gate", "report": "after-merge", "go": "They hold", "change": "Say what failed", "ask": rule})
-        return self.add(key, pipeline=pipeline, step=len(pipeline["steps"]) - 1, status="waiting", reason=rule, **fields)
+        return self.add(key, pipeline=pipeline, step=len(pipeline["steps"]) - 1, state="held", reason="gate", detail=rule, **fields)
 
     def change(self, key, **fields):
         run = self.store.load("r", key)

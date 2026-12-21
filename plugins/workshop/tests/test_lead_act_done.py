@@ -92,7 +92,7 @@ class Configured(Case):
     def delivered_with_go(self):
         """A delivered run whose PR has your go at `a1`, waiting while GitHub brings it up to date, as `workshop merge` leaves it."""
         run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(run.status, "done")
+        self.assertEqual(run.state, "done")
         run.pr, self.tools.pr = URL, {"isDraft": False}
         self.engine.save(run)
         self.engine.store.write(MERGING, {URL: {"approved": "a1", "from": "a1", "base": "b1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 1, "run": ""}})
@@ -127,11 +127,11 @@ class Configured(Case):
         pushed = self.tools.pushes
         for _ in range(times):
             fix = self.fix()
-            if fix.status == "running" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
+            if fix.state == "working" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
                 self.fixed(fix)
             self.tick(act)
             fix = self.fix()
-            if approve and fix.status == "waiting":
+            if approve and fix.state == "held":
                 code, out, err = self.run_main(["approve", "conflict-9"], act)
                 self.assertEqual(code, 0, out + err)
             if self.tools.pushes > pushed:
@@ -181,7 +181,7 @@ class FixPushesAlone(Configured):
     def test_with_fix_it_pushes_without_your_go_and_logs_it(self):
         run = self.fixed_on_open_pr(["fix"])
         self.assertEqual(self.tools.pushes, 1)
-        self.assertNotIn(run.status, ("waiting", "parked"), run.reason)
+        self.assertNotIn(run.state, ("held", "held"), run.detail)
         self.assertEqual(len([e for e in acted(self.engine) if "fix" in e and URL in e]), 1, acted(self.engine))
 
     def test_without_fix_it_still_waits_for_push_it(self):
@@ -189,13 +189,13 @@ class FixPushesAlone(Configured):
             with self.subTest(act=act):
                 self.setUp()
                 run = self.fixed_on_open_pr(act)
-                self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+                self.assertEqual((run.state, self.tools.pushes), ("held", 0))
                 self.assertEqual(acted(self.engine), [])
 
     def test_a_fix_that_changes_check_config_still_waits(self):
         run = self.fixed_on_open_pr(["fix"], config=True)
-        self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
-        self.assertIn("tox.ini", run.reason)
+        self.assertEqual((run.state, self.tools.pushes), ("held", 0))
+        self.assertIn("tox.ini", run.detail)
         self.assertEqual(acted(self.engine), [])
 
 
@@ -286,11 +286,11 @@ class TheTicketCase(Configured):
         self.assertTrue(self.engine.store.exists("repo", "conflict-9"))
         for _ in range(4):
             fix = self.fix()
-            if fix.status == "running" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
+            if fix.state == "working" and fix.current and fix.current["id"] == "fix-conflict" and fix.agent:
                 self.fixed(fix)
             self.tick(act)
             fix = self.fix()
-            self.assertNotIn(fix.status, ("waiting", "parked"), fix.reason)
+            self.assertNotIn(fix.state, ("held", "held"), fix.detail)
             if self.tools.pushes > pushed:
                 self.on_github()
             self.now += 3600
@@ -350,7 +350,7 @@ class Limited(Case):
         self.transcript()
         self.idle(run)
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.state, "held", run.detail)
         return run
 
     def parked_on_second_weekly(self, reset, second):
@@ -364,7 +364,7 @@ class Limited(Case):
         self.transcript(weekly=second)
         self.idle(run)
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.state, "held", run.detail)
         return run
 
     def resumes(self):
@@ -387,7 +387,7 @@ class SecondWeeklyCutOffResumes(Limited):
         self.assertEqual(self.resumes(), [])
         self.now = second + RETRY_AFTER
         run = self.tick(["resume"])
-        self.assertEqual(run.status, "running", run.reason)
+        self.assertEqual(run.state, "working", run.detail)
         self.assertEqual(run.current["id"], "tasks")
         self.assertEqual(len(self.resumes()), 1)
         self.assertIn("tasks", self.resumes()[0])
@@ -421,7 +421,7 @@ class NoticeResumesAtTheWeeklyReset(Limited):
                 self.assertEqual(self.tick(["resume"]).status, "parked")
                 self.now = week_resets + RETRY_AFTER
                 run = self.tick(["resume"])
-                self.assertEqual(run.status, "running" if resumes else "parked", run.reason)
+                self.assertEqual(run.state, "working" if resumes else "held", run.detail)
                 self.assertEqual(len(self.resumes()), 1 if resumes else 0)
 
 
@@ -440,12 +440,12 @@ class ResumeWaitsAndRunsOnce(Limited):
         self.assertEqual(self.resumes(), [])
         self.usage(0, week_resets + 7 * 86400, five=10)
         run = self.tick(["resume"])
-        self.assertEqual(run.status, "running", run.reason)
+        self.assertEqual(run.state, "working", run.detail)
         self.assertEqual(len(self.resumes()), 1)
         self.transcript()
         self.idle(run)
         run = self.engine.advance(run)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.state, "held", run.detail)
         for _ in range(4):
             self.now += 6 * 3600
             self.assertEqual(self.tick(["resume"]).status, "parked")
@@ -461,14 +461,14 @@ class ResumeWaitsAndRunsOnce(Limited):
         run = self.tick(["resume"])
         self.assertEqual(len(self.resumes()), 1)
         for _ in range(5):
-            if run.status == "running":
+            if run.state == "working":
                 self.transcript(weekly=second)
                 self.idle(run)
                 run = self.engine.advance(run)
             self.now += 3600
             run = self.tick(["resume"])
         self.assertEqual(len(self.resumes()), 1)
-        self.assertEqual(run.status, "parked", run.reason)
+        self.assertEqual(run.state, "held", run.detail)
 
 
 class LeadAgentSkipsAResume(Limited):
