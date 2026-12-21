@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import leaks
-from .pipeline import prompt_dirs, prompt_source, workflow_source
+from .pipeline import prompt_dirs, prompt_source, workflow_files
 from .review import finding_blocks, findings, load_notes, verdicts
 from .store import Run, Store, stamp
 
@@ -98,9 +98,14 @@ def _items(lines: list[str]) -> Iterator[tuple[range, str]]:
         yield range(start, end), bare(" ".join(one.strip() for one in lines[start:end] if one.strip()))
 
 
-def stands(workflow: Path, line: str) -> bool:
-    """Whether the line is already one of the standing decisions, a wrapped one read as one line."""
-    return workflow.is_file() and bare(line) in [said for _, said in _items(decisions(workflow).splitlines())]
+def standing(files: list[Path]) -> str:
+    """The standing decisions of every file, in order."""
+    return "\n".join(text for file in files if (text := decisions(file)))
+
+
+def stands(workflows: list[Path], line: str) -> bool:
+    """Whether the line is already one of the standing decisions in any of the files, a wrapped one read as one line."""
+    return bare(line) in [said for _, said in _items(standing([w for w in workflows if w.is_file()]).splitlines())]
 
 
 def shared_workflow(repo: Path, name: str) -> Path:
@@ -386,7 +391,7 @@ def _listed(title: str, lines: list[str]) -> str:
 def _about(store: Store, run: Run, history: list[dict[str, Any]], floor: float) -> str:
     """What's already in place, so nothing is proposed twice."""
     repo = Path(run.repo_path)
-    workflow = workflow_source(repo, run.repo)
+    files = workflow_files(repo, run.repo)
     replaced = []
     for name in sorted(file.name for file in resources.files("workshop.prompts").iterdir() if file.name.endswith(".md")):
         if (where := prompt_source(name, repo, run.repo)) != "workshop":
@@ -394,10 +399,10 @@ def _about(store: Store, run: Run, history: list[dict[str, Any]], floor: float) 
     ours = [e for e in history if e["repo"] == run.repo]
     rules = list(dict.fromkeys(f"- {e['rule']}" for e in ours if e["type"] == "lead_answered" and stamp(e["at"]) >= floor))
     filed = [f"- {e['ticket']}" + (f": {e['title']}" if e.get("title") else "") for e in ours if e["type"] == "created" and re.fullmatch(rf"sweep-{re.escape(run.sweeping)}-\d+", e["key"])]
-    standing = decisions(workflow)
+    held = standing(files)
     return "\n\n".join(
         [
-            _listed(f"Standing decisions, in {f'`{workflow}`' if workflow else 'no workflow.md'}", [standing] if standing else []),
+            _listed(f"Standing decisions, in {' and '.join(f'`{file}`' for file in files) or 'no workflow.md'}", [held] if held else []),
             _listed("Prompts that are replaced", replaced),
             _listed("Decision lines the lead agent answered from, last 90 days", rules),
             _listed("Tickets earlier learn sweeps filed", filed),
@@ -493,9 +498,9 @@ def cited(store: Store, run: Run, found: dict[str, Any]) -> str:
 def _in_place(run: Run, rule: str) -> bool:
     repo = Path(run.repo_path)
     texts = [path.read_text(encoding="utf-8", errors="replace") for name in RULE_FILES for path in repo.glob(name) if path.is_file()]
-    standing = decisions(workflow_source(repo, run.repo))
-    joined = [said for _, said in _items(standing.splitlines())]  # a wrapped one is given as one line
-    return any(rule in text for text in [*texts, standing, *joined])
+    held = standing(workflow_files(repo, run.repo))
+    joined = [said for _, said in _items(held.splitlines())]  # a wrapped one is given as one line
+    return any(rule in text for text in [*texts, held, *joined])
 
 
 def _why_no_guard(found: dict[str, Any], corrections: dict[str, Any], records: dict[str, Any], index: dict[str, Any], taken: set[str]) -> str:

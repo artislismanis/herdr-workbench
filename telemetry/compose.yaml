@@ -24,5 +24,6 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "false"
     volumes:
       - ./lgtm:/data
+      - ./loki-config.yaml:/otel-lgtm/loki-config.yaml:ro
     ports:
       - "3000:3000"  # Grafana. Its own OTLP ports stay inside: only the collector feeds it.

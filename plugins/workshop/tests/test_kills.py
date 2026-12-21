@@ -21,6 +21,8 @@ WIDE = (
 )
 SINGLE = ("kill 123", "kill -9 123", "kill -TERM 123", "kill -s TERM 123", "kill -0 123", 'kill "$pid"', "kill $!", "kill %1", "pgrep -f x", "pidof python3")
 
+NAMED = ('git commit -m "stop pkill -f x"', "grep -rn killall docs", "echo pkill", "uv run pytest -k pkill")
+
 
 class Kills(unittest.TestCase):
     def deny(self, **kwargs) -> list[str]:
@@ -41,6 +43,13 @@ class Kills(unittest.TestCase):
         for command in SINGLE:
             self.assertEqual(refused(deny, "Bash", command), [], command)
             self.assertEqual(refused(deny, "Bash", f"sh -c '{command}'"), [], command)
+
+    def test_a_command_that_only_names_pkill_or_killall_still_runs(self):
+        for command in NAMED:
+            self.assertEqual(refused(self.deny(), "Bash", command), [], command)
+
+    def test_the_lead_tab_is_spared_them(self):
+        self.assertFalse(refused(agent_settings(Path("/w"), kills=False)["permissions"]["deny"], "Bash", "pkill -f x"))
 
     def test_every_start_holds_them(self):
         for settings in (agent_settings(), agent_settings(base="main"), agent_settings(servers=["slack"]), agent_settings(issues=False, prepare=False)):

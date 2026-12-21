@@ -354,4 +354,4 @@ PLACES = "places.md"  # where you confirmed an analysis report goes, one place a
 PLACES_ANSWER = "places:"  # starts a typed answer at the gate of an analysis report that names other places, split by ; or by line
 
 
-LIVE_CHECK_STEP = {"id": "live-check", "stage": "Deploy", "kind": "agent", "prompt": "live-check.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "FAILED"]}  # workshop decides the verdict, from the runs inside
+LIVE_CHECK_STEP = {"id": "live-check", "stage": "Deploy", "kind": "agent", "prompt": "live-check.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "FAILED"], "workshop_commands": ["start"]}  # workshop decides the verdict, from the runs inside
