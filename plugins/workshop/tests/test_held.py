@@ -81,6 +81,26 @@ class Sidebar(unittest.TestCase):
                     self.assertEqual("red" if reason.type == "failure" else "yellow", head.style)
                     self.assertIn(f"Stopped for {word}.", "\n".join(line.text for line in lines))
 
+    def test_the_log_shows_held_the_word_and_the_detail_for_every_stop(self):
+        for word, reason in REASONS.items():
+            with self.subTest(word=word):
+                event = {"type": "held", "at": "2026-12-21T10:00:00", "repo": "r", "key": "1", "step": "plan", "reason": word, "detail": f"Stopped for {word}."}
+                line = boardview.recent([event], 12)[0]
+                self.assertIn(f"held plan, {word}: Stopped for {word}.", line.text)
+                self.assertEqual({"failure": "red", "working": "dim"}.get(reason.type, "yellow"), line.spans[0].style)
+
+    def test_a_pr_shows_held_the_word_and_the_detail_for_every_stop(self):
+        pr = {"repo": "r", "number": 1, "title": "T", "url": "u", "mine": True, "state": "draft", "checks": "", "move": "you", "beaten": False}
+        for word, reason in REASONS.items():
+            if reason.type == "working":
+                continue
+            with self.subTest(word=word):
+                lines = boardview.pull_story(pr, run(state="held", reason=word, detail=f"Stopped for {word}."), "", "", "", [], 200)
+                text = "\n".join(line.text for line in lines)
+                self.assertIn(word, text)
+                self.assertIn(f"Stopped for {word}.", text)
+                self.assertIn("red" if reason.type == "failure" else "yellow", [span.style for line in lines for span in line.spans if word in span.text])
+
     def test_a_failure_comes_before_a_planned_hold(self):
         runs = [run(state="done"), run(), run(state="held", reason="asks"), run(state="held", reason="failed")]
         self.assertEqual(["failed", "asks", "", ""], [r.reason for r in sorted(runs, key=boardview.order)])

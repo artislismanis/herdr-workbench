@@ -18,7 +18,7 @@ from .pipeline import shipped
 from .prs import FAILING
 from .review import section
 from .settle import Hold, asleep
-from .reasons import FAILURE, of
+from .reasons import FAILURE, PLANNED, TALK, of
 from .store import Run, Store, stamp
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
 from .usage import DAY, KEEP_DAYS, by_load, outlook, top, totals, week_cost
@@ -213,8 +213,10 @@ def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
     lines = []
     for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored", "board_ask", "board_session")][-count:]):
-        style = "red" if e["type"] in BAD_EVENTS or e["type"] == "held" and of(e["reason"]).type == FAILURE else "green" if e["type"] in GOOD_EVENTS or e.get("state") == "done" else "dim"
+        held = of(e["reason"]).type if e["type"] == "held" else ""
+        style = "red" if e["type"] in BAD_EVENTS or held == FAILURE else "yellow" if held in (PLANNED, TALK) else "green" if e["type"] in GOOD_EVENTS or e.get("state") == "done" else "dim"
         what = " ".join(part for part in (e["type"] if e["type"] != "step" else "", e.get("step", ""), e.get("state", "")) if part)
+        what += f", {e['reason']}" + (f": {e['detail']}" if e.get("detail") else "") if e["type"] == "held" else ""
         what += f" by {e['by']}, not approved" if e["type"] == "merged" and not e.get("approved") else ""
         lines.append(Line([Span("  ● ", style), Span(e["at"][5:16].replace("T", " ") + "  ", "dim"), Span(cell(f"{e['repo']}/{e['key']}", 24) + " ", "dim"), Span(clean(what))]))
     return lines
@@ -806,7 +808,7 @@ def watch_notes(pushed: list[dict[str, Any]], width: int) -> list[Line]:
 def pull_story(pr: dict[str, Any], run: Run | None, advice: str, handover: str, stopped: str, workflow: list[Line], width: int, replies: list[dict[str, Any]] | None = None, watched: list[Line] | None = None, lost: list[str] | None = None) -> list[Line]:
     """What a person needs to move on a PR, in the order they need it."""
     lines = [plain(), Line([Span("▌ Next", "yellow")]), *(plain("  " + part.text) for part in wrapped(step, width - 2))] if (step := next_move(pr, run, advice, lost)) else []
-    lines += [plain(), *needs_you(run, stopped, width)] if run and run.stopped else []
+    lines += [plain(), *needs_you(run, stopped, width)] if run and run.stopped else [plain(), *wrapped(f"{run.reason}: {run.detail}", width, "yellow")] if run and run.talking else []
     lines += drafted(replies or [], width) + briefing(handover, width) + ([plain(), rule("Watch", width), *watched] if watched else [])
     return lines + ([plain(), rule("Workflow", width), *workflow] if workflow else [])
 
