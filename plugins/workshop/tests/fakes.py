@@ -671,6 +671,9 @@ class FakeTools:
 
     diff: list = []
 
+    def scan(self, work, since):
+        return getattr(self, "scans", "")
+
     def changed_lines(self, work, base):
         if isinstance(self.diff, Exception):
             raise self.diff
