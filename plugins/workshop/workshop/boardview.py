@@ -447,7 +447,8 @@ def card(ticket: str, item: dict[str, Any], skipped: dict[str, str], talk: Run |
     ref = (talk.repo, talk.key) if talk else ("#ticket", ticket)
     found: list[tuple[str, str, tuple[str, str] | str]] = [(ticket, "dim", ref), (item["title"], "", ref)]
     if talk:
-        found.append((doing(talk), "yellow" if asking(talk) else "dim", ref))
+        tint = ("red" if talk.failing else "yellow") if asking(talk) else "dim"
+        found += [(doing(talk), tint, ref), *([(held_note(talk).removeprefix(", "), tint, ref)] if talk.state == "held" else [])]
     if ticket in skipped:
         found.append((f"skipped: {skipped[ticket]}", "yellow", ref))
     return [*found, ("", "", "")]
@@ -466,8 +467,8 @@ def backlog(snapshot: dict[str, Any], skipped: dict[str, str], started: Callable
             lines.append(rule(f"{column.title()} {len(items)}", width))
             for ticket, item in items:
                 talk = (preparing or {}).get(ticket)
-                why = f"  skipped: {skipped[ticket]}" if ticket in skipped else f"  {doing(talk)}" if talk else ""
-                lines.append(Line([Span(f"  {cell(ticket, 22)} {clean(item['title'])}{clean(why)}", "yellow" if why else "", (talk.repo, talk.key) if talk else ("#ticket", ticket))]))
+                why = f"  skipped: {skipped[ticket]}" if ticket in skipped else f"  {doing(talk)}" + (held_note(talk) if talk.state == "held" else "") if talk else ""
+                lines.append(Line([Span(f"  {cell(ticket, 22)} {clean(item['title'])}{clean(why)}", "red" if talk and talk.failing and ticket not in skipped else "yellow" if why else "", (talk.repo, talk.key) if talk else ("#ticket", ticket))]))
         return lines
     size = (width - 1) // len(COLUMNS) - COLUMN_GAP
     gap = Span(" " * COLUMN_GAP)

@@ -122,6 +122,20 @@ class Sidebar(unittest.TestCase):
                 self.assertIn(("held", "yellow"), [(span.text.strip(), span.style) for span in row.spans])
                 self.assertIn(f"{held.reason}: {held.detail}", row.text)
 
+    def test_a_backlog_card_shows_held_the_word_and_the_detail_for_every_stop(self):
+        snapshot = {"repos": {"r": {"error": "", "items": [{"key": "1", "title": "T", "url": "", "column": "new"}]}}}
+        for word, reason in REASONS.items():
+            if reason.type == "working":
+                continue
+            held = run(state="held", reason=word, detail=f"Stopped for {word}.", preparing=True)
+            for width in (60, 400):
+                with self.subTest(word=word, width=width):
+                    lines = boardview.backlog(snapshot, {}, lambda repo, key: False, width, preparing={"r/1": held})
+                    colour = "red" if reason.type == "failure" else "yellow"
+                    spans = [(span.text.strip(), span.style) for line in lines for span in line.spans]
+                    self.assertTrue(any("held" in text and style == colour for text, style in spans), spans)
+                    self.assertTrue(any(f"{word}: Stopped for {word}." in text and style == colour for text, style in spans), spans)
+
     def test_an_analysis_gate_keeps_its_turn_with_the_reviews(self):
         analysis = Run(repo="r", key="2", repo_path="/", base="main", pipeline={"name": "analysis", "steps": [{"id": "report", "kind": "gate"}]}, state="held", reason="gate")
         self.assertEqual(boardview.rank("review"), boardview.place(analysis))
