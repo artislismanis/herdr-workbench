@@ -17,7 +17,7 @@ from workshop.pipeline import blocks  # noqa: E402
 from workshop.tools import Tools, agent_settings, launch_profile  # noqa: E402
 
 
-@functools.cache  # The rules outnumber the patterns re keeps compiled.
+@functools.cache
 def _glob(pattern: str) -> re.Pattern:
     """A gitignore pattern, anchored: * stays within a folder's name, ** doesn't."""
     return re.compile("".join(".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part) for part in re.split(r"(\*\*|\*)", pattern)))
@@ -25,7 +25,7 @@ def _glob(pattern: str) -> re.Pattern:
 
 @functools.cache
 def _command(pattern: str) -> re.Pattern:
-    """A Bash rule's pattern: * takes any text."""
+    """The pattern of a Bash rule: * takes any text."""
     return re.compile(".*".join(map(re.escape, pattern.split("*"))))
 
 

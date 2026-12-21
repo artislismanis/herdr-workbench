@@ -1048,7 +1048,7 @@ class WalkKey(unittest.TestCase):
             shutil.copytree(EVALS.parent / part, plugin / part, ignore=shutil.ignore_patterns("__pycache__"))
         for part in ("steps.toml", "standards.md"):
             shutil.copy(EVALS.parent / part, plugin / part)
-        compileall.compile_dir(plugin, quiet=1)  # Each build starts Pythons with -B, which would compile these every time.
+        compileall.compile_dir(plugin, quiet=1)
         cases = tuple(Walk.FOLDERS)
 
         def key(case):
