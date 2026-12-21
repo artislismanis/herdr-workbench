@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import workshop.engine  # noqa: E402,F401  # first, or the next imports form a cycle when run alone
 from workshop.board import Board  # noqa: E402
 from workshop.boardview import FILE_NOTES, home_step, pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES, SELF_REVIEW_FILES, SIDE_FILES  # noqa: E402
