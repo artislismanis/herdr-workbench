@@ -18,7 +18,7 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
     if not re.fullmatch(r"[\w-]+", session):
         return
     record = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / session
-    if role := environ.get(ROLE_VAR):
+    if (role := environ.get(ROLE_VAR)) and not record.with_name(f"{session}.guard").exists():  # the first record stands, so a later call can't change the role or the grant
         record.parent.mkdir(parents=True, exist_ok=True)
         write_private(record.with_name(f"{session}.guard"), json.dumps({"role": role, "grant": [c for c in environ.get(GRANT_VAR, "").split(",") if c]}))
     own = {key: environ[key] for key in OWN if key in environ} if OUTER_CONFIG in environ else {}
