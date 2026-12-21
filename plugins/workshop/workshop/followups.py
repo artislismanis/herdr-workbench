@@ -1,13 +1,15 @@
 """Follow-up tickets drafted from the findings of a merged run. One model call a run writes the drafts, and the lead agent shows them to you."""
 
 import json
+import re
+from pathlib import Path
 from typing import Any
 
-from . import findings as ledger, lead
+from . import findings as ledger, lead, leaks
 from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
-from .shell import ToolError
-from .sources import failures, make_source, together
+from .shell import ToolError, run_json
+from .sources import PrepareSource, failures, make_source, together
 from .store import Run, now
 from .tools import UsageLimit
 
@@ -15,6 +17,8 @@ STATE = "follow-ups.json"  # when the feature first ran, the runs looked at, and
 SOURCES = ("ai-review", "security")
 SIZES = ("S", "M", "L")
 REPORT, TICKETS = 12_000, 200  # characters of a review report, and open tickets listed to the model
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+HOME = re.compile(rf"(?:{re.escape(str(Path.home()))}|/home/[\w.-]+|/Users/[\w.-]+)(?:/|\b)")
 
 DRAFT = """You are the lead engineer on a team. A run has merged. Its reviewers raised the findings below and left them unfixed. Write one follow-up ticket for each, and mark any that repeats an open ticket.
 
@@ -181,10 +185,64 @@ def groups(engine: Engine, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
 
 def show(engine: Engine, as_json: bool) -> str:
     if as_json:
-        return json.dumps(groups(engine, ("waiting",)), indent=2)
+        return json.dumps(groups(engine, ("waiting", "filed", "skipped", "refused")), indent=2)
     out = []
     for group in groups(engine, ("waiting",)):
         out.append(f"{group['repo']}/{group['key']}")
         for d in group["drafts"]:
             out.append(f"  {d['number']}. {d['title']} ({d['size']}){' at ' + d['where'] if d.get('where') else ''}\n     Problem: {d['problem']}\n     Fix: {d['fix']}\n     Test: {d['test']}")
-    return "\n".join(out) if out else "No follow-up tickets are drafted."
+    return "\n".join(out) + "\n`workshop follow-ups file <number>...` files the ones you pick, `skip <number>...` drops them." if out else "No follow-up tickets are drafted."
+
+
+def private(draft: dict[str, Any]) -> str:
+    """What a draft holds that a public repo mustn't: a secret of a kind `leaks` finds, a path under the home folder or an email address."""
+    for text in (draft[name] for name in ("title", "problem", "where", "fix", "test")):
+        if kind := next((k for line in text.splitlines() if (k := leaks.kind_of(line))), ""):
+            return kind
+        if HOME.search(text):
+            return "a path under the home folder"
+        if EMAIL.search(text):
+            return "an email address"
+    return ""
+
+
+def body_of(draft: dict[str, Any]) -> str:
+    where = f"\n\nWhere: {draft['where']}" if draft["where"] else ""
+    return f"{draft['problem']}{where}\n\nFix: {draft['fix']}\n\nTest: {draft['test']}\n\nSize: {draft['size']}"
+
+
+def file_one(engine: Engine, cfg: dict[str, Any], state: dict[str, Any], draft: dict[str, Any]) -> str:
+    run = engine.store.load(draft["repo"], draft["key"])
+    if kind := private(draft):
+        if run_json("gh", "repo", "view", "--json", "visibility", cwd=run.repo_path)["visibility"].lower() == "public":
+            draft.update(state="refused", why=f"it holds {kind}, and {run.repo} is public")
+            engine.store.write(STATE, state)
+            return f"{draft['number']}: not filed, {draft['why']}."
+    source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
+    ticket = source.hand_on_new(run.key, "", draft["title"], body_of(draft))
+    draft.update(state="filed", ticket=ticket)
+    draft.pop("why", None)
+    engine.store.write(STATE, state)  # first: a failure below mustn't let the same draft file twice
+    engine.store.event(run, "follow_up_filed", ticket=ticket)
+    return f"{draft['number']}: filed as {ticket}."
+
+
+def decide(engine: Engine, cfg: dict[str, Any], word: str, numbers: list[str]) -> str:
+    """Your file or skip. Only a file writes outside the state folder, and it files the ticket unqueued."""
+    state = read_state(engine)
+    picked = [next((d for d in drafts_of(state) if str(d["number"]) == n and d["state"] != "duplicate"), None) for n in numbers]
+    if word not in ("file", "skip") or not numbers or None in picked:
+        raise ToolError("Say `workshop follow-ups file <number>...` or `skip <number>...`, with the numbers of drafts that exist.")
+    said = []
+    for one in {d["number"]: d for d in picked if d}.values():
+        if one["state"] == "filed":
+            said.append(f"{one['number']}: already filed as {one['ticket']}.")
+        elif one["state"] == "skipped":
+            said.append(f"{one['number']}: was skipped, so it isn't filed.")
+        elif word == "skip":
+            one["state"] = "skipped"
+            engine.store.write(STATE, state)
+            said.append(f"{one['number']}: skipped.")
+        else:
+            said.append(file_one(engine, cfg, state, one))
+    return "\n".join(said)
