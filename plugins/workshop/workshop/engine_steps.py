@@ -11,7 +11,7 @@ from typing import Any
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
-from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
+from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
@@ -161,7 +161,13 @@ class Steps:
             except PipelineError:  # the run parks on it when it's sent
                 return False
 
-        return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names)))
+        def names_the_prose_skill(name: str) -> bool:
+            try:
+                return prose_skill(run.repo) in prompt_text(name, repo, run.repo)
+            except PipelineError:
+                return False
+
+        return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names))) or any(map(names_the_prose_skill, dict.fromkeys(names)))
 
     def _write_brief(self, run: Run) -> None:
         source = self.source_for(run)
@@ -784,7 +790,7 @@ class Steps:
             return
         if told := self._brief_missing(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"{told}{contract_text('decision.md').replace('{run}', str(self.store.files(run)))}")
+            self.tools.prompt(run.step_agent or run.agent, f"{told}{contract_text('decision.md', run.repo).replace('{run}', str(self.store.files(run)))}")
             return
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
@@ -927,7 +933,7 @@ class Steps:
         if run.loops.get(asked) or not (problems := parse(ask.read_text(encoding="utf-8"))[2]):
             return ""
         run.loops[asked] = 1
-        return f"A person decides from the card in `{ask}`, and it breaks these limits: {' '.join(problems)} Write the whole card again in that file.{contract_text('asking.md').replace('{run}', str(self.store.files(run)))}"
+        return f"A person decides from the card in `{ask}`, and it breaks these limits: {' '.join(problems)} Write the whole card again in that file.{contract_text('asking.md', run.repo).replace('{run}', str(self.store.files(run)))}"
 
     def _verdict_disagrees(self, run: Run, step: dict[str, Any]) -> str:
         """The verdict a review's findings call for, where it gave another. The agent is told once a round, and after that its verdict stands."""

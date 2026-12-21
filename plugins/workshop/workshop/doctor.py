@@ -24,7 +24,7 @@ from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_source
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -274,6 +274,21 @@ def prompts(name: str, path: Path, pipelines: list[dict[str, Any]] | None = None
     missing = [n for pipeline in pipelines or [] for n in prompts_of(pipeline) if not shipped(n) and n not in found]
     detail = f"no {', '.join(dict.fromkeys(missing))} in {' or '.join(str(folder) for _, folder in prompt_dirs(path, name))}"
     return Result(f"{name} prompts", not missing, detail, ", ".join(f"{n} from {where}" for n, where in found.items()) or "workshop's own")
+
+
+def prose_skill_check(name: str, config: Path | None = None) -> Result:
+    """Warns where the prose skill a prompt names isn't one of your user skills or in an installed plugin. Agents may run on other settings, so a pass shows only that you have it."""
+    home = config or Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    plugin, colon, skill = name.rpartition(":")
+    if not colon:
+        found = (home / "skills" / skill / "SKILL.md").is_file()
+    else:
+        try:
+            installed = json.loads((home / "plugins" / "installed_plugins.json").read_text(encoding="utf-8")).get("plugins", {})
+        except (OSError, ValueError, AttributeError):
+            installed = {}
+        found = any((Path(entry["installPath"]) / "skills" / skill / "SKILL.md").is_file() for key, entries in installed.items() if key.partition("@")[0] == plugin for entry in entries if isinstance(entry, dict) and "installPath" in entry)
+    return Result("prose skill", True, note="" if found else f"warning: {name} isn't installed for agents, so they write plain and say so. Install it, or set prose_skill in the config")
 
 
 def workflow(name: str, path: Path) -> Result:
@@ -876,6 +891,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(pending_writes(runs))  # after broken, as a write given up on blocks no other check
         results.append(quarantined(cfg, runs))
     used: list[dict[str, Any]] = []
+    for skill in dict.fromkeys(prose_skill(repo) for repo in ("", *cfg["repos"])):
+        results.append(prose_skill_check(skill))
     for name, repo in cfg["repos"].items():
         if "auto_approve" in repo:
             wrong = autoapprove.bad(name, repo)

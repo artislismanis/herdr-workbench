@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import transcripts  # noqa: E402
 from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
@@ -582,6 +583,33 @@ class RepoTrusted(unittest.TestCase):
             found = {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, False, [])}
         self.assertFalse(found["r checkout trusted"].ok)
         self.assertIn(f"cd {tmp} && claude, accept, then /exit", found["r checkout trusted"].detail)
+
+
+class ProseSkill(unittest.TestCase):
+    def home(self, plugin_skill=False, user_skill=False):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        if user_skill:
+            (home / "skills" / "mine").mkdir(parents=True)
+            (home / "skills" / "mine" / "SKILL.md").write_text("x")
+        (home / "plugins").mkdir()
+        cache = home / "plugins" / "cache" / "say-less"
+        if plugin_skill:
+            (cache / "skills" / "prose").mkdir(parents=True)
+            (cache / "skills" / "prose" / "SKILL.md").write_text("x")
+        (home / "plugins" / "installed_plugins.json").write_text(json.dumps({"plugins": {"say-less@market": [{"installPath": str(cache)}]}}))
+        return home
+
+    def test_a_plugin_skill_that_is_installed_passes(self):
+        self.assertEqual(prose_skill_check("say-less:prose", self.home(plugin_skill=True)).note, "")
+
+    def test_a_plugin_skill_that_is_missing_warns(self):
+        self.assertTrue(prose_skill_check("say-less:prose", self.home()).note.startswith("warning: say-less:prose"))
+        self.assertTrue(prose_skill_check("other:prose", self.home(plugin_skill=True)).note.startswith("warning:"))
+
+    def test_a_user_skill_passes_where_its_folder_exists_and_warns_where_not(self):
+        self.assertEqual(prose_skill_check("mine", self.home(user_skill=True)).note, "")
+        self.assertTrue(prose_skill_check("mine", self.home()).note.startswith("warning:"))
 
 
 class Prompts(unittest.TestCase):
