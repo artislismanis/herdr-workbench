@@ -412,6 +412,7 @@ class Interventions:
         by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
         if stopped:
             self._write_brief(run)  # before anything changes, so a ticket that can't be read leaves the run as it was
+            self._let_go(run)
             self._intervened(run, "retry", said=note or "retry")
             if accept_hooks and run.hooks_pending:
                 self._accept_hooks(run)
