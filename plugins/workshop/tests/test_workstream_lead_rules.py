@@ -16,7 +16,7 @@ from test_workstream_lead import Lead  # noqa: E402
 from workshop import transcripts, workstream_lead  # noqa: E402
 from workshop.pipeline import config_path, state_root  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.tools import DENY, ISSUE_WRITES, WORKSHOP_WRAPS, Tools, acting_rules  # noqa: E402
+from workshop.tools import DENY, ISSUE_WRITES, WORKSHOP_WRAPS, Tools, acting_rules, agent_settings  # noqa: E402
 
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
@@ -24,8 +24,9 @@ MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
 ACTS = (
     "gh pr merge 5", "workshop merge https://example.invalid/pr/1", "uv run workshop approve DE-1", "workshop reconcile apply 1", "workshop follow-up DE-1 f.md", "herdr pane run p1 ls",
     "gh pr create --fill", "gh pr ready", "gh pr edit 5", "gh workflow run ci.yml", "git push", "git -C /w push origin x", "/usr/bin/git push", "bash -c 'git push'",
+    "gh pr lock 5", "gh issue unlock 5", "gh label create x", "gh variable set X -b y", "gh secret remove X", "gh release delete-asset v1 a",
 )
-READS = ("workshop status", "workshop explain DE-1", "workshop list", "gh pr view 5", "gh pr diff 5", "gh issue view 5", "gh api repos/o/r/pulls", "git log", "git -C /w log")
+READS = ("workshop status", "workshop explain DE-1", "workshop list", "gh pr view 5", "gh pr diff 5", "gh issue view 5", "gh api repos/o/r/pulls", "git log", "git -C /w log", "gh label list", "gh variable list")
 
 
 class Settings(unittest.TestCase):
@@ -53,6 +54,11 @@ class Settings(unittest.TestCase):
             self.assertEqual([p for p in paths if not refused(deny, "Bash", f"echo x > {p}")], [])
             self.assertEqual([p for p in paths if not refused(deny, "Edit", str(p))], [])
 
+    def test_a_run_agent_keeps_its_list(self):
+        deny = agent_settings()["permissions"]["deny"]
+        kept = ("gh stack submit --auto", "gh pr create --fill", "workshop tick", "herdr agent start x", "git push")
+        self.assertEqual([c for c in kept if refused(deny, "Bash", c)], [])
+
     def test_the_reads_still_run(self):
         for deny in self.denies:
             self.assertEqual([c for c in (*READS, f"cat {state_root()}/runs/r.json", f"cat {config_path()}") if refused(deny, "Bash", c)], [])
@@ -61,10 +67,18 @@ class Settings(unittest.TestCase):
 class Spend(Lead):
     def line(self, session, ident, at, model="claude-opus-5-5"):
         folder = transcripts.transcripts(workstream_lead._home(self.engine, self.name))
-        folder.mkdir(parents=True, exist_ok=True)
+        (folder / session).parent.mkdir(parents=True, exist_ok=True)
         message = {"id": ident, "model": model, "usage": {"input_tokens": 1_000_000}}
         with (folder / f"{session}.jsonl").open("a") as out:
             out.write(json.dumps({"type": "assistant", "timestamp": datetime.fromtimestamp(at, UTC).isoformat(), "message": message}) + "\n")
+
+    def test_subagent_time_beside_its_session_counts_once(self):
+        self.on(100)
+        self.engine.clock = lambda: 1_750_000_000.0
+        for session, ident, at in (("a", "a1", 100), ("a", "a2", 400), ("a/subagents/agent-1", "s1", 160), ("a/subagents/agent-2", "s2", 220)):
+            self.line(session, ident, at)
+        workstream_lead.collect(self.engine)
+        self.assertEqual([e["minutes"] for e in self.events()], [5.0])
 
     def test_minutes_count_time_in_sessions(self):
         self.on(100)

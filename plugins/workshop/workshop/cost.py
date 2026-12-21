@@ -66,9 +66,12 @@ def peak(folder: Path, since: float, until: float) -> int:
 
 
 def session_seconds(folder: Path, ids: Collection[str]) -> float:
-    """The span from the first to the last of these messages in each session's transcript, summed."""
-    spans = ([at for at, message in transcripts.turns(path) if message.get("id") in ids] for path in folder.glob("*.jsonl"))
-    return sum(max(times) - min(times) for times in spans if times)
+    """The span from the first to the last of these messages in each session, its subagents' transcripts included, summed."""
+    spans: dict[str, list[float]] = {}
+    for path in folder.glob("**/*.jsonl"):
+        session = path.relative_to(folder).parts[0].removesuffix(".jsonl")
+        spans.setdefault(session, []).extend(at for at, message in transcripts.turns(path) if message.get("id") in ids)
+    return sum(max(times) - min(times) for times in spans.values() if times)
 
 
 def spent(work: Path, since: float, until: float, skip: Collection[str] | None = None) -> dict[str, Any]:

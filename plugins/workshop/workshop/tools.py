@@ -424,11 +424,26 @@ def _glob(pattern: str, text: str) -> bool:
     return True
 
 
+# Besides the writes in DENY and ISSUE_WRITES.
+GH_READ_ONLY = {
+    "pr": ("create", "new", "edit", "ready", "update-branch", "reopen", "revert", "lock", "unlock"),
+    "issue": ("reopen", "transfer", "lock", "unlock", "pin", "unpin", "develop"),
+    "stack": ("merge", "submit", "push", "sync", "link", "unstack"),
+    "release": ("create", "new", "edit", "upload", "delete-asset"),
+    "run": ("cancel", "rerun", "delete"),
+    "workflow": ("run", "enable", "disable"),
+    "secret": ("set", "delete", "remove"),
+    "variable": ("set", "delete", "remove"),
+    "label": ("create", "edit", "delete", "clone"),
+    "repo": ("create", "new", "edit", "rename", "archive", "unarchive", "sync", "fork"),
+}
+
+
 def read_only_rules() -> list[str]:
     """The writes a run agent may make and a session that only reads may not."""
     return [
-        *(f"Bash({wrap}workshop follow-up *)" for wrap in WORKSHOP_WRAPS),
-        *(f"Bash(gh {command}*)" for command in ("pr create", "pr edit", "pr ready", "workflow run")),
+        *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", "herdr agent send-keys", "herdr agent start") for wrap in WORKSHOP_WRAPS),
+        *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
     ]
 
