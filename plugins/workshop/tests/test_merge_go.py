@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.engine_base import CI_SETTLE, DROPPED, MERGING, UPDATES  # noqa: E402
 from workshop.merging import finish_merges  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop.shell import Offline, ToolError  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case, OnAPr, to_draft  # noqa: E402
 
@@ -123,6 +124,22 @@ class GoEnds(Case):
                 self.tools.parented, self.tools.ci_head = {update: [below, "b1"]}, update
                 self.engine.store.write(UPDATES, {URL: [[below, "b1"]]})
                 self.assertEqual((self.fixing(seen=seen).status, self.finish()["fixing"]), ("waiting", "conflict-9"))
+
+    def test_with_merge_in_act_a_failed_read_of_the_fix_start_parks_it_and_keeps_the_go_waiting(self):
+        for failure in (ToolError("gh: HTTP 502"), Offline("gh: offline")):
+            with self.subTest(failure=type(failure).__name__):
+                self.setUp()
+                pushed = []
+
+                def fails(url, sha, failure=failure):
+                    pushed.append(self.tools.pushes)
+                    raise failure
+
+                self.tools.parents = fails
+                self.engine.store.write(UPDATES, {URL: [["x", "b1"]]})
+                run = self.fixing(seen="a1")
+                self.assertEqual((run.status, self.tools.pushes), ("parked", pushed[0]))
+                self.assertEqual((self.finish()["fixing"], self.engine.store.read(DROPPED)), ("conflict-9", {}))
 
     def test_with_merge_in_act_a_dropped_conflict_fix_ends_the_go(self):
         self.engine.drop(self.fixing())

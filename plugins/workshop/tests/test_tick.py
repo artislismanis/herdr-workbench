@@ -18,7 +18,7 @@ from workshop import __main__ as cli, tools  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
-from workshop.merging import cancel, finish_merges, forget_updates, merge  # noqa: E402
+from workshop.merging import cancel, finish_merges, fix_first, forget_updates, merge  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
@@ -157,6 +157,18 @@ class FinishMerges(unittest.TestCase):
                 self.assertIn("conflict-9 fixes it first", said)
                 begun.assert_called_once()
                 self.assertEqual({k: self.engine.store.read(MERGING)[self.URL][k] for k in ("approved", "fixing", "fixed")}, {"approved": "update1", "fixing": "conflict-9", "fixed": ""})
+
+    def test_a_conflict_fix_that_fails_to_start_leaves_your_go_as_it_was(self):
+        for before in ("waiting", "none"):
+            with self.subTest(before=before):
+                self.setUp()
+                if before == "none":
+                    self.engine.store.write(MERGING, {})
+                was = self.engine.store.read(MERGING)
+                gap = {"behind": 1, "base": "base2", "branch": "main", "mergeable": "CONFLICTING"}
+                with cli_patch("repo_of", return_value=("r", "9")), cli_patch("begin_fix_conflict", side_effect=ToolError("gh: 502")), self.assertRaises(ToolError):
+                    fix_first(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.URL, "update1", self.GREEN, gap, was.get(self.URL), "")
+                self.assertEqual(self.engine.store.read(MERGING), was)
 
     def test_without_both_acts_a_conflict_on_your_go_is_still_yours(self):
         for acts in ({"fix"}, {"merge"}):

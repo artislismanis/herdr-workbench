@@ -17,7 +17,7 @@ from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop.shell import ToolError  # noqa: E402
+from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
 
@@ -740,6 +740,14 @@ class FixingConflicts(OnAPr):
                 run = self.fixed_alone(acts, config=why == "config")
                 self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
                 self.assertNotIn("lead_acted", [e["type"] for e in self.engine.store.history()])
+
+    def test_with_fix_in_act_a_stack_read_that_goes_offline_pushes_nothing_until_the_next_tick(self):
+        self.tools.stacked = Offline("gh: offline")
+        run = self.fixed_alone({"fix"})
+        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "", 0))
+        self.tools.stacked = False
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "pushed", 1))
 
     def answered(self, run, text):
         """`workshop answer`, run through the CLI's main against this engine."""
