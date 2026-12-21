@@ -1,0 +1,14 @@
+diff --git a/workshop/cost.py b/workshop/cost.py
+index 1358211..0256a02 100644
+--- a/workshop/cost.py
++++ b/workshop/cost.py
+@@ -86,6 +86,9 @@ def background(work: Path, since: float) -> set[str]:
+                 started.add(task)
+             if "task_type" in result and (task := result.get("task_id")):  # stopping a task sends no notice
+                 ended.add(task)
++                stopped = path.parent / "stopped"
++                stopped.mkdir(exist_ok=True)
++                (stopped / f"{task}.json").write_text(json.dumps(result), encoding="utf-8")
+             if found := TASK_ID.search(notice(entry)):  # the first: the event text after it can hold anything
+                 ended.add(found[1])
+     return started - ended

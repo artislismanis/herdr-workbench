@@ -267,18 +267,6 @@ class GitHubSource:
             run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{key}/dependencies/blocked_by", "-F", f"issue_id={blocking}", cwd=self.repo)
         return key
 
-    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
-        """An issue for work no ticket held yet, with the origin's labels but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
-        try:
-            inherited = self.labels(origin)
-        except ToolError:  # an origin that is no issue number, such as a Jira key
-            inherited = []
-        kept = [name for name in (*inherited, *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
-        for name in dict.fromkeys(kept):
-            run("gh", "label", "create", name, "--force", cwd=self.repo)
-        body = f"Taken over from #{origin}.\n\n{what}"
-        return run("gh", "issue", "create", "--title", title, "--body", body, *[arg for name in dict.fromkeys(kept) for arg in ("--label", name)], cwd=self.repo).strip().rsplit("/", 1)[-1]
-
     def close(self, key: str, why: str) -> None:
         run("gh", "issue", "close", key, "--reason", "not planned", "--comment", why, cwd=self.repo)
 
@@ -795,10 +783,6 @@ class MarkdownSource:
         (where / f"{key}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
         return key
 
-    def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], **_: Any) -> str:
-        """A proposal in held/, which nothing builds until you move it up."""
-        return self.create(title, f"Taken over from {origin}.\n\n{what}", hold=True)
-
     def close(self, key: str, why: str) -> None:
         (self.folder / "closed").mkdir(exist_ok=True)
         self._file(key).rename(self.folder / "closed" / f"{key}.md")
@@ -1054,15 +1038,16 @@ class PullRequestSource:
 
 
 BOT_CLAIM = " (bot: a claim to check)"
+REVIEW_CLAIM = "(independent review: a claim to check)"
 PERMISSIONS: dict[tuple[str, str], bool] = {}  # who can write, by repo path and login. Each command and tick is its own process, so it lasts that long
 
 
 class ReplySource(PullRequestSource):
     """Your own PR with comments to answer. Replies go out only through Engine.send_replies, on your go."""
 
-    def __init__(self, repo: Path, bots: Sequence[str] = ()) -> None:
+    def __init__(self, repo: Path, bots: Sequence[str] = (), found: str = "") -> None:
         super().__init__(repo)
-        self.bots = bots
+        self.bots, self.found = bots, found
 
     def conversation(self, key: str) -> dict[str, Any]:
         return Tools().conversation(self.details(key)["url"])
@@ -1120,6 +1105,8 @@ class ReplySource(PullRequestSource):
             parts += ["## On the PR, answered with comment null", *reviews, *comments]
         for thread in trusted["threads"]:
             parts += [f"## Thread on {thread['path']}:{thread['line'] or 'outdated'}, answered with comment {thread['answer']}", *(f"{says(n)}: {n['body']}" for n in thread["notes"])]
+        if self.found:  # never posted on the PR, so there is no thread to answer
+            parts += [f"## A finding {REVIEW_CLAIM}", self.found]
         context = [f"{_who(n)} on the PR: {n['body']}" for n in [*others["reviews"], *others["comments"]]]
         context += [f"{_who(n)} on {t['path']}:{t['line'] or 'outdated'}: {n['body']}" for t in others["threads"] for n in t["notes"]]
         return Ticket(key, pr["title"], "\n\n".join(parts), pr["url"], "\n\n".join(context))
@@ -1129,6 +1116,17 @@ class ReplySource(PullRequestSource):
             run("gh", "pr", "comment", number_of(key), "--body", text, cwd=self.repo)
         else:
             run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/pulls/{number_of(key)}/comments/{comment}/replies", "-f", f"body={text}", cwd=self.repo)
+
+
+class IndependentSource(PullRequestSource):
+    """A drafted PR read against the ticket that asked for it, and nothing the run that built it wrote."""
+
+    def __init__(self, repo: Path, ticket: Callable[[], Ticket]) -> None:
+        super().__init__(repo)
+        self.ticket = ticket
+
+    def get(self, key: str) -> Ticket:
+        return self.ticket()
 
 
 class CiSource(ReplySource):
@@ -1397,7 +1395,7 @@ class SweepSource:
 
 # Each kind a repo's `sources` can list, with the prefix its keys get unless the entry names one.
 PREFIXES = {"github": "gh", "jira": "jira", "markdown": "md", "command": "cmd"}
-RESERVED = {"pr", "reply", "ci", "conflict", "sweep", "prep"}  # runs that are no ticket start their keys with these
+RESERVED = {"pr", "reply", "ci", "conflict", "sweep", "prep", "rev"}  # runs that are no ticket start their keys with these
 
 
 def _prefix(entry: dict[str, Any]) -> str:
