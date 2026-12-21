@@ -10,12 +10,14 @@ from typing import Any, Iterator
 
 from .events import check
 from .reasons import PLANNED, TALK, WORKING, of
+from .shell import ToolError
 
 ACTIVE = ("working", "held")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare, until it's used
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
 HERDR = "herdr.json"  # why herdr gave no answer in the last tick that asked, empty when it did
+HELD_STATE = Path(__file__).resolve().parents[3] / "scripts" / "held_state.py"
 NAMES = {"working": "working", "held": "held"}  # what the screen says of a run that isn't done
 
 
@@ -251,9 +253,11 @@ def run_fields(run: Run) -> dict[str, Any]:
 
 
 def run_from(text: str) -> Run:
-    """Run files outlive the code that wrote them, so a field that's gone is ignored rather than a board that won't open."""
-    known = {f.name for f in fields(Run)}
-    return Run(**{name: value for name, value in json.loads(text).items() if name in known})
+    """Run files outlive the code that wrote them, so a field that's gone is ignored. One with no `state` is refused, as the default would set a stopped run going."""
+    known, saved = {f.name for f in fields(Run)}, json.loads(text)
+    if "state" not in saved:
+        raise ToolError(f"The run file of {saved.get('repo')}/{saved.get('key')} is in an old format with no `state`, so nothing was done. Run python3 {HELD_STATE}, then again with --apply.")
+    return Run(**{name: value for name, value in saved.items() if name in known})
 
 
 def now() -> str:
