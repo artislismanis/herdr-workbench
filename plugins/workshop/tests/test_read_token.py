@@ -199,7 +199,9 @@ class InTheEngine(Case):
         self.assertEqual((self.engine.store.load(run.repo, run.key).talk_pane, "p2" in self.tools.closed), ("", True))
 
     def test_a_restart_keeps_the_talk_so_the_next_builder_can_close_it(self):
-        self.builder_stopped_with_a_talk()
+        run = self.builder_stopped_with_a_talk()
+        run.step_pane = "p3"  # the fake splits every pane as p2, which is the talk's
+        self.engine.save(run)
         again = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
         self.assertEqual((again.talk_pane, "p2" in self.tools.closed), ("p2", False))
         self.engine._wrote_kind(again, "build")
