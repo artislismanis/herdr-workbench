@@ -330,6 +330,7 @@ class Interventions(Case):
             getattr(self.engine, method)(run)
             self.assertEqual(acted(self.engine), [("self-review", "")])
 
+PANE_OFFER = "Auto mode works better when it knows your environment. Takes about a minute.\n\n❯ 1. Yes\n  2. Not now\n  3. Don't show again\n\nEnter to select · Esc to cancel\n\n❯\n  auto mode on"
 FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "step", "files", "why", "next", "report", "choices", "left_alone", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
 
 
@@ -362,7 +363,7 @@ class DialogOnPrompt(Interventions):
 
     def test_the_offer_esc_could_not_close_parks_naming_it(self):
         run = self.asked()
-        self.tools.prompt_fails, self.tools.screens[run.pane] = "agent still shows the offer to teach auto mode after esc", "Teach auto mode about your environment? | 1. Yes | 2. Not now"
+        self.tools.prompt_fails, self.tools.screens[run.pane] = "agent still shows the offer to teach auto mode after esc", PANE_OFFER
         run = self.engine.answer(run, "v2")
         self.assertIn("offer to teach auto mode", run.reason)
         self.assertIn("esc", run.reason)

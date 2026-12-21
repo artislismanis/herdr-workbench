@@ -36,7 +36,7 @@ def on_screen(text: str) -> str:
     squeezed = re.sub(r"\s|\|", "", lowered)
     if "startfresh" in squeezed and "addtothem" in squeezed:
         return AUTO_MODE
-    if "teachautomodeaboutyourenvironment" in squeezed and "notnow" in squeezed:
+    if "automodeworksbetterwhenitknowsyourenvironment" in squeezed or ("notnow" in squeezed and "don'tshowagain" in squeezed):
         return AUTO_MODE_OFFER
     if "trust" in lowered:
         return TRUST
