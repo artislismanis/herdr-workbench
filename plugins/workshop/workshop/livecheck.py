@@ -96,20 +96,24 @@ def env_of(where: Path) -> dict[str, str]:
     return {"WORKSHOP_CONFIG": str(where / "config.toml"), "XDG_STATE_HOME": str(state_home(where)), OUTER_CONFIG: str(config_path()), OUTER_STATE: str(state_root())}
 
 
+def _dump(v: Any) -> str:
+    return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 def _key(k: str) -> str:
-    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else _dump(k)
 
 
 def _toml(path: str, table: dict[str, Any]) -> list[str]:
     """One table as TOML: its plain values first, then each sub-table and array of tables."""
     plain = {k: v for k, v in table.items() if not isinstance(v, dict) and not (isinstance(v, list) and v and all(isinstance(i, dict) for i in v))}
-    out = [f"[{path}]", *(f"{_key(k)} = {json.dumps(v, ensure_ascii=False)}" for k, v in plain.items()), ""]
+    out = [f"[{path}]", *(f"{_key(k)} = {_dump(v)}" for k, v in plain.items()), ""]
     for k, v in table.items():
         if isinstance(v, dict):
             out += _toml(f"{path}.{_key(k)}", v)
         elif k not in plain:
             for item in v:
-                out += [f"[[{path}.{_key(k)}]]", *(f"{_key(a)} = {json.dumps(b, ensure_ascii=False)}" for a, b in item.items()), ""]
+                out += [f"[[{path}.{_key(k)}]]", *(f"{_key(a)} = {_dump(b)}" for a, b in item.items()), ""]
     return out
 
 
