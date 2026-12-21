@@ -1449,7 +1449,7 @@ class Tools:
         return same, differs
 
     def unlay(self, work: Path, folder: Path, names: list[str]) -> list[str]:
-        """Takes out the copies laid at these paths: a file HEAD holds goes back as committed, any other goes. Returns the paths it left, as the disk holds neither HEAD's file nor the copy and an agent's edit would be lost."""
+        """Takes out the copies laid at these paths: a file HEAD holds goes back as committed, any other goes. Returns the paths it left, as the disk holds a folder there, or neither HEAD's file nor the copy, and an agent's work would be lost."""
         held = {}
         for entry in _names(work, "ls-tree", "-r", "HEAD"):
             facts, _, path = entry.partition("\t")
@@ -1461,7 +1461,9 @@ class Tools:
         left = []
         for name in names:
             path = work / name
-            if path.is_file() and not path.is_symlink() and blob(path) not in {held.get(name), blob(folder / name)}:
+            if path.is_dir() and not path.is_symlink():
+                left.append(name)
+            elif path.is_file() and not path.is_symlink() and blob(path) not in {held.get(name), blob(folder / name)}:
                 left.append(name)
             elif name in held:
                 run("git", "checkout", "HEAD", "--", f":(literal){name}", cwd=work)

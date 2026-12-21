@@ -289,6 +289,14 @@ class HiddenCopies(unittest.TestCase):
         self.assertEqual((self.work / "tests/test_new.py").read_text(), "the agent's new file\n")
         self.assertEqual((self.work / "tests/test_fixed.py").read_text(), "the agent's fix\n")
 
+    def test_a_folder_at_a_laid_path_is_left_with_what_it_holds(self):
+        (self.work / "tests/test_same.py").unlink()
+        (self.work / "tests/test_same.py").mkdir()
+        (self.work / "tests/test_same.py/x.txt").write_text("the agent's file\n")
+        left = self.tools.unlay(self.work, self.folder, ["tests/test_same.py"])
+        self.assertEqual(left, ["tests/test_same.py"])
+        self.assertEqual((self.work / "tests/test_same.py/x.txt").read_text(), "the agent's file\n")
+
 
 if __name__ == "__main__":
     unittest.main()
