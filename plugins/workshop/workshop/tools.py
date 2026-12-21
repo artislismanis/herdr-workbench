@@ -349,10 +349,10 @@ def _bash_writes(target: str, folder: bool) -> list[str]:
     ]
 
 
-def own_folder_rules(work: Path | None = None) -> list[str]:
+def own_folder_rules(work: Path | None = None, whole_state: bool = False) -> list[str]:
     """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
 
-    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it.
+    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it. `whole_state` denies the state folder, for a session with no run folder.
     """
     outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
     homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
@@ -379,6 +379,7 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
             states.append(other)
             moves += [state / "live-checks", state / "live-checks" / "*"]  # a check folder moved out is under no deny, so it can't be moved or removed
         states.append(state)
+        folders += [state] if whole_state else []
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
     return list(dict.fromkeys([
         *(f"Edit(/{folder}/**)" for folder in folders),
@@ -423,8 +424,17 @@ def _glob(pattern: str, text: str) -> bool:
     return True
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = ()) -> dict[str, Any]:
-    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`."""
+def read_only_rules() -> list[str]:
+    """The writes a run agent may make and a session that only reads may not."""
+    return [
+        *(f"Bash({wrap}workshop follow-up *)" for wrap in WORKSHOP_WRAPS),
+        *(f"Bash(gh {command}*)" for command in ("pr create", "pr edit", "pr ready", "workflow run")),
+        *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
+    ]
+
+
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False) -> dict[str, Any]:
+    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`. `changes_nothing` adds the rules of a session that only reads."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = [
@@ -438,7 +448,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *own_folder_rules(work)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -838,17 +848,17 @@ class Tools:
         self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, name, resume=True, issues=False, prepare=False)
 
     def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
-        """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start."""
+        """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start. It changes nothing, so `allow` lifts no rule."""
         self.open_board()
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
-        return self._lead_tab(space, home, brief, servers, allow, label, label, resume=False)
+        return self._lead_tab(space, home, brief, servers, None, label, label, resume=False, changes_nothing=True)
 
-    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True) -> str:
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True, changes_nothing: bool = False) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False), token_env(self.lead_token))
+        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=changes_nothing, changes_nothing=changes_nothing), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]

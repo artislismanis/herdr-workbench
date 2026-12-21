@@ -1,0 +1,84 @@
+import isolation  # noqa: F401
+import json
+import sys
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from test_own_folders import refused  # noqa: E402
+from test_workstream_lead import Lead  # noqa: E402
+
+from workshop import transcripts, workstream_lead  # noqa: E402
+from workshop.pipeline import config_path, state_root  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
+
+SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
+MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
+
+ACTS = (
+    "gh pr merge 5", "workshop merge https://example.invalid/pr/1", "uv run workshop approve DE-1", "workshop reconcile apply 1", "workshop follow-up DE-1 f.md", "herdr pane run p1 ls",
+    "gh pr create --fill", "gh pr ready", "gh pr edit 5", "gh workflow run ci.yml", "git push", "git -C /w push origin x", "/usr/bin/git push", "bash -c 'git push'",
+)
+READS = ("workshop status", "workshop explain DE-1", "workshop list", "gh pr view 5", "gh pr diff 5", "gh issue view 5", "gh api repos/o/r/pulls", "git log", "git -C /w log")
+
+
+class Settings(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name) / "lead"
+        with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[SPACES, MADE]), mock.patch("workshop.tools.run"):
+            Tools().open_workstream_lead(home, "Brief.", [], ["gh pr merge"], "Lead x")
+        self.denies = [json.loads((home / ".claude" / name).read_text())["permissions"]["deny"] for name in ("settings.local.json", "settings.flag.json")]
+
+    def test_both_files_refuse_what_acts_though_allow_names_it(self):
+        for deny in self.denies:
+            self.assertEqual([c for c in ACTS if not refused(deny, "Bash", c)], [])
+
+    def test_both_files_refuse_writes_to_state_and_config(self):
+        paths = [config_path(), *(state_root() / name for name in ("digest.json", "lock", "runs/r.json", "runs/r/answers.md"))]
+        for deny in self.denies:
+            self.assertEqual([p for p in paths if not refused(deny, "Bash", f"echo x > {p}")], [])
+            self.assertEqual([p for p in paths if not refused(deny, "Edit", str(p))], [])
+
+    def test_the_reads_still_run(self):
+        for deny in self.denies:
+            self.assertEqual([c for c in (*READS, f"cat {state_root()}/runs/r.json", f"cat {config_path()}") if refused(deny, "Bash", c)], [])
+
+
+class Spend(Lead):
+    def line(self, session, ident, at, model="claude-opus-5-5"):
+        folder = transcripts.transcripts(workstream_lead._home(self.engine, self.name))
+        folder.mkdir(parents=True, exist_ok=True)
+        message = {"id": ident, "model": model, "usage": {"input_tokens": 1_000_000}}
+        with (folder / f"{session}.jsonl").open("a") as out:
+            out.write(json.dumps({"type": "assistant", "timestamp": datetime.fromtimestamp(at, UTC).isoformat(), "message": message}) + "\n")
+
+    def test_minutes_count_time_in_sessions(self):
+        self.on(100)
+        self.engine.clock = lambda: 1_750_000_000.0
+        for session, ident, at in (("a", "a1", 100), ("a", "a2", 220), ("b", "b1", 900), ("b", "b2", 960)):
+            self.line(session, ident, at)
+        workstream_lead.collect(self.engine)
+        self.line("a", "a3", 5000)
+        self.line("a", "a4", 5030)
+        workstream_lead.collect(self.engine)
+        self.assertEqual([e["minutes"] for e in self.events()], [3.0, 0.5])
+
+    def test_an_unpriced_turn_leaves_the_priced_part_in_the_cap(self):
+        self.on(1.0)
+        self.line("a", "a1", 900)
+        self.line("a", "a2", 901, model="claude-unknown")
+        with self.assertRaisesRegex(ToolError, r"spent \$4.00"):
+            self.open()
+        self.assertIsNone(self.events()[0]["usd"])
+
+
+if __name__ == "__main__":
+    unittest.main()

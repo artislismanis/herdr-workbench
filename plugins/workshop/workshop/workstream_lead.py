@@ -36,7 +36,7 @@ def _parent(record: dict[str, Any]) -> tuple[str, str]:
 def logged(engine: Engine, record: dict[str, Any]) -> float:
     """What the workstream lead has spent, from its own `spent` events on the parent ticket. A new claim of that ticket doesn't reset it."""
     repo, key = _parent(record)
-    return round(sum(e.get("usd") or 0 for e in engine.store.history() if e["type"] == "spent" and e["step"] == WORKSTREAM_LEAD and (e["repo"], e["key"]) == (repo, key)), 4)
+    return round(sum(e.get("usd") or e.get("usd_priced") or 0 for e in engine.store.history() if e["type"] == "spent" and e["step"] == WORKSTREAM_LEAD and (e["repo"], e["key"]) == (repo, key)), 4)
 
 
 def _home(engine: Engine, name: str) -> Path:

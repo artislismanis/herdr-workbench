@@ -65,11 +65,18 @@ def peak(folder: Path, since: float, until: float) -> int:
     return max((input_tokens(m) for m in messages(folder, since, until, "*.jsonl").values() if m.get("model") != SYNTHETIC), default=0)
 
 
+def session_seconds(folder: Path, ids: Collection[str]) -> float:
+    """The span from the first to the last of these messages in each session's transcript, summed."""
+    spans = ([at for at, message in transcripts.turns(path) if message.get("id") in ids] for path in folder.glob("*.jsonl"))
+    return sum(max(times) - min(times) for times in spans if times)
+
+
 def spent(work: Path, since: float, until: float, skip: Collection[str] | None = None) -> dict[str, Any]:
     folder = transcripts.transcripts(work)
     every = messages(folder, since, until, skip=skip)
     sent = [m for m in every.values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
+    priced = round(sum(p or 0 for p in prices), 4)
     written = [writes(m.get("usage", {})) for m in sent]
     first = setup(folder, since, until)
     most_held = peak(folder, since, until)
@@ -83,8 +90,9 @@ def spent(work: Path, since: float, until: float, skip: Collection[str] | None =
         "cache_write_1h": sum(long for _, long in written),
         **({} if first is None else {"setup_tokens": first}),
         **({"peak_context": most_held} if most_held else {}),
-        "minutes": round((until - since) / 60, 1),
-        "usd": None if None in prices else round(sum(p or 0 for p in prices), 4),
+        "minutes": round((until - since if skip is None else session_seconds(folder, {m["id"] for m in sent})) / 60, 1),
+        "usd": None if None in prices else priced,
+        **({"usd_priced": priced} if skip is not None and None in prices else {}),
     }
 
 
