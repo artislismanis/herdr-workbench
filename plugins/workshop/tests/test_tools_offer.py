@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from workshop.shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, on_screen  # noqa: E402
+from workshop import shell  # noqa: E402
+from workshop.shell import AUTO_MODE, ToolError, on_screen  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 OFFER = "Teach auto mode about your\n  environment?\n  ❯ 1. Yes\n    2. Not now\n    3. Don't show again"
@@ -28,7 +29,7 @@ class ClearOffer(unittest.TestCase):
         return calls
 
     def test_the_offer_is_named_by_its_wording(self):
-        self.assertEqual(on_screen(" | ".join(OFFER.split("\n"))), AUTO_MODE_OFFER)
+        self.assertEqual(on_screen(" | ".join(OFFER.split("\n"))), shell.AUTO_MODE_OFFER)
         self.assertEqual(on_screen(DIALOG), AUTO_MODE)
 
     def test_an_idle_agent_gets_no_key(self):
