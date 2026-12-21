@@ -518,6 +518,20 @@ class Interventions:
             run.loops.pop(f"{run.current['id']}!!", None)  # the next ask in the step is checked too
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self.store.event(run, "answered")
+        prompt = f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step."
+        if self.full():  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
+            run.queued_at, run.queued_prompt = self.clock(), prompt
+            self.save(run)
+            return run
+        return self._send_answer(run, prompt)
+
+    def resume_answer(self, run: Run) -> Run:
+        """An answer that waited for a slot goes to the agent now."""
+        prompt, run.queued_at, run.queued_prompt = run.queued_prompt, 0.0, ""
+        return self._send_answer(run, prompt) if run.status == "running" else run
+
+    def _send_answer(self, run: Run, prompt: str) -> Run:
+        step = run.current
         self._move(run, "working")
         agent = run.step_agent or run.agent
         try:
@@ -529,7 +543,7 @@ class Interventions:
                     self.tools.close_pane(run.talk_pane)
                     run.talk_pane = ""
                     self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
-                self.tools.prompt(agent, f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step.")
+                self.tools.prompt(agent, prompt)
                 run.started_at = self.clock()
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
             run.phase = ""

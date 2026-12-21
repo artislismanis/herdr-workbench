@@ -80,6 +80,8 @@ def _state(run: Run) -> str:
         return "finished" if run.status == "done" else "parked"
     if run.status == "waiting":
         return "waiting for a person"
+    if run.queued_at:
+        return "waiting for a free slot"
     if run.wake_at:
         return "waiting to run again later"
     return "working" if run.phase else "not started"  # the phases between are a step under way: prompted, a check running, a push watched
