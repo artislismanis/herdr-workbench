@@ -914,7 +914,7 @@ class Steps:
 
     def _card_back(self, run: Run, step: dict[str, Any], ask: Path) -> str:
         """The card in `ask.md` is checked once, before the run waits on it. After that the person gets it as it is."""
-        asked = f"{step['id']}#"
+        asked = f"{step['id']}!!"
         if run.loops.get(asked) or not (problems := parse(ask.read_text(encoding="utf-8"))[2]):
             return ""
         run.loops[asked] = 1

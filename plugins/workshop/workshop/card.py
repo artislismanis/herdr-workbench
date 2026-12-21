@@ -9,6 +9,7 @@ from .review import BRIEF_LINE, section
 LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|Ask|Why now|Option \d+|Recommendation):\*{0,2}\s*(.+)$")
 WORDS = {"Ask": 15, "Why now": 15, "Option": 20, "Recommendation": 15}
 MOST_WHY, MOST_OPTIONS = 3, 3
+OPENS = ("Overview", "Ask", "What")
 
 
 class Card(NamedTuple):
@@ -27,8 +28,10 @@ class Card(NamedTuple):
 
 
 def shaped(text: str) -> bool:
-    """Whether any line reads as part of a brief, in these lines or the old five."""
-    return any(LINE.match(line.strip()) or BRIEF_LINE.match(line.strip()) for line in section(text, "decision") or text.splitlines())
+    """Whether the text holds a brief: a `## Decision` section with a line of one, or else a line that opens one."""
+    if found := section(text, "decision"):
+        return any(LINE.match(line.strip()) or BRIEF_LINE.match(line.strip()) for line in found)
+    return any((one := LINE.match(line.strip()) or BRIEF_LINE.match(line.strip())) and one[1] in OPENS for line in text.splitlines())
 
 
 def parse(text: str, words: bool = True) -> tuple[str, list[Card], list[str]]:
