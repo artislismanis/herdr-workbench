@@ -18,7 +18,7 @@ from .backlog import SNAPSHOT
 from .boardlog import Record
 from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
-from .lead import left, question, seen_of, suggestion
+from .lead import asked_of, left, question, seen_of, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .engine_base import MERGES, MERGING, listed_prs, merge_heads
 from .pipeline import RISKS
@@ -52,6 +52,7 @@ NOTE_ROWS = 6
 BRIEF = ("What", "Why", "Background", "Bottom line")
 PROPOSAL_LINES = ("From:", "Into:")  # what workshop adds to a proposal's brief, which its card shows too
 BRIEF_ROWS = 2  # a line that runs longer is cut, as the report above has it in full
+ANSWERS, KEPT = "Your answer goes to: ", "Kept with: "  # never cut: docs/reference/board.md
 OPTION_ROWS = 3  # an option that isn't picked is cut here, so it can't push the picked one off screen
 CURSOR = "▌"
 CTRL_U, CTRL_W = 21, 23
@@ -756,6 +757,7 @@ class Board:
                 mine = tuple((words, command, words) for _, words in sorted(card.options, key=lambda one: one[0] != first))
             else:
                 mine, lines = (), [*lines, *(f"Option {number}: {words}" for number, words in card.options), f"Recommendation: {card.recommendation}"]
+            lines += [f"{ANSWERS}{card.ask}"] * (shown.ask != card.ask)
             title = shown.ask if len(found) == 1 else f"{n} of {len(found)}: {shown.ask}"
             if len(found) == 1:
                 asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first)))
@@ -946,7 +948,9 @@ class Board:
                     return
                 self.follow = asking.key
                 if words and command != "keep" and run and question(run) and left(self.engine, run):
-                    self.offer = Ask(asking.key, f"Keep that as a standing decision for {run.repo}?", (words,), (("Keep it", "keep", words),), "", "keep")
+                    asked = asked_of(run.reason)
+                    said = (*([f"{KEPT}{asked}"] * (not words.startswith(asked))), *words.split("\n"))
+                    self.offer = Ask(asking.key, f"Keep that as a standing decision for {run.repo}?", said, (("Keep it", "keep", words),), "", "keep")
                 words = f"{asking.within}/{words}" if asking.within else words
                 if command == SIZE:
                     self.sizing.append(words)
@@ -1133,7 +1137,7 @@ class Board:
             return fold(self.footer(width), width)
         asking, room = self.asking, max(width - 4, 20)
         typing = self.choice == len(asking.options)
-        context = [part.text for line in asking.context for part in wrapped(line, room)[:BRIEF_ROWS]]
+        context = [part.text for line in asking.context for part in wrapped(line, room)[: None if line.startswith((ANSWERS, KEPT)) else BRIEF_ROWS]]
         lines = [rule(cell(asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
         lines += [plain(f" {text}") for text in context]
         lines += [plain()]

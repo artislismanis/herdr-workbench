@@ -303,11 +303,16 @@ def suggestion(engine: Engine, run: Run) -> str:
     return seen.get("suggest", "") if seen.get("question") == run.reason else ""
 
 
+def asked_of(asked: str) -> str:
+    """The ask a kept answer is filed under."""
+    found = re.search(r"^(?:\S+ asks: )?Ask:\s*(.+)$", asked, re.MULTILINE) or re.match(r"(?:\S+ asks: )?(.+)", asked)
+    return found[1].strip() if found else ""
+
+
 def remember(run: Run, asked: str, text: str) -> None:
     """Your answer to a question the decisions didn't cover joins them, so no run asks it again."""
     workflow = workflow_source(Path(run.repo_path), run.repo)
-    found = re.search(r"^(?:\S+ asks: )?Ask:\s*(.+)$", asked, re.MULTILINE) or re.match(r"(?:\S+ asks: )?(.+)", asked)
-    ask = found[1].strip() if found else ""
+    ask = asked_of(asked)
     if workflow is None or not ask or not text.strip():
         return
     add_decision(workflow, f"{ask} {text.strip()}")
