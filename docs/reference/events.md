@@ -53,6 +53,15 @@ A PR lost an approval it had before a push of workshop's. Since 2026-12-04.
 
 You said yes at a gate. Since 2026-10-31.
 
+## `auto_approved`
+
+Workshop marked a draft ready in place of your self-review, as its source is switched on and eligible and the shadow verdict passed it. It never merges. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `source` | always |  | `ticket`, or a sweep's name |
+| `pr` | always |  | the PR's URL |
+
 ## `auto_reset`
 
 You reset a source's auto-approve record, so its eligibility counts from here. Since 2026-12-15.
@@ -70,7 +79,7 @@ What you did about a run's question on the board. It is logged under the run, an
 | `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered |
 | `waited` | sometimes |  | on `answered`, the seconds from the run's stop to the answer, null where no stop was logged |
 | `took` | sometimes |  | on `answered`, the seconds from the card opening to the answer |
-| `chose` | sometimes |  | on `answered`, `first` for the first option, `other` for another, `own` for your own words or `talk` for a talk |
+| `chose` | sometimes |  | on `answered`, `recommended` for the option the card recommends, `first` for the first option of a card with no recommendation, `other` for another, `own` for your own words or `talk` for a talk |
 | `options` | sometimes |  | on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share |
 | `reports` | sometimes |  | on `answered`, the reports you opened from the run since its stop, counted on the first card of a series |
 | `diffs` | sometimes |  | on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop |
@@ -852,7 +861,7 @@ An agent changed the checkout's local Claude settings, and workshop put them bac
 
 ## `shadow`
 
-What an automatic approval would have decided at a gate or at handover. Nothing acts on it. A gate has only the first four fields and `size`. Since 2026-11-30.
+What an automatic approval would have decided at a gate or at handover. A gate has only the first four fields and `size`. Since 2026-11-30.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|

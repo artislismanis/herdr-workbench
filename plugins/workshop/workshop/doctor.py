@@ -31,7 +31,7 @@ from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, herdr_run, herdr_socket, hosts, jira_host, on_screen, run, unresolved
 from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env, token_vars
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, clean_env, script, slug, temp_folder, token_env, token_vars
 
 TOOLS = ("git", "claude")
 MINIMUMS = {"herdr": "HERDR_MIN", "wt": "WT_MIN", "hunk": "HUNK_MIN", "gh": "GH_MIN"}  # tool: its line in pins
@@ -307,7 +307,7 @@ def preflight(name: str, path: Path, command: str | list[str], limit: float = PR
     title = f"{name} preflight"
     # Into a file, as a pipe would be held open by whatever the command leaves running.
     with tempfile.TemporaryFile() as log:
-        process = subprocess.Popen(["sh", "-c", script(command)], cwd=path, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        process = subprocess.Popen(["sh", "-c", script(command)], cwd=path, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=clean_env())
         try:
             code: int | None = process.wait(timeout=limit)
         except subprocess.TimeoutExpired:
@@ -516,7 +516,8 @@ def git_uses_token(name: str, path: Path, token: str, kind: str = "") -> Result:
         return Result(title, False, f"no push URL for origin: {_said(done)}")
     # No URL in what's said, as one can hold a password.
     if all(url.startswith("ssh://") or ("://" not in url and ":" in url) for url in urls):
-        return Result(title, True, note=f"warning: {SSH_ORIGIN}, so {'a read-only' if kind else 'an'} agent's push uses your key and not the token, and the push check says nothing about it. Set an https URL to change that")
+        who = {"": "an agent's", "read-only ": "a read-only agent's", "Lead ": "the Lead's"}[kind]
+        return Result(title, True, note=f"warning: {SSH_ORIGIN}, so {who} push uses your key and not the token, and the push check says nothing about it. Set an https URL to change that")
     if not all(url.startswith("https://") for url in urls):
         return Result(title, False, "origin's push URL isn't https, so the token isn't what pushes")
     for url in urls:
@@ -603,6 +604,39 @@ def ready_merges(name: str, found: str, base: str) -> Result:
     return Result(title, True, note=f"warning: marking a draft ready may merge it in {found}, as auto_approve is on and doctor can't show that auto-merge is off or {base} needs two approvals")
 
 
+def red_blocks(name: str, found: str, path: Path, base: str, merge: str) -> Result:
+    """Asked with your login, as the token may lack the right to read protection. A base with no required check lets a red PR merge."""
+    title, branch = f"{name} required checks", quote(base, safe="")
+    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    unsure = _said(rules) if rules.returncode else ""
+    try:
+        listed = json.loads(rules.stdout) if not unsure else []
+        if not isinstance(listed, list):
+            raise ValueError
+        if any(rule["type"] in ("required_status_checks", "workflows") for rule in listed):
+            return Result(title, True)
+    except (ValueError, TypeError, KeyError):
+        unsure = "GitHub's answer about its rulesets wasn't understood"
+    classic = _call(["gh", "api", f"repos/{found}/branches/{branch}"])
+    try:
+        if classic.returncode == 0:
+            body = json.loads(classic.stdout)
+            checks = body["protection"]["required_status_checks"] if body["protected"] else {}
+            if checks and (checks.get("contexts") or checks.get("checks")):
+                return Result(title, True)
+        else:
+            unsure = unsure or _said(classic)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        unsure = unsure or "GitHub's answer about its branch protection wasn't understood"
+    if unsure:
+        return Result(title, True, note=f"warning: can't tell whether {base} in {found} requires a check, asked with your login: {unsure}")
+    if not any((path / ".github" / "workflows").glob("*.y*ml")):
+        return Result(title, True, note=f"{found} has no workflow files, so no check can run on {base}")
+    if merge == "admin":
+        return Result(title, False, f"{base} in {found} requires no check, so merge = \"admin\" would merge a red PR. Require a check on {base}, or drop merge = \"admin\"")
+    return Result(title, True, note=f"warning: {base} in {found} requires no check, so a red PR could merge. Require a check on {base}")
+
+
 def classic_gaps(rule: dict[str, Any]) -> list[str]:
     """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
     kept = {
@@ -628,6 +662,27 @@ def read_token_checks(name: str, path: Path, token: str) -> list[Result]:
     return [token_reads(name, found, token, "read-only "), uses, push_refused(name, path, found, token, uses), token_writes(name, found, token, "read-only ")]
 
 
+LEAD_UNCHECKED = "merge, mark ready, branch update, rerun, filed ticket, push under .github/workflows, new PR, reply, review, reads of issues, check runs and alerts"
+
+
+def lead_token_checks(name: str, path: Path, token: str) -> list[Result]:
+    """What the Lead token does in a repo, by reads and a dry-run push. The actions with no call that can't act are named, not tried."""
+    found = github_repo(path)
+    if not found:
+        return [Result(f"{name} Lead token reads", False, f"{path} has no origin to check the Lead token against")]
+    reads = token_reads(name, found, token, "Lead ")
+    uses = git_uses_token(name, path, token, "Lead ")
+    push = _call(["git", "push", "--dry-run", "--no-verify", "origin", f"HEAD:refs/heads/{PROBE_BRANCH}"], path, token)
+    pushes = Result(f"{name} Lead token pushes", push.returncode == 0, "" if push.returncode == 0 else f"the Lead token can't push to {found}: {_said(push)}")
+    return [reads, uses, pushes, Result(f"{name} Lead token unchecked", True, note=f"not checked, as no call is safe: {LEAD_UNCHECKED}")]
+
+
+def lead_login(token: str) -> Result:
+    """That a doctor run from the Lead says so, as its lines on your own login then describe the Lead token."""
+    held = os.environ.get("GH_TOKEN") == token
+    return Result("doctor login", True, note="warning: this doctor runs with the Lead token, so its checks on your own gh login describe the Lead token. Run it from your own shell" if held else "")
+
+
 def token_file(path: Path, title: str = "agent token file") -> Result:
     try:
         shared = path.stat().st_mode & 0o077
@@ -646,7 +701,7 @@ def analysis_connectors(name: str, repo: dict[str, Any]) -> list[Result]:
     return found
 
 
-def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = (), read: str = "") -> list[Result]:
+def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = (), read: str = "", lead: str = "") -> list[Result]:
     """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
     results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
@@ -675,10 +730,18 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
             results.append(ready_merges(name, slugged, base))
         else:
             results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
+    if GITHUB_HOST in missing:
+        results.append(_skip(f"{name} required checks", GITHUB_HOST))
+    elif slugged := github_repo(path):
+        results.append(red_blocks(name, slugged, path, base, repo.get("merge", "")))
+    else:
+        results.append(Result(f"{name} required checks", True, note=f"warning: can't tell whether {base} requires a check, as {path} has no GitHub origin"))
     if token:
         results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
     if read:
         results += [_skip(f"{name} read-only token checks", GITHUB_HOST)] if GITHUB_HOST in missing else read_token_checks(name, path, read)
+    if lead:
+        results += [_skip(f"{name} Lead token checks", GITHUB_HOST)] if GITHUB_HOST in missing else lead_token_checks(name, path, lead)
     if launch:
         results.append(launch_test(path, name, base, token, read))
     return results
@@ -823,7 +886,7 @@ def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str, read:
     return probe_run(Path(repo["path"]).expanduser(), name, repo.get("base", "main"), runs, token, read)
 
 
-def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "") -> list[Result]:
+def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "", lead: str = "") -> list[Result]:
     results = [*_tools(), settings_check("your Claude settings", claude_settings())]
     results += [temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder]
     if token:
@@ -832,6 +895,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(token_file(Path(cfg["github"]["read_only_token_file"]).expanduser(), "read-only token file"))
         if not token:
             results.append(Result("builder token", True, note="warning: no agent_token_file is set, so builders use your full gh login"))
+    if lead:
+        results += [token_file(Path(cfg["github"]["lead_token_file"]).expanduser(), "Lead token file"), lead_login(lead)]
     if runs:
         results.append(run_folder(runs))
     broken = [r.name for r in results if not r.ok]
@@ -854,7 +919,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         if "auto_approve" in repo:
             wrong = autoapprove.bad(name, repo)
             results.append(Result(f"{name} auto_approve", not wrong, wrong))
-        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing, read)
+        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing, read, lead)
     results += models(used, launch, token)
     results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
     found, bad = publishers(cfg)
@@ -866,6 +931,6 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     if probe:
         results.append(_probe(cfg, runs or Path("runs"), broken, token, read))
     # A command's output or an agent's screen can show the token, and a report mustn't.
-    hide = [t for t in (token, read) if t]
+    hide = [t for t in (token, read, lead) if t]
     return [replace(r, detail=_hidden(r.detail, hide), note=_hidden(r.note, hide)) for r in results] if hide else results
 

@@ -26,6 +26,7 @@ class ToolError(RuntimeError):
 
 TRUST = "a folder-trust prompt"
 AUTO_MODE = "the auto-mode settings dialog"
+AUTO_MODE_OFFER = "the offer to teach auto mode"
 
 
 def on_screen(text: str) -> str:
@@ -33,8 +34,10 @@ def on_screen(text: str) -> str:
     lowered = text.lower()
     # A narrow pane splits phrases across rows, so match on the choices with the joins and spaces gone.
     squeezed = re.sub(r"\s|\|", "", lowered)
-    if "startfresh" in squeezed or "environmentsection" in squeezed:
+    if "startfresh" in squeezed and "addtothem" in squeezed:
         return AUTO_MODE
+    if "automodeworksbetterwhenitknowsyourenvironment" in squeezed or ("notnow" in squeezed and "don'tshowagain" in squeezed):
+        return AUTO_MODE_OFFER
     if "trust" in lowered:
         return TRUST
     return "plan mode" if "plan mode" in lowered else "a prompt"

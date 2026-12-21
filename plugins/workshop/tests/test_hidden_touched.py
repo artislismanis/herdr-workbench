@@ -155,7 +155,7 @@ class Flagged(Written):
         run = self.finish(run)  # the writer's own round: never scanned
         self.assertFalse([e for e in self.engine.store.history() if e["type"] == "hidden_touched"])
         if ask:
-            (self.kept() / "ask.md").write_text("Which?")
+            (self.kept() / "ask.md").write_text("Ask: Which?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
         self.tools.statuses[run.step_agent] = "idle"
         return self.engine.advance(run)
 

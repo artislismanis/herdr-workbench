@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from . import autoapprove
 from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
@@ -76,6 +77,11 @@ def agent_token(cfg: dict[str, Any]) -> str:
 def read_only_token(cfg: dict[str, Any]) -> str:
     """The token steps that only read get as GH_TOKEN, or "" with none set. Raises like agent_token."""
     return _token(cfg, "read_only_token_file")
+
+
+def lead_token(cfg: dict[str, Any]) -> str:
+    """The token the Lead tab and workstream leads get as GH_TOKEN, or "" with none set. Raises like agent_token."""
+    return _token(cfg, "lead_token_file")
 
 
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
@@ -197,6 +203,10 @@ def bad_commands(cfg: dict[str, Any]) -> str:
             if not steps or not all(isinstance(one, str) and one.strip() for one in steps):
                 return f"repos.{name}.commands.{step} must be a command" + ("" if single else " or a list of commands") + ", none of them empty"
     return ""
+
+def auto_approve_for(cfg: dict[str, Any]) -> Callable[[Run], list[str]]:
+    """The sources your own config.toml switches on for the run's repo, never the repo's files."""
+    return lambda run: autoapprove.on(run.repo, cfg.get("repos", {}).get(run.repo, {}))
 
 def adrs_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("decisions", False) is True

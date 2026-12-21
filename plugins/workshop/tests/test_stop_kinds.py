@@ -11,7 +11,7 @@ CLI_ONLY = {"launch.py", "__main__.py"}  # their refusals reach the command line
 PLACE = {"Park": 0, "_park": 1, "_stopped": 2}  # where the reason sits among the arguments
 PASSED_ON = {"str(stop)", "reason"}  # a reason raised elsewhere, which is checked there
 DYNAMIC = {
-    "self._prompt_failed(": ["build failed: x", "build failed: x. The agent sits at the auto-mode settings dialog. Press esc in its pane, then retry.", "build failed: x. The pane shows: y"],
+    "self._prompt_failed(": ["build failed: x", "build failed: x. The agent sits at the auto-mode settings dialog. Press esc in its pane, then retry.", "build failed: x. The agent sits at the offer to teach auto mode. Press esc in its pane, then retry.", "build failed: x. The pane shows: y"],
     "str(missing)": ["no prompt called x: put one in y"],
     "why": ["build left hidden tests that can't be used: x", "build left a report that can't be used: x See r."],
     "spent": ["watch: three pushes haven't settled CI. See r."],

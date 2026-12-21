@@ -25,7 +25,7 @@ from urllib.parse import quote
 
 from . import cost, hidden, leaks, livecheck, prs, system, transcripts, workstreams
 from .pipeline import SUBAGENT_MODEL, config_folders, config_path, state_root
-from .shell import ToolError, Unanswered, herdr_run, herdr_socket, run, run_json, unresolved, write_private
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 from .store import stamp
 
@@ -79,6 +79,8 @@ GIT_DENIED = (
 GIT_PATH = "/*/git *"
 SHELLS = ("sh -c", "bash -c", "bash -lc", "zsh -c")
 GIT_SHELLS = tuple(f"{shell} *git *" for shell in SHELLS)
+# Each wording that runs `workshop`, anchored at its start so a grep or a commit message that names a command still runs. A compound command is matched part by part.
+WORKSHOP_WRAPS = ("", "uv run *", "uvx *", "pipx run *", "env *", "*=* *", "python* -m ", "*/", *(f"{shell} *" for shell in SHELLS))
 # One * takes in what GIT_DENIED needs two rules for, which keeps the list short.
 GIT_WRAPPED = (
     "push* --force*", "push* -f*", "push* --mirror*", "push* --delete*", "push* -d*", "push* :**", "branch* -D*", "commit* --no-verify*", "commit -n*",
@@ -389,11 +391,14 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
     ]))
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True) -> dict[str, Any]:
-    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false."""
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True) -> dict[str, Any]:
+    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false, and `workshop prepare` unless `prepare` is."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
-    # Clearing a revert is yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
-    resets = ["Bash(*workshop reset-auto*)"]  # whatever runs it: uv run, env, a path or a shell
+    # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
+    resets = [
+        *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
+        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a script or python3 -c still gets past
+    ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     refs = (base, f"HEAD:{base}") if base else ()
     pushes = [
@@ -467,6 +472,11 @@ def token_env(token: str) -> dict[str, str]:
 
 
 TOKEN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN")
+
+
+def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment of this process, less any GitHub token, with env laid over it. A Lead's token is for its own commands, so an agent or a repo command that sets none gets none."""
+    return {k: v for k, v in os.environ.items() if k not in TOKEN_KEYS} | (env or {})
 SESSION_HOOK = "workshop session-token"
 
 
@@ -578,12 +588,14 @@ def scratchpad_under(where: str) -> Path:
 class Tools:
     agent_token = ""  # what builders get in place of your gh login. Workshop's own calls never use it
     read_token = ""  # what steps that only read get, and talks and single calls, where it's set
+    lead_token = ""  # what the Lead tab and workstream leads get, and so the workshop commands they run
     silent = ""  # why herdr gave no answer this tick, or nothing
     asked = False  # whether herdr was called this tick
 
-    def __init__(self, agent_token: str = "", read_token: str = "") -> None:
+    def __init__(self, agent_token: str = "", read_token: str = "", lead_token: str = "") -> None:
         self.agent_token = agent_token
         self.read_token = read_token
+        self.lead_token = lead_token
 
     def env_for(self, read_only: bool) -> dict[str, str]:
         return token_vars(self.agent_token, self.read_token, read_only)
@@ -609,7 +621,7 @@ class Tools:
         return ("read" if read_only else "build") if self.read_token else ""
 
     def redacted(self, text: str) -> str:
-        for token in filter(None, (self.agent_token, self.read_token)):
+        for token in filter(None, (self.agent_token, self.read_token, self.lead_token)):
             text = text.replace(token, "<token>")
         return text
 
@@ -784,7 +796,7 @@ class Tools:
             if tab["label"] == LEAD_TAB:
                 run("herdr", "tab", "focus", tab["tab_id"])
                 return
-        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, name, resume=True, issues=False)
+        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, name, resume=True, issues=False, prepare=False)
 
     def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
         """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start."""
@@ -792,12 +804,12 @@ class Tools:
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
         return self._lead_tab(space, home, brief, servers, allow, label, label, resume=False)
 
-    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True) -> str:
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = agent_settings(home, servers, issues=issues)
+        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
@@ -805,7 +817,11 @@ class Tools:
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
             local["claudeMdExcludes"] = [str(home.parent / name) for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")]
-        (home / LOCAL_SETTINGS).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
+        text = json.dumps(local, indent=2) + "\n"
+        if self.lead_token:
+            write_private(home / LOCAL_SETTINGS, text)  # a resume reads it, so it holds the Lead token
+        else:
+            (home / LOCAL_SETTINGS).write_text(text, encoding="utf-8")
         flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
         talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
@@ -1171,11 +1187,15 @@ class Tools:
         herdr_run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
 
     def screen(self, pane: str) -> str:
-        """What a pane is showing, on one line: usually the prompt that stopped its agent."""
+        """What a pane is showing, on one line: usually the prompt that stopped its agent. Only the last 300 characters, to say in a reason."""
+        return self.screen_text(pane)[-300:]
+
+    def screen_text(self, pane: str) -> str:
+        """All of what `screen` reads, uncut, to tell which prompt is up."""
         if not pane:
             return ""
         done = herdr_run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
-        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())[-300:]
+        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())
 
     def pane_text(self, pane: str) -> str:
         """All a pane shows, to tell a frozen agent from a moving one: a working Claude's spinner counts the seconds. Empty when it can't be read."""
@@ -1187,6 +1207,7 @@ class Tools:
         """Escape first, as a frozen turn takes no prompt, and herdr would see it working already."""
         run("herdr", "pane", "send-keys", pane, "esc")
         time.sleep(2)  # for Claude Code to end the turn and take input again
+        self._clear_offer(name)
         run("herdr", "agent", "prompt", name, text)
 
     def left_running(self, mark: str) -> list[str]:
@@ -1267,7 +1288,7 @@ class Tools:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only)
             if wrote:
                 wrote(written)
-        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []), *self.record_session(read_only, launch))
+        run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []), *self.record_session(read_only, launch), env=clean_env())
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
@@ -1365,9 +1386,25 @@ class Tools:
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
         extra = "".join(f" {part}" for part in self.record_session(True))
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.env_for(True)))}{extra}")
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(), self.env_for(True)))}{extra}", env=clean_env())
+
+    def _clear_offer(self, name: str) -> None:
+        """Closes the offer to teach auto mode, or its dialog, that Claude Code can put over an idle agent. The Enter that ends a prompt would pick `1. Yes` on it and drop the text. Keys go only to an agent that shows one of them."""
+        for _ in range(2):
+            if on_screen(self._agent_screen(name)) not in (AUTO_MODE, AUTO_MODE_OFFER):
+                return
+            run("herdr", "agent", "send-keys", name, "esc")
+            time.sleep(1)
+        shown = on_screen(self._agent_screen(name))
+        if shown in (AUTO_MODE, AUTO_MODE_OFFER):
+            raise ToolError(f"{name} still shows {shown} after esc")
+
+    def _agent_screen(self, name: str) -> str:
+        done = herdr_run(["herdr", "agent", "read", name, "--source", "visible", "--lines", "14"], capture_output=True, text=True)
+        return " | ".join(line.strip() for line in done.stdout.splitlines() if line.strip())
 
     def prompt(self, name: str, text: str) -> None:
+        self._clear_offer(name)
         # Waits only until the agent has started, so "idle" afterwards means it finished.
         run("herdr", "agent", "prompt", name, text, "--wait", "--until", "working", "--timeout", "60000")
 
@@ -1541,7 +1578,7 @@ class Tools:
             settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}}
         # Through the environment, as settings given here go on the command line, where ps shows them.
         env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
-        env = os.environ | env if env else None
+        env = clean_env(env)
         if tags:  # in the settings, as the env block of your own settings beats the process environment
             settings = settings | {"env": {OTEL_TAGS: otel_tags(tags)}}
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
@@ -1578,14 +1615,17 @@ class Tools:
     def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0, env: dict[str, str] | None = None) -> int:
         """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs, which also runs once the command is past its limit in seconds."""
         # Unbuffered, so the board shows Python's output as it comes, not in blocks at the end.
-        env = os.environ | {"PYTHONUNBUFFERED": "1"} | (env or {})
+        extra = {"PYTHONUNBUFFERED": "1"} | (env or {})
+        env = os.environ | extra
         if stack_dump:  # a stuck pytest test then says where it is, before the limit stops it. Anything else ignores it
             env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} -o faulthandler_timeout={stack_dump}".strip()
         output.write_bytes(b"")
         # Appending, so what a stopped command prints while it cleans up lands after workshop's own lines, not over them.
         with output.open("ab") as log:
-            wrapper = 'sh -c "$1"; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
-            pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
+            # The Lead token is dropped for the repo command alone: then is workshop, which keeps the login of its shell.
+            wrapper = 'env $4 sh -c "$1"; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
+            drop = " ".join(f"-u {k}" for k in TOKEN_KEYS if k not in extra)
+            pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then, drop], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
         if limit and then:
             # A second past the limit, so the check has passed when it wakes. In its own session, as stopping the command would otherwise stop the wake part-way.
             deadline = math.ceil(time.time() + limit) + 1
@@ -1840,11 +1880,11 @@ class Tools:
         return pr | found["data"]["repository"]["pullRequest"] | {"checks": _checks(pr)}
 
     def ci_status(self, command: str, work: Path, branch: str) -> str:
-        done = subprocess.run(["sh", "-c", command], cwd=work, env=os.environ | {"BRANCH": branch}, capture_output=True, text=True)
+        done = subprocess.run(["sh", "-c", command], cwd=work, env=clean_env({"BRANCH": branch}), capture_output=True, text=True)
         return (done.stdout + done.stderr).strip()
 
     def start_ci(self, command: str, work: Path, branch: str) -> None:
-        run("sh", "-c", command, cwd=work, env=os.environ | {"BRANCH": branch})
+        run("sh", "-c", command, cwd=work, env=clean_env({"BRANCH": branch}))
 
     def mark_ready(self, work: Path | None, pr: str) -> None:
         """work may be None where pr is a URL, which names its repo."""

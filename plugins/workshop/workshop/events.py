@@ -43,6 +43,11 @@ EVENTS = {
     "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane")}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL"), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
+    "auto_approved": Event(
+        "2026-12-20",
+        "Workshop marked a draft ready in place of your self-review, as its source is switched on and eligible and the shadow verdict passed it. It never merges.",
+        {"source": Field("`ticket`, or a sweep's name"), "pr": Field("the PR's URL")},
+    ),
     "auto_reset": Event("2026-12-15", "You reset a source's auto-approve record, so its eligibility counts from here.", {"source": Field("`ticket`, or a sweep's name")}),
     "board_ask": Event(
         "2026-12-21",
@@ -51,7 +56,7 @@ EVENTS = {
         {
             "waited": Field("on `answered`, the seconds from the run's stop to the answer, null where no stop was logged"),
             "took": Field("on `answered`, the seconds from the card opening to the answer"),
-            "chose": Field("on `answered`, `first` for the first option, `other` for another, `own` for your own words or `talk` for a talk"),
+            "chose": Field("on `answered`, `recommended` for the option the card recommends, `first` for the first option of a card with no recommendation, `other` for another, `own` for your own words or `talk` for a talk"),
             "options": Field("on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share"),
             "reports": Field("on `answered`, the reports you opened from the run since its stop, counted on the first card of a series"),
             "diffs": Field("on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop"),
@@ -271,7 +276,7 @@ EVENTS = {
     "settings_restored": Event("2026-11-28", "An agent changed the checkout's local Claude settings, and workshop put them back.", {"copy": Field("where the changed file was kept, empty if it had been deleted")}),
     "shadow": Event(
         "2026-11-30",
-        "What an automatic approval would have decided at a gate or at handover. Nothing acts on it. A gate has only the first four fields and `size`.",
+        "What an automatic approval would have decided at a gate or at handover. A gate has only the first four fields and `size`.",
         {"step": Field("the gate's id, or `handover`"), "verdict": Field("`passes` or `asks`"), "why": Field("a list of every reason it asks"), "source": Field("`ticket`, or the sweep that filed the ticket")},
         {
             "score": Field("the diff's risk score"),

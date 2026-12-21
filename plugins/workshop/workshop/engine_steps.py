@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
+from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
 from .proof import bug_flag
-from .review import addressed, decisions, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
-from .shell import AUTO_MODE, TRUST, ToolError, Unanswered, on_screen
+from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
@@ -52,7 +53,7 @@ class Steps:
                 # A pane just made may not be a free shell yet, and is a few seconds later.
                 wait = next(waits, None) if re.search(r"\bagent_pane_busy\b", str(refused)) else None
                 if wait is None:
-                    if re.search(r"\bagent_not_ready\b", str(refused)) and on_screen(self.tools.screen(pane)) == TRUST:
+                    if re.search(r"\bagent_not_ready\b", str(refused)) and on_screen(self.tools.screen_text(pane)) == TRUST:
                         raise Park(f"{step['id']} {BLOCKED_AT_TRUST} Run `claude` in {run.repo_path}, accept, then /exit, and retry.") from refused
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
@@ -61,11 +62,13 @@ class Steps:
     def _prompt_failed(self, run: Run, step: dict[str, Any], stop: Exception) -> str:
         """The reason for a step that failed, with what the pane shows where herdr couldn't hand over a prompt."""
         reason = f"{step['id']} failed: {stop}"
-        if not re.search(r"\bagent_blocked\b|\btimeout\b|timed out", str(stop), re.IGNORECASE):
+        if not re.search(r"\bagent_blocked\b|\btimeout\b|timed out|after esc", str(stop), re.IGNORECASE):
             return reason
-        shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
-        if on_screen(shown) == AUTO_MODE:
-            return f"{reason}. The agent sits at {AUTO_MODE}. Press esc in its pane, then retry."
+        pane = run.step_pane if run.step_agent else run.pane
+        kind = on_screen(self.tools.screen_text(pane))
+        if kind in (AUTO_MODE, AUTO_MODE_OFFER):
+            return f"{reason}. The agent sits at {kind}. Press esc in its pane, then retry."
+        shown = self.tools.screen(pane)
         return f"{reason}. The pane shows: {shown}" if shown else reason
 
     def _flag(self, agent: str) -> Path:
@@ -593,7 +596,7 @@ class Steps:
             if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
-            elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
+            elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen_text(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
                 if run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
                     self._guard_pane(run, run.pane)  # a blocked pane at the trust prompt is replaced as it is
                 self._replace_agent(run, agent, step)
@@ -758,9 +761,15 @@ class Steps:
         self._log_spent(run, step)
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
+        if ask.exists() and (told := self._card_back(run, step, ask)):
+            run.refused_early += [c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early]
+            run.started_at = self.clock()
+            self.tools.prompt(run.step_agent or run.agent, told)
+            return
         if ask.exists():
             self._record_heads(run)
-            denied = self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []
+            denied = [*run.refused_early, *(c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early)]
+            run.refused_early = []
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again after the answer
             self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""))
             if denied:
@@ -773,9 +782,9 @@ class Steps:
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, told)
             return
-        if self._brief_missing(run, step):
+        if told := self._brief_missing(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"A person decides from a brief, not your report, and yours has none. Add it to the top of `{self._report(run, step)}`, and keep the rest as it is.{contract_text('decision.md').replace('{run}', str(self.store.files(run)))}")
+            self.tools.prompt(run.step_agent or run.agent, f"{told}{contract_text('decision.md').replace('{run}', str(self.store.files(run)))}")
             return
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
@@ -895,15 +904,30 @@ class Steps:
             run.bug = run.bug or bug_flag(tasks)
             run.no_visible_part = app_evidence.no_visible_part(tasks)  # a revised plan can take it back
 
-    def _brief_missing(self, run: Run, step: dict[str, Any]) -> bool:
-        """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do."""
+    def _brief_missing(self, run: Run, step: dict[str, Any]) -> str:
+        """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do. Says what to put right, or nothing."""
         asked = f"{step['id']}!"
         report = self._report(run, step)
         needed = not run.analysing and any(s.get("report") == step["id"] and not s.get("proposals") for s in run.pipeline["steps"])  # an analysis gate shows the report's summary instead
-        if not needed or run.loops.get(asked) or not report.exists() or decisions(report.read_text(encoding="utf-8"))[1]:
-            return False
+        if not needed or run.loops.get(asked) or not report.exists():
+            return ""
+        text = report.read_text(encoding="utf-8")
+        if not shaped(text):
+            told = f"A person decides from a brief, not your report, and yours has none. Add it to the top of `{report}`, and keep the rest as it is."
+        elif problems := parse(text)[2]:
+            told = f"A person decides from the card under `## Decision` in `{report}`, and it breaks these limits: {' '.join(problems)} Put the card right, and keep the rest as it is."
+        else:
+            return ""
         run.loops[asked] = 1
-        return True
+        return told
+
+    def _card_back(self, run: Run, step: dict[str, Any], ask: Path) -> str:
+        """The card in `ask.md` is checked once, before the run waits on it. After that the person gets it as it is."""
+        asked = f"{step['id']}!!"
+        if run.loops.get(asked) or not (problems := parse(ask.read_text(encoding="utf-8"))[2]):
+            return ""
+        run.loops[asked] = 1
+        return f"A person decides from the card in `{ask}`, and it breaks these limits: {' '.join(problems)} Write the whole card again in that file.{contract_text('asking.md').replace('{run}', str(self.store.files(run)))}"
 
     def _verdict_disagrees(self, run: Run, step: dict[str, Any]) -> str:
         """The verdict a review's findings call for, where it gave another. The agent is told once a round, and after that its verdict stands."""

@@ -332,11 +332,12 @@ def asked_again(run: Run, moved: dict[str, str], heads: dict[str, Any], done: li
     others = [f"Also not merged: {'; '.join(failed)}."] if failed else []
     asks = " and ".join(f"{number[url]} at {head[:7]}" for url, head in moved.items())
     return "\n".join([
-        f"What: merging the PRs {run.key} listed.",
-        "Why: your go merges only the commit you were shown.",
-        f"Background: {' '.join([merged, *changed, *others])}",
-        "Bottom line: look at what's there now, then approve and merge it.",
         f"Ask: Approve and merge {asks}?",
+        "Why now: Your go merges only the commit you were shown.",
+        f"Why now: {' '.join([merged, *changed, *others])}",
+        f"Option 1: Approve and merge {asks}.",
+        "Option 2: Leave them unmerged, and say what to change.",
+        "Recommendation: 1, after you look at what is there now.",
     ])
 
 

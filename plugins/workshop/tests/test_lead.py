@@ -42,7 +42,7 @@ class Lead(Case):
     def asking(self):
         self.tools.claude = self.claude
         run = self.start()
-        (self.kept() / "ask.md").write_text("Ask: Which Databricks profile?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which Databricks profile?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")

@@ -18,8 +18,9 @@ from workshop import findings as findings_ledger, lead, profiles  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
 from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
+from workshop.launch import risk_of, size_of  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
-from workshop.engine_base import SETTINGS  # noqa: E402
+from workshop.engine_base import MERGING, SETTINGS  # noqa: E402
 from workshop.cost import figures  # noqa: E402
 from workshop.pipeline import blocks, load, prompt_text  # noqa: E402
 from workshop.review import findings  # noqa: E402
@@ -835,7 +836,7 @@ class Replies(unittest.TestCase):
         self.tools.behind = 1
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
 
-    BRIEF = "## Decision\nWhat: replies\nWhy: comments\nBackground: none\nBottom line: post\nAsk: post them?\n\n"
+    BRIEF = "## Decision\nAsk: post them?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n"
 
     def start(self, restart=False, commands=None):
         return self.engine.start("r", "reply-7", self.root, "main", load("reply"), self.source, restart=restart, commands=commands, pr=self.URL, replying=True)
@@ -1457,7 +1458,7 @@ class Rework(Case):
 
     def asked(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which API?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
@@ -1653,7 +1654,7 @@ class Hunk(Case):
 
     def test_a_stopped_run_says_where_to_answer(self):
         run = self.start()
-        (self.kept() / "ask.md").write_text("Which profile?", encoding="utf-8")
+        (self.kept() / "ask.md").write_text("Ask: Which profile?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")
@@ -1671,6 +1672,116 @@ class PointReview(unittest.TestCase):
             entry = json.loads((state / "review-index.json").read_text())[work]
             self.assertEqual((entry["agentPaneId"], entry["sent"]), ("w1:p1", ["n1"]))
             self.assertFalse((state / "review-index.json.lock").exists())
+
+class AutoApprove(unittest.TestCase):
+    """An eligible source that you switched on has its S-low draft marked ready in place of your self-review."""
+
+    SAFE = Shadow.SAFE
+    logged = Shadow.logged
+
+    def setUp(self):
+        Shadow.setUp(self)
+        self.switched = ["ticket"]
+        self.engine.auto_approve_for = lambda run: self.switched
+        for n in range(20):  # a record that's eligible, and enough past scores for a verdict
+            self.engine.store.note("r", f"old-{n}", "shadow", step="handover", verdict="passes", why=[], source="ticket", score=500, head="a")
+            self.engine.store.note("r", f"old-{n}", "merged", by="me", approved=True, head="a")
+
+    def deliver(self, cell="S-low", key="7", before=(), restart=False, sized_by="you", rated_by="you"):
+        self.tools.pr = ""
+        pipeline = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "CHANGES_NEEDED"]}, {"id": "open-pr", "kind": "draft_pr"}]}
+        run = self.engine.start("r", key, self.root, "main", pipeline, self.source)
+        for kind, fields in before:
+            self.engine.store.event(run, kind, **fields)
+        if restart:
+            run = self.engine.start("r", key, self.root, "main", pipeline, self.source, restart=True)
+        self.engine.store.note("r", f"prep-{key}", "sized", size="S", by=sized_by, suggested="")
+        self.engine.store.note("r", f"prep-{key}", "rated", risk="low", by=rated_by, suggested="")
+        (size, by), (risk, rated) = size_of(self.engine, {}, "r", key), risk_of(self.engine, {}, "r", key)
+        self.engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated, decided="", floor="")
+        (self.engine.store.files(run) / "ai-review.md").write_text(self.SAFE)
+        self.tools.statuses[run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def test_an_eligible_s_low_draft_is_marked_ready_without_you(self):
+        run = self.deliver()
+        self.assertEqual((len(self.logged("auto_approved")), self.tools.readied, self.tools.reviews), (1, run.pr, []))
+        self.assertEqual(self.logged("intervened"), [])
+        self.assertEqual((run.opened, run.handed_at, self.engine.review_ready(run)), (True, 0.0, False))
+        self.assertNotIn("prefix+shift+u", self.engine.next_action(run))
+        self.assertIn("marked it ready", self.tools.bodies[-1])
+        self.assertNotIn("hunk", " ".join(self.tools.bodies))
+        self.assertFalse((self.engine.store.root / MERGING).exists())  # FakeTools has no merge, so a call would fail the run
+
+    def assert_stops_for_you(self):
+        self.assertEqual((self.logged("auto_approved"), getattr(self.tools, "readied", ""), len(self.tools.reviews)), ([], "", 1))
+
+    def test_another_cell_stops_for_you(self):
+        for n, cell in enumerate(("M-low", "S-medium", "")):
+            self.deliver(cell, key=f"c{n}")
+            self.assertEqual((self.logged("auto_approved", f"c{n}"), getattr(self.tools, "readied", ""), len(self.tools.reviews)), ([], "", n + 1))
+
+    def test_a_source_off_or_not_eligible_stops_for_you(self):
+        self.switched = []
+        self.deliver()
+        self.assert_stops_for_you()
+        self.switched = ["ticket"]
+        self.engine.store.note("r", "old-0", "reverted", pr="u", commit="c")
+        self.deliver(key="8")
+        self.assertEqual((self.logged("auto_approved", "8"), len(self.tools.reviews)), ([], 2))
+
+    def test_a_verdict_that_asks_or_none_stops_for_you(self):
+        self.tools.diff = [("app/auth/guard.py", 0, 1)]
+        self.deliver()
+        self.assertEqual(self.logged()[0]["verdict"], "asks")
+        self.assert_stops_for_you()
+        self.tools.diff = ToolError("git diff failed")
+        self.deliver(key="8")
+        self.assertEqual((self.logged(key="8"), self.logged("auto_approved", "8"), len(self.tools.reviews)), ([], [], 2))
+
+    def test_a_draft_github_wont_mark_ready_comes_to_you(self):
+        self.tools.mark_ready = mock.Mock(side_effect=ToolError("gh pr ready failed"))
+        run = self.deliver()
+        self.assertEqual((self.logged("auto_approved"), len(self.tools.reviews), run.handed_at), ([], 1, 1000.0))
+        self.assertIn("auto-approve: gh pr ready failed", self.logged("check_failed")[0]["reason"])
+
+    def test_a_secret_in_the_branch_stops_for_you(self):
+        self.tools.in_branch = ["app/config.py:3"]
+        self.deliver()
+        self.assert_stops_for_you()
+
+    def test_a_file_held_back_as_a_secret_stops_for_you(self):
+        self.tools.held = [".env.prod"]
+        self.deliver()
+        self.assert_stops_for_you()
+
+    def test_a_handover_after_rework_stops_for_you(self):
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                self.deliver(key=f"r{restart}", before=[("rework", {})], restart=restart)
+                self.assertEqual((self.logged("auto_approved", f"r{restart}"), getattr(self.tools, "readied", "")), ([], ""))
+
+    def test_a_size_or_risk_you_never_chose_stops_for_you(self):
+        for n, (sized_by, rated_by) in enumerate((("label", "you"), ("you", "default"), ("you", "label"), ("label", "default"))):
+            with self.subTest(sized_by=sized_by, rated_by=rated_by):
+                self.deliver(key=f"p{n}", sized_by=sized_by, rated_by=rated_by)
+                self.assertEqual((self.logged("auto_approved", f"p{n}"), getattr(self.tools, "readied", "")), ([], ""))
+
+    def test_settings_an_agent_changed_stop_for_you(self):
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                self.deliver(key=f"s{restart}", before=[("settings_restored", {"copy": ""})], restart=restart)
+                self.assertEqual((self.logged("auto_approved", f"s{restart}"), getattr(self.tools, "readied", "")), ([], ""))
+
+    def test_an_agent_that_reached_the_hidden_tests_stops_for_you(self):
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                self.deliver(key=f"h{restart}", before=[("hidden_touched", {"step": "implement", "reached": ["Read: hidden/test_x.py"], "refused": []})], restart=restart)
+                self.assertEqual((self.logged("auto_approved", f"h{restart}"), getattr(self.tools, "readied", "")), ([], ""))
+
+    def test_an_agent_refused_the_hidden_tests_still_passes(self):
+        self.deliver(before=[("hidden_touched", {"step": "implement", "reached": [], "refused": ["Read: hidden/test_x.py"]})])
+        self.assertEqual(len(self.logged("auto_approved")), 1)
 
 if __name__ == "__main__":
     unittest.main()

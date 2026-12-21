@@ -59,6 +59,7 @@ class Run:
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
     reworking: list[str] = field(default_factory=list)  # the [sender, step, round] of a send-back, until that step ends, for where.md
+    refused_early: list[str] = field(default_factory=list)  # commands the settings refused before a card went back for a rewrite, kept for the wait
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
     landed: str = ""  # what became of the PR
@@ -319,6 +320,10 @@ class Store:
     def rated(self, repo: str, key: str) -> str:
         """The risk chosen at prepare, from the log, as the size is."""
         return self._chosen(repo, key, "rated", "risk")
+
+    def judged(self, repo: str, key: str) -> bool:
+        """Whether you chose both the size and the risk at prepare. A label or a default is no one's judgement."""
+        return self._chosen(repo, key, "sized", "by") == self._chosen(repo, key, "rated", "by") == "you"
 
     def _chosen(self, repo: str, key: str, kind: str, field: str) -> str:
         return next((e[field] for e in reversed(self.history()) if e["type"] == kind and e["repo"] == repo and e["key"] == f"prep-{key}"), "")
