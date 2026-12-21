@@ -1,5 +1,6 @@
-import isolation  # noqa: F401
+"""The launcher loads the package beside it, whatever folder the shell is in."""
 
+import isolation  # noqa: F401
 import os
 import subprocess
 import tempfile
