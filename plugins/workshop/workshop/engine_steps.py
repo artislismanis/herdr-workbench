@@ -10,7 +10,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, commit_rules, listed_prs, refused_note, step_prompt
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -635,7 +635,6 @@ class Steps:
             self._list_red(run)
         if step["id"] == "after-merge":
             self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
-        extra = closing(step)  # what the others write becomes the PR
         try:
             method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
         except PipelineError as missing:
@@ -644,47 +643,41 @@ class Steps:
             method = f"{prompt_text(step['prompt'], Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
         if not shipped(prompt) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
-        if "rubric" in step:
-            method += f"\n\n{contract_text('rubric.md').strip()}"
-        if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
-            method += f"\n\n{contract_text('visible.md').strip()}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
-        text = method + (contract_text(extra, run.repo) if extra and not revising and not run.on_a_pr else "") + (self._estimating(run) if step.get("queues") and "section" in step else "")  # only a sign-off splits
+        notes = self._estimating(run) if step.get("queues") and "section" in step else ""  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
-            text += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
+            notes += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
         if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
             own = [s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")]
-            text = text + workstreams.BRIEF_CHANGED
+            notes += workstreams.BRIEF_CHANGED
             run.brief_changed = bool(step.get("fresh") and len(own) > 1)  # where the run's own agent has more steps to take, such as fixes sent back to it, a fresh reviewer doesn't use the line up
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
-        text = text.replace("{tests}", self._asked_tests(run) if "{tests}" in text else "")  # before the fills, as it has marks of its own
-        if run.sent_back and not step.get("read_only") and _sorts_findings(sender):
-            text += self._told_tests(run)
-        since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
+        told = self._told_tests(run) if run.sent_back and not step.get("read_only") and _sorts_findings(sender) else ""
+        if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
+            told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
+        draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
+        tests = self._asked_tests(run) if "{tests}" in draft else ""
+        asked = draft + tests
+        since = "" if "{from}" not in asked else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": self._last_seen(run, step), "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
             fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
-        if "{standards}" in text:
+        if "{standards}" in asked:
             fills["{standards}"] = str(self._standards(run))
-        if "{rubric}" in text:
+        if "{rubric}" in asked:
             fills["{rubric}"] = str(self._rubric(run))
-        if "{publishers}" in text:
+        if "{publishers}" in asked:
             fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
-        if "{topic" in text:
+        if "{topic" in asked:
             fills |= self._topic_fills(run, step)
         if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
-        if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
-            text += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
-        if run.heed_note and "feedback.md" not in text:
-            text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
-        for mark, value in fills.items():
-            text = text.replace(mark, value)
         if prompt == RETHINK:  # last, as what a reviewer wrote may hold a mark
-            text = text.replace("{open}", (self.store.files(run) / RETHINK_OPEN).read_text(encoding="utf-8"))
-        # After the marks, as a path in an ADR could hold one.
-        text += adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
+            fills["{open}"] = (self.store.files(run) / RETHINK_OPEN).read_text(encoding="utf-8")
+        # A path in an ADR could hold a mark, so these go in after the fills.
+        records = adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
+        text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
         run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]

@@ -11,7 +11,7 @@ Read these first:
 - The repo's PR template: the first of `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `pull_request_template.md` and `docs/pull_request_template.md` that exists.
 - What the repo's `AGENTS.md` or `CLAUDE.md` says about PR titles, descriptions and commits.
 
-The prose style: use your own first. That is a skill named `prose-style` from your user skills or a plugin, such as `de-prose:prose-style`. Load it. Only where you have none, follow the repo's `.claude/skills/prose-style`. Where neither exists, write short, plain sentences.
+The prose style: Load the skill `{prose_skill}` and follow it. Where it isn't installed, write short, plain sentences and say so in your report.
 
 Write `{run}/pr.md`:
 

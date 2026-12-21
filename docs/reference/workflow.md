@@ -116,6 +116,8 @@ The board shows the reason and the report, so you shouldn't need to open the wor
 
 Press `a` on anything stopped for you. A card opens at the bottom with a short brief and the question, the options, and room to write your own. Up and down choose, or just start typing, and enter confirms. If that run has another question, it follows straight away. When it's done, the board tells you and moves to the next thing that needs you, for `a` to pick up. `d` drops the run. When one answer isn't enough, choose Talk it through: Claude opens beside the run, already briefed on why it stopped, and the run waits until you come back and answer it. `workshop talk <key>` does the same from a terminal.
 
+With every `max_active` slot full, an answer goes into `answers.md` and logs `answered`, but the agent isn't told yet. The row leaves Needs you and says `waiting`. The next tick with a free slot sends the answer first, before new tickets, in the order the answers came. A build agent that works for `stall_minutes` with no new commit gets `stalled` on its row until it commits or reports. The mark never stops the run.
+
 Workshop keeps what you answer, and the lead agent may propose a standing decision from it, which `workshop decisions` asks you about. See [what it keeps](lead-agent.md#what-it-keeps-and-what-it-proposes).
 
 The card is the lines the agent writes for you: the ask, one to three `Why now` lines, one to three options with their cost, and a recommendation that names one of them. The card opens with the recommended option first and picked, and enter on an agent option sends its words. You should be able to decide from it alone, and the full report stays in the panel above. Several decisions get a card each, with a line on how they fit together, and your answers go back as one. A card that breaks a limit, or is in the old five lines, shows the report with a note that it didn't parse.
@@ -164,7 +166,7 @@ Agents work inside the team's repos, so they meet the repo's own guidance too: i
 - **The repo decides its conventions:** code style, tests, its commands, domain rules.
 - **Workshop decides how work moves:** steps, branches, stacks, reviews, PRs, what gets posted, replies to threads, ticket moves. A repo flow that would do these on its own, such as a ticket-to-PR plugin, is declined, so one ticket never runs through two pipelines.
 - **Where workshop has no rule,** such as prose style or commit messages, the repo's guidance applies.
-- **Your exceptions** go in one `workflow.md` per repo, or one for all repos: keep a repo's stack tool, use your own review or prose skill. Workshop runs and your own sessions both follow it, and `workshop doctor` names the file in use.
+- **Your exceptions** go in a `workflow.md` for all repos, and one for a repo that differs: keep a repo's stack tool, use your own review or prose skill. Workshop runs and your own sessions both follow it, and `workshop doctor` names the files in use.
 
 The workshop README's [Changing how a step works](../how-to/change-a-pipeline.md#changing-how-a-step-works) has the file's locations, an example, and how your own skills relate to a repo's.
 

@@ -18,7 +18,20 @@ SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in t
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
 RISKS = ("low", "medium", "high")  # how much could go wrong building it
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model", "rubric", "own"}
+# The commands that act for the person, each with the words after its name that make it act. The `operate-workshop` skill lists them under "Acts for the person", and a test holds the two together.
+# Left out: follow-up, which contract.md has a run agent run on the person's ask, and reset-auto, which has its own rule in agent_settings.
+ACTING = {
+    **dict.fromkeys(("answer", "retry", "rethink", "pass", "drop", "tidy", "approve", "reject", "keep", "merge", "merge-listed", "merge-cancel", "merge-after", "claim", "resume", "start", "prepare", "sweep", "pr", "reply", "rerequest", "fix-ci", "fix-conflict", "review", "talk"), " *"),
+    **dict.fromkeys(("finish", "schedule", "update"), "*"),
+    # The bare form reads. A trailing space keeps `pr` from taking in `pr-context`, and `answer` from taking in `answers`.
+    # Named by the words that act, as no glob tells a redirect from them.
+    **dict.fromkeys(("decisions", "digest"), (" go*", " no*")),
+    "reconcile": (" apply*", " skip*"),
+    "follow-ups": (" file*", " skip*"),
+    "workstream": (" on*", " off*", " open*"),
+    "cause": " * *",
+}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -77,8 +90,17 @@ def folders(kind: str, path: Path | None = None, repo: str = "") -> list[tuple[s
     return ([("yours for this repo", repos / repo / kind)] if repo else []) + ([("repo", path / ".workshop" / kind)] if path else []) + [("yours", _yours(kind))]
 
 
-def contract_text(name: str) -> str:
-    return resources.files("workshop.prompts").joinpath(name).read_text(encoding="utf-8")
+PROSE_SKILL = "say-less:prose"
+PROSE_SKILLS: dict[str, str] = {}  # a repo's prose_skill by repo name, and the top level's under ""
+
+
+def prose_skill(repo: str = "") -> str:
+    """A repo's prose_skill beats the top level's, which beats the default."""
+    return PROSE_SKILLS.get(repo) or PROSE_SKILLS.get("") or PROSE_SKILL
+
+
+def contract_text(name: str, repo: str = "") -> str:
+    return resources.files("workshop.prompts").joinpath(name).read_text(encoding="utf-8").replace("{prose_skill}", prose_skill(repo))
 
 
 def prompt_dirs(path: Path | None = None, repo: str = "") -> list[tuple[str, Path]]:
@@ -88,6 +110,12 @@ def prompt_dirs(path: Path | None = None, repo: str = "") -> list[tuple[str, Pat
 def workflow_source(path: Path | None = None, repo: str = "") -> Path | None:
     """Your workflow choices: the first workflow.md beside the prompt folders. One file, never merged, so the whole set reads in one place."""
     return next((file for _, folder in prompt_dirs(path, repo) if (file := folder.parent / "workflow.md").is_file()), None)
+
+
+def workflow_files(path: Path | None = None, repo: str = "") -> list[Path]:
+    """Every workflow.md a repo reads: the one for all repos, then the repo's own, which wins where they clash."""
+    found = [(where, file) for where, folder in prompt_dirs(path, repo) if (file := folder.parent / "workflow.md").is_file()]
+    return [file for where, file in found if where == "yours"] + [file for where, file in found if where != "yours"][:1]
 
 
 def standards(repo: str, path: Path | None, ref: str, file_at: Callable[[Path, str, str], str | None]) -> tuple[str, str]:
@@ -122,10 +150,16 @@ def keeps_skills(path: Path | None, repo: str, work: Path) -> bool:
 
 
 def workflow_choices(path: Path | None = None, repo: str = "") -> str:
-    """Your workflow choices as a step's prompt carries them, or nothing without a workflow.md."""
-    if not (file := workflow_source(path, repo)):
+    """Your workflow choices as a step's prompt carries them, or nothing without a workflow.md. With two files, each sits under a heading and the later wins."""
+    files = workflow_files(path, repo)
+    if not files:
         return ""
-    return f"The person's workflow choices for this repo, from `{file}`. Where one applies to this step, follow it over the repo's guidance and the general advice above. It can't change the rules for this step that follow:\n\n{file.read_text(encoding='utf-8').strip()}"
+    read = lambda file: file.read_text(encoding="utf-8").strip()  # noqa: E731
+    rules = "Where one applies to this step, follow it over the repo's guidance and the general advice above. It can't change the rules for this step that follow"
+    if len(files) == 1:
+        return f"The person's workflow choices for this repo, from `{files[0]}`. {rules}:\n\n{read(files[0])}"
+    parts = "\n\n".join(f"# From `{file}`\n\n{read(file)}" for file in files)
+    return f"The person's workflow choices for this repo, from two files: the first for every repo, the second for this repo. Where they clash, the second wins. {rules}:\n\n{parts}"
 
 
 def contract(path: Path | None = None, repo: str = "") -> str:
@@ -143,14 +177,14 @@ def prompt_source(name: str, path: Path | None = None, repo: str = "") -> str:
 
 def prompt_text(name: str, path: Path | None = None, repo: str = "", own: bool = False) -> str:
     """A step's method, from the first folder that has it, then workshop's contract, which nothing replaces. A repo's `own` step gets the method alone, as its rules come from its settings."""
-    method, _, rules = (contract_text(name) if shipped(name) else "").partition(MARK)
+    method, _, rules = (contract_text(name, repo) if shipped(name) else "").partition(MARK)
     if (where := prompt_source(name, path, repo)) != "workshop":
         method = (dict(prompt_dirs(path, repo))[where] / name).read_text(encoding="utf-8").partition(MARK)[0]
     elif not shipped(name):
         raise PipelineError(f"no prompt called {name}: put one in {' or '.join(str(folder) for _, folder in prompt_dirs(path, repo))}")
     if own:
         rules = ""
-    return "\n\n".join(part for part in (method.strip(), rules and contract(path, repo), rules.strip()) if part)
+    return "\n\n".join(part for part in (method.strip(), rules and contract(path, repo), rules.strip()) if part).replace("{prose_skill}", prose_skill(repo))
 
 
 def shipped(name: str) -> bool:
@@ -224,6 +258,10 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: effort must be one of {EFFORTS}")
             if "tools" in step and (not isinstance(step["tools"], list) or not step["tools"] or not all(isinstance(t, str) and t for t in step["tools"])):
                 raise PipelineError(f"{where}: tools is a non-empty list of tool names")
+            if "workshop_commands" in step and (not isinstance(step["workshop_commands"], list) or not step["workshop_commands"] or not all(isinstance(c, str) and c in ACTING for c in step["workshop_commands"])):
+                raise PipelineError(f"{where}: workshop_commands is a non-empty list of the commands that act for you, from {', '.join(ACTING)}")
+            if "workshop_commands" in step and not step.get("fresh"):
+                raise PipelineError(f"{where}: workshop_commands needs fresh = true, as the run's own agent keeps its flags for the steps that follow")
             if "skills" in step and not isinstance(step["skills"], bool):
                 raise PipelineError(f"{where}: skills is true or false")
             if "rubric" in step and step["rubric"] not in RUBRICS:

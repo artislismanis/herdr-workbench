@@ -34,7 +34,7 @@ GOOD_EVENTS = ("finished", "approved", "landed")
 MOVES = {"you": "Needs you", "others": "With people", "done": "Done lately"}
 RESPOND = ("changes requested", "comments to address")
 ASK_AGAIN = "re-review"  # on your own PR, where it's yours to ask for
-WORDS = ("fix", "decide", "check", "merge", "respond", "review", "working", "waiting", "preprod", "merged", "closed", "dropped", "done")  # every word a row can say. Waiting on you, what you do; otherwise working, waiting or how it ended
+WORDS = ("fix", "decide", "check", "merge", "respond", "review", "working", "stalled", "waiting", "preprod", "merged", "closed", "dropped", "done")  # every word a row can say. Waiting on you, what you do; otherwise working, waiting or how it ended
 REASONS = {"needs review": "asked of you", "open": "not asked of you", "checks failing": ""}  # the facts beside it say CI failing
 OWNER = {True: "", False: "theirs"}  # the colour of a row's tab symbol: yours plain like the titles, others' grey, and darker than the selection when selected
 SIGNS = {"Now": "✱", "Backlog": "☰", "Delivery": "▸", "Review": "⌕", "Operate": "⟳", "Usage": "⧖"}  # on each tab, and on Now rows to say which tab they belong to. One column wide, so rows line up
@@ -374,7 +374,9 @@ def doing(run: Run) -> str:
         return "fix" if run.status == "parked" else "decide" if run.status == "waiting" or run.your_turn else "check"
     if run.deployed == "preprod" and run.status != "running":  # merged to the branch before prod, so it waits on a promotion, not on reviewers
         return "preprod"
-    return "working" if run.status == "running" and not run.wake_at else "waiting"
+    if run.status == "running" and run.stalled:
+        return "stalled"
+    return "working" if run.status == "running" and not run.wake_at and not run.queued_at else "waiting"
 
 
 def rank(word: str) -> int:
@@ -576,9 +578,9 @@ class Row:
 class Standing:
     """Everything the board says about what waits on you, worked out once from the run files, the log and the PR snapshot, so the tabs, the counts, the reminders and the sidebar can't disagree."""
 
-    def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True) -> None:
-        """`whole` takes `items` as the PRs to list, as a caller has already chosen them. Without `rows` it only works out what has settled."""
-        self.now, self.hold, self.last, self.whole = now, hold or Hold(), moved_at(events), whole
+    def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True, last: dict[tuple[str, str], str] | None = None) -> None:
+        """`whole` takes `items` as the PRs to list, as a caller has already chosen them. Without `rows` it only works out what has settled. `last` is `moved_at(events)`, for a caller that has it already."""
+        self.now, self.hold, self.last, self.whole = now, hold or Hold(), moved_at(events) if last is None else last, whole
         self.window = {"Operate": operate} | {tab: hours for tab in ("Backlog", "Delivery", "Review")}
         self.prs = {p["url"]: p for p in items}
         self.settled: dict[tuple[str, str], float] = {}

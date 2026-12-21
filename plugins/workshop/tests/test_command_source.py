@@ -2,6 +2,8 @@ import isolation  # noqa: F401
 import contextlib
 import io
 import json
+import os
+import signal
 import stat
 import subprocess
 import sys
@@ -149,12 +151,31 @@ class Command(unittest.TestCase):
 
     def test_a_timeout_returns_on_time_when_a_descendant_left_the_group(self):
         (self.root / "hang").write_text("")
-        self.script.write_text(SCRIPT.replace("sleep 30;", "{ setsid sleep 6.43 & sleep 30.9; };"))
+        self.script.write_text(SCRIPT.replace("sleep 30;", "{ setsid sh -c 'echo $$ > left.pid; exec sleep 6.43' & sleep 30.9; };"))
+        self.addCleanup(self.stop_left)
         started = time.monotonic()
         with mock.patch("workshop.sources.COMMAND_LIMIT", 0.5), self.assertRaisesRegex(ToolError, "ran past"):
             self.child().ready()
         self.assertLess(time.monotonic() - started, 4)
-        subprocess.run(["pkill", "-f", "sleep 6.43"])
+
+    def stop_left(self):
+        try:
+            pid = int((self.root / "left.pid").read_text())
+        except (OSError, ValueError):
+            return
+        if pid > 1:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+
+    def test_stopping_the_one_it_started_leaves_a_sleep_from_outside_the_suite(self):
+        outside = subprocess.Popen(["sleep", "47.1"])
+        ours = subprocess.Popen(["sleep", "47.2"])
+        self.addCleanup(outside.kill)
+        self.addCleanup(ours.kill)
+        (self.root / "left.pid").write_text(str(ours.pid))
+        self.stop_left()
+        ours.wait(timeout=5)
+        self.assertIsNone(outside.poll())
 
     def test_an_interrupt_kills_what_the_script_started_too(self):
         (self.root / "hang").write_text("")

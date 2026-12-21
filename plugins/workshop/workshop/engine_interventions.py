@@ -85,7 +85,8 @@ class Interventions:
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
         timed = word != "retry" and run.status == "running" and run.wake_at > self.clock()  # a step waiting to try again, which a person can call off
-        if run.status not in ("parked", "waiting") and not timed and not (word == "drop" and run.your_turn):
+        queued = word != "pass" and bool(run.queued_at)  # an answer waiting for a free slot, which a person can call off
+        if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
@@ -123,6 +124,19 @@ class Interventions:
         self._ask_file(run).unlink(missing_ok=True)
         self._let_go_of_step(run, keep)
 
+    def _cut_off_attempt(self, old: Run, run: Run) -> None:
+        """A restart stops the old step agent first, so nothing it writes can reach the new attempt, then sets the old files aside. answers.md stays, as it holds what people said."""
+        self._let_go_of_step(old, keep=False)
+        self._take_out_hidden(old)  # before the folder holding its copies moves
+        files = self.store.files(run)
+        self._ask_file(run).unlink(missing_ok=True)
+        for step in run.pipeline["steps"]:
+            report = self._report(run, step)
+            self._keep_earlier(report)
+            for suffix in (".exit", ".preflight"):
+                report.with_suffix(suffix).unlink(missing_ok=True)
+        self._keep_earlier(files / hidden.FOLDER)
+
     def _let_go_of_step(self, run: Run, keep: bool = True) -> None:
         if run.step_pane:
             self.tools.close_pane(run.step_pane)
@@ -145,6 +159,8 @@ class Interventions:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "") -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead."""
         self._check(run, "retry")
+        if run.queued_at:  # the answer is in answers.md, and the step starts again below
+            run.queued_at, run.queued_prompt, run.status = 0.0, "", "parked"
         if to:
             return self._send_back(run, note, to, stopped=True, accept_hooks=accept_hooks)
         self._lose_go(run, "was retried")
@@ -268,6 +284,7 @@ class Interventions:
         return self._drop(run, reason, person)
 
     def _drop(self, run: Run, reason: str, person: bool) -> Run:
+        run.queued_at, run.queued_prompt = 0.0, ""
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
@@ -519,6 +536,23 @@ class Interventions:
             run.loops.pop(f"{run.current['id']}!!", None)  # the next ask in the step is checked too
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self.store.event(run, "answered")
+        prompt = f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step."
+        if self.full():  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
+            run.queued_at, run.queued_prompt = self.clock(), prompt
+            self.save(run)
+            return run
+        return self._send_answer(run, prompt)
+
+    def resume_answer(self, run: Run) -> Run:
+        """An answer that waited for a slot goes to the agent now."""
+        prompt, run.queued_at, run.queued_prompt = run.queued_prompt, 0.0, ""
+        if run.status != "running":  # it stopped while it waited, so only the cleared mark is kept
+            self.save(run)
+            return run
+        return self._send_answer(run, prompt)
+
+    def _send_answer(self, run: Run, prompt: str) -> Run:
+        step = run.current
         self._move(run, "working")
         agent = run.step_agent or run.agent
         try:
@@ -530,7 +564,7 @@ class Interventions:
                     self.tools.close_pane(run.talk_pane)
                     run.talk_pane = ""
                     self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
-                self.tools.prompt(agent, f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step.")
+                self.tools.prompt(agent, prompt)
                 run.started_at = self.clock()
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
             run.phase = ""

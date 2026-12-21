@@ -135,18 +135,25 @@ def text_of(engine: Engine, cfg: dict[str, Any], repo: str, key: str, record: di
     else:
         text = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).body(key)
     text = text.replace("\r\n", "\n")  # a web edit on GitHub hands the body back with CRLF
-    design = record.get("design", "").strip()
-    if record.get("withheld") and "\n## Design in full, from design.md\n" in text:  # Jira attached it to each part, so the brief has it though the record doesn't
-        design = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).get(key).design_file.replace("\r\n", "\n").strip()
-    ends = max((text.find(form) + len(form) for form in (design, wiki(design)) if form and form in text), default=0)  # a design may show the blockers' heading itself
+    attached = requirements = ""
+    if "\n## Design in full, from design.md\n" in text or "\n## Requirements in full, from requirements.md\n" in text:  # Jira attaches both to each part, so the brief has them though the record may not
+        ticket = make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).get(key)
+        attached, requirements = ticket.design_file.replace("\r\n", "\n").strip(), ticket.requirements_file.replace("\r\n", "\n").strip()
+    designs = list(dict.fromkeys(d for d in (record.get("design", "").strip(), *record.get("older", []), attached) if d))  # a second sign-off keeps the first in `older`
+    ends = max((text.find(form) + len(form) for design in designs for form in (design, wiki(design)) if form in text), default=0)  # a design may show the blockers' heading itself
+    if original and not ends and (cut := ORIGINAL_LINE.search(text)):  # an edited design isn't in the text word for word, and its heading would cut the original ticket line too
+        ends = cut.end()
     text = text[:ends] + text[ends:].split("\n## What the tickets before it agreed\n")[0]
-    if (design or record.get("withheld")) and landed not in workstreams.below(record, f"{repo}/{key}"):
-        if design:
+    if (designs or requirements or record.get("withheld")) and landed not in workstreams.below(record, f"{repo}/{key}"):
+        for design in designs:
             text = text.replace(design, "").replace(wiki(design), "")  # first, so a design that shows a Requirements or Original ticket line goes whole; on Jira the description holds the design in wiki markup
         if original and (cut := ORIGINAL_LINE.search(text)):  # then what publish shortened or a person edited: sign-off's design sits above the original ticket, and a Design heading anyone else wrote stays whole
             text = DESIGN_SECTION.sub("", text[:cut.start()], count=1) + text[cut.start():]
-        if summary := summary_of(design):  # sign-off puts the design's summary on the ticket, after the full design is cut, as it is a part of it
-            text = text.replace(summary, "").replace(wiki(summary), "")
+        for design in designs:
+            if summary := summary_of(design):  # sign-off puts the design's summary on the ticket, after the full design is cut, as it is a part of it
+                text = text.replace(summary, "").replace(wiki(summary), "")
+        if requirements:  # every part of a Jira split carries the requirements, so one sentence of them would pass the quote guard for each
+            text = text.replace(requirements, "")
     return text
 
 

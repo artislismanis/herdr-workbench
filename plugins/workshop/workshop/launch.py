@@ -35,7 +35,7 @@ TICKET_KEY = re.compile(r"\d+|[A-Z][A-Z0-9]*-\d+")
 TITLE = 72
 
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
-ACTS = ("fix", "merge", "resume")  # the chores `[lead] act` may hand the lead
+ACTS = ("fix", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
 
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
@@ -145,6 +145,15 @@ def budget_stops_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
     """A repo's budget_stop beats the top level's. False keeps the notices and never stops the run."""
     return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("budget_stop", cfg.get("budget_stop", True))
 
+def prose_skills(cfg: dict[str, Any]) -> dict[str, str]:
+    """The top level's prose_skill under "" and each repo's own under its name."""
+    return {name: table["prose_skill"] for name, table in {"": cfg, **cfg.get("repos", {})}.items() if "prose_skill" in table}
+
+
+def bad_prose_skill(cfg: dict[str, Any]) -> bool:
+    return any(not isinstance(value, str) or not value.strip() for value in prose_skills(cfg).values())
+
+
 def bad_budget_stop(cfg: dict[str, Any]) -> bool:
     """Checked at startup, as bad_budget is."""
     return any(not isinstance(table["budget_stop"], bool) for table in (cfg, *cfg.get("repos", {}).values()) if "budget_stop" in table)
@@ -175,7 +184,7 @@ def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
 
 def bad_liveness(cfg: dict[str, Any]) -> str:
     """Checked at startup, as bad_commands is."""
-    for key in ("quiet_minutes", "prompt_minutes"):
+    for key in ("quiet_minutes", "prompt_minutes", "stall_minutes"):
         minutes = cfg.get(key, 1)
         if not whole(minutes, 1):
             return f"{key} must be a whole number, 1 or more"
@@ -541,7 +550,7 @@ def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str, key: 
     return below if depth < STACK_DEPTH else None
 
 def running(engine: Engine) -> list[Run]:
-    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at]  # a talk waits on you, so it takes no slot
+    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at and not r.queued_at]  # a talk waits on you, so it takes no slot
 
 def work_of(cfg: dict[str, Any]) -> Work:
     """Your hours, which any wait on you is counted in."""
@@ -553,6 +562,9 @@ def read_limits(engine: Engine) -> None:
 def your_pile(engine: Engine, cfg: dict[str, Any]) -> str:
     limit = cfg.get("max_waiting", 0)
     return full_pile(engine.store.all(), engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), limit, Standing.settled_in(engine.store, time.time(), cfg.get("done_hours", DONE_HOURS))) if limit else ""
+
+def set_room(engine: Engine, cfg: dict[str, Any]) -> None:
+    engine.full = lambda: len(running(engine)) >= cfg.get("max_active", 2)
 
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)

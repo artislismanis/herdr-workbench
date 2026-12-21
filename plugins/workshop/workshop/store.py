@@ -89,6 +89,11 @@ class Run:
     merged_by: str = ""  # who merged its PR, logged once
     prod_checked: float = 0.0  # when workshop last looked for its merge in prod
     wake_at: float = 0.0  # a step that said LATER runs again from then
+    queued_at: float = 0.0  # when you answered with every slot full: the run takes no slot until a tick resumes it
+    queued_prompt: str = ""  # what its agent is told when it resumes
+    stalled: bool = False  # a working agent with no new commit for stall_minutes
+    stall_head: str = ""  # the commit the stall clock last saw
+    stall_since: float = 0.0  # when that commit was first seen
     open_checked: int = -1  # the step the ticket was last asked about, so a step held back asks its source once
     sweeping: str = ""  # which scheduled look at the repo this is
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
@@ -241,6 +246,54 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             continue  # a reader can catch a line still being written
     return found
+
+
+class Log:
+    """A jsonl log read once, then only what was appended. A shorter, replaced or rewritten file is read again whole. A line still being written waits for its end."""
+
+    HEAD = 64  # bytes of the start kept to tell a rewrite that kept its size
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.reset()
+
+    def reset(self) -> None:
+        self.offset, self.file, self.head = 0, None, b""
+        self.events: list[dict[str, Any]] = []
+        self.by_run: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+    def read(self) -> list[dict[str, Any]]:
+        try:
+            with self.path.open("rb") as log:
+                info = os.fstat(log.fileno())
+                head = log.read(self.HEAD)
+                if (info.st_ino, info.st_dev) != self.file or info.st_size < self.offset or not head.startswith(self.head):
+                    self.reset()
+                    self.file = (info.st_ino, info.st_dev)
+                log.seek(self.offset)
+                data = log.read()
+        except FileNotFoundError:
+            self.reset()
+            return self.events
+        base, start = self.offset, 0
+        while start < len(data):
+            end = data.find(b"\n", start)
+            line = data[start : end if end >= 0 else len(data)]
+            try:
+                event = json.loads(line) if line.strip() else None
+            except ValueError:
+                if end < 0:
+                    break  # a line still being written is read again once it ends
+                event = None  # a complete line that isn't JSON is skipped, as read_jsonl does
+            if event is not None:
+                self.events.append(event)
+                if isinstance(event, dict) and "repo" in event and "key" in event:
+                    self.by_run.setdefault((event["repo"], event["key"]), []).append(event)
+            start = end + 1 if end >= 0 else len(data)
+        self.offset = base + start
+        if base < self.HEAD:
+            self.head = (self.head + data[:start])[: self.HEAD]
+        return self.events
 
 
 def write_json(path: Path, data: dict[str, Any]) -> None:

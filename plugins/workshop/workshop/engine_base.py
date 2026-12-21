@@ -6,8 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import learn
-from .pipeline import EFFORT
+from . import app_evidence, learn
+from .pipeline import EFFORT, contract_text
 from .proof import criteria
 from .review import section
 from .shell import ToolError
@@ -17,6 +17,7 @@ from .store import Run
 STEP_TIMEOUT = 45 * 60
 RETRY_AFTER = 60  # seconds past a usage limit's reset before a step it cut off goes on, so the new window is open
 QUIET_MINUTES = 20  # with herdr saying working, no new pane output or commit for this long means the turn has frozen
+STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
@@ -119,6 +120,27 @@ NOTHING_QUEUED = "Nothing, so this would be next."  # what {queued} says of an e
 def closing(step: dict[str, Any]) -> str:
     """The contract file that ends a step's prompt, or nothing: in a talk you're there, so it asks you."""
     return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
+
+
+def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
+    """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
+    text = method
+    if "rubric" in step:
+        text += f"\n\n{contract_text('rubric.md').strip()}"
+    if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
+        text += f"\n\n{contract_text('visible.md').strip()}"
+    extra = closing(step)  # what the others write becomes the PR
+    if extra and not (step.get("proposes") and run.revised) and not run.on_a_pr:
+        text += contract_text(extra, run.repo)
+    text += notes
+    if tests is not None:  # None keeps the mark, so the engine can see what the text asks for
+        text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
+    text += told
+    if run.heed_note and "feedback.md" not in text:
+        text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
+    for mark, value in fills.items():
+        text = text.replace(mark, value)
+    return text + after
 
 
 def estimating(choices: list[str]) -> str:
@@ -363,4 +385,4 @@ PLACES = "places.md"  # where you confirmed an analysis report goes, one place a
 PLACES_ANSWER = "places:"  # starts a typed answer at the gate of an analysis report that names other places, split by ; or by line
 
 
-LIVE_CHECK_STEP = {"id": "live-check", "stage": "Deploy", "kind": "agent", "prompt": "live-check.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "FAILED"]}  # workshop decides the verdict, from the runs inside
+LIVE_CHECK_STEP = {"id": "live-check", "stage": "Deploy", "kind": "agent", "prompt": "live-check.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "FAILED"], "workshop_commands": ["start"]}  # workshop decides the verdict, from the runs inside
