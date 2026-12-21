@@ -34,9 +34,9 @@ def on_screen(text: str) -> str:
     lowered = text.lower()
     # A narrow pane splits phrases across rows, so match on the choices with the joins and spaces gone.
     squeezed = re.sub(r"\s|\|", "", lowered)
-    if "startfresh" in squeezed or "environmentsection" in squeezed:
+    if "startfresh" in squeezed and "addtothem" in squeezed:
         return AUTO_MODE
-    if "teachautomodeaboutyourenvironment" in squeezed:
+    if "teachautomodeaboutyourenvironment" in squeezed and "notnow" in squeezed:
         return AUTO_MODE_OFFER
     if "trust" in lowered:
         return TRUST
