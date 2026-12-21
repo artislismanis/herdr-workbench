@@ -65,7 +65,7 @@ class Lead(Case):
         (repo / "AGENTS.md").write_text(rule, encoding="utf-8")
         (repo / "CLAUDE.md").write_text("@AGENTS.md", encoding="utf-8")
         self.reply["rule"] = rule
-        self.assertEqual(lead.look(self.engine, run, {}).status, "running")
+        self.assertEqual(lead.look(self.engine, run, {}).state, "working")
         self.assertIn(rule, self.calls[0])
 
     def test_guidance_that_links_to_itself_is_read_once(self):
@@ -225,13 +225,13 @@ class LeadOnTheLimit(Lead):
 
 
 class LeadOnStops(Lead):
-    def parked(self):
+    def held(self):
         self.tools.claude = self.claude
         return self.park_gone(self.start())
 
     def test_a_passing_stop_runs_the_step_once_more(self):
         self.reply = {"retry": True, "note": "Start the tasks again.", "why": "The agent went away mid-step."}
-        run = lead.look_stopped(self.engine, self.parked(), {})
+        run = lead.look_stopped(self.engine, self.held(), {})
         self.assertEqual(run.state, "working")
         self.assertIn("The lead agent: The agent went away mid-step. Start the tasks again.", self.source.reports[-1])
         self.assertIn("has gone", self.calls[0])
@@ -240,63 +240,63 @@ class LeadOnStops(Lead):
 
     def test_it_retries_a_step_once_a_run(self):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
-        run = lead.look_stopped(self.engine, self.parked(), {})
+        run = lead.look_stopped(self.engine, self.held(), {})
         self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.advance(run)
         self.assertEqual(run.state, "held")
-        run.detail = "tasks ran past its time limit. Look at agent ws-fd420d-de-1."  # a new stop, on the step it already retried
+        run.reason, run.detail = "time-limit", "tasks ran past its time limit. Look at agent ws-fd420d-de-1."  # a new stop, on the step it already retried
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(len(self.calls), 1)
 
     def test_a_stop_it_leaves_shows_why_on_the_board(self):
         self.reply = {"retry": False, "note": "", "why": "The same test fails each time."}
-        run = lead.look_stopped(self.engine, self.parked(), {})
+        run = lead.look_stopped(self.engine, self.held(), {})
         self.assertEqual(run.state, "held")
         self.assertEqual(lead.suggestion(self.engine, run), "The same test fails each time.")
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(len(self.calls), 1)
 
     def test_a_stop_only_you_can_clear_gets_no_look(self):
-        run = self.parked()
-        run.detail = "Rejected at tasks: not this way"
+        run = self.held()
+        run.reason, run.detail = "rejected", "Rejected at tasks: not this way"
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_the_reviews_call_gets_no_look(self):
-        run = self.parked()
-        run.detail = "The AI review needs your call. See /ai-review.md."
+        run = self.held()
+        run.reason, run.detail = "review-call", "The AI review needs your call. See /ai-review.md."
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_an_expired_login_gets_no_look(self):
-        run = self.parked()
+        run = self.held()
         for what in ("failed", "didn't finish in 2 minutes"):
-            run.detail = f"login: preflight {what}, so qa didn't run. See qa.md."
+            run.reason, run.detail = "login", f"login: preflight {what}, so qa didn't run. See qa.md."
             lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_a_loop_out_of_rounds_gets_no_look(self):
-        run = self.parked()
-        for reason in ("ai-review still says CHANGES_NEEDED after 3 rounds. See it.", "CI still fails. See ci.md.", "The branch couldn't move onto the PR below it.", "fix-ci's fixes failed twice on one premise, and its diagnostic didn't support a different one. See fix-ci.md."):
-            run.detail = reason
+        run = self.held()
+        for word, text in (("rounds", "ai-review still says CHANGES_NEEDED after 3 rounds. See it."), ("rounds", "CI still fails. See ci.md."), ("restack", "The branch couldn't move onto the PR below it."), ("premise", "fix-ci's fixes failed twice on one premise, and its diagnostic didn't support a different one. See fix-ci.md.")):
+            run.reason, run.detail = word, text
             lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_a_talk_with_you_gets_no_look(self):
-        run = self.parked()
+        run = self.held()
         run.current["interactive"] = True
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_stops_share_the_daily_cap(self):
-        run = self.parked()
+        run = self.held()
         self.engine.store.event(run, "spent", step="lead", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
     def test_a_reply_it_cant_read_leaves_the_stop_with_you(self):
         self.reply = ["not", "an", "object"]
-        run = lead.look_stopped(self.engine, self.parked(), {})
+        run = lead.look_stopped(self.engine, self.held(), {})
         self.assertEqual(run.state, "held")
 
 

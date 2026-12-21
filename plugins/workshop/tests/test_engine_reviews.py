@@ -220,7 +220,7 @@ class Reviews(unittest.TestCase):
         self.tools.heads = ["one", "one"]
         with self.assertRaisesRegex(Held, "no new commits"):
             self.again()
-        self.assertEqual(self.engine.store.load("r", "pr-7").status, "done")
+        self.assertEqual(self.engine.store.load("r", "pr-7").state, "done")
 
     def test_a_changed_checkout_is_left_alone(self):
         self.to_review(self.start())
@@ -1341,7 +1341,7 @@ class Measured(unittest.TestCase):
 
     def test_a_queued_time_that_cant_be_read_never_stops_the_start(self):
         self.source.queued_at = mock.Mock(side_effect=ToolError("gh failed"))
-        self.assertEqual(self.finish().status, "done")
+        self.assertEqual(self.finish().state, "done")
         self.assertIsNone(self.logged("claimed")[0]["queued_at"])
 
 class Review(Case):
@@ -1483,9 +1483,9 @@ class Rework(Case):
         self.engine._post(run, "Hello")
         self.assertEqual(self.source.reports[-1], "[bot] Hello")
         self.source.said = [Comment(run.blocked_at + 1, True, "me", "[bot] Workshop is waiting")]
-        self.assertEqual(self.engine.unblock(run).status, "waiting")
+        self.assertEqual(self.engine.unblock(run).state, "held")
         self.source.said = [Comment(run.blocked_at + 1, True, "me", "[ai] Use v2")]
-        self.assertEqual(self.engine.unblock(run).status, "running")
+        self.assertEqual(self.engine.unblock(run).state, "working")
 
     def test_other_comments_reach_the_agent_as_background_only(self):
         run = self.asked()
@@ -1496,7 +1496,7 @@ class Rework(Case):
         self.assertIn("them: It was v1 once", context)
         self.assertNotIn("v1", (self.kept() / "answers.md").read_text(encoding="utf-8"))
 
-    def test_a_comment_can_restart_a_parked_step(self):
+    def test_a_comment_can_restart_a_held_step(self):
         run = self.park_gone(self.start())
         self.assertEqual((run.state, self.source.moves[-1]), ("held", "blocked"))
         self.source.said = [Comment(run.blocked_at + 1, True, "me", "Try again")]
@@ -1641,7 +1641,7 @@ class SelfReview(Case):
 
     def test_no_plan_leaves_the_draft_with_you(self):
         run = self.to_draft()
-        self.assertEqual(self.engine.rework(run).status, "done")
+        self.assertEqual(self.engine.rework(run).state, "done")
 
 class Hunk(Case):
     def test_a_closed_step_pane_hands_hunk_back_to_the_run_agent(self):

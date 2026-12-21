@@ -714,14 +714,17 @@ class Standing:
         return [Waiting(row.ref, pr_name(row.pr) if row.pr else name(row.run), row.word, row.since, row.tab, row.pr["repo"] if row.pr else row.run.repo) for row in self.asks() if row.pr or row.run]
 
     def sidebar(self, run: Run) -> str:
-        """The word herdr's sidebar gets: a held run's reason, red for a failure. A run put aside or settled says so."""
+        """The word herdr's sidebar gets: a held run's reason while it waits on you, red for a failure. A run put aside or settled says so, and no other says `held`."""
         ref = (run.repo, run.key)
         if ref in self.settled:
             return "settled"
         mine = [row for row in self.rows if any((p.repo, p.key) == ref for p in row.people)]
         if any(row.group == "Snoozed" for row in mine):
             return "snoozed"
-        return run.shown
+        asking = heading(run) == "Needs you" and any(row.group == "Needs you" for row in mine)
+        if run.state != "held":
+            return run.label
+        return run.shown if asking or run.talking else "waiting"
 
 
 def waiting(runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None) -> list[Waiting]:

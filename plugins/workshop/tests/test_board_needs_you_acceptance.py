@@ -44,7 +44,7 @@ class Everything(World):
         self.pr(723, move="done", mine=True, state="merged")
         self.add("727", state="held", pr=url(727), opened=True, reason="gate", detail="Pick one.")
         self.pr(727, move="done", mine=True, state="merged")
-        self.words = {run.key: run.label for run in self.store.all()}
+        self.words = {run.key: run.shown for run in self.store.all()}
 
 
 class OneSource(Everything):
@@ -65,14 +65,14 @@ class OneSource(Everything):
         self.assertEqual(len(pile), len(self.WAITING), "each ask once")
         self.assertEqual(self.reminded(), self.WAITING, "the reminders")
 
-    def test_the_sidebar_says_decide_or_fix_only_for_what_waits(self):
+    def test_the_sidebar_says_held_only_for_what_waits(self):
         self.look()
         for run in self.store.all():
             said = self.sidebar(run.key)
             if self.thing(run.key) in self.WAITING:
                 self.assertEqual(said.split(" $")[0], self.words[run.key], run.key)
             else:
-                self.assertFalse(said.startswith(("fix", "decide")), f"{run.key} reads {said!r}")
+                self.assertFalse(said.startswith("held"), f"{run.key} reads {said!r}")
 
 
 class HomeTab(Everything):
@@ -132,7 +132,7 @@ class StaleWorld(World):
         self.assertEqual({name: self.count(board, name) for name in ("Now", "Backlog", "Delivery", "Review", "Operate")}, {"Now": 1, "Backlog": 0, "Delivery": 1, "Review": 0, "Operate": 0})
         self.assertFalse(self.reminded() & {url(723), url(727)}, "a stale ask in a reminder")
         for key in ("reply-723", "727"):
-            self.assertFalse(self.sidebar(key).startswith(("decide", "fix")), f"{key} reads {self.sidebar(key)!r}")
+            self.assertFalse(self.sidebar(key).startswith("held"), f"{key} reads {self.sidebar(key)!r}")
         self.assertEqual(set(self.needs_you_json()), {("r", "101")})
 
 
@@ -244,7 +244,7 @@ class Fold(World):
             lines = self.listing(board, REVIEW, width)
             found = [line for line in lines if line.ref and self.who(line.ref) == url(140)]
             self.assertEqual(len(found), 1, f"rows for the delivery at {width} columns")
-            self.assertRegex(found[0].text, r"\bdecide\b")
+            self.assertRegex(found[0].text, r"\bheld\b")
             self.assertIn("reply", found[0].text, f"the helper named at {width} columns")
         for name, tab in (("Delivery", DELIVERY), ("Operate", OPERATE), ("Backlog", BACKLOG)):
             self.assertNotIn(url(140), {self.who(ref) for ref in [*self.live_rows(board, tab), *self.done_lately(board, tab)]}, name)
@@ -270,7 +270,7 @@ class NoDelivery(World):
         self.pr(300, mine=True, state="comments to address")
         board = self.look()
         rows = [line for line in self.listing(board, REVIEW) if line.ref]
-        for thing, word in ((url(201), "check"), (url(300), "decide")):
+        for thing, word in ((url(201), "check"), (url(300), "held")):
             found = [line for line in rows if self.who(line.ref) == thing]
             self.assertEqual(len(found), 1, thing)
             self.assertRegex(found[0].text, rf"\b{word}\b")

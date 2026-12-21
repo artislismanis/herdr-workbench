@@ -291,11 +291,13 @@ You told a run what to do. It has one of the two fields. Since 2026-10-31.
 
 ## `held`
 
-The usage limits began or stopped keeping a run's next step back, or a step they cut off began or stopped waiting. Since 2026-10-31.
+A run stopped for you, because something went wrong, as planned at a gate or with a question, or because your no at a gate left it nowhere to go. With the word `limit`, the usage limits began or stopped keeping a working run's next step back, or a step they cut off began or stopped waiting. Since 2026-10-31.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `reason` | always |  | why it's held, empty once the hold lifts |
+| `reason` | always |  | a word from `REASONS` in `workshop/reasons.py`, which says what kind of stop it is |
+| `detail` | always | 2026-12-21 | what you read about it, or for `limit` empty once the hold lifts |
+| `yours` | sometimes | 2026-12-13 | whether your no at a gate stopped it |
 
 ## `hidden_touched`
 
@@ -309,7 +311,7 @@ An agent's round reached the hidden acceptance tests, by a call naming their fol
 
 ## `hooks_accepted`
 
-You retried a run parked over changed hooks, which accepts them for that run. Since 2026-11-29.
+You retried a run held over changed hooks, which accepts them for that run. Since 2026-11-29.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
@@ -518,15 +520,6 @@ gh couldn't reach GitHub after a few tries, so the step stays where it was for t
 |---|---|---|---|
 | `step` | always |  | the step's id |
 | `reason` | always |  | why, as text |
-
-## `parked`
-
-A run stopped because something went wrong, or your no at a gate left it nowhere to go. Since 2026-10-31.
-
-| Field | When it's there | Since | What it holds |
-|---|---|---|---|
-| `reason` | always |  | why, as text |
-| `yours` | sometimes | 2026-12-13 | whether your no at a gate stopped it |
 
 ## `passed`
 
@@ -749,7 +742,7 @@ A stacked branch was moved to follow the one below it. Since 2026-11-23.
 
 ## `resumed`
 
-A parked run was set going again. Since 2026-10-31.
+A held run was set going again. Since 2026-10-31.
 
 ## `retried`
 
@@ -968,14 +961,14 @@ herdr gave no answer about an agent or its pane, which is not a death, so the st
 | `step` | always |  | the step's id |
 | `reason` | always |  | why, as text |
 
-## `unparked`
+## `unheld`
 
-A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step. Since 2026-12-01.
+A run held on a prompt in its agent's pane went on by itself, as the agent had since finished its step. Since 2026-12-01.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `step` | always |  | the step's id |
-| `reason` | always |  | why it had parked |
+| `reason` | always |  | why it had been held, as you read it |
 
 ## `unresolved`
 
@@ -984,14 +977,6 @@ A tick found a host that doesn't resolve, so it did nothing, or found that names
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `reason` | always |  | which hosts and nameservers, empty once names resolve again |
-
-## `waiting`
-
-A run stopped for you as planned, at a gate or with a question. Since 2026-10-31.
-
-| Field | When it's there | Since | What it holds |
-|---|---|---|---|
-| `reason` | always |  | what it asks |
 
 ## `watch_read`
 

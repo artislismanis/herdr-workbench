@@ -135,9 +135,9 @@ class Gathering(unittest.TestCase):
         for key in ("11", "12"):
             a_run(self.store, self.root, key, files=[("qa-1.md", "tests/test_tenant.py:8: AssertionError", NOW - 300)])
             log(self.store, key, "step", NOW - 299, step="qa", state="done", verdict="FAILED")
-            log(self.store, key, "parked", NOW - 200, reason="qa ran past its time limit")
-            log(self.store, key, "parked", NOW - 150, reason="qa process died without an exit code. See qa.md.")
-            log(self.store, key, "parked", NOW - 100, reason="Something odd")
+            log(self.store, key, "held", NOW - 200, reason="time-limit", detail="qa ran past its time limit")
+            log(self.store, key, "held", NOW - 150, reason="died", detail="qa process died without an exit code. See qa.md.")
+            log(self.store, key, "held", NOW - 100, reason="other", detail="Something odd")
         new = self.gather()[0]
         self.assertEqual(list(self.corrections), ["qa:tests.test_tenant.py", "stop:command-died", "stop:time-limit"])
         self.assertIn("### stopped, time limit", new)
@@ -367,7 +367,7 @@ class Gathering(unittest.TestCase):
 
     def test_every_round_of_the_window_is_listed_in_one_index_or_the_other(self):
         a_run(self.store, self.root, "11", files=[("ai-review-1.md", FINDING, NOW - 3 * DAY), ("security.md", ONE_OFF, NOW - 50), ("feedback.md", "Use the helper.", NOW - 40), ("ai-review-0.md", FINDING, NOW - 91 * DAY)])
-        log(self.store, "11", "parked", NOW - 3 * DAY, reason="qa ran past its time limit")
+        log(self.store, "11", "held", NOW - 3 * DAY, reason="time-limit", detail="qa ran past its time limit")
         log(self.store, "11", "rejected", NOW - 30, note="No tenant check")
         log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
         log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)

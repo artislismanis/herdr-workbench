@@ -169,7 +169,7 @@ class WriteFails(unittest.TestCase):
     def test_the_save_finishes_and_says_what_failed(self):
         self.run.detail = "saved anyway"
         self.engine.save(self.run)
-        self.assertEqual(self.engine.store.load("r", "7").reason, "saved anyway")
+        self.assertEqual(self.engine.store.load("r", "7").detail, "saved anyway")
         self.assertIn("p1", self.tools.marked)
         self.assertIn("p1", self.tools.titles)
         failed = [e for e in self.engine.store.events(self.run) if e["type"] == "check_failed"]
@@ -228,16 +228,16 @@ class Routes(unittest.TestCase):
         run.step = 1
         self.assertIn("- NO: goes back to build (1 of 2 used)", where.text(run, self.root))
 
-    def test_a_park_says_a_person_decides(self):
+    def test_a_hold_says_a_person_decides(self):
         steps = [{"id": "a", **self.AGENT, "verdict": ["PASS", "STUCK"], "then": {"STUCK": {"park": "Stuck."}}}]
         run = self.run_of(steps)
-        self.assertIn("- STUCK: parks the run, and a person decides", where.text(run, self.root))
+        self.assertIn("- STUCK: holds the run, and a person decides", where.text(run, self.root))
 
-    def test_a_parked_run_says_why_and_what_a_retry_runs(self):
+    def test_a_held_run_says_why_and_what_a_retry_runs(self):
         run = self.run_of([{"id": "a", **self.AGENT}])
-        run.state, run.detail = "held", f"Stuck. See {self.root}/a.md."
+        run.state, run.reason, run.detail = "held", "report", f"Stuck. See {self.root}/a.md."
         text = where.text(run, self.root)
-        self.assertIn("Now: `a`, parked.", text)
+        self.assertIn("Now: `a`, held, report.", text)
         self.assertIn("Why: Stuck. See a.md.", text)
         self.assertIn("runs `a` again", text)
 
@@ -255,41 +255,41 @@ class Routes(unittest.TestCase):
             run.phase = phase
             self.assertIn("Now: `a`, working.", where.text(run, self.root), phase)
         run.phase, run.wake_at = "", 5.0
-        self.assertIn("Now: `a`, waiting to run again later.", where.text(run, self.root))
+        self.assertIn("Now: `a`, working, and it runs again later.", where.text(run, self.root))
 
     def test_a_failure_the_engine_parks_on_says_so(self):
         for kind, verdict in (("ci", "FAILED"), ("copilot", "COMMENTS"), ("proof", "FAILED"), ("gate", "REJECTED")):
             run = self.run_of([{"id": "a", "kind": kind}, {"id": "b", **self.AGENT}])
-            self.assertIn(f"- {verdict}: parks the run", where.text(run, self.root), kind)
+            self.assertIn(f"- {verdict}: holds the run", where.text(run, self.root), kind)
         run = self.run_of([{"id": "a", "kind": "command", "verdict": ["PASS", "FAILED"]}, {"id": "b", **self.AGENT}])
         text = where.text(run, self.root)
         self.assertIn("- PASS: goes on to b", text)
-        self.assertIn("- FAILED: parks the run", text)
+        self.assertIn("- FAILED: holds the run", text)
 
-    def test_a_gate_with_no_rule_says_rejecting_it_parks(self):
+    def test_a_gate_with_no_rule_says_rejecting_it_holds(self):
         gate = {"id": "g-by-hand", "kind": "gate", "stage": "x"}
         text = where.text(self.run_of([gate]), self.root)
-        self.assertIn("- REJECTED: parks the run", text)
+        self.assertIn("- REJECTED: holds the run", text)
 
-    def test_the_last_round_is_the_one_before_it_parks(self):
+    def test_the_last_round_is_the_one_before_it_holds(self):
         steps = [{"id": "build", **self.AGENT}, {"id": "audit", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "NO"], "then": {"NO": {"goto": "build", "max": 2}}}]
         run = self.run_of(steps)
         run.step = 1
         for _ in range(2):
             self.engine._follow(run, steps[1], steps[1]["then"]["NO"], "NO", "")
             run.step = 1
-        self.assertIn("- NO: parks the run, and a person decides, as all 2 rounds are used", where.text(run, self.root))
+        self.assertIn("- NO: holds the run, and a person decides, as all 2 rounds are used", where.text(run, self.root))
         from workshop.engine import Held  # noqa: PLC0415
 
         with self.assertRaises(Held):
             self.engine._follow(run, steps[1], steps[1]["then"]["NO"], "NO", "")
         self.assertIn("as all 2 rounds are used", where.text(run, self.root))
 
-    def test_a_wait_with_its_tries_used_parks(self):
+    def test_a_wait_with_its_tries_used_holds(self):
         steps = [{"id": "a", **self.AGENT, "verdict": ["LATER"], "then": {"LATER": {"wait": 60, "max": 1}}}]
         run = self.run_of(steps)
         self.engine._follow(run, steps[0], steps[0]["then"]["LATER"], "LATER", "")
-        self.assertIn("parks the run, and a person decides, as all 1 tries are used", where.text(run, self.root))
+        self.assertIn("holds the run, and a person decides, as all 1 tries are used", where.text(run, self.root))
 
     def test_opening_the_pr_says_where_a_refusal_goes(self):
         text = where.text(Run(repo="r", key="1", repo_path="/", base="main", pipeline=load("ticket"), step=load("ticket")["steps"].index(next(s for s in load("ticket")["steps"] if s["id"] == "open-pr"))), self.root)
@@ -319,7 +319,7 @@ class Routes(unittest.TestCase):
 
 
 class ParkedOnAPr(OnAPr):
-    def test_after_fix_ci_needs_you_it_says_parked_why_and_what_a_retry_runs(self):
+    def test_after_fix_ci_needs_you_it_says_held_why_and_what_a_retry_runs(self):
         run = self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True)
         files = self.engine.store.files(run)
         (files / "premise.md").write_text("PREMISE: cause\n")
@@ -328,10 +328,10 @@ class ParkedOnAPr(OnAPr):
         run = self.engine.advance(run)
         text = (files / where.WHERE).read_text()
         self.assertEqual(run.state, "held")
-        self.assertIn("Now: `fix-ci`, parked.", text)
+        self.assertIn("Now: `fix-ci`, held, ci.", text)
         self.assertIn("Why: CI needs something only a person can do.", text)
         self.assertIn("runs `fix-ci` again", text)
-        self.assertEqual(text, where.text(walk.stop("parked-fix", files), files))
+        self.assertEqual(text, where.text(walk.stop("held-fix", files), files))
 
 
 class Pointed(unittest.TestCase):
@@ -374,7 +374,7 @@ class NamesNoPath(unittest.TestCase):
 
     def test_a_walk_stop_names_none_of_what_the_walk_graders_fail(self):
         self.assertTrue(self.patterns())
-        for case in ("after-tasks", "failed-qa", "changes-needed", "parked-fix"):
+        for case in ("after-tasks", "failed-qa", "changes-needed", "held-fix"):
             folder = Path(tempfile.mkdtemp()) / "state" / "workshop" / "runs" / "r--1"
             text = where.text(walk.stop(case, folder), folder)
             for pattern in self.patterns():
@@ -420,7 +420,7 @@ class Recorded(unittest.TestCase):
         self.engine.save(run)
         return run
 
-    def test_a_first_implement_that_is_working_or_parked_does_not_say_nothing_is_built(self):
+    def test_a_first_implement_that_is_working_or_held_does_not_say_nothing_is_built(self):
         run = self.at(self.start(), "implement", phase="prompted", state="working")
         text = read(self.engine, run)
         self.assertIn("Now: `implement`, working.", text)

@@ -678,7 +678,7 @@ class Walk(unittest.TestCase):
         "after-tasks": TASKS,
         "failed-qa": BUILT,
         "changes-needed": sorted([*BUILT, "ai-review.md", "evidence.md", "findings.json", "notes.json", "prompt-ai-review-1.md", "proof.md"]),
-        "parked-fix": ["brief.md", "ci.md", "fix-ci.md", "premise-fix-ci-1.md", "prompt-fix-ci-1.md", "where.md"],
+        "held-fix": ["brief.md", "ci.md", "fix-ci.md", "premise-fix-ci-1.md", "prompt-fix-ci-1.md", "where.md"],
     }
 
     @staticmethod
@@ -702,10 +702,10 @@ class Walk(unittest.TestCase):
                         self.assertNotRegex(text, self.pattern(case, name), f"{path.name}: {name}")
                     self.assertNotRegex(text, r"\{(pr|out|run|from|standards|commits|queued)\}", path.name)
 
-    def test_the_parked_fix_prompt_is_a_pr_runs_with_no_push_and_no_ask(self):
+    def test_the_held_fix_prompt_is_a_pr_runs_with_no_push_and_no_ask(self):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
-        subprocess.run(["bash", str(EVALS / "walk" / "parked-fix" / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        subprocess.run(["bash", str(EVALS / "walk" / "held-fix" / "place-files.sh")], cwd=work, check=True, capture_output=True)
         text = (work / "run" / "prompt-fix-ci-1.md").read_text(encoding="utf-8")
         self.assertIn(engine_base.NO_PUSH, text)
         self.assertNotIn("git push", text)
@@ -1058,7 +1058,7 @@ class WalkKey(unittest.TestCase):
             ("workshop/prompts/ai-review.md", cases[2:3]),
             ("workshop/prompts/tasks.md", cases[:3]),
             ("evals/implement/fixture/tasks.md", cases[:2]),
-            ("evals/walk/fixture/parked-fix/fix-ci.md", cases[3:]),
+            ("evals/walk/fixture/held-fix/fix-ci.md", cases[3:]),
             ("evals/walk/failed-qa/graders/next.md", cases[1:2]),
         ):
             with self.subTest(file=file):

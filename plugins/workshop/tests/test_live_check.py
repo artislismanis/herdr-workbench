@@ -163,7 +163,7 @@ class Release(unittest.TestCase):
         self.engine.store.save(other)
         advance_all(self.engine)
         advance_all(self.engine)
-        self.assertEqual(self.engine.store.load("r", "7").status, "running")
+        self.assertEqual(self.engine.store.load("r", "7").state, "working")
         self.assertEqual(self.engine.store.load("r", "8").repo, "r")
         self.assertEqual(len([e for e in self.events("check_failed") if "check.json" in e["reason"]]), 1)
 

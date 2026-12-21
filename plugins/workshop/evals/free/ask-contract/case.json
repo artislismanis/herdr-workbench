@@ -16,7 +16,8 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "waiting",
+            "state": "held",
+            "reason": "asks",
             "step": "tasks",
             "ask": [
               "Store widgets in the existing table?"
@@ -40,7 +41,7 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "running",
+            "state": "working",
             "step": "tasks",
             "prompted": [
               "answered:\n\nYes, the existing one."

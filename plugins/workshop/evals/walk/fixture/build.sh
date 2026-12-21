@@ -2,7 +2,7 @@
 # Builds only run/ in the current directory: a run folder as workshop leaves it when the named stop's step ends,
 # before the next step's prompt is written. No repo, as the walk test gives a fresh agent the folder alone.
 # The prompts come from the checkout's prompt files, where.md from the engine's own writer, and the other files are written by hand under the engine's names.
-# Usage: build.sh <after-tasks|failed-qa|changes-needed|parked-fix>
+# Usage: build.sh <after-tasks|failed-qa|changes-needed|held-fix>
 set -eu
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 review=$here/../../ai-review/fixture
@@ -34,11 +34,11 @@ case "${1:-}" in
     render implement 283 ticket
     render ai-review 283 ticket
     state changes-needed ;;
-  parked-fix)
-    copy "$here/parked-fix/"*
+  held-fix)
+    copy "$here/held-fix/"*
     render fix-ci ci-12 fix-ci --pr
     # render.py fills no {pr}, which only this prompt of the four has.
     sed -i "s#{pr}#https://github.com/acme/widgets/pull/12#g" run/prompt-fix-ci-1.md
-    state parked-fix ;;
+    state held-fix ;;
   *) echo "build.sh: no case called '${1:-}'" >&2; exit 2 ;;
 esac

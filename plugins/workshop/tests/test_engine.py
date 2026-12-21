@@ -68,7 +68,7 @@ class Briefs(unittest.TestCase):
         run = self.finish("Tasks.\n\nVERDICT: READY\n")
         self.assertEqual(self.tools.marked[run.pane], "working $0.25")
         self.engine.save(replace(run, state="held", reason="other"))
-        self.assertEqual(self.tools.marked[run.pane], "fix $0.25")
+        self.assertEqual(self.tools.marked[run.pane], "held! other $0.25")
         self.engine.save(replace(run, state="done", landed="merged"))
         self.assertEqual(self.tools.marked[run.pane], "")
 
@@ -358,7 +358,7 @@ class HappyPath(Case):
         run = self.to_verify()
         with mock.patch.object(self.source, "finish", side_effect=OSError("disk full")):
             run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(self.engine.store.load("repo", "DE-1").status, "parked")
+        self.assertEqual(self.engine.store.load("repo", "DE-1").state, "held")
 
     def test_the_brief_is_written_for_the_agents(self):
         self.start()
@@ -404,12 +404,12 @@ class Parking(Case):
     def test_a_blocked_agent_says_what_its_pane_is_asking(self):
         run = self.start()
         self.tools.screens[run.pane] = "Hook asks: edit an existing test? | 1. Yes 2. No"
-        self.assertEqual(self.at_a_prompt(run).reason, "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Hook asks: edit an existing test? | 1. Yes 2. No. It had said blocked for 10 minutes.")
+        self.assertEqual(self.at_a_prompt(run).detail, "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Hook asks: edit an existing test? | 1. Yes 2. No. It had said blocked for 10 minutes.")
 
     def test_going_quiet_without_a_report_parks(self):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
-        self.assertIn("without writing", self.engine.advance(run).reason)
+        self.assertIn("without writing", self.engine.advance(run).detail)
 
     def test_a_blocked_plan_parks(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "Too vague\nVERDICT: BLOCKED\n")
@@ -440,13 +440,13 @@ class Parking(Case):
         self.tools.changed = [" M src/a.py"]
         run = self.start()
         self.tools.changed = ["MM src/a.py"]
-        self.assertIn("read-only", self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n").reason)
+        self.assertIn("read-only", self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n").detail)
         self.assertFalse(hasattr(self.tools, "discarded"))
 
     def test_a_step_past_its_time_limit_parks(self):
         run = self.start()
         self.now += STEP_TIMEOUT + 1
-        self.assertIn("time limit", self.engine.advance(run).reason)
+        self.assertIn("time limit", self.engine.advance(run).detail)
 
     def test_no_changes_means_no_pr(self):
         self.tools.ahead_count = 0
@@ -492,20 +492,20 @@ class Recovers(Case):
         self.assertEqual((run.state, run.current["id"], self.tools.discarded, self.tools.changed), ("working", "implement", ["notes.md", "src/a.py"], []))
         self.assertEqual(self.events("discarded")[0]["paths"], ["notes.md", "src/a.py"])
 
-    def test_a_run_parked_on_a_pane_prompt_goes_on_once_the_agent_has_finished(self):
+    def test_a_run_held_on_a_pane_prompt_goes_on_once_the_agent_has_finished(self):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"] = "blocked"
         self.engine.advance(run)
         self.now += PROMPT_MINUTES * 60 + 1
-        self.assertIn("is waiting for an answer in its pane", self.engine.advance(run).reason)
+        self.assertIn("is waiting for an answer in its pane", self.engine.advance(run).detail)
         notes = len(self.tools.notes)
         advance_all(self.engine)
-        self.assertEqual((self.engine.store.find("DE-1").status, len(self.tools.notes)), ("parked", notes))
+        self.assertEqual((self.engine.store.find("DE-1").state, len(self.tools.notes)), ("held", notes))
         (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         advance_all(self.engine)
         run = self.engine.store.find("DE-1")
-        self.assertEqual((run.state, run.current["id"], len(self.events("unparked")), self.events("intervened")), ("working", "implement", 1, []))
+        self.assertEqual((run.state, run.current["id"], len(self.events("unheld")), self.events("intervened")), ("working", "implement", 1, []))
 
     def test_gh_unable_to_reach_github_leaves_the_step_for_the_next_tick(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("copilot"), self.source)
@@ -517,7 +517,7 @@ class Recovers(Case):
         self.assertEqual((run.state, run.phase, self.tools.notes), ("working", "asked", []))
         self.assertEqual(self.events("offline")[0]["step"], "copilot")
         self.tools.copilot_reviewed = True
-        self.assertEqual(self.engine.advance(run).status, "done")
+        self.assertEqual(self.engine.advance(run).state, "done")
 
     def test_gh_retries_a_connection_error_but_not_an_answer_from_github(self):
         failed = lambda words: subprocess.CompletedProcess([], 1, "", words)  # noqa: E731
@@ -550,12 +550,12 @@ class ClosedTicket(Case):
         self.assertIn("Dropped. The ticket was closed.", self.source.reports[-1])
         self.assertEqual((self.tools.pushes, self.tools.created, self.tools.commits, acted(self.engine)), (0, 0, [], []))
 
-    def test_a_drop_that_fails_is_saved_parked(self):
+    def test_a_drop_that_fails_is_saved_held(self):
         run = self.to_verify()
         self.source.is_closed = True
         with mock.patch.object(self.engine, "_drop", side_effect=ToolError("herdr gave no answer")):
             run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
-        self.assertEqual(self.engine.store.load("repo", "DE-1").status, "parked")
+        self.assertEqual(self.engine.store.load("repo", "DE-1").state, "held")
 
     def test_a_running_step_isnt_interrupted(self):
         run = self.start()
@@ -593,7 +593,7 @@ class ClosedTicket(Case):
         self.assertEqual((run.state, run.current["id"], self.source.closed_asked), ("working", "implement", asked))
 
 class Telling(Case):
-    def test_a_parked_run_notifies(self):
+    def test_a_held_run_notifies(self):
         self.park_gone(self.start())
         self.assertEqual(self.tools.notes, ["Workshop: DE-1 needs you"])
 
@@ -707,7 +707,7 @@ class Steps(Case):
     def test_a_step_within_its_limit_keeps_going(self):
         run = self.start_with(self.pipeline(minutes=5))
         self.now += 5 * 60 - 1
-        self.assertEqual(self.engine.advance(run).status, "running")
+        self.assertEqual(self.engine.advance(run).state, "working")
 
 class FreshBuilder(Case):
     def test_a_fresh_builder_starts_from_the_last_round(self):
@@ -821,7 +821,7 @@ class Generated(unittest.TestCase):
         self.assertEqual(names.split(), ["pkg/a.py"])
 
 class Explain(Case):
-    def test_a_parked_run_says_why_and_what_to_run(self):
+    def test_a_held_run_says_why_and_what_to_run(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: BLOCKED\n")
         text = self.engine.explain(run)
         self.assertIn("Why:", text)

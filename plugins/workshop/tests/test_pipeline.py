@@ -453,7 +453,7 @@ class Prompts(unittest.TestCase):
     def test_the_ai_review_can_ask_for_your_call(self):
         review = next(s for s in load("ticket")["steps"] if s["id"] == "ai-review")
         self.assertIn("NEEDS_YOU", review["verdict"])
-        self.assertEqual(review["then"]["NEEDS_YOU"], {"park": "The AI review needs your call."})
+        self.assertEqual(review["then"]["NEEDS_YOU"], {"park": "The AI review needs your call.", "reason": "review-call"})
         self.assertNotIn("NEEDS_YOU", next(s for s in load("review")["steps"] if s["id"] == "ai-review").get("then", {}))
 
     def test_yours_replaces_the_method_and_keeps_the_contract(self):

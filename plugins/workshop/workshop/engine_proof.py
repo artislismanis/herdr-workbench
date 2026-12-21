@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import hidden
-from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Held
+from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Held, word_of
 from .pipeline import REPO_STANDARDS
 from .proof import criteria, regression, resolved, table_problems, weakened, weakenings
 from .review import section, with_needs_you

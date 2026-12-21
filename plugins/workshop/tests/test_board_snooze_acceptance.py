@@ -82,7 +82,7 @@ class SnoozedLeaves(Asks):
         self.assertIn("r/102", self.reminded())
         self.assertFalse(self.reminded() & {"r/101", url(200)}, "a snoozed ask in a reminder")
         self.assertTrue(self.sidebar("101").startswith("snoozed"), self.sidebar("101"))
-        self.assertTrue(self.sidebar("102").startswith("decide"), self.sidebar("102"))
+        self.assertTrue(self.sidebar("102").startswith("held"), self.sidebar("102"))
 
 
 class SnoozeWakes(Asks):
@@ -95,8 +95,8 @@ class SnoozeWakes(Asks):
         self.now += 31 * 60
         self.assertTrue(self.shown(("r", "102"), DELIVERY))
 
-    def test_a_run_wakes_on_a_new_status_step_or_reason(self):
-        for n, change in enumerate(({"reason": "Pick another."}, {"step": 1}, {"status": "parked"})):
+    def test_a_run_wakes_on_a_new_state_step_or_reason(self):
+        for n, change in enumerate(({"detail": "Pick another."}, {"step": 1}, {"reason": "other"})):
             with self.subTest(change):
                 self.snooze(self.board(), DELIVERY, ("r", "102"), CHANGES)
                 self.assertFalse(self.shown(("r", "102"), DELIVERY))

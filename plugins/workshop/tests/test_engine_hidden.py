@@ -131,7 +131,7 @@ class Written(Case):
         run = self.finish(run, f"```\n{CODE.strip()}\n```\n\nVERDICT: READY\n")
         self.assertEqual(run.current["id"], "acceptance-tests")
         self.assertIn("take all test code out", self.tools.prompts[-1][1])
-        self.assertEqual(self.finish(run, f"{CODE}\nVERDICT: READY\n").status, "parked")
+        self.assertEqual(self.finish(run, f"{CODE}\nVERDICT: READY\n").state, "held")
 
     def test_a_test_may_quote_the_ticket_the_builder_reads(self):
         run = self.writing()

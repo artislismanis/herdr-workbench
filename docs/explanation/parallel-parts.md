@@ -107,8 +107,8 @@ The recommendation is the design talk. Each part's own `tasks` step still checks
 | Part | What happens |
 |---|---|
 | Independent siblings | Carry on. They are separate runs, and nothing links them |
-| Dependents not yet started | Wait while the failed part is parked or waiting |
-| Dependents already open as PRs | Carry on while it's parked. Restack parks them once its PR is closed or its run dropped |
+| Dependents not yet started | Wait while the failed part is held |
+| Dependents already open as PRs | Carry on while it's held. Restack holds them once its PR is closed or its run dropped |
 | Siblings already open as PRs | Stay open and can merge, which is why each part must be safe to land alone |
 
 **The person** sees each part as its own run, with its stop on the board and in the handover. They retry, answer or drop it as any run. After 3 failed runs that one ticket is quarantined, and removing the label releases it.

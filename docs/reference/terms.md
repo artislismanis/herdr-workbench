@@ -13,7 +13,7 @@ status: draft
 | Stage | A group of steps, such as Build, and nothing else |
 | Step | One piece of work in a pipeline, by an agent, a person or workshop |
 | Round | One attempt at a step. A failed review sends the work round again |
-| Status | One word per row. Waiting on you, what you do: `fix`, `decide`, `check`, `merge`, `respond` or `review`. Otherwise `working` with an agent, `waiting` on people, or how it ended: `merged`, `closed`, `dropped` or `done` |
+| Status | One word per row. Waiting on you, what you do: `held`, `check`, `merge`, `respond` or `review`. A `held` run gives a word for why, such as `asks`, `gate`, `talk` or `failed`, from [the list](workflow.md#why-a-run-is-held). Otherwise `working` with an agent, `waiting` on people, or how it ended: `merged`, `closed`, `dropped` or `done` |
 | Column | Where a ticket sits on Backlog: New, Planned, Designed or Queued |
 | Move | What workshop does to the ticket as a run goes on: `working`, `blocked`, `review`, `approved` or `merged` |
 | Self-review | You reading the change in hunk, before anyone else sees it |

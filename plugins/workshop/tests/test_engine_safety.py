@@ -116,7 +116,7 @@ class Budget(Case):
         self.assertIn("A: Worth it", (self.kept() / "answers.md").read_text(encoding="utf-8"))
         self.assertEqual((self.events(run, "passed"), self.events(run, "budget")[-1]["passed"]), ([], True))
         self.price = 19.0
-        self.assertEqual(self.finish_agent(run, run.step_agent, "implement").status, "running")
+        self.assertEqual(self.finish_agent(run, run.step_agent, "implement").state, "working")
 
     def test_it_stops_again_once_the_next_budget_is_spent(self):
         run = self.engine.accept(self.stopped())
@@ -129,7 +129,7 @@ class Budget(Case):
         self.engine.accept(run)
         self.assertTrue(any("The plan." in text for text in self.source.reports))
 
-    def test_a_park_after_a_pass_resumes_by_running_the_step_again(self):
+    def test_a_hold_after_a_pass_resumes_by_running_the_step_again(self):
         run = self.two_steps(verdict=["FAILED"], then={"FAILED": {"park": "No good."}})
         run = self.engine.accept(self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: FAILED\n"))
         self.assertEqual((run.state, run.phase), ("held", ""))
@@ -173,7 +173,7 @@ class Budget(Case):
         run = self.finish_agent(self.two_steps(interactive=True, verdict=["AGREED"]), "ws-fd420d-de-1", "tasks", "VERDICT: AGREED\n")
         self.assertEqual((run.state, run.current["id"]), ("working", "implement"))
         self.assertIn("Workshop: DE-1 past 80% of its budget", self.tools.notes)
-        self.assertEqual(self.finish_agent(run, "ws-fd420d-de-1", "implement").status, "done")
+        self.assertEqual(self.finish_agent(run, "ws-fd420d-de-1", "implement").state, "done")
 
     def test_a_question_keeps_its_own_stop(self):
         run = self.start()
@@ -185,7 +185,7 @@ class Budget(Case):
         self.price = 1.0
         old = Run(repo="repo", key="DE-1", repo_path=str(self.root), base="main", pipeline=to_draft())
         self.engine.store.event(old, "spent", step="tasks", usd=100.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=1.0)
-        self.assertEqual(self.stopped().status, "running")
+        self.assertEqual(self.stopped().state, "working")
 
 class RealCommit(unittest.TestCase):
     """Workshop's commit and push, on real git with a bare remote."""
@@ -519,7 +519,7 @@ class RealCommit(unittest.TestCase):
         run = Run(repo="r", key="1", repo_path=str(repo), base="main", pipeline={}, worktree=str(self.work), branch="work", **fields)
         Engine(Tools(), None, None, None)._guard_hooks(run)
 
-    def test_hooks_in_an_ignored_settings_file_park(self):
+    def test_hooks_in_an_ignored_settings_file_hold(self):
         self.branch()
         self.write(".gitignore", ".claude/\n")
         self.write(".claude/settings.json", self.hooked("x"))
@@ -527,7 +527,7 @@ class RealCommit(unittest.TestCase):
         with self.assertRaisesRegex(Held, ".claude/settings.json adds or changes hooks"):
             self.guard()
 
-    def test_committed_hooks_park_though_the_file_was_put_back(self):
+    def test_committed_hooks_hold_though_the_file_was_put_back(self):
         self.branch()
         self.write(".claude/settings.json", self.hooked("x"))
         self.git("add", "-A")
@@ -536,16 +536,16 @@ class RealCommit(unittest.TestCase):
         with self.assertRaisesRegex(Held, "settings.json in HEAD adds or changes hooks"):
             self.guard()
 
-    def test_a_file_that_cant_be_read_parks(self):
+    def test_a_file_that_cant_be_read_holds(self):
         self.write(".claude/settings.json", "{half")
         with self.assertRaisesRegex(Held, "adds or changes hooks"):
             self.guard()
 
-    def test_settings_without_hooks_dont_park(self):
+    def test_settings_without_hooks_dont_hold(self):
         self.write(".claude/settings.json", '{"hooks": {}, "model": "opus"}')
         self.guard()
 
-    def test_the_bases_hooks_dont_park_however_theyre_laid_out(self):
+    def test_the_bases_hooks_dont_hold_however_theyre_laid_out(self):
         self.write(".claude/settings.json", self.hooked("x"))
         self.git("add", "-A")
         self.git("commit", "-qm", "the team's hooks")
@@ -557,7 +557,7 @@ class RealCommit(unittest.TestCase):
         with self.assertRaises(Held):
             self.guard()
 
-    def test_hooks_the_base_has_gained_since_the_branch_dont_park(self):
+    def test_hooks_the_base_has_gained_since_the_branch_dont_hold(self):
         self.branch()
         self.git("checkout", "-q", "main")
         self.write(".claude/settings.json", self.hooked("new"))
@@ -568,13 +568,13 @@ class RealCommit(unittest.TestCase):
         self.write(".claude/settings.json", self.hooked("new"))
         self.guard()
 
-    def test_the_main_checkouts_hooks_dont_park(self):
+    def test_the_main_checkouts_hooks_dont_hold(self):
         self.write(".claude/settings.json", self.hooked("mine"))
         (self.work.parent / "main-checkout" / ".claude").mkdir(parents=True)
         (self.work.parent / "main-checkout" / ".claude" / "settings.json").write_text(self.hooked("mine"))
         self.guard()
 
-    def test_a_prs_own_hooks_dont_park_a_run_on_it(self):
+    def test_a_prs_own_hooks_dont_hold_a_run_on_it(self):
         self.branch()
         self.write(".claude/settings.json", self.hooked("theirs"))
         self.git("add", "-A")
@@ -709,7 +709,7 @@ class RealChangedSince(unittest.TestCase):
         self.assertEqual(self.since(), 1)
 
 class HooksGuard(Case):
-    def parked(self):
+    def held(self):
         self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = HOOKS
         run = self.start()
         self.assertEqual((run.state, self.tools.started, self.tools.prompts), ("held", [], []))
@@ -719,56 +719,56 @@ class HooksGuard(Case):
     def change(self, text):
         self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = text
 
-    def test_it_parks_before_any_agent_starts_and_your_retry_accepts_them(self):
-        run = self.engine.retry(self.parked(), accept_hooks=True)
+    def test_it_holds_before_any_agent_starts_and_your_retry_accepts_them(self):
+        run = self.engine.retry(self.held(), accept_hooks=True)
         self.assertEqual((run.state, self.tools.started, run.hooks_pending), ("working", ["ws-fd420d-de-1"], []))
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual(run.state, "working")
 
     def test_a_retry_with_a_note_accepts_them_too(self):
-        run = self.engine.retry(self.parked(), "They're fine", accept_hooks=True)
+        run = self.engine.retry(self.held(), "They're fine", accept_hooks=True)
         self.assertEqual((run.state, self.tools.started), ("working", ["ws-fd420d-de-1"]))
 
-    def test_different_hooks_park_again(self):
-        run = self.engine.retry(self.parked(), accept_hooks=True)
+    def test_different_hooks_hold_again(self):
+        run = self.engine.retry(self.held(), accept_hooks=True)
         self.change('{"hooks": {"Stop": ["y"]}}')
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.state, run.current["id"]), ("held", "implement"))
 
-    def test_hooks_changed_since_the_park_arent_accepted_with_it(self):
-        run = self.parked()
+    def test_hooks_changed_since_the_hold_arent_accepted_with_it(self):
+        run = self.held()
         self.change('{"hooks": {"Stop": ["y"]}}')
         run = self.engine.retry(run, accept_hooks=True)
         self.assertEqual((run.state, run.hooks_accepted), ("held", []))
 
     def test_restoring_the_file_accepts_nothing(self):
-        run = self.parked()
+        run = self.held()
         self.change("{}")
         run = self.engine.retry(run, accept_hooks=True)
         self.assertEqual((run.state, run.hooks_accepted, run.hooks_pending), ("working", [], []))
 
     def test_resume_doesnt_accept_them(self):
-        self.assertEqual(self.engine.resume(self.parked()).status, "parked")
+        self.assertEqual(self.engine.resume(self.held()).state, "held")
 
     def test_the_lead_agents_retry_doesnt_accept_them(self):
-        self.assertEqual(self.engine.retry(self.parked(), "The lead agent: try again").status, "parked")
+        self.assertEqual(self.engine.retry(self.held(), "The lead agent: try again").state, "held")
 
     def test_a_ticket_comment_doesnt_accept_them(self):
         for words in ("carry on", "/ai retry", "/ai retry they're fine"):
             with self.subTest(words=words):
                 self.setUp()
-                run = self.parked()
+                run = self.held()
                 self.source.said = [Comment(run.blocked_at + 1, True, "me", words)]
                 run = self.engine.unblock(run)
                 self.assertEqual((run.state, self.tools.started, run.hooks_accepted), ("held", [], []))
 
     def test_a_talk_opens_in_the_main_checkout_while_theyre_in_doubt(self):
         self.tools.split = mock.Mock(return_value="p2")
-        self.engine.talk(self.parked())
+        self.engine.talk(self.held())
         self.assertEqual(self.tools.split.call_args.args[1], self.root)
 
     def test_a_talk_goes_to_the_worktree_once_theyre_accepted(self):
-        run = self.engine.retry(self.parked(), accept_hooks=True)
+        run = self.engine.retry(self.held(), accept_hooks=True)
         self.engine._hold(run, "other", "Stopped for something else")
         self.tools.split = mock.Mock(return_value="p2")
         self.engine.talk(run)
@@ -795,7 +795,7 @@ class AgentCommits(Case):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
         return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
 
-    def test_a_secret_in_an_agents_commit_parks_the_step_once(self):
+    def test_a_secret_in_an_agents_commit_holds_the_step_once(self):
         run = self.to_implement()
         self.tools.secrets = [".env"]
         run = self.finish_agent(run, run.step_agent, "implement")
@@ -817,9 +817,9 @@ class AgentCommits(Case):
         self.tools.secrets = ["id_rsa"]
         run = self.engine.accept(run)
         self.assertEqual((run.state, run.current["id"]), ("held", "implement"))
-        self.assertEqual(self.engine.accept(run).status, "running")
+        self.assertEqual(self.engine.accept(run).state, "working")
 
-    def test_a_read_only_step_that_commits_parks(self):
+    def test_a_read_only_step_that_commits_holds(self):
         run = self.start()
         self.tools.heads = ["its own commit"]
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
@@ -948,7 +948,7 @@ class Quarantine(Case):
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source, restart=restart)
         return self.park_gone(run)
 
-    def park_again(self, run):
+    def hold_again(self, run):
         return self.park_gone(self.engine.resume(run))
 
     def events(self, kind):
@@ -966,7 +966,7 @@ class Quarantine(Case):
         [event] = self.events("quarantined")
         self.assertEqual((event["runs"], len(event["reasons"])), (3, 3))
         self.assertIn("Remove the ai-quarantined label", self.tools.bodies[self.tools.notes.index("Workshop: DE-1 quarantined")])
-        self.park_again(run)
+        self.hold_again(run)
         self.assertEqual((len(self.events("quarantined")), self.notices()), (1, 1))
 
     def test_dropping_the_run_that_tripped_it_lifts_it_and_the_earlier_failures_still_count(self):
@@ -1009,7 +1009,7 @@ class Quarantine(Case):
 
     def test_your_reject_at_a_gate_with_nowhere_to_go_doesnt_count(self):
         self.limit = 1
-        self.assertEqual(self.reject(restart=False).status, "parked")
+        self.assertEqual(self.reject(restart=False).state, "held")
         self.assertEqual((self.source.tags, self.events("quarantined")), ([], []))
 
     def test_your_reject_in_the_run_that_tripped_it_leaves_it_quarantined(self):
@@ -1020,13 +1020,13 @@ class Quarantine(Case):
         run = self.engine.reject(self.finish_agent(run, run.step_agent or run.agent, "tasks"), "no")
         self.assertEqual((run.state, self.source.tags, self.events("released")), ("held", ["ai-quarantined"], []))
 
-    def test_a_label_that_cant_be_added_is_tried_again_at_the_next_park(self):
+    def test_a_label_that_cant_be_added_is_tried_again_at_the_next_hold(self):
         self.limit = 1
         with mock.patch.object(self.source, "tag", side_effect=ToolError("no answer")):
             run = self.fail(restart=False)
         self.assertEqual((run.state, self.events("quarantined"), self.notices()), ("held", [], 0))
         self.assertEqual([e["reason"] for e in self.events("check_failed")], ["quarantine: no answer"])
-        self.park_again(run)
+        self.hold_again(run)
         self.assertEqual(self.source.tags, ["ai-quarantined"])
 
     def test_0_never_quarantines(self):

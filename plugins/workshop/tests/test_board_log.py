@@ -41,7 +41,7 @@ class Logged(unittest.TestCase):
     def stop(self, key):
         self.store.save(run(key, "held", reason="other", detail="Stuck", pane=f"w{key}:p1"))
         with mock.patch("workshop.store.now", return_value=self.stopped_at):
-            self.store.note("r", key, "parked", reason="Stuck")
+            self.store.note("r", key, "held", reason="other", detail="Stuck")
         self.board.seen = None
         self.board.reload()
 

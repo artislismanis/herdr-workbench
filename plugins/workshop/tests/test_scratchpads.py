@@ -51,7 +51,7 @@ class Scratchpads(unittest.TestCase):
         return pad
 
     def run_of(self, key="7", **fields):
-        run = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=to_draft(), step=5, pr=URL, opened=True, worktree=str(self.tools.work), **{"status": "done", **fields})
+        run = Run(repo="r", key=key, repo_path=str(self.root), base="main", pipeline=to_draft(), step=5, pr=URL, opened=True, worktree=str(self.tools.work), **{"state": "done", **fields})
         self.engine.store.save(run)
         self.files(key).mkdir(exist_ok=True)
         return run

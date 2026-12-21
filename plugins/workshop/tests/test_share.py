@@ -74,9 +74,9 @@ LOG = [
     ev("intervened", 5, what="approve", step="tasks"),
     ev("intervened", 6, what="approve", step="tasks"),
     ev("intervened", 6, what="my own word", step="tasks"),
-    ev("parked", 5, reason="CI needs a look"),
-    ev("parked", 6, reason="CI needs another look"),
-    ev("parked", 6, reason="no rule for this"),
+    ev("held", 5, reason="ci", detail="CI needs a look"),
+    ev("held", 6, reason="ci", detail="CI needs another look"),
+    ev("held", 6, reason="other", detail="no rule for this"),
 ]
 
 

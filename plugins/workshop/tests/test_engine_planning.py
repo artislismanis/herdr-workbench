@@ -129,7 +129,7 @@ class Sweeps(unittest.TestCase):
         (files / "sweep.md").write_text("VERDICT: DONE\n")
         (files / "proposals.json").write_text("{half")
         self.tools.statuses[run.step_agent] = "idle"
-        self.assertEqual(self.engine.advance(run).status, "parked")
+        self.assertEqual(self.engine.advance(run).state, "held")
 
     def test_a_sweep_never_queues_anything(self):
         self.engine.approve(self.swept([{**self.CREATE, "labels": ["ai"]}]))
@@ -240,7 +240,7 @@ class Sweeps(unittest.TestCase):
         self.engine.store.save(replace(run, key="1"))
         run = self.engine.approve(run)
         self.ticket.close.assert_not_called()
-        self.assertEqual(run.left_alone, ["Close 1, Old: it has a run, waiting."])
+        self.assertEqual(run.left_alone, ["Close 1, Old: it has a run, held."])
 
     def ticket_run(self, state, landed=""):
         self.engine.store.save(Run(repo="r", key="1", repo_path="/", base="main", pipeline={"name": "x", "steps": []}, state=state, landed=landed))
@@ -248,15 +248,15 @@ class Sweeps(unittest.TestCase):
     def left_notices(self):
         return [title for title in self.tools.notes if "alone" in title]
 
-    def test_a_running_ticket_is_left_alone_and_says_so(self):
+    def test_a_working_ticket_is_left_alone_and_says_so(self):
         run = self.swept([self.CLOSE])
         self.ticket.backlog.return_value = []  # it's claimed while it runs
         self.ticket_run("working")
         run = self.engine.approve(run)
         self.ticket.close.assert_not_called()
-        line = "Close 1, Old: it has a run, running."
+        line = "Close 1, Old: it has a run, working."
         self.assertEqual((run.landed, run.left_alone), ("swept", [line]))
-        self.assertEqual([e["why"] for e in self.engine.store.events(run) if e["type"] == "left_alone"], ["it has a run, running"])
+        self.assertEqual([e["why"] for e in self.engine.store.events(run) if e["type"] == "left_alone"], ["it has a run, working"])
         self.assertEqual(self.left_notices(), ["Workshop: sweep-docs-1 left 1 alone"])
         self.assertIn(f"Left alone: {line}", self.engine.explain(run))
 
@@ -464,7 +464,7 @@ class Learning(unittest.TestCase):
                 self.swept(given)
                 self.assertEqual((self.refused(), self.corrections()), ([why], []))
         self.setUp()
-        self.assertEqual(self.swept({**prompt, "because": "It's a judgement."}).status, "waiting")
+        self.assertEqual(self.swept({**prompt, "because": "It's a judgement."}).state, "held")
 
     def test_nothing_left_to_ask_ends_quietly(self):
         run = self.swept(self.ONCE)
@@ -777,14 +777,14 @@ class Prepare(unittest.TestCase):
         self.engine.advance(run)
         self.assertEqual((self.ticket.reports, self.ticket.moves, self.ticket.claimed, self.ticket.tags, self.ticket.text), ([], [], [], [], "Body"))
 
-    def test_an_agent_going_quiet_is_your_turn_not_a_stop(self):
+    def test_an_agent_going_quiet_is_a_talk_not_a_stop(self):
         run = self.start()
         for status in ("idle", "blocked", "done"):
             self.tools.statuses[run.step_agent] = status
             run = self.engine.advance(run)
-            self.assertEqual((run.state, run.label), ("working", "your turn"))
+            self.assertEqual((run.state, run.reason, run.label, run.going, run.talking), ("held", "talk", "held", True, True))
 
-    def test_your_turn_is_announced_once(self):
+    def test_a_talk_is_announced_once(self):
         run = self.start()
         for status in ("idle", "working", "idle"):
             self.tools.statuses[run.step_agent] = status
@@ -794,17 +794,17 @@ class Prepare(unittest.TestCase):
     def test_a_long_conversation_has_no_time_limit(self):
         run = self.start()
         self.now[0] += 10 * STEP_TIMEOUT
-        self.assertEqual(self.engine.advance(run).status, "running")
+        self.assertEqual(self.engine.advance(run).state, "working")
 
     def test_a_draft_without_a_verdict_is_not_agreed(self):
         run = self.start()
         run = self.agree(run, text="Still working this out\n")
-        self.assertEqual((run.state, run.current["id"], run.label), ("working", "requirements", "your turn"))
+        self.assertEqual((run.state, run.current["id"], run.reason, run.label), ("held", "requirements", "talk", "held"))
 
     def test_an_agent_that_dies_stops_the_run(self):
         run = self.start()
         self.tools.statuses[run.step_agent] = "gone"
-        self.assertEqual(self.engine.advance(run).status, "parked")
+        self.assertEqual(self.engine.advance(run).state, "held")
 
     def test_your_yes_goes_to_the_ticket_and_the_design_follows_with_no_gate(self):
         run = self.agree(self.start())
@@ -960,7 +960,7 @@ class Prepare(unittest.TestCase):
             self.now[0] += 10 * STEP_TIMEOUT
             self.tools.statuses[run.step_agent] = status
             run = self.engine.advance(run)
-        self.assertEqual((run.state, run.label), ("working", "your turn"))
+        self.assertEqual((run.state, run.reason, run.label, run.going, run.talking), ("held", "queued", "held", True, True))
         self.assertEqual(len([n for n in self.tools.notes if "prep-7" in n]), 1)
         self.assertEqual(self.written(), ("Body", [], [], []))
 

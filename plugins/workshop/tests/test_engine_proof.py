@@ -52,7 +52,7 @@ class Table(Case):
         self.assertIn("has no table", self.file("proof.md"))
         self.assertFalse((self.kept() / "evidence.md").exists())
 
-    def test_a_fail_row_is_sent_back_and_parks_after_two_rounds(self):
+    def test_a_fail_row_is_sent_back_and_holds_after_two_rounds(self):
         failing = "| Keeps the lines | fail | `test_keeps` |"
         self.assertIn("Keeps the lines: the row says fail.", self.sent_back(failing))
         run = self.engine.store.load("repo", "DE-1")
@@ -169,7 +169,7 @@ class Table(Case):
     def test_the_copilot_fix_is_told_to_keep_the_table(self):
         self.assertIn("has `## Acceptance criteria` and `## How to revert`, both sections too", prompt_text("fix-copilot.md"))
 
-    def test_a_parked_proof_can_be_passed_by_hand(self):
+    def test_a_held_proof_can_be_passed_by_hand(self):
         run = self.to_proof("Done.")
         run = self.finish_agent(run, run.step_agent, "implement", "Done.")
         run = self.finish_agent(run, run.step_agent, "implement", "Done.")
@@ -466,7 +466,7 @@ class Bugs(Proving):
         run = self.past_the_limit(run)
         self.assertEqual((run.state, self.tools.stopped, len(self.tools.commands)), ("held", [4242], 1))
 
-    def test_a_base_result_emptied_during_the_head_run_parks(self):
+    def test_a_base_result_emptied_during_the_head_run_holds(self):
         run = self.ran(self.to_proof(), "base", 0)
         (self.kept() / "proof-base.exit").write_text("", encoding="utf-8")
         run = self.ran(run, "head", 0)
@@ -512,7 +512,7 @@ class Interrupted(Proving):
     """The base's files never outlive the base run, whatever stops it."""
 
     def unrestored(self):
-        """A run parked with the base's files still laid, as putting them back failed."""
+        """A run held with the base's files still laid, as putting them back failed."""
         run = self.to_proof()
         self.tools.lay_fails = True
         run = self.ran(run, "base", 1)
@@ -545,7 +545,7 @@ class Interrupted(Proving):
         self.assertEqual(self.tools.laid, ["base-tree", "head-tree", "base-tree"])
         self.assertEqual(run.phase, "proof-base")
 
-    def test_a_run_that_changes_files_parks_with_both_trees(self):
+    def test_a_run_that_changes_files_holds_with_both_trees(self):
         run = self.to_proof()
         self.tools.proof_trees, self.tools.touched_files = ["other-tree"], ["coverage.xml"]
         run = self.ran(run, "base", 1)
@@ -553,7 +553,7 @@ class Interrupted(Proving):
         for words in ("coverage.xml", "head-tree", "other-tree", "git show head-tree:<path>", "would land in the PR"):
             self.assertIn(words, run.detail)
 
-    def test_an_edit_made_while_the_base_was_laid_parks_and_names_where_its_kept(self):
+    def test_an_edit_made_while_the_base_was_laid_holds_and_names_where_its_kept(self):
         for dead in (set(), {4242}):
             with self.subTest(dead=dead):
                 self.setUp()
@@ -576,7 +576,7 @@ class Interrupted(Proving):
         run = self.engine.accept(run)
         self.assertEqual((run.current["id"], run.proof_laid, self.tools.laid[-1], self.tools.stopped), ("ai-review", False, "head-tree", [4242]))
 
-    def test_an_error_mid_proof_puts_the_files_back_before_parking(self):
+    def test_an_error_mid_proof_puts_the_files_back_before_holding(self):
         def fails(*args, **kwargs):
             raise OSError("no sh")
 

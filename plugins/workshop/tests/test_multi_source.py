@@ -167,7 +167,7 @@ class Several(unittest.TestCase):
         self.engine.quarantine_after = lambda _: 1
         with mock.patch.object(GitHubSource, "tag") as tag:
             for run in runs.values():
-                self.engine.store.event(run, "parked", step="tasks", reason="It broke.")
+                self.engine.store.event(run, "held", step="tasks", reason="other", detail="It broke.")
                 self.engine._maybe_quarantine(run)
         tag.assert_called_once_with("7", "ai-quarantined")
         self.assertEqual(sorted(e["key"] for e in self.engine.store.history() if e["type"] == "quarantined"), ["gh:7", "md:dark-mode"])

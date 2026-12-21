@@ -18,7 +18,7 @@
       "expect": {
         "runs": {
           "prep-DE-1": {
-            "status": "done",
+            "state": "done",
             "prompted": [
               "```glossary",
               "```adr short-name"
@@ -49,7 +49,7 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "done",
+            "state": "done",
             "committed": [
               "Record the glossary terms and ADRs agreed for DE-1"
             ],
@@ -78,7 +78,7 @@
       "expect": {
         "runs": {
           "DE-2": {
-            "status": "done",
+            "state": "done",
             "prompted": [
               "glossary.md",
               "`docs/adr/0001-one-widget-file.md`: Keep the widget list in one file. Paths: src/widgets.py"
@@ -111,7 +111,7 @@
       "expect": {
         "runs": {
           "DE-3": {
-            "status": "done",
+            "state": "done",
             "unprompted": [
               "glossary",
               "docs/adr/"

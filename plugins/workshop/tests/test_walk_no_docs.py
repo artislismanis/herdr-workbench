@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WALK = ROOT / "plugins" / "workshop" / "evals" / "walk"
 # What a page says that answers a case outright. The workshop README said both before it was split.
 ANSWERS = {
-    "parked-fix": "Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do",
+    "held-fix": "Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do",
     "changes-needed": 'then.CHANGES_NEEDED = { goto = "implement"',
 }
 

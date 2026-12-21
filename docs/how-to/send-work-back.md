@@ -26,7 +26,7 @@ A stopped run always has a way out: `a` or `d` on the board, or from the termina
 | Terminal | Your own ticket comment | Does |
 |---|---|---|
 | `workshop retry` | `/ai retry [note]`, or any plain comment | Runs the step again, with your note as guidance |
-| `workshop pass` | `/ai pass [note]` | Takes the step as good enough, even over a reviewer, and moves on. Parked or waiting agent and command steps, and a `ci` step that stopped while watching checks |
+| `workshop pass` | `/ai pass [note]` | Takes the step as good enough, even over a reviewer, and moves on. Held agent and command steps, and a `ci` step that stopped while watching checks |
 | `workshop drop` | `/ai drop [reason]`, or close the ticket | Ends the run. It moves to Done lately as `dropped` |
 
 At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`, and so does answering with `workshop answer`.
@@ -35,6 +35,6 @@ Terminal actions happen at once. Comments made on the ticket itself are read on 
 
 ## A ticket that keeps failing
 
-After 3 runs of a ticket in a row that stopped as `fix`, or that workshop dropped, workshop labels it `<label>-quarantined` (`ai-quarantined` with the default label) and tells you once, with why each run stopped. A run starts when the ticket is claimed, by `workshop start` or `--restart`, so one that's retried and stops again counts once. A run that finishes resets the count. One you drop doesn't count, and neither does a stop as `decide`, or one your no at a gate caused. If the run that reached the limit is later dropped by you or finishes, the label comes off again.
+After 3 runs of a ticket in a row that were held by a failure, or that workshop dropped, workshop labels it `<label>-quarantined` (`ai-quarantined` with the default label) and tells you once, with why each run stopped. A run starts when the ticket is claimed, by `workshop start` or `--restart`, so one that's retried and stops again counts once. A run that finishes resets the count. One you drop doesn't count, and neither does a stop as planned, or one your no at a gate caused. If the run that reached the limit is later dropped by you or finishes, the label comes off again.
 
 `workshop start`, `--restart` included, refuses a quarantined ticket. Remove the label to let it run again: the count starts over. `workshop start <repo> <key> --override` runs it with the label on. Markdown intents have no labels, so nothing is refused there: you're told, and the file stays claimed. Set `quarantine_after` in the repo's table for another number, or 0 to turn it off. `workshop doctor` lists the quarantined tickets.

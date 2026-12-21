@@ -41,7 +41,7 @@ The suggested size is the first option, so Enter takes it. It comes from the tic
 
 For a ticket that gets two talks:
 
-1. A fresh agent grills you on the requirements, one question at a time, in the `prep-<key>` workspace. `g` on the board goes there. `your turn` means it's waiting for you, which is normal, so there's no time limit.
+1. A fresh agent grills you on the requirements, one question at a time, in the `prep-<key>` workspace. `g` on the board goes there. `held: talk` means it's waiting for you, which is normal, so there's no time limit.
 2. When nothing's left to ask it plays back a summary. Your yes there writes it to the ticket and adds `planned`, with nothing to approve on the board. Changes go back into the same talk.
 3. The run ends there and takes its checkout, and a notification says so. The design is a separate talk, for when you're ready.
 4. `p` again with the ticket's number starts the next stage it hasn't reached. A fresh agent, which knows only what was written, does the same for the design, and your yes adds `designed`.

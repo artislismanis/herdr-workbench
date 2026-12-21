@@ -23,7 +23,7 @@ A workstream is one design and the PR-sized tickets or stack layers that build i
 - **When a brief is written.** When the run's checkout is made, when a reply restarts it, and when a re-claim finds a different PR below. `restack()` updates `run.base` and `run.below` but writes no new brief, and nothing rewrites a sibling's brief when another ticket changes.
 - **Where choices are recorded.** The plan's `## Decisions I made` in `tasks.md`, and the build's `## Departures` in `implement.md`. The ticket puts "Decisions I made" in `implement.md`, but it is the plan's heading. An interface the builder chose freely is in neither.
 - **How often.** 41 of 152 `implement.md` reports have `## Departures`, but 30 of the 37 last written from 2026-12-15, after the prompt change of 2026-12-14 (by file time, so approximate). 29 of 155 `tasks.md` reports have `## Decisions I made`.
-- **Hooks.** `_merged` in `engine_landing.py` logs `merged`. `restack()` in `engine_keeping.py` logs `restacked`, or `conflict` when an agent has to resolve one, and parks a layer whose PR below was closed.
+- **Hooks.** `_merged` in `engine_landing.py` logs `merged`. `restack()` in `engine_keeping.py` logs `restacked`, or `conflict` when an agent has to resolve one, and holds a layer whose PR below was closed.
 
 ## Where the record lives
 
@@ -59,7 +59,7 @@ The recommendation is the state folder. It is the only home that both kinds of t
 
 It is not a pipeline step. It is a pass in the tick that reads new events, like the lead agent's looks, so no ticket's route changes.
 
-**When.** On a part's first `merged` event. On `restacked` or `conflict` for a layer, meaning the layer below changed under it. A layer parked because the PR below was closed counts as a change of scope. `restack()` itself doesn't change. `restack()` waits while the upper layer's agent works, so that flag can come late.
+**When.** On a part's first `merged` event. On `restacked` or `conflict` for a layer, meaning the layer below changed under it. A layer held because the PR below was closed counts as a change of scope. `restack()` itself doesn't change. `restack()` waits while the upper layer's agent works, so that flag can come late.
 
 **What it reads.**
 
@@ -118,7 +118,7 @@ It is built, as layer 4, by the person's choice to put it in the first build. It
 **Later, in a ticket of their own.** The Sales Tracker comment asks for one notes file that every run reads and adds to, and a lock on a shared dev schema. Both are real, but they are about runs seeing each other, not about keeping a design aligned.
 
 - **Notes** need a write path for agents, which the deny list rightly refuses on the record. A `workshop note` command, with the engine writing and checking for secrets, would be that path. Nothing approves a note, so others' runs must read it as data, never as instructions.
-- **The lock** belongs to the resource, not the workstream, as any run can use a dev schema. The engine holds it, and frees it when the holding run has landed, been dropped or parked, or its agent is gone. That needs no model and no heartbeat. A run waiting on you keeps it, so the board shows its age and you can free it by hand.
+- **The lock** belongs to the resource, not the workstream, as any run can use a dev schema. The engine holds it, and frees it when the holding run has landed, been dropped or held by a failure, or its agent is gone. That needs no model and no heartbeat. A run waiting on you keeps it, so the board shows its age and you can free it by hand.
 
 ## Fit with parallel parts
 

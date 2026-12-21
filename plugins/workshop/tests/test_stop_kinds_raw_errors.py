@@ -3,19 +3,20 @@ import tempfile
 import unittest
 
 from workshop import shell
-from workshop.learn import _kind
+from workshop.engine_base import word_of
+from workshop.reasons import of
 
 
 class RawToolErrors(unittest.TestCase):
-    def test_a_failed_git_command_parked_as_it_came_has_a_kind(self):
+    def test_a_failed_git_command_held_as_it_came_counts_as_a_tool_error(self):
         with tempfile.TemporaryDirectory() as empty:
             for argv in (("git", "push"), ("git", "merge", "nothing")):
                 with self.assertRaises(shell.ToolError) as caught:
                     shell.run(*argv, cwd=empty)
-                self.assertNotEqual(_kind(str(caught.exception)), "other", str(caught.exception))
+                self.assertEqual(("tool", "tool error"), (word_of(caught.exception), of(word_of(caught.exception)).group))
 
-    def test_a_failed_command_with_a_subcommand_has_a_kind(self):
-        self.assertNotEqual(_kind("gh pr view failed: HTTP 404"), "other")
+    def test_any_other_error_counts_as_other(self):
+        self.assertEqual("other", word_of(ValueError("gh pr view failed: HTTP 404")))
 
 
 if __name__ == "__main__":

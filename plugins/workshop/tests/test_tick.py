@@ -444,7 +444,7 @@ class FinishMerges(unittest.TestCase):
         self.assert_untouched()
         self.assertIn("DE-9 is working on the PR", self.engine.answer.call_args.args[1])
 
-    def test_only_a_run_at_running_on_its_own_pr_counts(self):
+    def test_only_a_run_at_working_on_its_own_pr_counts(self):
         for state, reviewing, key in (("done", False, "DE-9"), ("held", False, "DE-9"), ("working", True, "DE-9"), ("working", False, "DE-1")):
             with self.subTest(state=state, reviewing=reviewing, key=key):
                 self.setUp()
@@ -1276,14 +1276,14 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(self.skipped, {"r/1": "profiles.S-low: ticket.implement: unknown keys ['foo']"})
 
     def test_a_missing_prompt_under_a_cell_names_the_cell(self):
-        missing = Held(self.NO_PROMPT)
+        missing = Held("setup", self.NO_PROMPT)
         missing.__cause__ = PipelineError(self.NO_PROMPT)
         self.engine.start.side_effect = [missing, mock.Mock()]
         self.assertEqual(self.cells({}), ["1", "2"])
         self.assertEqual(self.skipped, {"r/1": f"profiles.S-low: {self.NO_PROMPT}"})
 
-    def test_a_missing_prompt_arrives_as_a_park_and_names_the_pipeline_too(self):
-        missing = Held(self.NO_PROMPT)
+    def test_a_missing_prompt_arrives_as_a_hold_and_names_the_pipeline_too(self):
+        missing = Held("setup", self.NO_PROMPT)
         missing.__cause__ = PipelineError(self.NO_PROMPT)
         self.errors = {"r/1": missing}
         self.fill()
@@ -1292,25 +1292,25 @@ class FailedStarts(unittest.TestCase):
 
     def test_a_reason_that_names_the_pipeline_or_isnt_about_it_is_left_as_it_is(self):
         named = ("/p/ticket.toml: bad", "no pipeline called ticket", "ticket: steps is a list of step names", "ticket.implement: unknown keys ['foo']", "profiles.S-low: rounds is a whole number")
-        for error in (*map(PipelineError, named), Held("Set git user.name first")):
+        for error in (*map(PipelineError, named), Held("setup", "Set git user.name first")):
             self.errors = {"r/1": error}
             self.fill()
             self.assertEqual(self.skipped["r/1"], str(error))
 
     def test_it_is_said_again_only_when_the_reason_changes_or_it_has_started_since(self):
-        self.errors = {"r/1": Held("first")}
+        self.errors = {"r/1": Held("setup", "first")}
         self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, first"])
         self.assertEqual(self.fill(), [])
         self.assertEqual(self.skipped, {"r/1": "first"})
-        self.errors = {"r/1": Held("second")}
+        self.errors = {"r/1": Held("setup", "second")}
         self.assertEqual(self.fill(), ["r: 1 didn't start, second"])
         self.errors = {}
         self.assertEqual(self.fill(), ["r: started 1"])
-        self.errors = {"r/1": Held("second")}
+        self.errors = {"r/1": Held("setup", "second")}
         self.assertEqual(self.fill(), ["r: starting 1", "r: 1 didn't start, second"])
 
     def test_a_tick_that_leaves_a_ticket_out_forgets_what_was_said_of_it(self):
-        self.errors = {"r/1": Held("first")}
+        self.errors = {"r/1": Held("setup", "first")}
         self.fill()
         self.ready = {"r": []}
         self.fill()
@@ -1318,7 +1318,7 @@ class FailedStarts(unittest.TestCase):
         self.assertEqual(len(self.fill()), 2)
 
     def test_a_ticket_a_full_tick_never_reached_isnt_said_again(self):
-        self.errors = {"r/2": Held("first")}
+        self.errors = {"r/2": Held("setup", "first")}
         self.assertIn("r: 2 didn't start, first", self.fill())
         self.fill(max_active=0)  # no room at all
         self.engine.store.exists.return_value = False
@@ -1329,7 +1329,7 @@ class FailedStarts(unittest.TestCase):
 
     def test_the_other_repos_the_sweeps_and_the_work_after_the_lock_still_happen(self):
         self.ready = {"r": ["1"], "s": ["2"]}
-        self.errors = {"r/1": Held("first")}
+        self.errors = {"r/1": Held("setup", "first")}
         quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score", "sync_checkouts")
         with (
             self.patched(),

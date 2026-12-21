@@ -19,7 +19,7 @@ When you've answered something new, the next `tick` gives the latest 50 answers 
 
 It goes into the `workflow.md` that the repo of the newest cited answer reads. Where that repo reads none, `go` creates `~/.config/workshop/workflow.md`, which every repo without its own reads. A decision reaches another repo only where that repo reads the same file.
 
-Some stops need no judgement, so a rule takes them before the run parks. Nothing is sent to you or the ticket: the run goes on, its log on the board shows `rule_retried`, the events log says which rule, and `workshop stats` counts them. Each rule works once for each step of a run, and no retry, yours or the lead agent's, gives it another go. Pane busy is the exception: each agent start gets its own tries.
+Some stops need no judgement, so a rule takes them before the run is held. Nothing is sent to you or the ticket: the run goes on, its log on the board shows `rule_retried`, the events log says which rule, and `workshop stats` counts them. Each rule works once for each step of a run, and no retry, yours or the lead agent's, gives it another go. Pane busy is the exception: each agent start gets its own tries.
 
 | Rule | The stop | What happens |
 |---|---|---|
@@ -41,13 +41,13 @@ Two more bounds stop a run for you. An agent at a prompt in its pane stops the r
 Four more stops clear themselves, with no rule count and an event in the log:
 
 - A checkout removed under a run is made again from its branch, and logs `worktree_gone`. This covers a fix, reply or PR review run whose checkout its delivery also records, and a fix no longer takes a delivery's checkout that has gone. A branch that went with it parks the run, as its commits are lost.
-- A read-only step that changed clean files gets them put back, and logs `discarded`. A commit, or a change to a file already changed, still parks.
-- A run parked on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unparked`.
+- A read-only step that changed clean files gets them put back, and logs `discarded`. A commit, or a change to a file already changed, still holds the run.
+- A run held on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unheld`.
 - A `gh` call that can't connect to GitHub is tried three times. Where the GitHub rule allows, the step then waits for the next tick, and logs `offline`. A connection dropped after the request left still goes to the GitHub rule. A tick that finds `api.github.com` or the Jira host doesn't resolve does nothing at all, and logs `unresolved` once per outage, with the nameservers. It logs it again, with no reason, once names resolve.
 
 Gates and talks with you are never taken, bar a frozen talk under the quiet rule. Nor is an agent that's gone or out of time with a question for you. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
 
-Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
+Any other stop, or a second one that a rule has had its go at, holds the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
 - It never answers a gate, but for one line of the `release` gate: a live check that passes closes its own line, and you still answer each other gate and line. It never answers anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
 - One look per question, one for proposals when there are new answers, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
@@ -61,7 +61,7 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 - `fix`: a conflict fix on an open PR pushes once `qa` passes. It skips "Push it". A fix that changes check config still waits for you. A fix on a stacked PR waits too. That is a stack workshop built or one GitHub lists. Where workshop can't read GitHub, it waits. Someone else's push and three spent pushes stop it as before.
 - `merge`: your go on a PR lasts through workshop's own conflict fix. The tick merges the PR at the head of the fix once it is green. Every rule of `M` holds. The go ends where the fix starts from a commit you didn't see. It also ends where someone else pushes while it waits. Take `merge` out of the list, and a go held for a fix ends.
 - `fix` and `merge` together: `M` on a PR that conflicts starts the conflict fix. Your go waits for it, with or without `watch`.
-- `resume`: a step that parked on the usage limit runs again a minute after the reset. The reset comes from the refusal in its transcript. Where the transcript ends on the notice of the limit alone, it comes from the week in `claude-usage.json` at 100%. A step parked for any other reason stays yours. It waits while the throttle holds steps, and runs once for each reset. The lead agent leaves such a stop alone.
+- `resume`: a step held on the usage limit runs again a minute after the reset. The reset comes from the refusal in its transcript. Where the transcript ends on the notice of the limit alone, it comes from the week in `claude-usage.json` at 100%. A step held for any other reason stays yours. It waits while the throttle holds steps, and runs once for each reset. The lead agent leaves such a stop alone.
 
 ### Reconcile on merge
 

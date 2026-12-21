@@ -188,7 +188,7 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
         print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()]}, indent=2))
         return
     for run in runs:
-        why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else f"{run.reason}: {run.detail}"
+        why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else f"{run.reason}: {run.detail}" if run.reason else run.detail
         print(f"{run.label:9} {run.repo}/{run.key} {why}\n          {engine.next_action(run)}")
     for url, notice in dropped.items():
         print(f"{'dropped':9} {url} {notice['why']}")

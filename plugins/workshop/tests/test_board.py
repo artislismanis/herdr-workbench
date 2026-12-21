@@ -38,7 +38,7 @@ class LeadOnUsage(unittest.TestCase):
 
 class Names(unittest.TestCase):
     def test_a_stop_says_what_you_do_about_it(self):
-        self.assertEqual((run(state="held", reason="gate").label, run(state="held", reason="other").label), ("decide", "fix"))
+        self.assertEqual((run(state="held", reason="gate").label, run(state="held", reason="other").label), ("held", "held"))
 
 class Text(unittest.TestCase):
     def test_controls_never_reach_the_terminal(self):
@@ -182,7 +182,7 @@ class Deliveries(unittest.TestCase):
         self.assertLessEqual(max(columns(line.text) for line in lines if line.run), 120)
 
     def test_the_log_leaves_out_cost_lines_and_marks_trouble(self):
-        lines = recent([event("spent", step="plan"), event("parked")], 10)
+        lines = recent([event("spent", step="plan"), event("held", reason="other")], 10)
         self.assertEqual(lines[-1].style, "red")
         self.assertNotIn("spent", joined(lines))
 
@@ -229,19 +229,19 @@ class Ages(unittest.TestCase):
 
     def test_only_what_waits_on_you_is_coloured(self):
         start = datetime(2026, 11, 9, 8).timestamp()
-        events = [{"type": "parked", "repo": "r", "key": k, "at": self.stamp(start)} for k in ("1", "2")]
+        events = [{"type": "held", "reason": "other", "repo": "r", "key": k, "at": self.stamp(start)} for k in ("1", "2")]
         lines = [line for line in deliveries([run("1", "held", reason="other"), run("2")], events, lambda r: "", WIDE, start + 5 * 3600) if line.run]
         ages = {line.run.key: next(span.style for span in line.spans if span.text.strip() == "5h") for line in lines}
         self.assertEqual(ages, {"1": "yellow", "2": "dim"})
 
     def test_a_talk_leaves_the_wait_as_long_as_it_was(self):
         start = datetime(2026, 11, 9, 8).timestamp()
-        events = [{"type": "parked", "repo": "r", "key": "1", "at": self.stamp(start)}, {"type": "intervened", "repo": "r", "key": "1", "at": self.stamp(start + 4 * 3600), "what": "talk", "step": "plan"}]
+        events = [{"type": "held", "reason": "other", "repo": "r", "key": "1", "at": self.stamp(start)}, {"type": "intervened", "repo": "r", "key": "1", "at": self.stamp(start + 4 * 3600), "what": "talk", "step": "plan"}]
         stopped = run("1", "held", reason="other")
         for lines in (deliveries([stopped], events, lambda r: "", WIDE, start + 5 * 3600), now_view([stopped], [], lambda pr: None, lambda r: "", [], events, start + 5 * 3600, WIDE)):
             self.assertIn("5h", next(line for line in lines if line.run).text)
         self.assertEqual(waiting([stopped], [], lambda r: False, events)[0].since, self.stamp(start))
-        self.assertEqual([line.text.split()[-1] for line in recent(events, 5)], ["parked"])
+        self.assertEqual([line.text.split()[-1] for line in recent(events, 5)], ["held"])
 
     def test_a_run_waiting_on_reviewers_names_you_as_its_author(self):
         line = next(line for line in deliveries([run(state="done", pr="u", opened=True)], [], lambda r: "", WIDE) if line.run)
@@ -338,7 +338,7 @@ class Drill(unittest.TestCase):
         test = next(line for line in lines if line.text.startswith(" Test "))
         self.assertEqual(build.text, " Build   done   3m  $0.30")
         self.assertEqual((build.spans[0].style, test.spans[0].style), ("on-green", "on-red"))
-        self.assertIn("fix", test.text)
+        self.assertIn("held", test.text)
 
     def test_a_pipeline_without_stages_shows_plain_steps(self):
         lines = texts(drill(run(), [], "", "", "/f", 80))
@@ -610,7 +610,7 @@ class PRs(unittest.TestCase):
 
     def test_away_from_you_a_pr_is_waiting_or_how_it_ended(self):
         for state in ("needs review", "changes requested", "re-review requested", "approved"):
-            self.assertEqual(pull_status(pr(state=state, move="others"), None)[0], "held")
+            self.assertEqual(pull_status(pr(state=state, move="others"), None)[0], "waiting")
         self.assertEqual(pull_status(pr(state="merged", move="done"), None)[0], "merged")
         self.assertEqual(pull_status(pr(state="closed", move="done"), None)[0], "closed")
 
@@ -620,8 +620,8 @@ class PRs(unittest.TestCase):
         self.assertEqual(doing(run(state="done", pr="u", landed="merged", deployed="prod")), "done")
         self.assertEqual(doing(run(state="done", pr="u", deployed="preprod")), "preprod")
         self.assertEqual(doing(run(state="working", pr="u", deployed="preprod")), "working")
-        self.assertEqual(doing(run(state="working", pr="u", deployed="preprod", wake_at=9.0)), "held")
-        self.assertEqual(doing(run(state="done", pr="u", opened=True)), "held")
+        self.assertEqual(doing(run(state="working", pr="u", deployed="preprod", wake_at=9.0)), "waiting")
+        self.assertEqual(doing(run(state="done", pr="u", opened=True)), "waiting")
 
     def test_waiting_on_you_says_what_you_do_next(self):
         moves = {("needs review", False): "review", ("re-review requested", False): "review", ("changes requested", True): "respond", ("re-review", True): "respond", ("checks failing", True): "fix", ("approved", True): "merge"}
@@ -637,7 +637,7 @@ class PRs(unittest.TestCase):
         runs = {"stopped": run("pr-1", "held", reason="other", pr="stopped", reviewing=True), "waits": run("pr-2", "held", reason="gate", pr="waits", reviewing=True), "draft": run("pr-3", "done", pr="draft", reviewing=True)}
         lines = pulls({"prs": {"error": "", "items": items}}, WIDE, lambda p: runs.get(p["url"]))
         self.assertEqual([line.pr["url"] for line in lines if line.pr], ["stopped", "waits", "draft", "merge", "feedback", "ask", "old", "new", "theirs"])
-        self.assertEqual([line.text.split()[1] for line in lines if line.pr], ["fix", "decide", "check", "merge", "respond", "respond", "review", "review", "review"])
+        self.assertEqual([line.text.split()[1] for line in lines if line.pr], ["held", "held", "check", "merge", "respond", "respond", "review", "review", "review"])
 
     def test_delivery_needs_you_goes_the_same_way(self):
         rows = [line.run.key for line in deliveries([run("1", "done", pr="u"), run("2", "held", reason="gate"), run("3", "held", reason="other")], [], lambda r: "", WIDE) if line.run]
@@ -700,7 +700,7 @@ class PRs(unittest.TestCase):
     def test_a_posted_review_goes_by_whose_move_it_is(self):
         posted = run("pr-7", "done", pr="u", reviewing=True, reviewed="abc", posted="abc")
         self.assertIn("With people 1", joined(pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted)))
-        self.assertIn("held", next(line for line in pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted) if line.pr).text)
+        self.assertIn("waiting", next(line for line in pulls({"prs": {"error": "", "items": [pr(move="others", state="waiting for fixes")]}}, WIDE, lambda p: posted) if line.pr).text)
 
     def test_the_detail_leads_with_the_next_move_then_the_briefing(self):
         done = run("pr-7", "done", pr="u", reviewing=True)

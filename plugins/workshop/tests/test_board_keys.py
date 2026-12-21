@@ -49,7 +49,7 @@ class Backlog(unittest.TestCase):
     def test_a_ticket_being_prepared_shows_what_it_needs_and_opens_the_run(self):
         talk = run("prep-2", preparing=True, state="held", reason="talk")
         lines = backlog(self.snapshot, {}, lambda repo, key: False, WIDE, preparing={"r/2": talk})
-        self.assertIn("decide", joined(lines))
+        self.assertIn("held", joined(lines))
         self.assertIn(("r", "prep-2"), [ref for line in lines for _, ref in refs(line)])
 
     def test_a_ticket_being_prepared_waits_on_the_backlog_tab(self):
@@ -355,7 +355,7 @@ class Keys(unittest.TestCase):
         self.assertFalse(self.board.reopen)
 
     def stopped(self, state="held", reason="other", step=0):
-        self.store.save(run("1", status, step=step, reason="Stuck", pane="w1:p1"))
+        self.store.save(run("1", state, step=step, reason=reason, detail="Stuck", pane="w1:p1"))
         self.board.seen = None
         self.board.reload()
 
@@ -705,7 +705,7 @@ class Keys(unittest.TestCase):
         self.assertEqual(draft.label, "in review")
 
     def test_a_talk_waiting_for_you_needs_you(self):
-        talking = run("prep-5", "working", state="held", reason="talk", preparing=True)
+        talking = run("prep-5", state="held", reason="talk", preparing=True)
         text = joined(deliveries([talking], [], lambda r: "", WIDE))
         self.assertIn("Needs you 1", text)
         self.assertNotIn("With agents", text)

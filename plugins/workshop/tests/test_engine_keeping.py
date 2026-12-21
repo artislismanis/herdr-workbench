@@ -91,7 +91,7 @@ class FixingCi(OnAPr):
     def test_once_your_team_can_see_the_pr_the_fix_waits_for_your_go(self):
         self.tools.pr = {"isDraft": False}
         run = self.agent_says(self.start(), "FIXED")
-        self.assertEqual((run.state, run.label, self.tools.pushes), ("held", "decide", 0))
+        self.assertEqual((run.state, run.label, self.tools.pushes), ("held", "held", 0))
         self.assertEqual(self.tools.reviews, [("p1", "origin/their-branch")])
         self.assertEqual(self.engine.choices(run)[0], [("Push it", "approve", "")])
         run = self.engine.approve(run)
@@ -122,7 +122,7 @@ class FixingCi(OnAPr):
         run = self.agent_says(self.start(), "RERUN")
         self.assertEqual((run.current["id"], run.phase, self.tools.pushes, self.tools.commands), ("ci", "pushed", 0, []))
         self.tools.ci = [{"name": "test", "state": "IN_PROGRESS", "link": ""}]
-        self.assertEqual(self.later(run).status, "running")
+        self.assertEqual(self.later(run).state, "working")
 
     ACTIONS = {"name": "unit", "state": "FAILURE", "link": "https://github.com/o/r/actions/runs/5/job/6"}
     OTHER = {"name": "other", "state": "ERROR", "link": "https://ci.test/9"}
@@ -143,7 +143,7 @@ class FixingCi(OnAPr):
         self.assertEqual((self.tools.reruns, run.state, run.current["id"]), ([[self.ACTIONS["link"]]], "working", "ci"))
         self.assertEqual(self.engine.advance(run).current["id"], "ci")  # the old result is still showing
         self.tools.ci = [self.PASSED]
-        self.assertEqual((self.later(run).status, len(self.tools.reruns)), ("done", 1))
+        self.assertEqual((self.later(run).state, len(self.tools.reruns)), ("done", 1))
 
     def test_on_rerun_workshop_retries_a_failed_azure_build_too(self):
         azure = {"name": "ci-pipeline", "state": "FAILURE", "link": "https://dev.azure.com/org/proj/_build/results?buildId=9"}
@@ -274,7 +274,7 @@ class FixingCi(OnAPr):
                 run = self.engine.advance(run)  # too soon to say the new commit has no checks
                 self.assertEqual((run.state, run.current["id"]), ("working", "ci"))
                 self.tools.ci = self.GREEN
-                self.assertEqual(self.later(run).status, "done")
+                self.assertEqual(self.later(run).state, "done")
 
     def test_updates_one_on_another_are_followed(self):
         run = self.pushed()
@@ -317,7 +317,7 @@ class FixingCi(OnAPr):
         run = self.engine.answer(run, "That was me")
         self.assertEqual((run.state, self.tools.head(self.tools.work)), ("working", "theirs1"))
         self.assertIn("That was me", (self.engine.store.files(run) / "answers.md").read_text())
-        self.assertEqual(self.later(run).status, "done")
+        self.assertEqual(self.later(run).state, "done")
 
     def test_pass_moves_on_from_the_stopped_ci_step(self):
         run = self.engine.accept(self.stopped())
@@ -426,7 +426,7 @@ class ThreePushes(OnAPr):
         run = self.engine.approve(run)
         self.assertEqual((run.state, self.tools.pushes), ("held", 3))
         self.assertIn("won't push a fourth", run.detail)
-        self.assertEqual(self.engine.store.load("r", "ci-7").status, "parked")
+        self.assertEqual(self.engine.store.load("r", "ci-7").state, "held")
 
     def test_a_retry_that_isnt_yours_keeps_the_count(self):
         run = self.stuck()
@@ -560,7 +560,7 @@ class GoneCheckout(OnAPr):
                 self.recovered(self.start(key, pipeline, restart=True), pipeline)
                 self.assertEqual(self.went(), [self.gone])
 
-    def test_a_retry_of_a_fix_parked_on_a_checkout_that_has_gone_makes_it_again(self):
+    def test_a_retry_of_a_fix_held_on_a_checkout_that_has_gone_makes_it_again(self):
         for key, pipeline in self.FIXES:
             with self.subTest(pipeline):
                 self.setUp()
@@ -629,7 +629,7 @@ class FixingConflicts(OnAPr):
         run = self.later(run, CI_NONE + 1)  # the look that finds the update
         run = self.later(run)  # no checks yet on a commit only just seen
         self.assertEqual((run.state, run.current["id"]), ("working", "ci"))
-        self.assertEqual(self.later(run, CI_NONE).status, "done")
+        self.assertEqual(self.later(run, CI_NONE).state, "done")
 
     def test_a_skip_the_base_brings_in_doesnt_block_and_one_the_resolution_adds_does(self):
         run = self.start()
@@ -793,7 +793,7 @@ class FixingConflicts(OnAPr):
 
     def test_a_repo_with_no_ci_ends_once_its_clear_none_is_coming(self):
         run = self.agent_says(self.start(), "FIXED")
-        self.assertEqual(self.later(run).status, "running")
+        self.assertEqual(self.later(run).state, "working")
         self.assertEqual(self.later(run, CI_NONE).label, "green")
 
     def test_still_red_goes_back_with_what_failed_then_stops_after_two_rounds(self):
@@ -1358,7 +1358,7 @@ class RetryRules(Case):
 
     def test_each_step_gets_its_own_go(self):
         run = self.finish_agent(self.gone(self.start()), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        self.assertEqual(self.gone(run).status, "running")
+        self.assertEqual(self.gone(run).state, "working")
 
     LOST = "API Error: Connection lost mid-response. The response above may be incomplete."
 
@@ -1411,7 +1411,7 @@ class RetryRules(Case):
 
     def test_a_talks_gone_agent_is_yours(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}, self.source)
-        self.assertEqual((self.gone(run).status, self.ruled()), ("parked", []))
+        self.assertEqual((self.gone(run).state, self.ruled()), ("held", []))
 
     def test_a_rule_that_fails_parks_with_the_stops_own_words(self):
         run = self.start()
@@ -1545,7 +1545,7 @@ class RetryRules(Case):
         self.tools.ci = [{"name": "test", "state": "QUEUED", "link": ""}]
         run = self.later(self.at("ci"), 61 * 60)
         self.tools.ci = [{"name": "test", "state": "SUCCESS", "link": ""}]
-        self.assertEqual(self.later(run, 60).status, "done")
+        self.assertEqual(self.later(run, 60).state, "done")
 
     def test_a_github_error_opening_the_pr_is_tried_again_after_five_minutes_once(self):
         down = ToolError("gh pr failed: HTTP 502: Bad Gateway")
@@ -1638,7 +1638,7 @@ class RetryRules(Case):
     def test_a_pane_at_a_prompt_stops_after_prompt_minutes(self):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
-        self.assertEqual(self.later(run, 0).status, "running")
+        self.assertEqual(self.later(run, 0).state, "working")
         run = self.later(run, self.PROMPT)
         self.assertEqual((run.state, run.detail), ("held", "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Allow edit? | 1. Yes 2. No. It had said blocked for 10 minutes."))
 
@@ -1654,12 +1654,12 @@ class RetryRules(Case):
         self.engine.prompt_minutes = 2
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"] = "blocked"
-        self.assertEqual(self.later(self.later(run, 0), 2 * 60 + 1).status, "parked")
+        self.assertEqual(self.later(self.later(run, 0), 2 * 60 + 1).state, "held")
 
     def test_unknown_is_never_done(self):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"] = "unknown"
-        self.assertEqual((self.later(run, 60).status, run.current["id"]), ("running", "tasks"))
+        self.assertEqual((self.later(run, 60).state, run.current["id"]), ("working", "tasks"))
         (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: B?\n\nVERDICT: READY\n", encoding="utf-8")
         self.assertEqual(self.later(run, 60).current["id"], "implement")
 
@@ -1667,7 +1667,7 @@ class RetryRules(Case):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"] = "unknown"
         (self.kept() / "ask.md").write_text("Which one?", encoding="utf-8")
-        self.assertEqual(self.later(run, 60).status, "waiting")
+        self.assertEqual(self.later(run, 60).state, "held")
 
     def test_a_wedged_step_stops_at_its_deadline_with_the_pane_tail(self):
         run = self.start()
@@ -1686,7 +1686,7 @@ class RetryRules(Case):
         self.parks(run, "passed its deadline")
         run = self.engine.retry(run, person=True)
         self.tools.statuses[run.step_agent] = "unknown"
-        self.assertEqual(self.later(run, STEP_TIMEOUT).status, "running")
+        self.assertEqual(self.later(run, STEP_TIMEOUT).state, "working")
 
     def test_a_usage_limit_wait_doesnt_count_towards_the_deadline(self):
         run = self.start()
@@ -1695,7 +1695,7 @@ class RetryRules(Case):
         self.assertTrue(run.resumes_at)
         run = self.later(run, run.resumes_at - self.now + 1)
         self.tools.statuses["ws-fd420d-de-1"] = "unknown"
-        self.assertEqual(self.later(run, STEP_TIMEOUT).status, "running")
+        self.assertEqual(self.later(run, STEP_TIMEOUT).state, "working")
 
 class BlockedAtTrust(RetryRules):
     NOT_READY = 'herdr agent failed: {"error":{"code":"agent_not_ready","message":"agent claude in pane p1 blocked during startup"},"id":"cli:agent:start"}'
@@ -1795,7 +1795,7 @@ class FlakyChecks(Case):
         self.assertEqual([(e["rule"], e["reason"]) for e in self.engine.store.history() if e["type"] == "rule_retried"], [("flaky check", "e2e")])
         self.assertEqual(self.engine.advance(run).current["id"], "ci")  # the old result is still showing
         self.tools.ci = [self.GREEN]
-        self.assertEqual(self.later(run).status, "done")
+        self.assertEqual(self.later(run).state, "done")
 
     def test_red_again_goes_to_the_builder(self):
         run = self.later(self.red())

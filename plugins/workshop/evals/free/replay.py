@@ -172,7 +172,7 @@ class Case:
         """Advances until the run stops, or its agent is still working. The clock jumps past CI's settle time between tries."""
         for _ in range(SETTLE_TRIES):
             run = self.engine.advance(run)
-            if run.status != "running":
+            if run.state != "working":
                 return
             if run.phase == "prompted" and run.current["kind"] == "agent" and self.tools.agent_status(run.step_agent or run.agent) == "working":
                 return
@@ -254,14 +254,14 @@ class Case:
 
     def seen(self, key: str, what: str) -> Any:
         run, source = self.load(key), self.sources[key]
-        if what in ("status", "landed"):
+        if what in ("state", "reason", "landed"):
             return getattr(run, what)
         if what == "step":
             return run.current["id"] if run.current else None
-        if what == "reason":
-            return run.reason
+        if what == "detail":
+            return run.detail
         if what == "ask":
-            return [item.get("Ask", "") for item in decisions(run.reason)[1]]
+            return [item.get("Ask", "") for item in decisions(run.detail)[1]]
         if what == "steps":
             return [f"{e['step']} {e.get('verdict', '')}".strip() for e in self.engine.store.events(run) if e["type"] == "step" and e["state"] == "done"]
         if what == "moves":
@@ -305,7 +305,7 @@ class Case:
                     wrong += [f"{key} prompted with {part!r}" for part in want for text in self.tools.said.get(key, []) if part in text]
                     continue
                 found = self.seen(key, what)
-                if what == "reason":
+                if what == "detail":
                     right = want in found
                 elif what in ("said", "prompted", "ticket", "committed"):  # each of these somewhere among them
                     right = all(any(part in text for text in found) for part in want)

@@ -125,7 +125,7 @@ class Data(unittest.TestCase):
         self.assertEqual((found["by_step"]["build"]["usd"], found["by_step"]["build"]["unpriced"]), (0.5, True))
 
     def test_stops_and_interventions_are_counted(self):
-        log = [at("parked", "1", 1, 9, reason="CI hasn't finished"), acted("1", 1, 10), at("rule_retried", "1", 1, 11, rule="lint")]
+        log = [at("held", "1", 1, 9, reason="ci", detail="CI hasn't finished"), acted("1", 1, 10), at("rule_retried", "1", 1, 11, rule="lint")]
         found = stats_data(log)
         self.assertEqual(found["stops"], {"CI": 1})
         self.assertEqual(found["retried_by_rule"], {"lint": 1})
@@ -159,14 +159,14 @@ class Interventions(unittest.TestCase):
     def test_the_median_wait_is_in_working_time(self):
         events = [
             spent("1", "build"),
-            at("parked", "1", 9, 10, reason="x"),
+            at("held", "1", 9, 10, reason="other", detail="x"),
             acted("1", 9, 10, 20),
             acted("1", 9, 15),  # the same stop, so it counts once
-            at("waiting", "2", 6, 17, 30, reason="x"),
+            at("held", "2", 6, 17, 30, reason="gate", detail="x"),
             acted("2", 9, 8, 10),  # 40 working minutes over a weekend
             at("finished", "3", 7, 10),
             acted("3", 7, 12),  # a Saturday
-            at("parked", "4", 9, 9, reason="x"),
+            at("held", "4", 9, 9, reason="other", detail="x"),
             at("lead_retried", "4", 9, 9, 5),
             acted("4", 9, 16),
             at("finished", "5", 9, 9),
@@ -176,11 +176,11 @@ class Interventions(unittest.TestCase):
         self.assertIn("Median wait on you: 20 min of working time, over 3 stops, 1 of them wholly out of hours", stats(events))
 
     def test_your_hours_set_the_clock(self):
-        events = [spent("1", "build"), at("parked", "1", 7, 10, reason="x"), acted("1", 7, 12)]
+        events = [spent("1", "build"), at("held", "1", 7, 10, reason="other", detail="x"), acted("1", 7, 12)]
         self.assertIn("120 min of working time, over 1 stops, 0 of them", stats(events, {"sat": (8, 18)}))
 
     def test_a_log_from_before_shows_none_of_it(self):
-        text = stats([spent("1", "build"), at("parked", "1", 9, 10, reason="x"), done("1")])
+        text = stats([spent("1", "build"), at("held", "1", 9, 10, reason="other", detail="x"), done("1")])
         for line in ("Interventions", "stepped in", "wait on you"):
             self.assertNotIn(line, text)
 
@@ -484,11 +484,11 @@ class Stats(unittest.TestCase):
         self.assertIn("Average cost per ticket (API-equivalent USD): $1.25", text)
 
     def test_a_budget_stop_is_its_own_kind(self):
-        events = [spent("1", "build"), {"type": "waiting", "repo": "a", "key": "1", "reason": "It has spent $23.10 of its $20.00 budget: build $23.10."}]
+        events = [spent("1", "build"), {"type": "held", "repo": "a", "key": "1", "reason": "budget", "detail": "It has spent $23.10 of its $20.00 budget: build $23.10."}]
         self.assertIn("Why runs stopped:\n  1 x budget", stats(events))
 
     def test_an_expired_login_is_its_own_kind(self):
-        events = [spent("1", "build"), {"type": "parked", "repo": "a", "key": "1", "reason": "login: preflight failed, so qa didn't run. See /x/qa.md."}]
+        events = [spent("1", "build"), {"type": "held", "repo": "a", "key": "1", "reason": "login", "detail": "login: preflight failed, so qa didn't run. See /x/qa.md."}]
         self.assertIn("Why runs stopped:\n  1 x login", stats(events))
 
     def test_spend_by_model_for_tuning_choices(self):
@@ -513,7 +513,7 @@ class Stats(unittest.TestCase):
         self.assertNotIn("First pass", text)
 
     def test_an_unknown_model_is_flagged_and_why_runs_stopped_is_listed(self):
-        text = stats([spent("1", "plan", usd=None), {"type": "parked", "repo": "a", "key": "1", "reason": "Agent gone"}])
+        text = stats([spent("1", "plan", usd=None), {"type": "held", "repo": "a", "key": "1", "reason": "other", "detail": "Agent gone"}])
         self.assertIn("plus unpriced", text)
         self.assertIn("1 x other", text)
 
@@ -572,52 +572,52 @@ class Stats(unittest.TestCase):
 
     def test_stops_are_grouped_by_kind(self):
         reasons = [
-            "Agent ws-a has gone, so build didn't finish.",
-            "build ran past its time limit. Look at agent ws-a.",
-            "Agent ws-a showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: Allow Copilot?",
-            "build passed its deadline of 90 minutes, twice its time limit. It had said unknown for 90 minutes.",
-            "ai-review still says CHANGES_NEEDED after 2 rounds. See /r.md.",
-            "reply still says LATER after 3 tries. See /r.md.",
-            "CI still fails. See /ci.md.",
-            "CI hasn't finished after 60 minutes.",
-            "No checks ran on the fix.",
-            "CI needs something only a person can do. See /fix-ci.md.",
-            "ci failed: gh pr failed",
-            "Copilot hasn't reviewed the draft after 20 minutes. Retry asks it again.",
-            "copilot failed: gh api failed",
-            "Agent ws-a is waiting for an answer in its pane: Allow Copilot?",
-            "The ticket needs clarifying before it can be built. See /tasks.md.",
-            "open-pr failed: HTTP 502",
-            "GitHub didn't request a Copilot review, so Copilot isn't on for this repo.",
+            ("gone", "Agent ws-a has gone, so build didn't finish."),
+            ("time-limit", "build ran past its time limit. Look at agent ws-a."),
+            ("quiet", "Agent ws-a showed nothing new for 20 minutes, with no new commit, while herdr said it was working. Its pane: Allow Copilot?"),
+            ("deadline", "build passed its deadline of 90 minutes, twice its time limit. It had said unknown for 90 minutes."),
+            ("rounds", "ai-review still says CHANGES_NEEDED after 2 rounds. See /r.md."),
+            ("rounds", "reply still says LATER after 3 tries. See /r.md."),
+            ("rounds", "CI still fails. See /ci.md."),
+            ("ci", "CI hasn't finished after 60 minutes."),
+            ("ci", "No checks ran on the fix."),
+            ("ci", "CI needs something only a person can do. See /fix-ci.md."),
+            ("ci", "ci failed: gh pr failed"),
+            ("copilot-tool", "Copilot hasn't reviewed the draft after 20 minutes. Retry asks it again."),
+            ("copilot-tool", "copilot failed: gh api failed"),
+            ("prompt", "Agent ws-a is waiting for an answer in its pane: Allow Copilot?"),
+            ("unclear", "The ticket needs clarifying before it can be built. See /tasks.md."),
+            ("tool", "open-pr failed: HTTP 502"),
+            ("copilot-tool", "GitHub didn't request a Copilot review, so Copilot isn't on for this repo."),
         ]
-        events = [spent("1", "build"), *({"type": "parked", "repo": "a", "key": "1", "reason": r} for r in reasons)]
-        events += [{"type": "waiting", "repo": "a", "key": "1", "reason": r} for r in ("tasks asks: Which colour?", "Are these the right tasks to build?", "It's in prod, and it has release steps to do by hand.")]
+        events = [spent("1", "build"), *({"type": "held", "repo": "a", "key": "1", "reason": w, "detail": r} for w, r in reasons)]
+        events += [{"type": "held", "repo": "a", "key": "1", "reason": w, "detail": r} for w, r in (("asks", "tasks asks: Which colour?"), ("gate", "Are these the right tasks to build?"), ("release", "It's in prod, and it has release steps to do by hand."))]
         listed = stats(events).split("Why runs stopped:\n")[1].splitlines()
         self.assertCountEqual(listed, ["  4 x CI", "  3 x question", "  3 x round cap", "  3 x Copilot", "  1 x agent gone", "  1 x time limit", "  1 x quiet", "  1 x deadline", "  1 x tool error"])
 
     def test_the_watchs_stops_and_conflicts_have_their_own_kinds(self):
         reasons = [
-            "watch: three pushes haven't settled CI. See /ci.md.",
-            "watch: three pushes haven't settled the conflict, so workshop won't push a fourth. See /ci.md.",
-            "A conflict needs your call. See /fix-conflict.md.",
-            "The AI review needs your call. See /ai-review.md.",
-            "A merge is still in progress in /w, so nothing was committed or pushed.",
-            "fix-conflict failed: herdr agent failed",
-            "login: preflight failed, so qa didn't run. See /qa.md.",
+            ("watch", "watch: three pushes haven't settled CI. See /ci.md."),
+            ("watch", "watch: three pushes haven't settled the conflict, so workshop won't push a fourth. See /ci.md."),
+            ("conflict", "A conflict needs your call. See /fix-conflict.md."),
+            ("review-call", "The AI review needs your call. See /ai-review.md."),
+            ("conflict-tool", "A merge is still in progress in /w, so nothing was committed or pushed."),
+            ("conflict-tool", "fix-conflict failed: herdr agent failed"),
+            ("login", "login: preflight failed, so qa didn't run. See /qa.md."),
         ]
-        events = [spent("1", "build"), *({"type": "parked", "repo": "a", "key": "1", "reason": r} for r in reasons)]
+        events = [spent("1", "build"), *({"type": "held", "repo": "a", "key": "1", "reason": w, "detail": r} for w, r in reasons)]
         self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  3 x conflict", "  2 x watch", "  1 x login", "  1 x question"])
 
     def test_words_quoted_in_a_reason_dont_decide_its_kind(self):
         asked = ("What should show when CI still fails?", "Retry a step that ran past its time limit?", "If the agent has gone, so what?")
-        events = [spent("1", "build"), *({"type": "waiting", "repo": "a", "key": "1", "reason": f"tasks asks: {q}"} for q in asked)]
+        events = [spent("1", "build"), *({"type": "held", "repo": "a", "key": "1", "reason": "asks", "detail": f"tasks asks: {q}"} for q in asked)]
         parked = (
-            'Agent ws-a is waiting for an answer in its pane: Bash(grep "ran past its time limit" engine.py) Allow?',
-            "Rejected at approve: Handle the Copilot case too",
-            "Rejected at tasks-ok: this needs clarifying",
-            "open-pr failed: CI still fails. No checks ran",
+            ("prompt", 'Agent ws-a is waiting for an answer in its pane: Bash(grep "ran past its time limit" engine.py) Allow?'),
+            ("rejected", "Rejected at approve: Handle the Copilot case too"),
+            ("rejected", "Rejected at tasks-ok: this needs clarifying"),
+            ("tool", "open-pr failed: CI still fails. No checks ran"),
         )
-        events += [{"type": "parked", "repo": "a", "key": "1", "reason": r} for r in parked]
+        events += [{"type": "held", "repo": "a", "key": "1", "reason": w, "detail": r} for w, r in parked]
         self.assertCountEqual(stats(events).split("Why runs stopped:\n")[1].splitlines(), ["  4 x question", "  2 x rejected", "  1 x tool error"])
 
 

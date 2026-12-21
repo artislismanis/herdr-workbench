@@ -224,7 +224,7 @@ class Alive(Case):
         run = self.engine.advance(run)
         self.tools.unanswered = set()
         self.tools.statuses[run.agent] = "working"
-        self.assertEqual(self.engine.advance(run).status, "running")
+        self.assertEqual(self.engine.advance(run).state, "working")
 
     def test_a_real_gone_still_applies_the_rule(self):
         run = self.start()
@@ -254,7 +254,7 @@ class Alive(Case):
         self.assertIn("unanswered", [e["type"] for e in self.engine.store.events(run)])
         self.assertEqual((self.tools.started, report.exists(), (self.kept() / "ai-review-1.md").exists()), (started, True, False))
 
-    def test_answering_while_herdr_is_silent_does_not_park(self):
+    def test_answering_while_herdr_is_silent_does_not_hold(self):
         run = self.start()
         (self.kept() / "tasks.md").write_text("## Decision\n\nWhat: A\nAsk: Which API?\n", encoding="utf-8")
         run.state, run.detail = "held", "tasks asks: Ask: Which API?"
@@ -269,7 +269,7 @@ class Alive(Case):
         self.engine.advance(run)
         self.assertEqual(self.tools.started, [run.agent, run.agent])
 
-    def test_a_parked_prompt_waits_while_herdr_is_silent(self):
+    def test_a_held_prompt_waits_while_herdr_is_silent(self):
         run = self.start()
         self.tools.unanswered = {run.agent}
         self.assertIs(self.engine.answered_prompt(run), run)

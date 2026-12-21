@@ -86,10 +86,10 @@ class Shim(unittest.TestCase):
 
 class Driver(unittest.TestCase):
     def test_a_wrong_expectation_fails_and_says_which(self):
-        wrong = replay.run_case(case([*ASKS, {"expect": {"runs": {"DE-1": {"status": "done"}}}}]))
-        self.assertEqual(wrong, ["DE-1 status: wanted 'done', got 'waiting'"])
+        wrong = replay.run_case(case([*ASKS, {"expect": {"runs": {"DE-1": {"state": "done"}}}}]))
+        self.assertEqual(wrong, ["DE-1 state: wanted 'done', got 'held'"])
 
-    def test_an_unrecorded_gh_call_fails_the_case_though_the_engine_only_parks(self):
+    def test_an_unrecorded_gh_call_fails_the_case_though_the_engine_only_holds(self):
         listed = [{"start": "DE-1", "agent": {"tasks": [{"ask.md": "Merge?", "merges.md": "https://github.com/acme/widgets/pull/1\n"}, None]}}, {"merge_listed": "DE-1"}]
         wrong = replay.run_case(case(listed))
         self.assertIn('unrecorded gh call: ["pr", "view", "https://github.com/acme/widgets/pull/1"', wrong[0])

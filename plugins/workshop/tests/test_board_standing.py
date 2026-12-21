@@ -22,7 +22,7 @@ class StaleAsks(Standing):
         self.put(helper, delivery, prs=[])
         self.assertEqual(self.board.waiting(), [])
 
-    def test_the_sidebar_never_says_decide_for_a_settled_run(self):
+    def test_the_sidebar_never_says_held_for_a_settled_run(self):
         helper, delivery, prs = self.stale()
         self.put(helper, delivery, prs=prs)
         self.assertEqual(self.board.sidebar(helper), "settled")
@@ -105,7 +105,7 @@ class OneList(Standing):
             make("3", "held", reason="gate", pipeline=GATED, step=1, detail="Release?", merged_by="me", pr="w", opened=True),
             make("4", "done", pr="d"),
             make("5", "working"),
-            make("prep-6", "held", preparing=True, state="held", reason="talk"),
+            make("prep-6", preparing=True, state="held", reason="talk"),
             make("reply-7", "held", reason="gate", pr="x", replying=True, detail="Reply?"),
             make("pr-8", "done", pr="y", reviewing=True),
             make("9", "held", reason="gate", pr="z", opened=True, detail="Merge?"),
@@ -137,8 +137,8 @@ class OneList(Standing):
             word = self.board.sidebar(found)
             inside = (found.repo, found.key) in asked or ("#pr", found.pr) in asked
             if not inside:
-                self.assertNotIn(word, ("fix", "decide"), found.key)
-        self.assertEqual(self.board.sidebar(runs[0]), "fix")
+                self.assertFalse(word.startswith("held"), found.key)
+        self.assertEqual(self.board.sidebar(runs[0]), "held! other")
 
 
 class Listing(Standing):

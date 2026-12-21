@@ -196,9 +196,9 @@ class Real(Case):
         delivery.reviewed_by = ""
         self.engine.save(delivery)
         check_tickets(self.engine)
-        self.assertEqual((self.engine.store.load("repo", run.key).status, self.engine.store.load("repo", run.key).landed), ("done", "dropped"))
+        self.assertEqual((self.engine.store.load("repo", run.key).state, self.engine.store.load("repo", run.key).landed), ("done", "dropped"))
 
-    def test_a_reviewer_lets_go_of_its_pane_when_its_step_ends_even_if_the_report_parks(self):
+    def test_a_reviewer_lets_go_of_its_pane_when_its_step_ends_even_if_the_report_holds(self):
         _, run = self.started()
         run.step_pane, run.step_agent = "pane-1", "agent-1"
         self.engine.save(run)

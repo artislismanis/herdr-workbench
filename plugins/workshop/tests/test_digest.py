@@ -53,7 +53,7 @@ class Digest(unittest.TestCase):
     def test_findings_stop_at_five(self):
         events = [rework(str(n)) for n in range(4)]
         events += [spent(str(n), "build", 1.0) for n in range(4)] + [spent("9", "build", 30.0)]
-        events += [{"at": "2026-12-01T10:00:00Z", "type": "parked", "repo": "a", "key": "1", "reason": "x"}] * 3
+        events += [{"at": "2026-12-01T10:00:00Z", "type": "held", "repo": "a", "key": "1", "reason": "other", "detail": "x"}] * 3
         self.log(events)
         shares = self.engine.store.root / "shares"
         shares.mkdir()

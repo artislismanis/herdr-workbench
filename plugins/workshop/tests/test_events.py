@@ -93,8 +93,8 @@ class Events(unittest.TestCase):
         self.assertEqual(self.log.read_text(), before)
 
     def test_an_empty_value_counts_as_there(self):
-        self.store.event(self.run_, "held", reason="")
-        self.assertEqual(self.store.history()[-1]["reason"], "")
+        self.store.event(self.run_, "held", reason="limit", detail="")
+        self.assertEqual(self.store.history()[-1]["detail"], "")
 
     def test_older_lines_read_back_as_they_are(self):
         old = [{"type": "skipped", "repo": "r", "key": "1", "proposals": [1]}, {"type": "gone", "repo": "r", "key": "1"}, {"type": "spent", "repo": "r", "key": "1", "step": "plan"}]

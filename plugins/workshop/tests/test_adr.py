@@ -230,7 +230,7 @@ class InTheEngine(unittest.TestCase):
         engine = self.engine()
         engine.store.write(adr.AGREED, {"r/7": adr.agreed(report(), "")})
         self.tools.held = [f"{adr.GLOSSARY}:3"]
-        self.assertIn("hold a secret", self.build(engine, "implement").reason)
+        self.assertIn("hold a secret", self.build(engine, "implement").detail)
 
     def delivering(self, body, design_file=""):
         """A build of a ticket that reads this way, on a machine with no saved record."""
@@ -275,7 +275,7 @@ class InTheEngine(unittest.TestCase):
             ("comment after the attachment", f"{summary}\n\n## Design in full, from design.md\n\nHow\n\nsam: {report()}", "How"),
         ):
             with self.subTest(name):
-                self.assertEqual(self.delivering(body, design_file)[1].status, "running")
+                self.assertEqual(self.delivering(body, design_file)[1].state, "working")
 
     def seeded(self, engine):
         self.tools.files_at = {("origin/main", "docs/adr/0001-a.md"): ADR, ("origin/main", adr.GLOSSARY): TERM}

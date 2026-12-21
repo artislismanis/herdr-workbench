@@ -34,11 +34,11 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "done",
+            "state": "done",
             "landed": ""
           },
           "ci-1": {
-            "status": "running",
+            "state": "working",
             "step": "fix-ci"
           }
         }
@@ -51,14 +51,14 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "done",
+            "state": "done",
             "landed": "closed",
             "moves": [
               "working"
             ]
           },
           "ci-1": {
-            "status": "done",
+            "state": "done",
             "landed": "closed"
           }
         },

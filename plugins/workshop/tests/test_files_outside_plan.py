@@ -42,7 +42,7 @@ class Opening(Case):
     def test_a_part_logs_how_many_files_it_changed_outside_its_list(self):
         self.plan(["a.py", "src/"])
         self.tools.diff = [("a.py", 1, 0), ("src/x.py", 1, 0), ("src/y.py", 1, 0), ("README.md", 1, 0), ("srcx.py", 1, 0)]
-        self.assertEqual((self.opened().status, self.counts()), ("done", [2]))
+        self.assertEqual((self.opened().state, self.counts()), ("done", [2]))
 
     def test_a_part_inside_its_list_logs_zero(self):
         self.plan(["a.py"])
@@ -65,11 +65,11 @@ class Opening(Case):
                 self.setUp()
                 self.plan(owns)
                 self.tools.diff = [("b.py", 1, 0)]
-                self.assertEqual(self.opened().status, "done")
+                self.assertEqual(self.opened().state, "done")
                 self.assertEqual(self.counts(), [])
         self.setUp()
         self.tools.diff = [("b.py", 1, 0)]
-        self.assertEqual((self.opened().status, self.counts()), ("done", []))
+        self.assertEqual((self.opened().state, self.counts()), ("done", []))
 
     def test_a_count_that_cant_be_read_still_opens_the_pr_and_says_why(self):
         self.plan(["a.py"])

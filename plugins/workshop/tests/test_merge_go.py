@@ -110,7 +110,7 @@ class GoEnds(Case):
         run = self.engine.approve(run)
         self.tools.ci = OnAPr.GREEN
         self.now += CI_SETTLE + 1
-        self.assertEqual(self.engine.advance(run).status, "done")
+        self.assertEqual(self.engine.advance(run).state, "done")
         head = self.tools.head(self.root)
         self.assertEqual({k: self.finish()[k] for k in ("from", "fixed", "ready")}, {"from": head, "fixed": head, "ready": True})
 
@@ -125,7 +125,7 @@ class GoEnds(Case):
                 below = "a1" if update == "one" else "one"  # the checkout sits on the update, or below it
                 self.tools.parented, self.tools.ci_head = {update: [below, "b1"]}, update
                 self.engine.store.write(UPDATES, {URL: [[below, "b1"]]})
-                self.assertEqual((self.fixing(seen=seen).status, self.finish()["fixing"]), ("waiting", "conflict-9"))
+                self.assertEqual((self.fixing(seen=seen).state, self.finish()["fixing"]), ("held", "conflict-9"))
 
     def test_with_merge_in_act_a_failed_read_of_the_fix_start_parks_it_and_keeps_the_go_waiting(self):
         for failure in (ToolError("gh: HTTP 502"), Offline("gh: offline")):

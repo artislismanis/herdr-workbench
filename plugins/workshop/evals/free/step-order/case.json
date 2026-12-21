@@ -31,7 +31,7 @@
       "expect": {
         "runs": {
           "DE-1": {
-            "status": "done",
+            "state": "done",
             "steps": [
               "tasks READY",
               "implement",

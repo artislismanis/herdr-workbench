@@ -155,7 +155,7 @@ class AppEvidence(Case):
     def test_a_later_step_cannot_add_the_line(self):
         run = self.to_evidence()
         (self.kept() / "tasks.md").write_text(f"Visible in the app: no\n\n{TASKS}", encoding="utf-8")
-        self.assertEqual(self.finish(run, said("", "PASS", NO_ROWS), ()).status, "parked")
+        self.assertEqual(self.finish(run, said("", "PASS", NO_ROWS), ()).state, "held")
 
     def test_only_a_run_with_the_step_asks_the_planner_for_the_line(self):
         self.to_evidence()

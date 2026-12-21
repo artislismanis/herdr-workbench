@@ -356,8 +356,8 @@ class Deploy(unittest.TestCase):
 
     def test_tidy_leaves_a_checkout_that_may_still_be_needed(self):
         for fields, why in (
-            ({"status": "running"}, "not done"),
-            ({"status": "parked"}, "not done"),
+            ({"state": "working"}, "not done"),
+            ({"state": "held", "reason": "other"}, "not done"),
             ({"opened": False}, "waiting for you"),
             ({}, "still in review"),
             ({"landed": "dropped"}, "was dropped"),
@@ -431,7 +431,7 @@ class Deploy(unittest.TestCase):
         run = self.engine.wait_on_data(run)
         check_tickets(self.engine)  # what each tick does
         run = self.engine.store.load("r", "7")
-        self.assertEqual((run.state, run.landed, run.current["id"], heading(run), doing(run)), ("held", "", "release", "With people", "held"))
+        self.assertEqual((run.state, run.landed, run.current["id"], heading(run), doing(run)), ("held", "", "release", "With people", "waiting"))
         self.assertNotIn("merged", self.source.moves)
         self.assertEqual(full_pile([run], [], 1), "")
         self.assertTrue(self.engine.facts(run)["report"].endswith("release.md"))
@@ -463,13 +463,13 @@ class Deploy(unittest.TestCase):
         self.merged("main", "## Release steps\n\n- Refresh the data\n")
         run = self.engine.reject(self.engine.land(self.delivered()), "The refresh failed")
         self.assertEqual(run.state, "held")
-        self.assertEqual(self.engine.retry(run).status, "waiting")
+        self.assertEqual(self.engine.retry(run).state, "held")
         self.assertEqual(self.engine.approve(run).landed, "merged")
 
     def test_a_tick_leaves_a_release_gate_alone(self):
         self.merged("main", "## Release steps\n\n- Refresh the data\n")
         run = self.engine.land(self.delivered())
-        self.assertEqual(self.engine.advance(run).status, "waiting")
+        self.assertEqual(self.engine.advance(run).state, "held")
 
 if __name__ == "__main__":
     unittest.main()

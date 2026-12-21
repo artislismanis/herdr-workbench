@@ -61,7 +61,7 @@ class Standing(unittest.TestCase):
 
 class AfterTheMerge(Standing):
     def release(self, **fields):
-        return make("649", "held", reason="gate", **{"pr": "u", "opened": True, "merged_by": "them", "deployed": "preprod", "pipeline": GATED, "step": 1, "reason": "Release?", **fields})
+        return make("649", "held", reason="gate", **{"pr": "u", "opened": True, "merged_by": "them", "deployed": "preprod", "pipeline": GATED, "step": 1, "detail": "Release?", **fields})
 
     def test_a_real_ask_after_the_merge_shows_once_on_operate_and_on_now(self):
         self.put(self.release(), prs=[pr("u", mine=True, **MERGED)])

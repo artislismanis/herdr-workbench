@@ -76,9 +76,9 @@ New commits offer `a` again, in a fresh checkout, for a review of what's changed
 
 `a` on your own PR with comments has an agent draft the fixes and replies. A small fix runs the repo's checks. A bigger change comes to you first as a plan, and your yes builds it, then checks and reviews it as a ticket's work is. Nothing goes out yet: the row moves to Needs you, and its detail shows each reply. `g` opens the fix in hunk beside the agent, so you can tell it what to change. `prefix+shift+u` then pushes the fix and sends the replies, and a reply about a fix names its commit. That also re-requests review from whoever asked for changes, on GitHub, and the reply's workspace and checkout go, as with a posted review. On a PR workshop delivered, the checkout and workspace stay with the delivery, and only the reply's panes close. If you push fixes some other way, the row says `re-review`, under Needs you, because GitHub keeps showing changes requested until it's reviewed again, and `a` asks for another look. A reply to an inline comment joins that thread. Comments in a review's summary have no thread on GitHub, so those replies are general comments that quote what they answer.
 
-`a` on your own PR with failing CI has an agent find out why and fix it, and it comes before comments. On a draft the fix is pushed, and workshop watches CI until it passes. Once your team can see the PR, the fix waits under Needs you as `decide`: `g` shows it in hunk, and `a` pushes it or says what to change. A failure outside the code, such as a secret or a runner, stops at `fix` with what you need to do.
+`a` on your own PR with failing CI has an agent find out why and fix it, and it comes before comments. On a draft the fix is pushed, and workshop watches CI until it passes. Once your team can see the PR, the fix waits under Needs you as `held` with `ready`: `g` shows it in hunk, and `a` pushes it or says what to change. A failure outside the code, such as a secret or a runner, holds the run with what you need to do.
 
-In a repo with `watch = true`, workshop starts that CI fix itself for a PR it delivered, and merges the base in when the PR conflicts. A conflict that needs a choice stops at `fix` with both sides, and so does an issue that three pushes haven't settled. It also starts a reply when someone with write access, or a bot you named, comments, and that waits for your go like any other. The PR's detail lists each push under `Watch`, with how to undo it. See the README, Keeping a PR green.
+In a repo with `watch = true`, workshop starts that CI fix itself for a PR it delivered, and merges the base in when the PR conflicts. A conflict that needs a choice holds the run with both sides, and so does an issue that three pushes haven't settled. It also starts a reply when someone with write access, or a bot you named, comments, and that waits for your go like any other. The PR's detail lists each push under `Watch`, with how to undo it. See the README, Keeping a PR green.
 
 Posting asks what the review should be. These are GitHub's own review types, and your inline comments and PR comment go with whichever you choose:
 
@@ -98,8 +98,8 @@ Anything that needs you says what you do next.
 
 | Word | Means | What you do |
 |---|---|---|
-| `fix` | Something went wrong: a failure, a time limit, a command whose process died, an agent that's gone, or your PR's CI | Read why, then choose |
-| `decide` | It stopped as planned, at a gate or with a question, or a Prepare talk waits for your answer | Read what's shown and decide, or `g` to answer in the talk |
+| `held` | Something went wrong, in red: a failure, a time limit, a command whose process died or an agent that's gone. Or it stopped as planned, in yellow: at a gate, with a question, or a Prepare talk waits for your answer | Read why, then choose, or `g` to answer in the talk |
+| `fix` | Your PR's CI fails | `a` has an agent find out why and fix it |
 | `check` | An agent's work waits for your check: your draft's self-review, AI review notes, or replies | `g`, then `prefix+shift+u` when you're happy |
 | `merge` | Your PR is approved | Merge it on GitHub |
 | `respond` | Your PR has comments or changes requested | `a` has an agent draft the fixes and replies |
@@ -107,9 +107,73 @@ Anything that needs you says what you do next.
 
 Everything else says `working` with an agent, `waiting` on people, or how it ended: `merged`, `closed`, `dropped` or `done`.
 
-Where a pipeline has the [`evidence` step](pipelines.md#pipelines) and it couldn't run the app, such as for a login, MFA or a missing service, it shows as `fix`: the report says why. It also stops where every criterion is listed as not visible in the app and the plan didn't say the change has no visible part, where the step changed a lockfile, or where a process it started is still running: the reason names them.
+Where a pipeline has the [`evidence` step](pipelines.md#pipelines) and it couldn't run the app, such as for a login, MFA or a missing service, it shows as `held`: the report says why. It also stops where every criterion is listed as not visible in the app and the plan didn't say the change has no visible part, where the step changed a lockfile, or where a process it started is still running: the reason names them.
 
 The board shows the reason and the report, so you shouldn't need to open the workspace to decide.
+
+## Why a run is held
+
+A held run carries one word for why, and a sentence with the detail. The board, the sidebar and `workshop status` show both. The sidebar says `held!` in red when something went wrong, and `held:` in yellow when the run stopped as planned or a talk waits for you. `limit` and `later` keep a run working: the usage limit or a planned wait holds it back. `workshop stats` counts each stop under its group. The lead agent may retry a step held for a word marked `retry`, and may answer one marked `answer`.
+
+| Word | Kind | Group | Lead |
+|---|---|---|---|
+| `asks` | as planned | question | answer |
+| `refused` | as planned | question |  |
+| `budget` | as planned | budget |  |
+| `gate` | as planned | other | answer |
+| `release` | as planned | other | answer |
+| `ready` | as planned | other | answer |
+| `live` | as planned | other | answer |
+| `merge` | as planned | other | answer |
+| `queued` | talk | other |  |
+| `talk` | talk | other |  |
+| `limit` | still working | other |  |
+| `later` | still working | other |  |
+| `login` | went wrong | login |  |
+| `watch` | went wrong | watch |  |
+| `rounds` | went wrong | round cap |  |
+| `gone` | went wrong | agent gone | retry |
+| `quiet` | went wrong | quiet | retry |
+| `deadline` | went wrong | deadline | retry |
+| `ci` | went wrong | CI | retry |
+| `setup` | went wrong | setup | retry |
+| `checked-out` | went wrong | setup |  |
+| `trust` | went wrong | setup |  |
+| `stack` | went wrong | stack | retry |
+| `stack-gone` | went wrong | stack |  |
+| `stack-conflict` | went wrong | stack |  |
+| `safety` | went wrong | safety | retry |
+| `secret` | went wrong | safety |  |
+| `hooks` | went wrong | safety |  |
+| `tracked` | went wrong | safety |  |
+| `commit` | went wrong | commit refused | retry |
+| `unmerged` | went wrong | commit refused |  |
+| `conflict` | went wrong | conflict |  |
+| `conflict-tool` | went wrong | conflict | retry |
+| `pushed` | went wrong | push refused |  |
+| `push` | went wrong | push refused | retry |
+| `report` | went wrong | report | retry |
+| `proof` | went wrong | proof | retry |
+| `proof-changed` | went wrong | proof |  |
+| `failed` | went wrong | step failed | retry |
+| `failed-changed` | went wrong | step failed |  |
+| `premise` | went wrong | step failed |  |
+| `tool` | went wrong | tool error | retry |
+| `blocked` | went wrong | blocked | retry |
+| `rejected` | went wrong | rejected |  |
+| `nothing` | went wrong | nothing to do | retry |
+| `copilot` | went wrong | Copilot |  |
+| `copilot-tool` | went wrong | Copilot | retry |
+| `died` | went wrong | command died | retry |
+| `died-changed` | went wrong | command died |  |
+| `preflight` | went wrong | command died |  |
+| `prompt` | went wrong | question |  |
+| `unclear` | went wrong | question | retry |
+| `review-call` | went wrong | question |  |
+| `time-limit` | went wrong | time limit | retry |
+| `time-limit-changed` | went wrong | time limit |  |
+| `other` | went wrong | other | retry |
+| `restack` | went wrong | other |  |
 
 ## Answering
 
@@ -123,7 +187,7 @@ An agent's question has no options, only your answer. A sweep asks about its pro
 
 To treat a failed step as passed without running it again, use `workshop pass <key>`. It's a rare override, so it's on the board only where a fix stopped on someone else's push, before its own push or after.
 
-A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../how-to/deploy.md#deploy). An update that lands before the fix has pushed is merged into it first. Where someone else pushed, it stops without overwriting them, and you can have it go on from the PR's head, merging it into a fix that hadn't pushed, or pass the step. If merging that update into the fix fails, the run stops at `fix` with the git command to run, and only a retry goes on from there.
+A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../how-to/deploy.md#deploy). An update that lands before the fix has pushed is merged into it first. Where someone else pushed, it stops without overwriting them, and you can have it go on from the PR's head, merging it into a fix that hadn't pushed, or pass the step. If merging that update into the fix fails, the run is held with the git command to run, and only a retry goes on from there.
 
 After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Its worktree and branch stay too, for you to keep or remove. Prepare and sweeps hold no work, so dropping one removes its checkout, and the ticket is left as it was.
 
@@ -145,7 +209,7 @@ Every sweep also gets the repo's open tickets, so it doesn't propose what's alre
 
 ## From outside the board
 
-On a `fix` or an agent's question, a plain comment of your own on the ticket counts as an answer, and closing the ticket counts as `d`. A running run is also dropped before its next step starts when its ticket is closed, unless its PR has merged. A PR it has already opened stays open. They're read at the next tick, or on `r`. An agent's question answered anywhere but on the ticket gets a `No longer needed:` comment under it. The same actions exist as commands and ticket comments:
+On a run held by a failure or an agent's question, a plain comment of your own on the ticket counts as an answer, and closing the ticket counts as `d`. A running run is also dropped before its next step starts when its ticket is closed, unless its PR has merged. A PR it has already opened stays open. They're read at the next tick, or on `r`. An agent's question answered anywhere but on the ticket gets a `No longer needed:` comment under it. The same actions exist as commands and ticket comments:
 
 | Key | Terminal | On the ticket |
 |---|---|---|

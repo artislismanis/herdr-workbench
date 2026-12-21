@@ -35,8 +35,8 @@ HEADER = 400  # wide enough that every tab keeps its name
 TICKET = load("ticket")
 STEPS = len(TICKET["steps"])
 RELEASE = {"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"}
-ASKS = ("fix", "decide", "check", "merge", "respond", "review")  # the order under Needs you
-YOURS = ("fix", "decide", "drafted", "your turn")  # sidebar words that colour rules match
+ASKS = ("held", "check", "merge", "respond", "review")  # the order under Needs you
+YOURS = ("held", "drafted")  # sidebar words that colour rules match
 TABBED = {"Backlog": BACKLOG, "Delivery": DELIVERY, "Review": REVIEW, "Operate": OPERATE}
 ALL_DAY = {day: [0, 24] for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
 HOUR = 3600
@@ -93,7 +93,7 @@ class World(unittest.TestCase):
     def add(self, key, quiet=5.0, **fields):
         """A run whose last event was `quiet` hours ago."""
         pipeline = copy.deepcopy(fields.pop("pipeline", TICKET))
-        fields.setdefault("step", 0 if fields.get("status", "running") != "done" else len(pipeline["steps"]))
+        fields.setdefault("step", 0 if fields.get("state", "working") != "done" else len(pipeline["steps"]))
         run = Run(repo="r", key=key, repo_path=str(self.tmp), base="main", pipeline=pipeline, pane=f"w{key}:p1", **fields)
         self.store.save(run)
         (self.store.files(run) / "brief.md").write_text(f"# {key}: Ticket {key}\n", encoding="utf-8")

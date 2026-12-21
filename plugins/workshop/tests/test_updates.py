@@ -185,11 +185,11 @@ class Update(unittest.TestCase):
 
     def test_an_agent_of_any_run_at_work_stops_it_and_names_the_run(self):
         self.merge()
-        self.store.save(saved_run("7", "parked", agent="a7", step_agent="s7"))
+        self.store.save(saved_run("7", "held", reason="failed", agent="a7", step_agent="s7"))
         self.tools.agent_status.side_effect = lambda name: "working" if name == "s7" else "idle"
         self.refused("r/7")
         self.tools.agent_status.side_effect = lambda name: "blocked"
-        self.store.save(saved_run("8", "waiting", agent="a8", preparing=True))
+        self.store.save(saved_run("8", "held", reason="gate", agent="a8", preparing=True))
         self.refused("r/")
 
     def test_a_finished_run_has_no_agent_to_ask_about(self):

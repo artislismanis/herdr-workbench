@@ -716,7 +716,7 @@ class BoundMerge(unittest.TestCase):
                 self.merge(head)
             self.assertNotIsInstance(caught.exception, HeadMoved)
 
-RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn"}
+RUN_KEYS = {"repo", "key", "label", "state", "step", "reason", "detail", "pr", "landed", "branch", "worktree", "begun"}
 
 
 class Status(unittest.TestCase):
@@ -734,7 +734,7 @@ class Status(unittest.TestCase):
         shown = json.loads(out.getvalue())
         self.assertEqual(shown["held"], "5h pace")
         self.assertEqual(shown["skipped"], {"r/9": "blocked by #3."})
-        self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
+        self.assertEqual({k: shown["runs"][0][k] for k in ("key", "state", "step", "reason", "detail", "pr", "begun")}, {"key": "7", "state": "held", "step": "implement", "reason": "other", "detail": "tests fail", "pr": "https://pr/1", "begun": 5.0})
         self.assertEqual(set(shown), {"runs", "held", "skipped"})
         self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
 
@@ -814,9 +814,9 @@ class JsonOutput(unittest.TestCase):
         self.assertEqual(shown["dropped_merges"], [{"pr": "https://github.com/o/r/pull/9", "why": "DE-1 was rejected and is back at work"}])
         self.assertEqual([r["key"] for r in shown["runs"]], ["1", "2", "3"])
         self.assertTrue(all(set(r) == RUN_KEYS | {"next", "choices"} for r in shown["runs"]))
-        self.assertTrue(shown["runs"][2]["your_turn"])
+        self.assertEqual((shown["runs"][2]["state"], shown["runs"][2]["reason"]), ("held", "talk"))
         code, text, _ = self.run_main("needs-you", engine=engine)
-        self.assertEqual(re.findall(r"^\S+(?: turn)? +(r/\d)", text, re.M), ["r/1", "r/2", "r/3"])
+        self.assertEqual(re.findall(r"^\S+ +(r/\d)", text, re.M), ["r/1", "r/2", "r/3"])
         self.assertIn("dropped   https://github.com/o/r/pull/9 DE-1 was rejected and is back at work", text)
 
     def test_needs_you_says_a_draft_waits_for_self_review(self):

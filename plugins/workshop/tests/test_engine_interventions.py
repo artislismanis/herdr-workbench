@@ -13,7 +13,7 @@ from fakes import Case, acted, to_draft  # noqa: E402
 
 
 class Concluding(Case):
-    def parked_after_rounds(self):
+    def held_after_rounds(self):
         run = self.to_verify()
         for attempt in (1, 2):
             run = self.finish_agent(run, f"ws-fd420d-de-1-ai-review-{attempt}", "ai-review", "VERDICT: CHANGES_NEEDED\n")
@@ -23,16 +23,16 @@ class Concluding(Case):
         return run
 
     def test_a_talk_opens_beside_the_stopped_run_and_leaves_it_stopped(self):
-        run = self.parked_after_rounds()
+        run = self.held_after_rounds()
         self.assertEqual(self.engine.talk(run), "p2")
         pane, files, text = self.tools.talks[-1]
         self.assertIn(str(files / "ai-review.md"), text)
         self.assertIn("Don't commit, push or post", text)
         self.assertEqual(self.tools.focused, "p2")
-        self.assertEqual(self.engine.store.load(run.repo, run.key).status, "parked")
+        self.assertEqual(self.engine.store.load(run.repo, run.key).state, "held")
 
     def test_a_talk_without_its_workspace_opens_one(self):
-        run = self.parked_after_rounds()
+        run = self.held_after_rounds()
         self.tools.lost.add(run.pane)
         self.assertEqual(self.engine.talk(run), "w9:p1")
 
@@ -41,7 +41,7 @@ class Concluding(Case):
             self.engine.talk(self.to_verify())
 
     def test_retry_with_guidance_gets_fresh_rounds_and_the_note_is_kept(self):
-        run = self.engine.retry(self.parked_after_rounds(), "Use v2")
+        run = self.engine.retry(self.held_after_rounds(), "Use v2")
         self.assertEqual(run.state, "working")
         self.assertNotIn("ai-review", run.loops)
         self.assertIn("A: Use v2", (self.kept() / "answers.md").read_text(encoding="utf-8"))
@@ -50,11 +50,11 @@ class Concluding(Case):
         self.assertEqual((run.state, run.current["id"]), ("working", "implement"))
 
     def test_retry_without_a_note_runs_the_step_again(self):
-        run = self.engine.retry(self.parked_after_rounds())
+        run = self.engine.retry(self.held_after_rounds())
         self.assertEqual((run.state, run.phase), ("working", "prompted"))
 
     def test_pass_moves_on_past_a_reviewer(self):
-        run = self.engine.accept(self.parked_after_rounds(), "Fine by me")
+        run = self.engine.accept(self.held_after_rounds(), "Fine by me")
         self.assertEqual(run.state, "done")
         self.assertIn("[ai] Passed ai-review by hand. Fine by me", self.source.reports)
 
@@ -65,7 +65,7 @@ class Concluding(Case):
             self.engine.accept(run)
 
     def test_drop_ends_the_run_and_keeps_it_on_record(self):
-        run = self.engine.drop(self.parked_after_rounds(), "Not needed")
+        run = self.engine.drop(self.held_after_rounds(), "Not needed")
         self.assertEqual((run.state, run.landed, run.detail, run.blocked_at, self.source.moves[-1]), ("done", "dropped", "Not needed", 0.0, "dropped"))
         self.assertIn("[ai] Dropped. Not needed", self.source.reports)
 
@@ -76,17 +76,17 @@ class Concluding(Case):
                 action(run)
 
     def test_my_ticket_comment_can_drop_and_pass(self):
-        run = self.parked_after_rounds()
+        run = self.held_after_rounds()
         self.source.said = [Comment(run.blocked_at + 1, True, "me", "/ai drop No longer needed")]
         self.assertEqual(self.engine.unblock(run).landed, "dropped")
 
     def test_someone_elses_command_does_nothing(self):
-        run = self.parked_after_rounds()
+        run = self.held_after_rounds()
         self.source.said = [Comment(run.blocked_at + 1, False, "them", "/ai drop now")]
-        self.assertEqual(self.engine.unblock(run).status, "parked")
+        self.assertEqual(self.engine.unblock(run).state, "held")
 
     def test_closing_the_ticket_drops_a_stopped_run(self):
-        run = self.parked_after_rounds()
+        run = self.held_after_rounds()
         self.source.is_closed = True
         self.assertEqual(self.engine.unblock(run).landed, "dropped")
 
@@ -117,7 +117,7 @@ class Resume(Case):
         self.assertEqual(run.state, "done")
         self.assertEqual(self.tools.worktrees, 1)
 
-    def test_a_failed_commit_parks_and_resume_finishes_without_rerunning_agents(self):
+    def test_a_failed_commit_holds_and_resume_finishes_without_rerunning_agents(self):
         self.tools.commit_fails = True
         run = self.to_verify()
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
@@ -200,7 +200,7 @@ class Resume(Case):
         self.assertEqual(len(self.tools.prompts), prompts + 1)
         self.assertEqual(run.current["id"], "tasks")
 
-    def test_only_a_parked_run_can_be_resumed(self):
+    def test_only_a_held_run_can_be_resumed(self):
         with self.assertRaises(KeyError):
             self.engine.resume(self.start())
 
@@ -215,7 +215,7 @@ class Interventions(Case):
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
         return self.engine.advance(run)
 
-    def parked(self):
+    def held(self):
         return self.park_gone(self.start())
 
     def delivered(self):
@@ -241,7 +241,7 @@ class Interventions(Case):
         run.current.pop("then", None)  # with nowhere to send it back, a rejection stops the run at the gate
         self.engine.retry(self.engine.reject(run, "No"))
         self.assertEqual(acted(self.engine), [("reject", "approve"), ("retry", "approve")])
-        self.assertEqual(self.engine.store.history()[-1]["type"], "waiting")  # so your next answer's wait is timed
+        self.assertEqual(self.engine.store.history()[-1]["type"], "held")  # so your next answer's wait is timed
 
     def test_logged_before_the_run_moves_on_to_its_next_stop(self):
         self.engine.reject(self.gate(), "No")
@@ -260,14 +260,14 @@ class Interventions(Case):
     def test_answer_pass_resume_and_talk(self):
         for what, method, args in (("answer", "answer", ("v2",)), ("pass", "accept", ()), ("resume", "resume", ()), ("talk", "talk", ())):
             self.setUp()
-            run = self.parked()
+            run = self.held()
             getattr(self.engine, method)(run, *args, **({"person": True} if method == "resume" else {}))
             self.assertEqual(acted(self.engine), [(what, "tasks")])
 
     def test_a_retry_with_a_note_or_without_is_one(self):
         for note in ("Use v2", ""):
             self.setUp()
-            self.engine.retry(self.parked(), note)
+            self.engine.retry(self.held(), note)
             self.assertEqual(acted(self.engine), [("retry", "tasks")])
 
     def test_an_answer_in_the_pane(self):
@@ -279,7 +279,7 @@ class Interventions(Case):
         self.assertEqual(acted(self.engine), [("answer", "tasks")])
 
     def test_your_comment_counts_once_whatever_it_does(self):
-        for stop, text, what in ((self.asked, "Use v2", "answer"), (self.parked, "Try again", "answer"), (self.parked, "/ai retry Use v2", "retry"), (self.parked, "/ai pass", "pass"), (self.parked, "/ai drop", "drop")):
+        for stop, text, what in ((self.asked, "Use v2", "answer"), (self.held, "Try again", "answer"), (self.held, "/ai retry Use v2", "retry"), (self.held, "/ai pass", "pass"), (self.held, "/ai drop", "drop")):
             self.setUp()
             run = stop()
             self.source.said = [Comment(run.blocked_at + 1, True, "me", text)]
@@ -287,14 +287,14 @@ class Interventions(Case):
             self.assertEqual(acted(self.engine), [(what, "tasks")], text)
 
     def test_a_resume_from_a_comment_on_a_stopped_command_counts_once(self):
-        run = self.parked()
+        run = self.held()
         run.pipeline["steps"][0]["kind"] = "command"
         self.source.said = [Comment(run.blocked_at + 1, True, "me", "Try again")]
         self.engine.unblock(run)
         self.assertEqual(acted(self.engine), [("answer", "tasks")])
 
     def test_a_closed_tickets_drop_is_none(self):
-        run = self.parked()
+        run = self.held()
         self.source.is_closed = True
         self.engine.unblock(run)
         self.assertEqual(acted(self.engine), [])
@@ -330,14 +330,14 @@ class Interventions(Case):
             getattr(self.engine, method)(run)
             self.assertEqual(acted(self.engine), [("self-review", "")])
 
-FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "step", "files", "why", "next", "report", "choices", "left_alone", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
+FACTS = {"repo", "key", "label", "state", "reason", "detail", "pr", "landed", "branch", "worktree", "begun", "step", "files", "why", "next", "report", "choices", "left_alone", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
 
 
 class DialogOnPrompt(Interventions):
     BLOCKED = 'herdr agent failed: {"error":{"code":"agent_blocked"}}'
     DIALOG = "You already have | auto-mode | entries | 1. Add to them | (keeps | 2. Start fresh | (replaces | the | environment | section) | 3. Cancel"
 
-    def test_a_failed_answer_at_the_dialog_parks_naming_it(self):
+    def test_a_failed_answer_at_the_dialog_holds_naming_it(self):
         run = self.asked()
         self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, self.DIALOG
         run = self.engine.answer(run, "v2")
@@ -345,8 +345,8 @@ class DialogOnPrompt(Interventions):
         self.assertIn("auto-mode settings dialog", run.detail)
         self.assertIn("esc", run.detail)
 
-    def test_a_failed_retry_at_the_dialog_parks_naming_it(self):
-        run = self.parked()
+    def test_a_failed_retry_at_the_dialog_holds_naming_it(self):
+        run = self.held()
         self.tools.prompt_fails, self.tools.screens[run.pane] = "herdr agent failed: timeout", self.DIALOG
         self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.retry(run)
@@ -380,9 +380,9 @@ class Facts(Case):
         self.assertEqual((facts["why"], facts["next"]), (run.detail, self.engine.next_action(run)))
         self.assertEqual(set(facts["cost"]), {"rounds", "total"})
 
-    def test_your_turn_sends_you_to_herdr_not_to_the_board(self):
+    def test_a_talk_sends_you_to_herdr_not_to_the_board(self):
         run = self.start()
-        run.state, run.detail = "held", "talk"
+        run.state, run.reason = "held", "talk"
         self.assertEqual(self.engine.next_action(run), "It's waiting for you in herdr workspace DE-1")
 
     def test_a_running_run_has_nothing_to_answer(self):
@@ -390,7 +390,7 @@ class Facts(Case):
         self.assertEqual(set(facts), FACTS)
         self.assertEqual((facts["why"], facts["next"], facts["report"]), ("", "", ""))
         self.assertEqual(facts["choices"], {"options": [], "typed": {}})
-        self.assertEqual(facts["status"], "running")
+        self.assertEqual(facts["state"], "working")
 
     def test_events_are_the_last_eight_without_spend(self):
         run = self.gate()

@@ -1,0 +1,102 @@
+import isolation  # noqa: F401
+import ast
+import re
+import tomllib
+import unittest
+from pathlib import Path
+
+from workshop import boardview, settle, store
+from workshop.reasons import REASONS
+from workshop.store import Run
+
+HERE = Path(__file__).resolve().parent
+CODE = HERE.parent / "workshop"
+HERDR = HERE.parents[2] / "herdr" / "config.toml"
+STEPS = {"name": "x", "steps": [{"id": "plan", "kind": "agent", "prompt": "tasks.md"}, {"id": "pr", "kind": "draft_pr"}]}
+
+
+def run(**fields):
+    return Run(repo="r", key="1", repo_path="/", base="main", pipeline=STEPS, **fields)
+
+
+def sidebar_rules():
+    rows = tomllib.loads(HERDR.read_text(encoding="utf-8"))["ui"]["sidebar"]["spaces"]["rows"]
+    return next(part["rules"] for row in rows for part in row if isinstance(part, dict) and part.get("token") == "$workshop")
+
+
+def colour_of(text):
+    return next((rule["fg"] for rule in sidebar_rules() if text.startswith(rule["starts_with"])), None)
+
+
+class States(unittest.TestCase):
+    def test_a_run_is_working_held_or_done(self):
+        self.assertEqual(("working", "held"), store.ACTIVE)
+        self.assertEqual({"working", "held"}, set(store.NAMES))
+        self.assertEqual("held", run(state="held", reason="failed").label)
+        self.assertEqual("working", run().label)
+
+    def test_a_held_run_is_failing_planned_or_a_talk_by_its_word(self):
+        found = {word: (run(state="held", reason=word).failing, run(state="held", reason=word).planned, run(state="held", reason=word).talking) for word in ("failed", "asks", "talk", "queued")}
+        self.assertEqual({"failed": (True, False, False), "asks": (False, True, False), "talk": (False, False, True), "queued": (False, False, True)}, found)
+
+    def test_a_talk_keeps_going_and_a_stop_does_not(self):
+        self.assertTrue(run(state="held", reason="talk").going)
+        self.assertFalse(run(state="held", reason="asks").going)
+        self.assertTrue(run(state="working", reason="limit").limited)
+
+    def test_the_fields_a_command_prints_have_state_reason_and_detail(self):
+        shown = store.run_fields(run(state="held", reason="asks", detail="plan asks: Which?"))
+        self.assertEqual(("held", "asks", "plan asks: Which?"), (shown["state"], shown["reason"], shown["detail"]))
+        self.assertFalse({"status", "held", "your_turn"} & shown.keys())
+
+
+class Sidebar(unittest.TestCase):
+    def test_a_failure_is_red_and_any_other_hold_yellow(self):
+        self.assertEqual("held! failed", run(state="held", reason="failed").shown)
+        self.assertEqual("held: asks", run(state="held", reason="asks").shown)
+        self.assertEqual("#e06c75", colour_of(run(state="held", reason="failed").shown))
+        self.assertEqual("#e5c07b", colour_of(run(state="held", reason="asks").shown))
+        self.assertEqual("#e5c07b", colour_of(run(state="held", reason="talk").shown))
+        self.assertIsNone(colour_of(run().shown))
+
+    def test_the_board_gives_the_same_colours(self):
+        self.assertEqual("red", boardview.colour(run(state="held", reason="failed")))
+        self.assertEqual("yellow", boardview.colour(run(state="held", reason="gate")))
+        self.assertEqual("yellow", boardview.colour(run(state="held", reason="queued")))
+        self.assertEqual("green", boardview.colour(run()))
+
+    def test_a_failure_comes_before_a_planned_hold(self):
+        runs = [run(state="done"), run(), run(state="held", reason="asks"), run(state="held", reason="failed")]
+        self.assertEqual(["failed", "asks", "", ""], [r.reason for r in sorted(runs, key=boardview.order)])
+
+
+class Snooze(unittest.TestCase):
+    def test_a_new_question_from_the_same_step_wakes_a_snooze(self):
+        asked = run(state="held", reason="asks", detail="plan asks: Which table?")
+        again = run(state="held", reason="asks", detail="plan asks: Which column?")
+        entry = {"until": 0.0, "change": boardview.change_of(asked)}
+        self.assertTrue(settle.asleep(entry, boardview.change_of(asked), 0.0))
+        self.assertFalse(settle.asleep(entry, boardview.change_of(again), 0.0))
+
+    def test_a_new_reason_word_wakes_it_too(self):
+        entry = {"until": 0.0, "change": boardview.change_of(run(state="held", reason="gate", detail="x"))}
+        self.assertFalse(settle.asleep(entry, boardview.change_of(run(state="held", reason="budget", detail="x")), 0.0))
+
+
+class Names(unittest.TestCase):
+    def test_no_name_in_the_code_says_park(self):
+        found = []
+        for path in CODE.glob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                name = getattr(node, "name", None) or getattr(node, "id", None) or getattr(node, "attr", None) or getattr(node, "arg", None)
+                if isinstance(name, str) and re.search("park", name, re.I):
+                    found.append(f"{path.name}:{node.lineno} {name}")
+        self.assertEqual([], found)
+
+    def test_every_word_has_a_line_in_the_reference(self):
+        page = (HERE.parents[2] / "docs" / "reference" / "workflow.md").read_text(encoding="utf-8")
+        self.assertEqual([], [word for word in REASONS if f"| `{word}` |" not in page])
+
+
+if __name__ == "__main__":
+    unittest.main()

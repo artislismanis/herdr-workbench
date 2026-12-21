@@ -258,7 +258,7 @@ class MergeOnAConflictStartsTheFix(Configured):
                     code, out, err = self.merge_on_a_conflict(["fix", "merge"], how)
                     self.assertEqual(code, 0, out + err)
                     self.assertTrue(self.engine.store.exists("repo", "conflict-9"), out + err)
-                    self.assertNotIn(self.fix().status, ("waiting", "parked", "done"))
+                    self.assertNotIn(self.fix().state, ("held", "done"))
                     self.assertIn(URL, self.engine.store.read(MERGING))
                     self.assertEqual(self.needs_you(["fix", "merge"])["dropped_merges"], [])
 
@@ -344,8 +344,8 @@ class Limited(Case):
     def idle(self, run):
         self.tools.statuses[run.step_agent or run.agent] = "idle"
 
-    def parked_on_notice(self):
-        """The agent stopped on the limit notice, which gives no reset, and the step parked."""
+    def held_on_notice(self):
+        """The agent stopped on the limit notice, which gives no reset, and the step was held."""
         run = self.start()
         self.transcript()
         self.idle(run)
@@ -353,8 +353,8 @@ class Limited(Case):
         self.assertEqual(run.state, "held", run.detail)
         return run
 
-    def parked_on_second_weekly(self, reset, second):
-        """The weekly limit cut the step off, it carried on after the reset, and the second weekly cut-off parked it."""
+    def held_on_second_weekly(self, reset, second):
+        """The weekly limit cut the step off, it carried on after the reset, and the second weekly cut-off held it."""
         run = self.start()
         self.transcript(weekly=reset)
         self.idle(run)
@@ -375,15 +375,15 @@ class Limited(Case):
 
 
 class SecondWeeklyCutOffResumes(Limited):
-    """Done line 6: with resume, the tick runs a step the second weekly cut-off parked again after the reset plus `RETRY_AFTER`, with no call to the model."""
+    """Done line 6: with resume, the tick runs a step the second weekly cut-off held again after the reset plus `RETRY_AFTER`, with no call to the model."""
 
     def test_it_runs_again_after_the_reset_and_not_before(self):
         reset, second = 3 * 86400.0, 4 * 86400.0
-        run = self.parked_on_second_weekly(reset, second)
+        run = self.held_on_second_weekly(reset, second)
         self.usage(100, second)
-        self.assertEqual(self.tick(["resume"]).status, "parked")
+        self.assertEqual(self.tick(["resume"]).state, "held")
         self.now = second + RETRY_AFTER - 30
-        self.assertEqual(self.tick(["resume"]).status, "parked")
+        self.assertEqual(self.tick(["resume"]).state, "held")
         self.assertEqual(self.resumes(), [])
         self.now = second + RETRY_AFTER
         run = self.tick(["resume"])
@@ -393,32 +393,32 @@ class SecondWeeklyCutOffResumes(Limited):
         self.assertIn("tasks", self.resumes()[0])
         self.assertEqual(self.model_calls(run), [])
 
-    def test_without_resume_it_stays_parked(self):
+    def test_without_resume_it_stays_held(self):
         for act in (None, [], ["fix", "merge"]):
             with self.subTest(act=act):
                 self.setUp()
                 reset, second = 3 * 86400.0, 4 * 86400.0
-                self.parked_on_second_weekly(reset, second)
+                self.held_on_second_weekly(reset, second)
                 self.usage(100, second)
                 self.tick(act)
                 self.now = second + RETRY_AFTER + 60
-                self.assertEqual(self.tick(act).status, "parked")
+                self.assertEqual(self.tick(act).state, "held")
                 self.assertEqual(self.resumes(), [])
 
 
 class NoticeResumesAtTheWeeklyReset(Limited):
-    """Done line 7: a park on the limit notice with no refusal resumes at the weekly `resets_at` in `claude-usage.json`, only where the week reads 100%."""
+    """Done line 7: a hold on the limit notice with no refusal resumes at the weekly `resets_at` in `claude-usage.json`, only where the week reads 100%."""
 
     def test_it_resumes_at_the_weekly_reset_only_at_100(self):
         week_resets = 2 * 86400.0
         for week, resumes in ((100, True), (99, False), (80, False)):
             with self.subTest(week=week):
                 self.setUp()
-                self.parked_on_notice()
+                self.held_on_notice()
                 self.usage(week, week_resets)
-                self.assertEqual(self.tick(["resume"]).status, "parked")
+                self.assertEqual(self.tick(["resume"]).state, "held")
                 self.now = week_resets - 60
-                self.assertEqual(self.tick(["resume"]).status, "parked")
+                self.assertEqual(self.tick(["resume"]).state, "held")
                 self.now = week_resets + RETRY_AFTER
                 run = self.tick(["resume"])
                 self.assertEqual(run.state, "working" if resumes else "held", run.detail)
@@ -430,13 +430,13 @@ class ResumeWaitsAndRunsOnce(Limited):
 
     def test_it_waits_for_the_throttle_then_runs_once(self):
         week_resets = 2 * 86400.0
-        run = self.parked_on_notice()
+        run = self.held_on_notice()
         self.usage(100, week_resets)
         self.tick(["resume"])
         self.now = week_resets + RETRY_AFTER
         self.usage(0, week_resets + 7 * 86400, five=99)
         self.assertTrue(self.throttle.hold_steps())
-        self.assertEqual(self.tick(["resume"]).status, "parked")
+        self.assertEqual(self.tick(["resume"]).state, "held")
         self.assertEqual(self.resumes(), [])
         self.usage(0, week_resets + 7 * 86400, five=10)
         run = self.tick(["resume"])
@@ -448,13 +448,13 @@ class ResumeWaitsAndRunsOnce(Limited):
         self.assertEqual(run.state, "held", run.detail)
         for _ in range(4):
             self.now += 6 * 3600
-            self.assertEqual(self.tick(["resume"]).status, "parked")
+            self.assertEqual(self.tick(["resume"]).state, "held")
         self.assertEqual(len(self.resumes()), 1)
 
     def test_a_refusal_that_outlasts_its_reset_runs_the_step_once(self):
-        """The limit still refuses just after the reset, with the same reset, so the step parks again. Later ticks leave it parked."""
+        """The limit still refuses just after the reset, with the same reset, so the step is held again. Later ticks leave it held."""
         reset, second = 3 * 86400.0, 4 * 86400.0
-        self.parked_on_second_weekly(reset, second)
+        self.held_on_second_weekly(reset, second)
         self.usage(100, second)
         self.tick(["resume"])
         self.now = second + RETRY_AFTER
@@ -479,7 +479,7 @@ class LeadAgentSkipsAResume(Limited):
             with self.subTest(act=act):
                 self.setUp()
                 week_resets = 2 * 86400.0
-                run = self.parked_on_notice()
+                run = self.held_on_notice()
                 self.usage(100, week_resets)
                 self.tick(act)
                 self.now = week_resets - 3600
@@ -504,7 +504,7 @@ class LeadActedEvents(Configured):
         limited = NoticeResumesAtTheWeeklyReset("test_it_resumes_at_the_weekly_reset_only_at_100")
         limited.setUp()
         self.addCleanup(limited.doCleanups)
-        limited.parked_on_notice()
+        limited.held_on_notice()
         limited.usage(100, 2 * 86400.0)
         limited.tick(["resume"])
         limited.now = 2 * 86400.0 + RETRY_AFTER
