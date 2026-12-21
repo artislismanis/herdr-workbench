@@ -23,7 +23,8 @@ class SecondConflictFix(Case):
         first = self.engine.start("repo", "conflict-9", self.root, "main", load("fix-conflict"), self.source, pr=URL, fixing=True, resolving=True)
         first.status = "done"  # the first conflict fix pushed and passed its checks
         self.engine.save(first)
-        self.engine.store.write(MERGING, {URL: {"approved": "a1", "from": "a1", "base": "b1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 1, "run": ""}})
+        fixed = self.tools.head(self.root)  # where the first fix moved the go
+        self.engine.store.write(MERGING, {URL: {"approved": "a1", "from": fixed, "base": "b1", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 1, "run": "", "fixing": "conflict-9", "fixed": fixed, "ready": True}})
         self.engine.start("repo", "conflict-9", self.root, "main", load("fix-conflict"), self.source, restart=True, pr=URL, fixing=True, resolving=True)
         self.assertEqual(self.engine.store.read(MERGING).get(URL, {}).get("fixing"), "conflict-9")
         self.assertNotIn(URL, self.engine.store.read(DROPPED))

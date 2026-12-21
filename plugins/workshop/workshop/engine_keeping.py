@@ -184,23 +184,24 @@ class Keeping:
         # A CI fix has checks to wait for. A conflict's may be in a repo with none.
         if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
             self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
+            self._fixed(run, head)  # first, so a failed read of GitHub leaves the step to run again
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
             self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""
-            self._fixed(run, head)
             return
         if state in ("pending", "none"):
             if self.clock() > deadline:
                 raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes." if state == "pending" else "No checks ran on the fix.")
             return
         verdict = "PASS" if state == "passed" else "FAILED"
+        if verdict == "PASS":
+            self._fixed(run, head)
         report = self._report(run, step)
         report.write_text(f"{check_lines(checks)}\n\nVERDICT: {verdict}\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
             self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""
-            self._fixed(run, head)
         elif run.fixing and (spent := self._still_red(run, head, checks)):  # before the round limit, whose stop wouldn't say what each try did
             raise Park(spent)
         elif rule := step.get("then", {}).get("FAILED"):
@@ -214,18 +215,22 @@ class Keeping:
             self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"fixing": run.key, "fixed": ""}})
 
     def _checked_out(self, run: Run, work: Path) -> None:
-        """Your go waits for this fix only where the fix starts from the commit you saw, or one workshop's own updates tie to it. Later pushes stop the fix at its push."""
-        entry = self.store.read(MERGING).get(run.pr)
-        if not entry or entry.get("fixing") != run.key:
-            return
-        start, seen = self.tools.head(work), entry["from"]
-        if not (self._workshops_update(run.pr, start, lambda sha: sha == seen) or self._workshops_update(run.pr, seen, lambda sha: sha == start)):
+        """Records where the fix starts. Your go waits for this fix only where you saw that commit, or one workshop's own updates tie to it. Later pushes stop the fix at its push."""
+        start, entry = self.tools.head(work), self.store.read(MERGING).get(run.pr)
+        if entry and entry.get("fixing") == run.key and not self._seen(run, start, entry["from"]):
             self._lose_go(run, "started from a commit you didn't see")
+        run.start = start
+
+    def _seen(self, run: Run, start: str, seen: str) -> bool:
+        return bool(start) and (self._workshops_update(run.pr, start, lambda sha: sha == seen) or self._workshops_update(run.pr, seen, lambda sha: sha == start))
 
     def _fixed(self, run: Run, head: str) -> None:
-        """The go that waited for this fix moves to the head it pushed, once that head passed its checks. The tick merges it from there."""
+        """The go that waited for this fix moves to the head it pushed, once that head passed its checks. The tick merges it from there. A go given after the fix began ends where you didn't see its start."""
         entry = self.store.read(MERGING).get(run.pr)
         if run.resolving and entry and entry.get("fixing") == run.key:
+            if not self._seen(run, run.start, entry["from"]):
+                self._lose_go(run, "started from a commit you didn't see")
+                return
             self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"from": head, "fixed": head, "ready": True, "since": run.started_at}})
 
     def _stacked(self, run: Run) -> bool:
