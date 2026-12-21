@@ -1685,13 +1685,15 @@ class AutoApprove(unittest.TestCase):
             self.engine.store.note("r", f"old-{n}", "shadow", step="handover", verdict="passes", why=[], source="ticket", score=500, head="a")
             self.engine.store.note("r", f"old-{n}", "merged", by="me", approved=True, head="a")
 
-    def deliver(self, cell="S-low", key="7", before=()):
+    def deliver(self, cell="S-low", key="7", before=(), restart=False):
         self.tools.pr = ""
         pipeline = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "CHANGES_NEEDED"]}, {"id": "open-pr", "kind": "draft_pr"}]}
         run = self.engine.start("r", key, self.root, "main", pipeline, self.source)
-        self.engine.store.event(run, "profiled", cell=cell, size="S", sized_by="you", risk="low", rated_by="you", decided="", floor="")
         for kind, fields in before:
             self.engine.store.event(run, kind, **fields)
+        if restart:
+            run = self.engine.start("r", key, self.root, "main", pipeline, self.source, restart=True)
+        self.engine.store.event(run, "profiled", cell=cell, size="S", sized_by="you", risk="low", rated_by="you", decided="", floor="")
         (self.engine.store.files(run) / "ai-review.md").write_text(self.SAFE)
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
@@ -1753,12 +1755,16 @@ class AutoApprove(unittest.TestCase):
         self.assert_stops_for_you()
 
     def test_settings_an_agent_changed_stop_for_you(self):
-        self.deliver(before=[("settings_restored", {"copy": ""})])
-        self.assert_stops_for_you()
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                self.deliver(key=f"s{restart}", before=[("settings_restored", {"copy": ""})], restart=restart)
+                self.assertEqual((self.logged("auto_approved", f"s{restart}"), getattr(self.tools, "readied", "")), ([], ""))
 
     def test_an_agent_that_reached_the_hidden_tests_stops_for_you(self):
-        self.deliver(before=[("hidden_touched", {"step": "implement", "reached": ["Read: hidden/test_x.py"], "refused": []})])
-        self.assert_stops_for_you()
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                self.deliver(key=f"h{restart}", before=[("hidden_touched", {"step": "implement", "reached": ["Read: hidden/test_x.py"], "refused": []})], restart=restart)
+                self.assertEqual((self.logged("auto_approved", f"h{restart}"), getattr(self.tools, "readied", "")), ([], ""))
 
     def test_an_agent_refused_the_hidden_tests_still_passes(self):
         self.deliver(before=[("hidden_touched", {"step": "implement", "reached": [], "refused": ["Read: hidden/test_x.py"]})])
