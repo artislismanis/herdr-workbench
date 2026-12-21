@@ -7,15 +7,34 @@ import shlex
 import sys
 from pathlib import Path
 
+from .shell import write_private
 from .tools import TOKEN_KEYS
+
+ID = r"[\w-]+"
+
+
+def cleared_from(path: str) -> str:
+    """The id a /clear came from, which Claude Code writes as the first line of the new transcript. Empty where there is none."""
+    try:
+        with open(path, encoding="utf-8") as lines:
+            first = json.loads(lines.readline())
+    except (OSError, ValueError):
+        return ""
+    old = next((entry.get("id", "") for entry in first.get("sessions", []) if entry.get("via") == "clear"), "") if first.get("type") == "derived-from" else ""
+    return old if isinstance(old, str) and re.fullmatch(ID, old) else ""
 
 
 def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:
     """Workshop records the kind of each agent it starts by session id. A resume has no flags, so the hook finds the record and gives the token of that kind. A session with no record, such as yours, is left as it is, and the environment is never asked."""
-    session = str(json.loads(stdin or "{}").get("session_id", ""))
-    if not re.fullmatch(r"[\w-]+", session):
+    given = json.loads(stdin or "{}")
+    session = str(given.get("session_id", ""))
+    if not re.fullmatch(ID, session):
         return
     record = root / "agent-settings" / "sessions" / session
+    if not record.is_file() and (old := cleared_from(str(given.get("transcript_path", "")))) and (parent := record.with_name(old)).is_file():  # a /clear gives a new id, so it takes the kind of the one it came from, and keeps it for the next resume
+        write_private(record, parent.read_text(encoding="utf-8"))
+        if (parent_env := parent.with_name(f"{old}.env")).is_file():
+            write_private(record.with_name(f"{session}.env"), parent_env.read_text(encoding="utf-8"))
     if not (target := environ.get("CLAUDE_ENV_FILE")):
         return
     lines = []

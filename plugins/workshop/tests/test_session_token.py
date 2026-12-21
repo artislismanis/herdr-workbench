@@ -118,6 +118,29 @@ class Resume(unittest.TestCase):
     def test_with_no_read_only_key_a_start_records_nothing(self):
         self.assertEqual(Tools(BUILD).record_session(False), [])
 
+    def test_a_record_of_any_other_text_gives_no_token(self):
+        self.start(BUILD, READ, "odd-1", "admin")
+        self.assertEqual(self.resume(BUILD, READ, "odd-1"), "")
+
+    def test_a_clear_takes_the_kind_of_the_session_it_came_from_and_keeps_it(self):
+        self.start(BUILD, READ, "lead-1", "read")
+        for old, new in (("lead-1", "lead-2"), ("lead-2", "lead-3")):
+            transcript = Path(tempfile.mkdtemp()) / "t.jsonl"
+            transcript.write_text(json.dumps({"type": "derived-from", "sessions": [{"id": old, "via": "clear"}]}) + "\n")
+            target = Path(tempfile.mkdtemp()) / "env"
+            stdin = json.dumps({"session_id": new, "transcript_path": str(transcript)})
+            session_token.session_token(self.root, BUILD, READ, stdin, {"CLAUDE_ENV_FILE": str(target)})
+            self.assertIn(f"GH_TOKEN={READ}", target.read_text())
+            self.assertNotIn(BUILD, target.read_text())
+        self.assertEqual(self.resume(BUILD, READ, "lead-3"), self.resume(BUILD, READ, "lead-1"))
+
+    def test_a_transcript_that_names_no_known_session_gives_nothing(self):
+        transcript = Path(tempfile.mkdtemp()) / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "derived-from", "sessions": [{"id": "../x", "via": "clear"}, {"id": "none-1", "via": "clear"}]}) + "\n")
+        target = Path(tempfile.mkdtemp()) / "env"
+        session_token.session_token(self.root, BUILD, READ, json.dumps({"session_id": "new-1", "transcript_path": str(transcript)}), {"CLAUDE_ENV_FILE": str(target)})
+        self.assertFalse(target.exists())
+
     def test_a_broken_hook_exits_clean_so_the_agent_keeps_the_token_in_the_file(self):
         with mock.patch("sys.stdin", io.StringIO("not json")):
             self.assertEqual(session_token.main(self.root, BUILD, READ), 0)
