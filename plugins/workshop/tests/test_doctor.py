@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import transcripts  # noqa: E402
 from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
@@ -970,6 +970,50 @@ class TokenChecks(unittest.TestCase):
             with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=""), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None):
                 found = {r.name: r.note for r in _repo("r", {"path": tmp, "auto_approve": ["ticket"]}, {}, False, [])}
             self.assertIn("no GitHub origin", found["r marking ready"])
+
+    def test_a_base_with_no_required_check_warns_or_fails_in_admin_mode(self):
+        flows = Path(tempfile.mkdtemp())
+        (flows / ".github" / "workflows").mkdir(parents=True)
+        (flows / ".github" / "workflows" / "ci.yml").write_text("on: push")
+        bare = Path(tempfile.mkdtemp())
+        check = lambda path=flows, merge="": red_blocks("r", "o/r", path, "main", merge)  # noqa: E731
+        none = done(out="[]")
+        open_ = done(out=json.dumps({"protected": False}))
+        found, calls = self.asked(check, none, open_)
+        self.assertEqual((found.ok, calls[0].kwargs["env"]["GH_TOKEN"]), (True, "yours"))
+        self.assertTrue(found.note.startswith("warning:"))
+        found, _ = self.asked(lambda: check(merge="admin"), none, open_)
+        self.assertFalse(found.ok)
+        self.assertIn('drop merge = "admin"', found.detail)
+        ruleset = done(out=json.dumps([{"type": "required_status_checks"}]))
+        found, calls = self.asked(lambda: check(merge="admin"), ruleset)
+        self.assertEqual((found.ok, found.note, len(calls)), (True, "", 1))
+        found, _ = self.asked(check, done(out=json.dumps([{"type": "workflows"}])))
+        self.assertEqual(found.note, "")
+        classic = done(out=json.dumps({"protected": True, "protection": {"required_status_checks": {"contexts": ["ci"]}}}))
+        found, _ = self.asked(lambda: check(merge="admin"), none, classic)
+        self.assertEqual((found.ok, found.note), (True, ""))
+        found, _ = self.asked(lambda: check(bare, "admin"), none, open_)
+        self.assertTrue(found.ok)
+        self.assertIn("no workflow files", found.note)
+        refused = done(1, err="gh: Forbidden (HTTP 403)")
+        for answers in ((refused, refused), (none, refused), (done(out="not json"), open_), (none, done(out="{}")), (done(out="{}"), open_)):
+            found, _ = self.asked(lambda: check(merge="admin"), *answers)
+            self.assertTrue(found.ok, answers)
+            self.assertIn("warning: can't tell", found.note)
+
+    def test_every_repo_on_github_is_asked_whether_a_red_check_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            passed = Result("p", True)
+            for slug, missing, times in (("o/r", (), 1), ("o/r", ("api.github.com",), 0), ("", (), 0)):
+                with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=slug), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.red_blocks", return_value=passed) as asked:
+                    found = {r.name: r for r in _repo("r", {"path": tmp, "merge": "admin"}, {}, False, [], missing=missing)}
+                self.assertEqual(asked.call_count, times)
+                if missing:
+                    self.assertTrue(found["r required checks"].skipped)
+                if times:
+                    self.assertEqual(asked.call_args.args[4], "admin")
 
     def test_a_wrong_auto_approve_fails(self):
         for value, ok in ((["ticket", "docs"], True), ("ticket", False), (["made-up"], False)):
