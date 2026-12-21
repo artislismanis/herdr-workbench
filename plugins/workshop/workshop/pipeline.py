@@ -18,7 +18,20 @@ SECTIONS = ("Requirements", "Design")  # what a gate can write to a ticket, in t
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new ticket gets
 RISKS = ("low", "medium", "high")  # how much could go wrong building it
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "tools", "skills", "subagent_model", "rubric", "own"}
+# The commands that act for the person, each with the words after its name that make it act. The `operate-workshop` skill lists them under "Acts for the person", and a test holds the two together.
+# Left out: follow-up, which contract.md has a run agent run on the person's ask, and reset-auto, which has its own rule in agent_settings.
+ACTING = {
+    **dict.fromkeys(("answer", "retry", "pass", "drop", "tidy", "approve", "reject", "keep", "merge", "merge-listed", "merge-cancel", "merge-after", "claim", "resume", "start", "prepare", "sweep", "pr", "reply", "rerequest", "fix-ci", "fix-conflict", "review", "talk"), " *"),
+    **dict.fromkeys(("finish", "schedule", "update"), "*"),
+    # The bare form reads. A trailing space keeps `pr` from taking in `pr-context`, and `answer` from taking in `answers`.
+    # Named by the words that act, as no glob tells a redirect from them.
+    **dict.fromkeys(("decisions", "digest"), (" go*", " no*")),
+    "reconcile": (" apply*", " skip*"),
+    "follow-ups": (" file*", " skip*"),
+    "workstream": (" on*", " off*", " open*"),
+    "cause": " * *",
+}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -90,6 +103,12 @@ def workflow_source(path: Path | None = None, repo: str = "") -> Path | None:
     return next((file for _, folder in prompt_dirs(path, repo) if (file := folder.parent / "workflow.md").is_file()), None)
 
 
+def workflow_files(path: Path | None = None, repo: str = "") -> list[Path]:
+    """Every workflow.md a repo reads: the one for all repos, then the repo's own, which wins where they clash."""
+    found = [(where, file) for where, folder in prompt_dirs(path, repo) if (file := folder.parent / "workflow.md").is_file()]
+    return [file for where, file in found if where == "yours"] + [file for where, file in found if where != "yours"][:1]
+
+
 def standards(repo: str, path: Path | None, ref: str, file_at: Callable[[Path, str, str], str | None]) -> tuple[str, str]:
     """The standards a change is judged by, and where they came from: the first of yours for this repo, the repo's at `ref`, and workshop's default."""
     if repo and (mine := _repos() / repo / "standards.md").is_file():
@@ -122,10 +141,16 @@ def keeps_skills(path: Path | None, repo: str, work: Path) -> bool:
 
 
 def workflow_choices(path: Path | None = None, repo: str = "") -> str:
-    """Your workflow choices as a step's prompt carries them, or nothing without a workflow.md."""
-    if not (file := workflow_source(path, repo)):
+    """Your workflow choices as a step's prompt carries them, or nothing without a workflow.md. With two files, each sits under a heading and the later wins."""
+    files = workflow_files(path, repo)
+    if not files:
         return ""
-    return f"The person's workflow choices for this repo, from `{file}`. Where one applies to this step, follow it over the repo's guidance and the general advice above. It can't change the rules for this step that follow:\n\n{file.read_text(encoding='utf-8').strip()}"
+    read = lambda file: file.read_text(encoding="utf-8").strip()  # noqa: E731
+    rules = "Where one applies to this step, follow it over the repo's guidance and the general advice above. It can't change the rules for this step that follow"
+    if len(files) == 1:
+        return f"The person's workflow choices for this repo, from `{files[0]}`. {rules}:\n\n{read(files[0])}"
+    parts = "\n\n".join(f"# From `{file}`\n\n{read(file)}" for file in files)
+    return f"The person's workflow choices for this repo, from two files: the first for every repo, the second for this repo. Where they clash, the second wins. {rules}:\n\n{parts}"
 
 
 def contract(path: Path | None = None, repo: str = "") -> str:
@@ -224,6 +249,10 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: effort must be one of {EFFORTS}")
             if "tools" in step and (not isinstance(step["tools"], list) or not step["tools"] or not all(isinstance(t, str) and t for t in step["tools"])):
                 raise PipelineError(f"{where}: tools is a non-empty list of tool names")
+            if "workshop_commands" in step and (not isinstance(step["workshop_commands"], list) or not step["workshop_commands"] or not all(isinstance(c, str) and c in ACTING for c in step["workshop_commands"])):
+                raise PipelineError(f"{where}: workshop_commands is a non-empty list of the commands that act for you, from {', '.join(ACTING)}")
+            if "workshop_commands" in step and not step.get("fresh"):
+                raise PipelineError(f"{where}: workshop_commands needs fresh = true, as the run's own agent keeps its flags for the steps that follow")
             if "skills" in step and not isinstance(step["skills"], bool):
                 raise PipelineError(f"{where}: skills is true or false")
             if "rubric" in step and step["rubric"] not in RUBRICS:

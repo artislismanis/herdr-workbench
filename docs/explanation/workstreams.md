@@ -45,7 +45,7 @@ The recommendation is the state folder. It is the only home that both kinds of t
 
 ## What the record holds
 
-- **The design**, copied at sign-off, when the engine has the report in hand.
+- **The design**, copied at sign-off, when the engine has the report in hand. A design signed off again replaces it, and the one it replaces goes to `older`, with no design that looked to hold a secret.
 - **The tickets**, each as `repo/key`, in order, with what each is blocked by or stacked on. Their state is read from the runs, not stored.
 - **The deviation log**, appended only. Each entry has the ticket, the PR, the kind (interface, order or scope), one or two sentences, and whether you have applied or skipped its edits.
 - **"Now"**, SpaceTerran's current-state section, is generated from the runs and the log when asked for, so it can't go stale and no model writes it.
@@ -74,7 +74,7 @@ The recommendation is the first three, plus the PR's list of changed files. The 
 
 **What it writes.** Log entries for what differs from the design, or "nothing differs".
 
-**Judging a sibling.** One call covers every open sibling of that landing, reading each one's `brief.md` where its run has one, as that holds what the tickets below it changed, and its ticket body on the tracker where not, as a split's body is only a pointer. What the tickets before it agreed is cut from that text, and so is the design unless the sibling builds on the part that landed, as one design sentence would otherwise pass the quote guard for every sibling. To propose an edit it must quote the sentence that is now wrong and name the log entry that makes it so. The engine drops a proposal whose quote isn't in the text, which is a cheap guard against false ones. A sibling the model doesn't quote gets nothing.
+**Judging a sibling.** One call covers every open sibling of that landing, reading each one's `brief.md` where its run has one, as that holds what the tickets below it changed, and its ticket body on the tracker where not, as a split's body is only a pointer. What the tickets before it agreed is cut from that text, and so are the design, each design in `older` and the attached `design.md` unless the sibling builds on the part that landed, as one design sentence would otherwise pass the quote guard for every sibling. On Jira the attached `requirements.md` that every part carries is cut the same way. The cut at the heading for blockers starts after the design, or after the original ticket line where an edited design doesn't match the record. To propose an edit it must quote the sentence that is now wrong and name the log entry that makes it so. The engine drops a proposal whose quote isn't in the text, which is a cheap guard against false ones. A sibling the model doesn't quote gets nothing.
 
 **Your go.** One card per affected sibling, with the quote, the change and apply or skip. Apply appends a "Since the design" note to the sibling's ticket and never rewrites the design. It needs a source method for both trackers: today only `JiraSource` has `hand_on`, which does nearly this.
 

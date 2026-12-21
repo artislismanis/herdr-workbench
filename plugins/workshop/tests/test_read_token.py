@@ -37,7 +37,7 @@ def started(tools, work, read_only, before=None):
 
     with mock.patch("workshop.tools.run", side_effect=run), mock.patch("workshop.tools.permission_mode", return_value="auto"):
         tools.start_agent("a", "p1", Path("/runs/x"), work=work, flag=flag, read_only=read_only, before=before)
-    return flag, json.loads(flag.read_text()).get("env"), json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
+    return flag, {k: v for k, v in json.loads(flag.read_text()).get("env", {}).items()} or None, json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
 
 
 class Config(unittest.TestCase):

@@ -48,6 +48,13 @@ class Lead(Case):
         self.assertEqual(run.status, "waiting")
         return run
 
+    def test_the_shared_decisions_are_read_beside_the_repos_own(self):
+        shared = self.root / "workflow.md"
+        shared.write_text("## Standing decisions\n\n- Shared: ask first.\n", encoding="utf-8")
+        lead.look(self.engine, self.asking(), {})
+        self.assertIn("- Shared: ask first.", self.calls[0])
+        self.assertIn(DECIDED, self.calls[0])
+
     def test_a_question_the_decisions_settle_is_answered(self):
         run = lead.look(self.engine, self.asking(), {})
         self.assertEqual(run.status, "running")

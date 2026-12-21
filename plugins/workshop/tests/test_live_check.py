@@ -156,6 +156,13 @@ class Release(unittest.TestCase):
         where = livecheck.folder(self.engine.store, "r", "7")
         self.assertEqual((env["WORKSHOP_CONFIG"], env["XDG_STATE_HOME"]), (str(where / "config.toml"), str(where / "state")))
 
+    def test_a_check_saved_before_the_grant_existed_still_may_start_runs(self):
+        self.land(LINE)
+        run = self.engine.store.load("r", "7")
+        old = {k: v for k, v in run.current.items() if k != "workshop_commands"}
+        self.engine._start_agent(run, "a", "p", old)
+        self.assertEqual(self.tools.launches["a"].grant, ("start",))
+
     def test_a_check_with_no_readable_check_file_stops_no_other_run(self):
         run = self.land(LINE)
         (livecheck.folder(self.engine.store, "r", "7") / "check.json").write_text("{", encoding="utf-8")
