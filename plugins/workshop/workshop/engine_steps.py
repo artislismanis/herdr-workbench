@@ -610,7 +610,7 @@ class Steps:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
-        prompt = "sweep-revise.md" if revising else run.next_prompt or (run.reviewed and self._round(run, step) and step.get("again")) or step["prompt"]
+        prompt = "sweep-revise.md" if revising else run.next_prompt or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
         if prompt == RED_CI:
             self._list_red(run)
         if step["id"] == "after-merge":
@@ -641,7 +641,7 @@ class Steps:
         if run.sent_back and not step.get("read_only") and _sorts_findings(sender):
             text += self._told_tests(run)
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
-        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
+        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": self._last_seen(run, step), "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
             fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
@@ -886,6 +886,7 @@ class Steps:
         run.seen = ""
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
+            run.seen_by[step["id"]] = run.reviewed
         self._note_plan(run, step)
         self._say_unverified(run, step)
         self._say_standards_changed(run, step)
@@ -1058,6 +1059,11 @@ class Steps:
         except STOPS as failed:  # it goes through, and costs at most a round
             self.store.event(run, "check_failed", reason=f"repeated finding: {failed}")
         return found
+
+    def _last_seen(self, run: Run, step: dict[str, Any]) -> str:
+        """The tree a step's last finished round looked at. Security has no other: the tree `ai-review` saw is one it never read."""
+        mine = run.seen_by.get(step["id"], "")
+        return mine if mine or step["id"] == "security" else run.reviewed
 
     def _round(self, run: Run, step: dict[str, Any]) -> int:
         """Which round of a step this is, from the prompts it was sent. A rework round carries on counting."""

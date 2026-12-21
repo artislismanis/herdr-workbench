@@ -459,6 +459,7 @@ class Interventions:
             run.passed.pop(s["id"], None)
         if any(s.get("again") for s in later):
             run.reviewed = run.checking = ""
+            run.seen_by.clear()
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
