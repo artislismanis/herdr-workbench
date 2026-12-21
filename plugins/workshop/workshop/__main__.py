@@ -18,10 +18,10 @@ from typing import Any
 from . import answers, autoapprove, causes, digest, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
-from .boardview import DONE_HOURS, Standing, Work, heading
+from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor
-from .engine_base import DATA_WAIT, DROPPED
+from .engine_base import BASES, DATA_WAIT, DROPPED
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
@@ -182,16 +182,18 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
     """The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
-    dropped = engine.store.read(DROPPED)
+    dropped, red = engine.store.read(DROPPED), red_merges(engine.store.read(BASES))
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
-        print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()]}, indent=2))
+        print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()]}, indent=2))
         return
     for run in runs:
         why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else run.reason
         print(f"{run.label:9} {run.repo}/{run.key} {why}\n          {engine.next_action(run)}")
     for url, notice in dropped.items():
         print(f"{'dropped':9} {url} {notice['why']}")
+    for url, entry in red.items():
+        print(f"{'red':9} {url} {red_advice(entry)}")
 
 
 def show_list(cfg: dict[str, Any], as_json: bool) -> None:

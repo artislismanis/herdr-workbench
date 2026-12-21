@@ -70,6 +70,16 @@ You reset a source's auto-approve record, so its eligibility counts from here. S
 |---|---|---|---|
 | `source` | always |  | `ticket`, or a sweep's name |
 
+## `base_red`
+
+CI failed on the commit of a merge workshop made, so no more PRs merge into that base. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the merged PR's URL |
+| `commit` | always |  | the merge commit |
+| `checks` | always |  | the names of the failed checks |
+
 ## `board_ask`
 
 What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words. Since 2026-12-21.
