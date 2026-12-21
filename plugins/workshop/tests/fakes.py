@@ -259,6 +259,10 @@ class FakeTools:
     def stop_command(self, pid):
         self.stopped.append(pid)
 
+    def live_workshop(self, env, *argv):
+        self.inner_calls = [*getattr(self, "inner_calls", []), (env, argv)]
+        return ""
+
     def edits(self, work, since, path):
         return path in self.edited_files
 

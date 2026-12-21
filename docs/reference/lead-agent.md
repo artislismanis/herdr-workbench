@@ -49,7 +49,7 @@ Gates and talks with you are never taken, bar a frozen talk under the quiet rule
 
 Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
-- It never answers a gate, or anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
+- It never answers a gate, but for one line of the `release` gate: a live check that passes closes its own line, and you still answer each other gate and line. It never answers anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
 - One look per question, one for proposals when there are new answers, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
