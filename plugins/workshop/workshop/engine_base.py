@@ -104,6 +104,9 @@ SKILL_LINE = re.compile(r"/[\w:.-]+( .*)?")  # a prompt that opens with this sta
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
 FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
+RETHINK = "rethink.md"  # the prompt that sends a builder back from a review stop to build another way
+RETHINK_OPEN = "rethink-open.md"  # the findings still open then, which the send-back would set aside
+CAPPED = re.compile(r"\S+ still says \S+ after \d+ rounds\.")  # how _follow words the stop at a round cap
 RED_CI = "fix-ci.md"  # the prompt for failing checks, whichever step it goes to
 PR_TEXT = "pr.md"  # the title on its first line, then the description
 PR_BODY = "pr-body.md"  # a new description a reply run drafts, sent on your go with its replies
@@ -177,6 +180,12 @@ def _sorts_findings(step: dict[str, Any]) -> bool:
     if step.get("prompt") == "ai-review.md":
         return "NEEDS_YOU" in step.get("verdict", [])
     return _is_security(step)
+
+
+def _at_cap(run: Any) -> bool:
+    """Whether a review that sorts its findings stopped for want of rounds."""
+    step = run.current or {}
+    return run.status == "parked" and _sorts_findings(step) and bool(CAPPED.match(run.reason)) and run.reason.startswith(step["id"])
 
 
 def _is_security(step: dict[str, Any]) -> bool:

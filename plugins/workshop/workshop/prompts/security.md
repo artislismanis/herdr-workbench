@@ -21,7 +21,7 @@ Workshop checks each new `blocking` finding against the code before it sends wor
 Write your report to `{out}`:
 
 - What you checked.
-- A `## Findings` section with what is wrong, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives each place as `path:line` and how it could be exploited. An id is `F` and a number, and each finding has its own, one no earlier report used for another. Put no other `###` heading in this section. The kinds are:
+- A `## Findings` section with what is wrong, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives each place as `path:line` and how it could be exploited. A finding names the class of bug and every place in the diff where it occurs, each as `path:line`, not only the first, so that one round of fixes clears it. An id is `F` and a number, and each finding has its own, one no earlier report used for another. Put no other `###` heading in this section. The kinds are:
   - `blocking`: a security problem this change adds or makes worse. It goes back to the builder.
   - `note`: a weakness worth knowing that sends nothing back.
   - `pre-existing`: the fault is already there at the base, whatever this change does. Check it against `{from}` with git. It sends nothing back.

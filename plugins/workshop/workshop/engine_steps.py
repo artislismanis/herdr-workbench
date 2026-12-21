@@ -10,7 +10,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, closing, commit_rules, listed_prs, refused_note
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -620,6 +620,8 @@ class Steps:
             method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
         except PipelineError as missing:
             raise Park(str(missing)) from missing
+        if prompt == RETHINK:  # on top of the step's own method, which still says what to build and report
+            method = f"{prompt_text(step['prompt'], Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
         if not shipped(prompt) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
         if "rubric" in step:
@@ -659,6 +661,8 @@ class Steps:
             text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
         for mark, value in fills.items():
             text = text.replace(mark, value)
+        if prompt == RETHINK:  # last, as what a reviewer wrote may hold a mark
+            text = text.replace("{open}", (self.store.files(run) / RETHINK_OPEN).read_text(encoding="utf-8"))
         # After the marks, as a path in an ADR could hold one.
         text += adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
         if self._is_fix(run, step, prompt, run.sent_back):
@@ -1024,21 +1028,31 @@ class Steps:
         return gone
 
     def _repeats(self, run: Run, step: dict[str, Any], text: str) -> list[dict[str, Any]]:
-        """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id."""
+        """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id, or, under a new id, by a file it shares with a settled one and a claim the judge calls the same."""
         known = ledger.load(self.store.files(run) / ledger.FILE)
-        again = [(f, entry) for f in findings(text) or [] if (entry := known.get(ledger.key(step["id"], f["id"]))) and entry["outcome"] in ledger.SETTLED and entry["settled"] < self._round(run, step)]
-        if not again:
+        round_ = self._round(run, step)
+        settled = [e for e in known.values() if e["step"] == step["id"] and e["outcome"] in ledger.SETTLED and e["settled"] < round_ and e["tree"]]
+        raised = findings(text) or []
+        if not settled or not raised:
             return []
         work, blocks_of = Path(run.worktree), finding_blocks(text)
         found = []
         try:
             now = run.checking or self.tools.snapshot(work)
-            for finding, entry in again:
-                names = sorted({*entry["files"], *ledger.named(blocks_of[finding["id"]])})
-                # From the tree that settled it, as from the one that raised it the fix would always count as a change.
-                if entry["tree"] and ledger.untouched(names, self.tools.touched(work, entry["tree"], now), work):
-                    reason = f"settled in round {entry['settled']} as {entry['outcome']}; the code under it hasn't changed"
+            for finding in raised:
+                block = blocks_of[finding["id"]]
+                entry = known.get(ledger.key(step["id"], finding["id"]))
+                for old in [entry] if entry in settled else [] if entry else settled:
+                    names = sorted({*old["files"], *ledger.named(block)} if entry else {*old["files"]} & {*ledger.named(block)})
+                    # From the tree that settled it, as from the one that raised it the fix would always count as a change.
+                    if not (names and ledger.untouched(names, self.tools.touched(work, old["tree"], now), work)):
+                        continue
+                    if not entry and self._judge(run, step, "same-finding.md", old=old["summary"], new=block)[0] != "SAME":  # a new id is dropped only on a clear SAME
+                        continue
+                    same = "" if entry else f"the same claim as {old['id']}, "
+                    reason = f"{same}settled in round {old['settled']} as {old['outcome']}; the code under it hasn't changed"
                     found.append({"id": finding["id"], "summary": finding["summary"], "reason": reason, "repeat": True})
+                    break
         except STOPS as failed:  # it goes through, and costs at most a round
             self.store.event(run, "check_failed", reason=f"repeated finding: {failed}")
         return found
@@ -1106,11 +1120,9 @@ class Steps:
         # Two lines for one finding aren't a clear answer.
         return {f["id"]: found[0][1] for f in new if len(found := answers.get(f["id"], [])) == 1 and found[0][0] == "DROP"}
 
-    def _say_tried(self, run: Run, step: dict[str, Any]) -> None:
-        """Adds what each round tried on every blocking finding still open to the report you're shown, as rounds failing the same way usually mean the approach is wrong."""
+    def _tried(self, run: Run, step: dict[str, Any]) -> tuple[list[str], bool]:
+        """A bullet for each blocking finding still open, with what each round tried on it. Whether any round did."""
         report = self._report(run, step)
-        if not _sorts_findings(step) or not report.exists():
-            return
         text = report.read_text(encoding="utf-8", errors="replace")
         still = [f for f in review_report(text)["findings"] or [] if f["kind"] == "blocking"]
         numbered = self._numbered(report)
@@ -1126,8 +1138,16 @@ class Steps:
                 tries.insert(0, tried)
             any_tried = any_tried or bool(tries)
             listed += [f"- {finding['id']}: {finding['summary']}", *(f"  - Tried: {tried}" for tried in tries or ["nothing yet"])]
+        return listed, any_tried
+
+    def _say_tried(self, run: Run, step: dict[str, Any]) -> None:
+        """Adds what each round tried on every blocking finding still open to the report you're shown, as rounds failing the same way usually mean the approach is wrong."""
+        report = self._report(run, step)
+        if not _sorts_findings(step) or not report.exists():
+            return
+        listed, any_tried = self._tried(run, step)
         if any_tried:
-            report.write_text(with_needs_you(text, listed), encoding="utf-8")
+            report.write_text(with_needs_you(report.read_text(encoding="utf-8", errors="replace"), listed), encoding="utf-8")
 
     def _lead_step(self, run: Run) -> dict[str, Any]:
         """The first step the run's own agent ran. A pipeline whose steps are all fresh has none, so it gets what planning gets, not your default."""
