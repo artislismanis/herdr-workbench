@@ -54,7 +54,7 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "analysis", "sent_back", "send_back_causes", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "analysis", "sent_back", "send_back_causes", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review", "board"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
 
 
@@ -102,6 +102,7 @@ class Data(unittest.TestCase):
         self.assertEqual((found["tickets_finished"], found["cost_per_ticket"], found["rounds_per_ticket"]), (0, None, None))
         self.assertEqual((found["sent_back"], found["by_step"], found["stops"]), ({}, {}, {}))
         self.assertEqual(found["interventions"], {"count": 0, "per_ticket": 0, "where": {}, "median_wait_minutes": None, "stops_measured": 0})
+        self.assertEqual((found["board"]["answers"], found["board"]["sessions"], found["board"]["median_seconds_to_answer"]), (0, 0, None))
 
     def test_the_figures_agree_with_the_text(self):
         found, text = stats_data(LOG), stats(LOG)

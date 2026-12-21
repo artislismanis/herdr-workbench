@@ -15,7 +15,8 @@ from typing import Any, NamedTuple, Protocol
 
 from . import hidden
 from .backlog import SNAPSHOT
-from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, waiting, watch_notes, wrapped
+from .boardlog import Record
+from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .lead import left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
@@ -24,6 +25,8 @@ from .pipeline import RISKS
 from .where import WHERE
 from .prs import FAILING
 from .review import decisions
+from . import settle
+from .settle import SETTLED, SNOOZED, Hold
 from .shell import ToolError
 from .store import FOCUS, HERDR, SIZING, Run
 from .system import Meter
@@ -67,10 +70,13 @@ PREPARE = ord("p")
 FIND = ord("/")
 LEAD = ord("L")
 UPDATE_KEY = ord("u")
+SNOOZE = ord("z")
+SHOW = ord("s")  # the list under Done lately, or under Snoozed on Now
 TALK = "talk"
 SIZE = "size"  # the command that reads a ticket's size before it's asked
 CHOOSE_REPO = "choose-repo"  # stays on the board: its answer leads to the next question
 CHOOSE_SIZE = "choose-size"  # so does this one, as the risk is asked next
+SNOOZE_NOW = "snooze"  # kept on the board: it only writes a file
 CHOOSE_STEP = "choose-step"  # and this one, asked after your change at a gate, which it then sends
 RENEWED = ("re-review", "new commits")
 ENTERS = (10, 13, curses.KEY_ENTER)
@@ -99,6 +105,7 @@ class Ask(NamedTuple):
     command: str  # and what it runs
     within: str = ""  # the repo already chosen, which the command needs in front of your words
     flags: tuple[str, ...] = ()  # chosen on an earlier card, and passed with this one's answer
+    counted: bool = False  # a card for a run's own question, which the log counts
 
 
 # What each size means, and the flag that prepares a ticket that way.
@@ -114,6 +121,9 @@ class Board:
         self.framed: dict[int, list[Line]] | None = None  # the lines for each width, kept only while a frame draws
         self.meter = Meter()
         self.caught = 0.0
+        self.hold = Hold()
+        self.shown = False  # the list under Done lately, or under Snoozed on Now
+        self.snoozing: tuple[str, str] | None = None  # the row a snooze card is for
         self.tab, self.offset = NOW, 0
         self.picked: tuple[str, str] | None = None
         self.open: tuple[str, str] | None = None
@@ -147,11 +157,13 @@ class Board:
         self.finding, self.filter = False, ""  # typing a filter, and what the list is narrowed to
         self.phone = False
         self.focused: float | None = None  # when the notification the board last opened on was sent
+        self.record = Record(self.store, clock)
+        self.record.begin()
         self.reload()
         self.looked = self.piles()  # what each tab held when you last looked, so what's arrived since gets a dot
 
     def stamp(self) -> tuple[int, ...]:
-        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS, self.store.root / APPROVALS, self.store.root / MERGING)
+        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS, self.store.root / APPROVALS, self.store.root / MERGING, self.store.root / SETTLED, self.store.root / SNOOZED)
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in paths)
 
     def reload(self) -> None:
@@ -162,9 +174,14 @@ class Board:
             self.snapshot, self.skipped = self.store.read(SNAPSHOT), self.store.read(SKIPPED)
             self.approvals = self.store.read(APPROVALS)
             self.merging = self.store.read(MERGING)
+            self.hold = settle.load(self.store)
             if waiting and self.picked not in self.your_pile():  # dealt with, so the next one is ready
                 self.picked, self.viewing, self.side, self.earlier = None, "", 0, False
             self.focus()
+            pile = self.your_pile()
+            for run in self.runs:
+                if (run.repo, run.key) in pile and self.run_actions(run).get(ANSWER):
+                    self.record.shown(run, self.events_of(run))
 
     def focus(self) -> None:
         """Opens on what the last notification was about, once, while it still waits on you. A card half answered stays put."""
@@ -180,8 +197,21 @@ class Board:
     def your_pile(self) -> set[tuple[str, str]]:
         return {found.ref for found in self.waiting()}
 
+    def standing(self) -> Standing:
+        """What waits on you, settled and put aside, as of now. A settle it finds is kept, so it stays settled when the PR leaves the snapshot."""
+        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS)
+        if found.fresh or found.lapsed or found.woke:
+            unchanged = self.stamp() == self.seen
+            found.keep(self.store)
+            self.hold = settle.load(self.store)
+            self.seen = self.stamp() if unchanged else self.seen
+        return found
+
     def waiting(self) -> list[Any]:
-        return waiting(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events)
+        return self.standing().waiting()
+
+    def sidebar(self, run: Run) -> str:
+        return self.standing().sidebar(run)
 
     def piles(self) -> list[set[tuple[str, str]]]:
         """What waits on you, tab by tab, for the dot that says something new arrived."""
@@ -276,10 +306,6 @@ class Board:
         """A run's PR checks, drafts included, from the last poll."""
         return next((p["checks"] for p in self.snapshot.get("prs", {}).get("items", []) if p["url"] == url), "") if url else ""
 
-    def building(self) -> list[Run]:
-        """Delivery holds a ticket until its PR is opened to your team. From then the PR is on Review, so it isn't shown twice."""
-        return [r for r in self.runs if not r.on_a_pr and not r.operating and not r.opened and not r.preparing]  # preparing is the Backlog's
-
     def schedule(self) -> list[dict[str, Any]]:
         seen = self.store.read(SWEEPS)
         return [{"repo": name, "sweep": sweep, "cadence": cadence, "every": SWEEP_EVERY.get(cadence, 0), "last": seen.get(f"{name}/{sweep}", {}).get("last", 0), "going": any(r.repo == name and r.sweeping == sweep and not r.landed for r in self.runs)} for name, repo in self.cfg["repos"].items() for sweep, cadence in repo.get("sweeps", {}).items()]
@@ -348,18 +374,40 @@ class Board:
         if self.tab == USAGE:
             return usage_view(samples(self.store.root), self.events, self.meter.read(), self.clock(), width, self.engine.throttle.pace())
         if self.tab == BACKLOG:
-            return backlog(self.snapshot, self.skipped, self.store.exists, width, self.engine.queue_place, self.filter, {f"{r.repo}/{r.key.removeprefix('prep-')}": r for r in self.runs if r.preparing and not r.landed})
-        now, work = self.clock(), self.work()
+            return backlog(self.snapshot, self.skipped, self.store.exists, width, self.engine.queue_place, self.filter, {f"{r.repo}/{r.key.removeprefix('prep-')}": r for r in self.runs if r.preparing and not r.landed}, self.standing().asking)
+        now, work, standing = self.clock(), self.work(), self.standing()
+        expanded = self.shown or bool(self.filter)
         if self.tab == NOW:
-            lines = now_view(self.runs, self.pr_items(), self.linked, self.title, self.queued(), self.events, now, width, self.ci, work)
+            lines = now_view(self.runs, self.pr_items(), self.linked, self.title, self.queued(), self.events, now, width, self.ci, work, standing, expanded)
             return [*self.repo_chips(), *(only(lines, self.filter) if self.filter else lines)]
         elif self.tab == DELIVERY:
-            lines = deliveries(self.building(), self.events, self.title, width, now, self.ci, work, self.cfg.get("done_hours", DONE_HOURS))
+            lines = deliveries(self.runs, self.events, self.title, width, now, self.ci, work, self.cfg.get("done_hours", DONE_HOURS), standing, expanded)
         elif self.tab == OPERATE:
-            lines = operations([r for r in self.runs if r.operating], self.events, self.title, self.schedule(), now, width, self.ci, work, OPERATE_HOURS)
+            lines = operations(self.runs, self.events, self.title, self.schedule(), now, width, self.ci, work, OPERATE_HOURS, standing, expanded)
         else:
-            lines = pulls({"prs": {**self.snapshot["prs"], "items": self.pr_items()}} if "prs" in self.snapshot else {}, width, self.linked, now, work, self.cfg.get("done_hours", DONE_HOURS))
+            lines = pulls({"prs": {**self.snapshot["prs"], "items": self.pr_items()}} if "prs" in self.snapshot else {}, width, self.linked, now, work, self.cfg.get("done_hours", DONE_HOURS), standing, expanded, self.title, self.ci)
         return only(lines, self.filter) if self.filter else lines
+
+    def begin_snooze(self, row: Any) -> None:
+        self.snoozing = row.ref
+        options = (("For an hour", SNOOZE_NOW, "hour"), ("Until your next working day", SNOOZE_NOW, "day"), ("Until it changes", SNOOZE_NOW, "change"))
+        self.begin_note(Ask("/".join(row.ref), f"Put {row.word} aside until when?", (), options, "", SNOOZE_NOW))
+
+    def snooze(self, ref: tuple[str, str] | None, how: str) -> None:
+        """Puts an ask aside, or wakes it. It's kept in a file of its own, so another pane's board sees it too."""
+        row = self.standing().row_of(ref)
+        if row is None:
+            return
+        now = self.clock()
+        if how == "wake":
+            settle.wake(self.store, {row.key})
+        else:
+            until = {"hour": now + settle.HOUR, "day": settle.next_start(now, self.work()), "change": 0.0}[how]
+            settle.put_aside(self.store, row.key, until, row.change if how == "change" else "")
+            if run := self.owner(row.ref):
+                self.record.snoozed(run)
+        self.seen = None
+        self.reload()
 
     def choices(self, lines: list[Line]) -> list[tuple[str, str]]:
         """Down a column, then on to the next, so Backlog cards go in the order they're read."""
@@ -400,6 +448,8 @@ class Board:
         """Handles one key. False means leave."""
         if key == curses.ERR:
             return True  # the timeout that redraws, so a message stays until a real key
+        if key != curses.KEY_RESIZE:
+            self.record.acted()
         if self.asking:
             self.type_key(key)
             return True
@@ -439,6 +489,15 @@ class Board:
         if key == PREPARE and self.tab == BACKLOG:
             self.ask_to_prepare(self.open or self.selected(lines))
             return True
+        if key == SNOOZE and (row := self.standing().row_of(self.open or self.selected(lines))) and row.group in ("Needs you", "Snoozed"):
+            if row.group == "Snoozed":
+                self.snooze(row.ref, "wake")
+            else:
+                self.begin_snooze(row)
+            return True
+        if key == SHOW and self.tab not in (BACKLOG, USAGE) and not self.open:
+            self.shown = not self.shown
+            return True
         if key == FIND and self.tab != USAGE and not self.open:
             self.finding, self.picked = True, None
             return True
@@ -474,6 +533,7 @@ class Board:
             self.scroll(PAGE if key == curses.KEY_NPAGE else -PAGE, width)
         elif key in (TAB_KEY, curses.KEY_BTAB) and not self.open:
             self.tab, self.viewing, self.offset, self.side, self.filter = (self.tab + (1 if key == TAB_KEY else -1)) % len(TABS), "", 0, 0, ""
+            self.record.tab(TABS[self.tab])
         elif key == ord("r"):
             self.refresh()
         elif key == LEAD:
@@ -484,7 +544,13 @@ class Board:
             self.jump(self.open or self.selected(lines))
         elif key == ord("o") and (url := self.link(lines)):
             self.open_link(url)
+            ref = self.open or self.selected(lines)
+            self.record.opened(self.owner(ref), "tickets" if self.ticket(ref) else "diffs")
         return True
+
+    def owner(self, ref: tuple[str, str] | None) -> Run | None:
+        """The run a row, PR or ticket belongs to."""
+        return self.run_of(tuple(ref[1].split("/", 1)) if ref and ref[0] == "#ticket" else ref)  # type: ignore[arg-type]
 
     def link(self, lines: list[Line]) -> str:
         ref = self.open or self.selected(lines)
@@ -515,8 +581,11 @@ class Board:
             self.begin_note(Ask(repo, f"Run the {sweep} sweep on {repo} now?", (), (("Run it now", "sweep", sweep),), "", "sweep"))
         elif ref and ref[0] == "#file":
             self.viewing, self.offset, self.side = ref[1], 0, 0
+            self.record.opened(self.owner(self.open or self.picked), "reports")
         elif ref and not self.open:
             self.picked, self.open, self.offset = ref, ref, 0
+            if (run := self.run_of(ref)) and self.run_actions(run).get(ANSWER):
+                self.record.peeked(run)
 
     def back(self) -> None:
         if self.viewing:
@@ -612,7 +681,7 @@ class Board:
     def answers(self, run: Run) -> list[Ask]:
         """Each card can also open a talk about it, for when one answer isn't enough."""
         talk = (("Talk it through with Claude first", TALK, ""),)
-        return [found._replace(options=(*found.options, *talk)) for found in self.cards(run)]
+        return [found._replace(options=(*found.options, *talk), counted=True) for found in self.cards(run)]
 
     def cards(self, run: Run) -> list[Ask]:
         """One card per decision, each with how it fits in. No brief from the agent means the reason, and the report stays above, because a wall of it here helps nobody."""
@@ -738,6 +807,7 @@ class Board:
         self.begin_note(Ask("", f"What should be prepared in {repo}?" if repo else "What should be prepared?", (), (), "A ticket number, or an idea to make into a ticket", SIZE, repo))
 
     def begin_note(self, asking: Ask) -> None:
+        self.record.card = self.clock()
         self.asking, self.typed = asking, self.drafts.get(asking.key + asking.command, "")
         self.cursor = len(self.typed)
         self.choice = len(asking.options) if self.typed or all(command == TALK for _, command, _ in asking.options) else 0  # a talk is offered, never the default
@@ -759,6 +829,8 @@ class Board:
         if asking is None:
             return
         if key == ESCAPE:
+            if run := self.counted(asking):
+                self.record.peeked(run)
             if asking.command == CHOOSE_STEP:  # your words go back into the card they were typed in
                 self.drafts[asking.key + "reject"] = asking.flags[0]
             else:
@@ -769,12 +841,18 @@ class Board:
         elif key in ENTERS:
             typing = self.choice == len(asking.options)
             command, words = (asking.command, self.typed.strip()) if typing else asking.options[self.choice][1:]
+            if command == SNOOZE_NOW:
+                self.asking = None
+                self.snooze(self.snoozing, words)
+                return
             if command == TALK:  # the run stays stopped, and its card is here when you come back
+                self.log_answer(asking, typing, command)
                 self.asking, self.series = None, False
                 self.send(TALK, asking.key)
                 return
             if words or not typing:
                 self.drafts.pop(asking.key + asking.command, None)
+                self.log_answer(asking, typing, command)
                 if command == CHOOSE_REPO:
                     self.ask_what_to_prepare(words)
                     return
@@ -827,6 +905,14 @@ class Board:
             self.cursor = len(self.typed)
         elif 32 <= key < curses.KEY_MIN and key != 127:
             self.insert(chr(key))
+
+    def counted(self, asking: Ask) -> Run | None:
+        return next((r for r in self.runs if named(r) == asking.key), None) if asking.counted else None
+
+    def log_answer(self, asking: Ask, typing: bool, command: str) -> None:
+        if run := self.counted(asking):
+            chose = "talk" if command == TALK else "own" if typing else "first" if self.choice == 0 else "other"
+            self.record.answered(run, self.events_of(run), chose, sum(found != TALK for _, found, _ in asking.options))
 
     def paste(self, screen: Keys) -> int:
         """Reads what follows an escape. A paste goes in whole, and anything else is an escape, plus keys to handle next."""
@@ -908,6 +994,7 @@ class Board:
             if run is None or not run.pane:
                 raise KeyError("no workspace")
             self.engine.tools.focus(run.pane)
+            self.record.opened(run, "diffs")
             if self.engine.review_ready(run):
                 self.send("review", named(run))  # hunk may have been closed since
         except STOPS:
@@ -936,7 +1023,7 @@ class Board:
         times = [found.get("polled_at", 0) for found in sources.values() if found.get("polled_at")]
         age = f"updated {ago(self.clock() - min(times))} ago" if times else "not updated yet"
         failed = [name for name, found in sources.items() if found.get("error")]
-        held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), self.cfg.get("max_waiting", 0))
+        held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "")
         return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow"), Span(f"   workshop is {behind} behind: workshop update, or u" if (behind := len(self.engine.store.read(UPDATE).get("missing", []))) else "", "yellow"), Span("   workshop updated: quit and reopen the board to run it" if self.reopen else "", "yellow")])
 
     def repo_chips(self) -> list[Line]:
@@ -964,6 +1051,9 @@ class Board:
         offers += [("m claim", CLAIM)] * bool(self.claimable(lines))
         offers += [("M merge", MERGE)] * bool(self.mergeable(lines))
         offers += [("p prepare", PREPARE)] * (self.tab == BACKLOG)
+        sleeping = (row := self.standing().row_of(self.open or self.selected(lines))) and row.group in ("Needs you", "Snoozed")
+        offers += [("z wake" if row and row.group == "Snoozed" else "z snooze", SNOOZE)] * bool(sleeping)
+        offers += [("s hide list" if self.shown else "s list", SHOW)] * (self.tab not in (BACKLOG, USAGE) and not self.open)
         offers += [("u update", UPDATE_KEY)] * self.behind()
         offers += [(f"esc clear /{self.filter}", ESCAPE)] if self.filter and not self.open else [("/ filter", FIND)] * (self.tab != USAGE and not self.open)
         common = [("g review" if run and self.engine.review_ready(run) else "g workspace", ord("g"))] * bool(run and run.pane) + [("o link", ord("o"))] * bool(self.link(lines)) + [("w wide" if self.phone else "w phone", PHONE), ("L lead", LEAD), ("r refresh", ord("r"))] + ([] if self.open else [("q quit", ord("q"))])
@@ -1020,6 +1110,7 @@ class Board:
         kind, _, value = action.partition(":")
         if kind == "tab":
             self.tab, self.open, self.viewing, self.offset, self.side = int(value), None, "", 0, 0
+            self.record.tab(TABS[self.tab])
             return True
         if kind == "filter":
             self.filter, self.picked = "" if self.filter == value else value, None
@@ -1037,6 +1128,7 @@ class Board:
             else:
                 self.wheel(by, width)
         elif state & curses.BUTTON1_PRESSED:
+            self.record.acted()
             if self.tab_at(x, y):  # a tab switches on the press, so a hand that moves before the release still lands
                 return self.click(x, y, width)
             self.grab, self.reach = (x, y), None

@@ -18,7 +18,7 @@ Every line has:
 | `at` | when it was logged, in UTC, as `2026-11-29T12:00:00Z` |
 | `type` | which event it is |
 | `repo` | the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo |
-| `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, or `checkout` for a repo's main checkout |
+| `key` | the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board |
 
 ## `adrs_written`
 
@@ -60,6 +60,31 @@ You reset a source's auto-approve record, so its eligibility counts from here. S
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `source` | always |  | `ticket`, or a sweep's name |
+
+## `board_ask`
+
+What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered |
+| `waited` | sometimes |  | on `answered`, the seconds from the run's stop to the answer, null where no stop was logged |
+| `took` | sometimes |  | on `answered`, the seconds from the card opening to the answer |
+| `chose` | sometimes |  | on `answered`, `first` for the first option, `other` for another, `own` for your own words or `talk` for a talk |
+| `options` | sometimes |  | on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share |
+| `reports` | sometimes |  | on `answered`, the reports you opened from the run since its stop, counted on the first card of a series |
+| `diffs` | sometimes |  | on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop |
+| `tickets` | sometimes |  | on `answered`, the times you pressed `o` on its ticket link since its stop |
+
+## `board_session`
+
+What one run of the board did, logged under `workshop` and `board`. A board left open for days is one session. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `what` | always |  | `opened` when it started, `acted` at your first key or click, or `tab` when you first went to a tab |
+| `seconds` | sometimes |  | on `acted`, the seconds from opening to that first key or click |
+| `tab` | sometimes |  | on `tab`, its name |
 
 ## `budget`
 

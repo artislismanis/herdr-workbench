@@ -630,7 +630,7 @@ class Interventions:
             "agent": run.agent,
             "step_pane": run.step_pane,
             "step_agent": run.step_agent,
-            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow", "finding", "scored")][-8:]],
+            "events": [{"at": e["at"], "type": e["type"], "step": e.get("step", "")} for e in [e for e in events if e["type"] not in ("spent", "intervened", "shadow", "finding", "scored", "board_ask")][-8:]],
             "cost": figures(events),
         }
 
