@@ -131,6 +131,19 @@ class Proved(Hidden):
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
         self.assertEqual(self.copy().read_text(encoding="utf-8"), fixed)
 
+    def test_a_copy_the_agent_edited_since_proof_laid_it_is_left_and_proof_parks(self):
+        run = self.to_proof()
+        edited = "def test_it():\n    pass  # the agent's fix\n"
+        self.copy().write_text(edited, encoding="utf-8")
+        run.phase = ""
+        self.engine.save(run)
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.current["id"], run.hidden_laid), ("parked", "proof", []))
+        self.assertIn("edited since proof laid its copies: tests/test_lock.py.", run.reason)
+        self.assertNotIn(CODE.strip(), run.reason)
+        self.assertEqual(self.copy().read_text(encoding="utf-8"), edited)
+        self.assertFalse(self.copy("test_stays.py").exists())
+
     def test_a_committed_file_that_matches_the_hidden_copy_is_run_and_stays_as_committed(self):
         run = self.to_implement()
         same = f"def test_it():\n{CODE}\n"

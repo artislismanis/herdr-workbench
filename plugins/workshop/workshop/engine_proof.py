@@ -70,20 +70,24 @@ class Proof:
         run.proof_laid = False
         self.save(run)
 
-    def _take_out_hidden(self, run: Run) -> None:
-        """Takes the hidden tests out of the worktree, and puts back a committed file at one of their paths."""
+    def _take_out_hidden(self, run: Run) -> list[str]:
+        """Takes the hidden tests out of the worktree, and puts back a committed file at one of their paths. Returns the paths it left because an agent edited them."""
         if not run.hidden_laid or not run.worktree or not Path(run.worktree).is_dir():
-            return
-        self.tools.unlay(Path(run.worktree), run.hidden_laid)
+            return []
+        left = self.tools.unlay(Path(run.worktree), self.store.files(run) / hidden.FOLDER / hidden.TREE, run.hidden_laid)
         run.hidden_laid = []
         self.save(run)
+        if left:
+            self.store.event(run, "check_failed", reason=f"hidden tests: left edited files in place: {', '.join(left)}")
+        return left
 
     def _how_to_restore(self, run: Run) -> str:
         return f"In {run.worktree}, `git checkout {run.proof_tree} -- .` puts the change's files back, and staging them too. `git diff --name-only --diff-filter=A {run.proof_tree} {run.proof_base}` lists the base's files to delete."
 
     def _start_proof(self, run: Run, step: dict[str, Any]) -> None:
         self._restore_proof(run)  # a tick that died partway may have left the base's files
-        self._take_out_hidden(run)  # and its copies
+        if left := self._take_out_hidden(run):  # and its copies
+            raise Park(f"The hidden tests go where files were edited since proof laid its copies: {', '.join(left)}. Nothing was overwritten or removed. Commit or move them in {run.worktree}, then retry, or pass proof by hand, which runs no hidden test.")
         self._keep_earlier(self._report(run, step))
         (self.store.files(run) / EVIDENCE).unlink(missing_ok=True)
         text = self._built(run)

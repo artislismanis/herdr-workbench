@@ -1448,14 +1448,26 @@ class Tools:
                 same.append(name)
         return same, differs
 
-    def unlay(self, work: Path, names: list[str]) -> None:
-        """Takes out the copies laid at these paths: a file HEAD holds goes back as committed, any other goes."""
-        held = set(_names(work, "ls-tree", "-r", "--name-only", "HEAD"))
+    def unlay(self, work: Path, folder: Path, names: list[str]) -> list[str]:
+        """Takes out the copies laid at these paths: a file HEAD holds goes back as committed, any other goes. Returns the paths it left, as the disk holds neither HEAD's file nor the copy and an agent's edit would be lost."""
+        held = {}
+        for entry in _names(work, "ls-tree", "-r", "HEAD"):
+            facts, _, path = entry.partition("\t")
+            held[path] = facts.split()[2]
+
+        def blob(path: Path) -> str:
+            return run("git", "hash-object", "--no-filters", str(path), cwd=work).strip()
+
+        left = []
         for name in names:
-            if name in held:
+            path = work / name
+            if path.is_file() and not path.is_symlink() and blob(path) not in {held.get(name), blob(folder / name)}:
+                left.append(name)
+            elif name in held:
                 run("git", "checkout", "HEAD", "--", f":(literal){name}", cwd=work)
             else:
-                (work / name).unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
+        return left
 
     def lay_tree(self, work: Path, before: str, after: str) -> None:
         """Writes into the worktree the files that differ between two trees, as after has them. The real index and the branch aren't touched, nor is a file the trees agree on."""

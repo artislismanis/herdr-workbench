@@ -360,12 +360,17 @@ class FakeTools:
         same = [name for name, text in held.items() if (folder / name).read_text(encoding="utf-8") == text and (work / name).is_file() and (work / name).read_text(encoding="utf-8") == text]
         return same, [name for name, text in held.items() if (folder / name).read_text(encoding="utf-8") != text]
 
-    def unlay(self, work, names):
+    def unlay(self, work, folder, names):
+        left = []
         for name in names:
-            if name in self.held:
+            path = work / name
+            if path.is_file() and path.read_text(encoding="utf-8") not in {dict(self.held).get(name), (folder / name).read_text(encoding="utf-8")}:
+                left.append(name)
+            elif name in self.held:
                 (work / name).write_text(self.held[name], encoding="utf-8")
             else:
                 (work / name).unlink(missing_ok=True)
+        return left
 
     def lay_tree(self, work, before, after):
         if self.lay_fails:

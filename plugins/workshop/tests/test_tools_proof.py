@@ -274,10 +274,20 @@ class HiddenCopies(unittest.TestCase):
     def test_taking_out_the_copies_leaves_git_status_clean(self):
         for name in ("tests/test_same.py", "tests/test_new.py"):
             shutil.copyfile(self.folder / name, self.work / name)
-        (self.work / "tests/test_same.py").write_text("laid over\n")
-        self.tools.unlay(self.work, ["tests/test_same.py", "tests/test_new.py"])
+        self.assertEqual(self.tools.unlay(self.work, self.folder, ["tests/test_same.py", "tests/test_new.py"]), [])
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual((self.work / "tests/test_same.py").read_text(), "hidden\n")
+
+    def test_an_uncommitted_edit_at_a_laid_path_is_left_and_named(self):
+        for name in ("tests/test_same.py", "tests/test_new.py", "tests/test_fixed.py"):
+            shutil.copyfile(self.folder / name, self.work / name)
+        (self.work / "tests/test_same.py").write_text("the agent's edit\n")
+        (self.work / "tests/test_new.py").write_text("the agent's new file\n")
+        left = self.tools.unlay(self.work, self.folder, ["tests/test_same.py", "tests/test_new.py", "tests/test_fixed.py"])
+        self.assertEqual(left, ["tests/test_same.py", "tests/test_new.py"])
+        self.assertEqual((self.work / "tests/test_same.py").read_text(), "the agent's edit\n")
+        self.assertEqual((self.work / "tests/test_new.py").read_text(), "the agent's new file\n")
+        self.assertEqual((self.work / "tests/test_fixed.py").read_text(), "the agent's fix\n")
 
 
 if __name__ == "__main__":
