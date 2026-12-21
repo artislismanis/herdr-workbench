@@ -165,6 +165,8 @@ class Rendered(unittest.TestCase):
         ours = render.render("fix-ci", Path("/case/run"), "base123", "main", "fix-ci", True, values=values)
         self.assertIn(link, ours)
         self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
+        ours = render.render("fix-ci", Path("/case/run"), "base123", "main", "fix-ci", True, values=values, told=" From {base}, {sender}, {report}.")
+        self.assertIn(" From main, ci, /case/run/ci.md.", ours)
 
     def test_the_parked_fix_walk_case_gets_the_link_of_its_pull_request(self):
         work = Path(tempfile.mkdtemp())
@@ -172,7 +174,10 @@ class Rendered(unittest.TestCase):
         self.assertIn("https://github.com/acme/widgets/pull/12", (work / "run" / "prompt-fix-ci-1.md").read_text(encoding="utf-8"))
 
     def test_both_renders_take_their_text_from_the_shared_assembly(self):
-        with mock.patch.object(render, "step_prompt", return_value="Another prompt."):
+        with mock.patch.object(render, "step_prompt", return_value="Another prompt."), mock.patch("workshop.engine_steps.step_prompt", return_value="Another prompt."):
+            root, engine = self.engine()
+            run = self.start(engine, root, load("ticket"), "ai-review")
+            self.assertEqual((engine.store.files(run) / "prompt-ai-review-1.md").read_text(encoding="utf-8"), "Another prompt.\n")
             self.assertEqual(render.render("ai-review", Path("/case/run"), "base123"), "Another prompt.\n")
             self.assertEqual(render.render_again("ai-review", Path("/case/run"), "base123", "since123", "now123"), "Another prompt.\n")
 

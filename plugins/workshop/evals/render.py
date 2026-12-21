@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine_base import NOTHING_QUEUED, commit_rules, estimating, step_prompt  # noqa: E402
-from workshop.pipeline import expand, high_risk, load, prompt_text, standards, write_standards  # noqa: E402
+from workshop.pipeline import expand, load, prompt_text, standards, write_standards  # noqa: E402
 from workshop.store import Run  # noqa: E402
 
 PIPELINES = {"requirements": "prepare", "grill-plan": "prepare-medium"}  # the steps the ticket pipeline has none of
@@ -70,7 +70,5 @@ if __name__ == "__main__":
     text = render_again(name, run, base, since, now, *rest) if since else render(name, run, base, *rest, fixing=bool(link), values={"{pr}": link} if link else None)
     if str(run / "standards.md") in text:  # workshop's default, as the eval's repo has none of its own
         write_standards(run / "standards.md", *standards("", None, "", lambda *_: None))
-    if str(run / "rubric.md") in text:
-        write_standards(run / "rubric.md", *high_risk(None, "", lambda *_: None), what="High-risk rubric")
     number = rounds(run, name) + 1 if since else 1
     (run / f"prompt-{name}-{number}.md").write_text(text, encoding="utf-8")

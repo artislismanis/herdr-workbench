@@ -10,7 +10,7 @@ build=$here/../../implement/fixture
 
 mkdir -p run
 # No repo, so the base commit a prompt names is made up.
-# Options for render.py come after the first three, as words.
+# Options for render.py come after the first three.
 render() { python3 -B "$here/../../render.py" "${@:4}" "$1" "$PWD/run" 1111111111111111111111111111111111111111 "workshop/$2" "$3"; }
 copy() { for file in "$@"; do cp "$file" run/; done; }
 state() { python3 -B "$here/where.py" "$1" "$PWD/run"; }
