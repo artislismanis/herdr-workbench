@@ -408,7 +408,8 @@ class Board:
         """Handles one key. False means leave."""
         if key == curses.ERR:
             return True  # the timeout that redraws, so a message stays until a real key
-        self.record.acted()
+        if key != curses.KEY_RESIZE:
+            self.record.acted()
         if self.asking:
             self.type_key(key)
             return True
