@@ -13,7 +13,10 @@ from pathlib import Path
 from unittest import mock
 
 from isolation import DAY, ROOT, sweep
-from workshop import launch, pipeline, schedule, throttle
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop import launch, pipeline, schedule, throttle  # noqa: E402
 
 NAMES = ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS")
 
