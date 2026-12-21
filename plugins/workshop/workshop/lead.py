@@ -158,9 +158,10 @@ def seen_of(files: Path) -> dict[str, Any]:
 
 
 def write(files: Path, seen: dict[str, Any]) -> None:
-    """The steps it has retried outlast each look, so it retries each one once a run."""
-    retried = seen_of(files).get("retried", []) + seen.pop("also_retried", [])
-    write_json(files / LEAD, seen | {"retried": retried})
+    """The steps it has retried and the resets a resume ran for outlast each look, so each runs once."""
+    earlier = seen_of(files)
+    retried = earlier.get("retried", []) + seen.pop("also_retried", [])
+    write_json(files / LEAD, {key: earlier[key] for key in ("resumed",) if key in earlier} | seen | {"retried": retried})
 
 
 def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:

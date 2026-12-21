@@ -828,6 +828,15 @@ class CutOff(Case):
         self.now += 86400
         self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", [("resume", "tasks")]))
 
+    def test_a_look_by_the_lead_agent_keeps_the_resets_a_resume_ran_for(self):
+        self.tools.resets = 9000.0
+        run = self.park_gone(self.start())
+        self.usage()
+        self.now = 9000.0 + RETRY_AFTER
+        run = self.park_gone(lead.resume(self.engine, run))  # the limit refuses again, with that same reset
+        lead.settle_stopped(self.engine, run, {"seen": {"question": run.reason, "answer": "", "rule": "", "suggest": ""}, "retry": False, "note": "", "step": "tasks"})
+        self.assertEqual((lead.resume(self.engine, run).status, self.resumed()), ("parked", [("resume", "tasks")]))
+
     def test_with_resume_in_act_a_park_for_your_call_stays_yours(self):
         run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: BLOCKED\n")
         self.assertTrue(run.reason.startswith("The ticket needs clarifying"), run.reason)
