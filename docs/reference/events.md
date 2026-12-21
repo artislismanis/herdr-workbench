@@ -358,6 +358,16 @@ A sweep's proposal named a ticket that has a run or isn't open to it, or was a s
 | `ticket` | always |  | the ticket's key, empty for a standing decision |
 | `why` | always | 2026-11-29 | its reason |
 
+## `live_check`
+
+A merged run in prod had a live check among its release steps, so it started one on a scratch repo. Since 2026-12-20.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `scratch` | always |  | the scratch repo it runs on |
+| `recipe` | always |  | the path of its recipe in the merged repo |
+| `budget` | always |  | the most it may spend, in dollars |
+
 ## `merge_held`
 
 A go on a merge ended without a merge: it was given up, so you were told, or its run went back to work, or you cancelled it. Since 2026-12-14.

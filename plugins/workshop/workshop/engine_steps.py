@@ -625,7 +625,7 @@ class Steps:
         if run.sent_back and not step.get("read_only") and _sorts_findings(sender):
             text += self._told_tests(run)
         since = "" if "{from}" not in text else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
-        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane}
+        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": run.reviewed, "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
             fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
@@ -825,6 +825,9 @@ class Steps:
 
     def _step_done(self, run: Run, step: dict[str, Any], report: Path, verdict: str) -> None:
         run.cut_step, run.deadline_from = "", 0.0
+        if step["id"] == "live-check":
+            self._live_done(run, step)  # the runs inside decide the verdict, not the agent
+            return
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too

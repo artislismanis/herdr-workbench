@@ -123,6 +123,11 @@ EVENTS = {
     "lead_left": Event("2026-11-22", "The lead agent looked at a stopped run and left it for you.", {"suggest": Field("what it suggests, which may be empty")}),
     "lead_retried": Event("2026-11-24", "The lead agent retried a stopped step.", {"step": STEP, "why": Field("its reason")}),
     "left_alone": Event("2026-11-01", "A sweep's proposal named a ticket that has a run or isn't open to it, or was a standing decision it couldn't write, so nothing was done.", {"ticket": Field("the ticket's key, empty for a standing decision"), "why": Field("its reason", "2026-11-29")}),
+    "live_check": Event(
+        "2026-12-20",
+        "A merged run in prod had a live check among its release steps, so it started one on a scratch repo.",
+        {"scratch": Field("the scratch repo it runs on"), "recipe": Field("the path of its recipe in the merged repo"), "budget": Field("the most it may spend, in dollars")},
+    ),
     "merge_order": Event("2026-12-03", "You set or cleared the order a run's PR waits for before workshop merges it.", {"order": Field("what must be true first, or empty once cleared")}),
     "merge_updated": Event("2026-12-14", "A PR was behind its base, so its branch was brought up to date and its merge waits for the checks.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "base": Field("the base's commit merged in")}),
     "merge_held": Event("2026-12-14", "A go on a merge ended without a merge: it was given up, so you were told, or its run went back to work, or you cancelled it.", {"pr": Field("the PR's URL"), "why": Field("why it wasn't merged")}),

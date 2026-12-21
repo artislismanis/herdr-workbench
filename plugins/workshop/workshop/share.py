@@ -11,7 +11,7 @@ from statistics import median
 from typing import Any
 
 from . import cost
-from .engine_base import AFTER_MERGE_STEP, RESTACK_STEP
+from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
 from .learn import STOPPED
 from .pipeline import RISKS, SHIPPED, SIZES, blocks
@@ -42,7 +42,7 @@ FIELDS = {
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number
 NOT_A_TICKET = re.compile(r"(?:ci|conflict|reply|pr)-\d+|sweep-.+-\d{8}")  # runs on a PR, a review and a sweep also log `finished`, under the keys launch.py gives them
 WHAT = {"answer", "retry", "pass", "drop", "resume", "approve", "reject", "talk", "override", "restart", "self-review"}
-STEPS = {*blocks(), "lead", "workstream-lead", "score", "self-review", "handover", "size", "risk", "publish", AFTER_MERGE_STEP["id"], RESTACK_STEP["id"]}  # the last four and publish are defined in code, not in a pipeline
+STEPS = {*blocks(), "lead", "workstream-lead", "score", "self-review", "handover", "size", "risk", "publish", AFTER_MERGE_STEP["id"], LIVE_CHECK_STEP["id"], RESTACK_STEP["id"]}  # the last five and publish are defined in code, not in a pipeline
 SOURCES = {"ticket", *(path.stem.removeprefix("sweep-") for path in SHIPPED.glob("sweep-*.toml"))}
 CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {f"analysis-{size}" for size in SIZES} | {"none"}
 MODELS = set(cost.RATES)

@@ -6,8 +6,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import cost, livecheck
 from .checkouts import mark_merged
-from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, ENVIRONMENTS, FIX_PR, NO_STEPS, PROD_CHECK, Park, STOPS
+from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, ENVIRONMENTS, FIX_PR, LIVE_CHECK_STEP, NO_STEPS, PROD_CHECK, Park, STOPS
 from .review import section
 from .shell import ToolError
 from .store import Run, stamp
@@ -131,6 +132,8 @@ class Landing:
             self._reach(run, "prod")
         self.save(run)
         if place and not any(s["id"] == "release" for s in run.pipeline["steps"]) and (steps := self._release_steps(run, pr)):
+            if (steps := self._live_check(run, pr, steps)) is None:
+                return
             (self.store.files(run) / "release.md").write_text("\n".join(["# Release steps", "", *steps, ""]), encoding="utf-8")
             run.pipeline["steps"].append({"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"})
             run.step = len(run.pipeline["steps"]) - 1
@@ -193,6 +196,106 @@ class Landing:
         found = section(pr.get("body", ""), "release steps") + section(ticket, "release steps")
         # Agents write "None." under the heading, which isn't a step for anyone.
         return list(dict.fromkeys(line for line in found if line.strip(" -*+.").lower() not in NO_STEPS))
+
+    def _live_check(self, run: Run, pr: dict[str, Any], steps: list[str]) -> list[str] | None:
+        """The release lines left for a person. A live check among them runs first on its scratch repo, so the lines are None where the run went on to make it, or waits for the installed workshop to hold the merge."""
+        cfg = livecheck.person_config()
+        if cfg.get("live_check", {}).get("inside") or any(s["id"] == LIVE_CHECK_STEP["id"] for s in run.pipeline["steps"]):
+            return steps  # a run inside a check never starts one, and a check that ended keeps what it said
+        checks, by_hand = livecheck.split(steps)
+        if not checks:
+            return steps
+        check, by_hand = checks[0], by_hand + [c["line"] for c in checks[1:]]  # one check a run, so the rest wait for a person
+        repo, commit = Path(run.repo_path), (pr.get("mergeCommit") or {}).get("oid", "")
+        if why := livecheck.problem(cfg, check, self.tools.file_at(repo, commit, check["recipe"]) is not None):
+            return [f"The live check did not start: {why} Nothing was spent.", *steps]
+        if livecheck.installed_behind(repo, commit):
+            return None
+        where = livecheck.folder(self.store, run.repo, run.key)
+        livecheck.write_config(where, check["repo"], cfg["repos"][check["repo"]], livecheck.overlay_of(check["overlay"]))
+        (where / "check.json").write_text(json.dumps({**check, "by_hand": by_hand, "commit": commit, "installed": livecheck.installed_commit()}), encoding="utf-8")
+        run.pipeline["steps"].append(dict(LIVE_CHECK_STEP))
+        run.step, run.status, run.phase, run.landed = len(run.pipeline["steps"]) - 1, "running", "", ""
+        self.store.event(run, "live_check", scratch=check["repo"], recipe=check["recipe"], budget=check["budget"])
+        self.save(run)
+        return None
+
+    def live_fills(self, run: Run) -> dict[str, str]:
+        """What the prompt of a live check says of its recipe, its scratch repo and where its workshop keeps its own config and state."""
+        where = livecheck.folder(self.store, run.repo, run.key)
+        check = json.loads((where / "check.json").read_text(encoding="utf-8"))
+        env = " ".join(f"{k}={v}" for k, v in livecheck.env_of(where).items())
+        return {"{recipe}": check["recipe"], "{scratch}": check["repo"], "{budget}": f"{check['budget']:g}", "{check_env}": env, "{commit}": check["commit"]}
+
+    def live_spent(self, run: Run) -> float:
+        """The agent of the check and each `spent` event of the check's own state. The limits of the person never count it."""
+        where = livecheck.folder(self.store, run.repo, run.key)
+        inside = sum(e.get("usd") or 0 for e in livecheck.inner(where).history() if e["type"] == "spent")
+        agent = sum(e.get("usd") or 0 for e in self.store.events(run) if e["type"] == "spent" and e["step"] == LIVE_CHECK_STEP["id"])
+        return round(inside + agent, 4)
+
+    def live_tick(self, run: Run) -> Run:
+        """Moves the runs inside a check with the config and state of the check, and stops them at the budget. The spend is read first, so no step starts past it. A run at any other step is left alone."""
+        if (run.current or {}).get("id") != LIVE_CHECK_STEP["id"]:
+            return run
+        where = livecheck.folder(self.store, run.repo, run.key)
+        inside = livecheck.inner(where)
+        check = json.loads((where / "check.json").read_text(encoding="utf-8"))
+        if not (where / livecheck.OVER).exists() and self.live_spent(run) >= check["budget"]:
+            (where / livecheck.OVER).write_text("", encoding="utf-8")
+            for one in inside.all():
+                if not one.landed and (one.status == "running" or self._live_stopped(one)):  # one waiting at its draft PR has delivered
+                    self._live_workshop(run, where, "drop", one.key)
+        elif not (where / livecheck.OVER).exists() and not self.throttle.hold_steps():
+            self._live_workshop(run, where, "tick")
+        runs = inside.all()
+        if (where / livecheck.OVER).exists() or runs and not any(r.status == "running" for r in runs):
+            self._live_done(run, run.current)
+        return run
+
+    def _live_workshop(self, run: Run, where: Path, *argv: str) -> None:
+        try:
+            self.tools.live_workshop(livecheck.env_of(where), *argv)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"live check, workshop {' '.join(argv)}: {failed}")
+
+    @staticmethod
+    def _live_stopped(one: Run) -> bool:
+        """A run inside that ended without delivering, or stopped to ask a person. One waiting at its draft PR has delivered."""
+        return one.status == "parked" or one.landed in ("dropped", "closed") or one.status == "waiting" and not one.pr
+
+    def _live_done(self, run: Run, step: dict[str, Any]) -> None:
+        """Ends the check: workshop reads the runs inside and decides the verdict, writes `live-check.md`, says it on the ticket, and ends the run or keeps its `release` gate."""
+        where = livecheck.folder(self.store, run.repo, run.key)
+        check = json.loads((where / "check.json").read_text(encoding="utf-8"))
+        runs, spent = livecheck.inner(where).all(), self.live_spent(run)
+        stopped = [r for r in runs if self._live_stopped(r)]
+        verdict = "OVER_BUDGET" if (where / livecheck.OVER).exists() else "FAILED" if not runs or stopped or any(r.status == "running" for r in runs) else "PASS"
+        rows = [f"- `{r.key}`: {r.label}" + (f", {r.pr}" if r.pr else "") + (f", stopped: {r.reason}" if r in stopped and r.reason else "") for r in runs] or ["- no run was started"]
+        report = self.store.files(run) / "live-check.md"
+        said = report.read_text(encoding="utf-8") if report.exists() else ""
+        said = "\n".join(line for line in said.splitlines() if not line.startswith("VERDICT:")).strip()
+        text = "\n".join([
+            f"# Live check: `{check['recipe']}` on `{check['repo']}`", "",
+            f"Spent ${spent:.2f} of ${check['budget']:g}. Installed commit: `{check['installed']}`. State of the check: `{livecheck.state_home(where) / 'workshop'}`.", "",
+            "## Runs", "", *rows, "", *([said, ""] if said else []), "## Findings", "", "None written." if verdict == "PASS" else f"The check ended as {verdict}. See the runs above.", "", f"VERDICT: {verdict}", "",
+        ])
+        report.write_text(text, encoding="utf-8")
+        self._let_go(run, keep=False)
+        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
+        self._post(run, f"Live check `{check['recipe']}` on `{check['repo']}`: {verdict}. Spent ${spent:.2f} of ${check['budget']:g}.\n" + "\n".join(rows))
+        left = check["by_hand"]
+        if verdict == "PASS" and not left:
+            self._tidy(run)
+            self._landed(run)
+            return
+        lines = left if verdict == "PASS" else [f"The live check ended as {verdict}. {report} has the runs and the spend.", *left, check["line"]]
+        (self.store.files(run) / "release.md").write_text("\n".join(["# Release steps", "", *lines, ""]), encoding="utf-8")
+        run.pipeline["steps"].append({"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"})
+        run.step = len(run.pipeline["steps"]) - 1
+        self._tidy(run)
+        self._wait(run, "The live check passed, and it has release steps to do by hand." if verdict == "PASS" else f"The live check ended as {verdict}.")
+        self.save(run)
 
     def _landed(self, run: Run) -> None:
         run.status, run.landed = "done", "merged"

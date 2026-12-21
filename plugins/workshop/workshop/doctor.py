@@ -22,7 +22,7 @@ from .engine_base import PENDING, STOPS
 from . import autoapprove, hidden, updates
 from .backlog import github_repo
 from .cost import NOTICE
-from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
+from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
 from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
 from .quarantine import label_for, standing
@@ -339,7 +339,7 @@ def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> list[
     """That each model and advisor a step names is yours to use, and that no advisor is weaker than its step's model."""
     named: dict[str, dict[str, None]] = {}
     weaker: dict[str, str] = {}
-    for pipeline in [*loaded, {"name": "workshop", "steps": [RESTACK_STEP, AFTER_MERGE_STEP]}]:
+    for pipeline in [*loaded, {"name": "workshop", "steps": [RESTACK_STEP, AFTER_MERGE_STEP, LIVE_CHECK_STEP]}]:
         for step in pipeline["steps"]:
             if step["kind"] != "agent":
                 continue

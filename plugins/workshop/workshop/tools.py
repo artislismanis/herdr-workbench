@@ -362,7 +362,7 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
         elif not number:  # config.toml sits in a folder that holds more than your settings
             files.append(Path(os.path.abspath(config_path())))
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
-    folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER]
+    folders += [state / "agent-settings", state / "lead", state / workstreams.FOLDER, state / "live-checks"]
     files.append(state / "events.jsonl")
     return list(dict.fromkeys([
         *(f"Edit(/{folder}/**)" for folder in folders),
@@ -1528,6 +1528,10 @@ class Tools:
         except PermissionError:
             pass
         return True
+
+    def live_workshop(self, env: dict[str, str], *argv: str) -> str:
+        """Runs workshop with another config and state, as a live check keeps its own."""
+        return run(str(Path(__file__).resolve().parent.parent / "bin" / "workshop"), *argv, env=os.environ | env, timeout=600)
 
     def stop_command(self, pid: int, grace: float = KILL_GRACE) -> None:
         """Asks the command to stop, and kills whatever of it is left after the grace, which gives a trap time to clean up."""
