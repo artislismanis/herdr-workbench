@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine_base import CI_SETTLE, DROPPED, MERGING  # noqa: E402
+from workshop.engine_base import CI_SETTLE, DROPPED, MERGING, UPDATES  # noqa: E402
 from workshop.merging import finish_merges  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
@@ -114,6 +114,15 @@ class GoEnds(Case):
     def test_with_merge_in_act_a_fix_that_starts_past_the_commit_you_saw_ends_the_go(self):
         self.fixing(seen="a1")
         self.ended("conflict-9 started from a commit you didn't see")
+
+    def test_with_merge_in_act_a_fix_tied_to_the_commit_you_saw_by_workshops_update_keeps_the_go(self):
+        for seen, update in (("a1", "one"), ("upd", "upd")):
+            with self.subTest(update=update):
+                self.setUp()
+                below = "a1" if update == "one" else "one"  # the checkout sits on the update, or below it
+                self.tools.parented, self.tools.ci_head = {update: [below, "b1"]}, update
+                self.engine.store.write(UPDATES, {URL: [[below, "b1"]]})
+                self.assertEqual((self.fixing(seen=seen).status, self.finish()["fixing"]), ("waiting", "conflict-9"))
 
     def test_with_merge_in_act_a_dropped_conflict_fix_ends_the_go(self):
         self.engine.drop(self.fixing())

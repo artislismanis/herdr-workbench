@@ -214,9 +214,12 @@ class Keeping:
             self.store.write(MERGING, self.store.read(MERGING) | {run.pr: entry | {"fixing": run.key, "fixed": ""}})
 
     def _checked_out(self, run: Run, work: Path) -> None:
-        """Your go waits for this fix only where the fix starts from the commit you saw. Later pushes stop the fix at its push."""
+        """Your go waits for this fix only where the fix starts from the commit you saw, or one workshop's own updates tie to it. Later pushes stop the fix at its push."""
         entry = self.store.read(MERGING).get(run.pr)
-        if entry and entry.get("fixing") == run.key and self.tools.head(work) != entry["from"]:
+        if not entry or entry.get("fixing") != run.key:
+            return
+        start, seen = self.tools.head(work), entry["from"]
+        if not (self._workshops_update(run.pr, start, lambda sha: sha == seen) or self._workshops_update(run.pr, seen, lambda sha: sha == start)):
             self._lose_go(run, "started from a commit you didn't see")
 
     def _fixed(self, run: Run, head: str) -> None:
