@@ -1494,6 +1494,12 @@ class SharedFiles(unittest.TestCase):
         self.store.save(run)
         self.assertEqual(self.tick()[0], [])
 
+    def test_a_split_part_holds_and_waits_by_its_owns_list(self):
+        self.ready = ["1"]
+        workstreams.split(self.store, "r", [("9", ""), ("1", "")], "design", {"9": ["src/a.py"], "1": ["src/"]})
+        self.started("9")
+        self.assertEqual(self.tick(), ([], {"r/1": "Waits for 9, which plans to change `src/a.py` too, until its PR merges."}))
+
     def test_a_run_with_both_lists_holds_the_talks_alone(self):
         self.ready = ["1", "2"]
         self.queued("1", "src/a.py")
