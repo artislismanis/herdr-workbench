@@ -596,7 +596,7 @@ class Tools:
         if not kind and not own:
             return []
         session = str(uuid.uuid4())
-        folder = state_root() / "agent-settings" / "sessions"
+        folder = Path(os.environ.get(livecheck.OUTER_STATE) or state_root()) / "agent-settings" / "sessions"  # a resume runs the hook on the outer state
         folder.mkdir(parents=True, exist_ok=True)
         if kind:
             write_private(folder / session, kind)
