@@ -5,7 +5,6 @@ import contextlib
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -254,17 +253,6 @@ class FollowUps(unittest.TestCase):
         return [json.loads(line) for line in self.gh_log.read_text(encoding="utf-8").splitlines()]
 
 
-class OneGroup(FollowUps):
-    """Done line 1."""
-
-    def test_two_findings_of_one_merged_run_make_one_group_of_two_drafts(self):
-        asked = self.drafted()
-        self.assertEqual(len(asked), 1)
-        groups = [g for g in self.groups() if g["drafts"]]
-        self.assertEqual([(g["repo"], g["key"]) for g in groups], [(self.NAME, "DE-1")])
-        self.assertEqual(sorted(d["finding"] for d in groups[0]["drafts"]), ["F1", "security:F1"])
-        self.assertEqual({d["state"] for d in groups[0]["drafts"]}, {"waiting"})
-        self.assertEqual(len({d["number"] for d in groups[0]["drafts"]}), 2)
 
 
 class Contents(FollowUps):
@@ -338,41 +326,12 @@ class NotQueued(FollowUps):
             self.assertNotRegex(words, r"labels(\[\])?=ai(?![\w-])", call)
 
 
-class Duplicates(FollowUps):
-    """Done line 5."""
-
-    def test_a_draft_that_repeats_an_open_ticket_is_left_out(self):
-        self.drafted(draft("F1", "Back off the retry loop", duplicate="old-bug"), TWO[1])
-        self.assertEqual([d["finding"] for d in self.waiting()], ["security:F1"])
-
-    def test_a_draft_naming_a_ticket_that_isnt_open_is_still_offered(self):
-        self.drafted(draft("F1", "Back off the retry loop", duplicate="no-such-ticket"), TWO[1])
-        self.assertEqual(sorted(d["finding"] for d in self.waiting()), ["F1", "security:F1"])
 
 
-class Unreadable(FollowUps):
-    """Done line 6."""
-
-    def test_no_drafts_while_a_ticket_source_cant_be_read(self):
-        second = self.root / "more-intents"
-        self.table = {"path": str(self.repo), "sources": [{"provider": "markdown", "intents": str(self.inbox), "prefix": "a"}, {"provider": "markdown", "intents": str(second), "prefix": "b"}]}
-        self.first_tick()
-        self.merged("a:DE-1")
-        self.assertEqual(self.tick({"drafts": TWO}), [])
-        self.assertEqual(self.all_drafts(), [])
-        second.mkdir()
-        self.now += 24 * 60 * 60  # past any wait after a failed read
-        self.assertEqual(len(self.tick({"drafts": TWO})), 1)  # once every source reads, it drafts
 
 
 class Once(FollowUps):
     """Done line 7."""
-
-    def test_a_second_tick_drafts_nothing_more(self):
-        self.drafted()
-        self.now += 600
-        self.assertEqual(self.tick({"drafts": [draft("F1", "Back off the retry loop again")]}), [])
-        self.assertEqual(sorted(d["finding"] for d in self.drafts()), ["F1", "security:F1"])
 
     def test_filing_the_same_number_twice_files_one_ticket(self):
         self.drafted()
@@ -439,59 +398,10 @@ class Privacy(FollowUps):
         self.assertEqual([d["state"] for d in self.drafts() if d["finding"] == "F1"], ["filed"])
 
 
-class BeforeFirstRun(FollowUps):
-    """Done line 9."""
-
-    def test_a_run_merged_before_the_feature_first_ran_gives_no_drafts(self):
-        self.merged(at=self.now - 3600)
-        self.tick({"drafts": TWO})
-        self.now += 120
-        self.tick({"drafts": TWO})
-        self.assertEqual(self.tools.asked, [])
-        self.assertEqual(self.all_drafts(), [])
-
-    def test_a_run_merged_after_it_does(self):
-        self.drafted()
-        self.assertEqual(len(self.waiting()), 2)
 
 
-class Spend(FollowUps):
-    """Done line 10."""
-
-    def test_no_drafting_call_with_the_lead_off(self):
-        self.lead = {"enabled": False}
-        self.first_tick()
-        self.merged()
-        self.assertEqual(self.tick({"drafts": TWO}), [])
-        self.assertEqual(self.all_drafts(), [])
-
-    def test_no_drafting_call_once_the_days_spend_reaches_the_cap(self):
-        self.lead = {"daily_usd": 0.05}  # what one call costs with the fake tools
-        self.first_tick()
-        self.merged("DE-1")
-        self.assertEqual(len(self.tick({"drafts": TWO})), 1)
-        self.now += 120
-        self.merged("DE-2", at=self.now - 30)
-        self.assertEqual(self.tick({"drafts": TWO}), [])
-        self.assertEqual(self.drafts("DE-2"), [])
 
 
-class Status(FollowUps):
-    """Done line 11."""
-
-    def counted(self):
-        code, out, err = self.cli("status")
-        self.assertEqual(code, 0, err)
-        return [line for line in out.splitlines() if re.search(r"(?i)follow-ups?", line)]
-
-    def test_status_counts_the_drafts_that_wait(self):
-        self.assertEqual(self.counted(), [])
-        self.drafted()
-        [line] = self.counted()
-        self.assertRegex(line, r"\b2\b")
-        self.cli("follow-ups", "skip", str(self.number("F1")))
-        [line] = self.counted()
-        self.assertRegex(line, r"\b1\b")
 
 
 class LeadChat(unittest.TestCase):

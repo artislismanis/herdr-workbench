@@ -18,7 +18,11 @@ SOURCES = ("ai-review", "security")
 SIZES = ("S", "M", "L")
 REPORT, TICKETS = 12_000, 200  # characters of a review report, and open tickets listed to the model
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-HOME = re.compile(rf"{re.escape(str(Path.home()))}|(?i:\b(?:home|users)[\\/]+[\w.$-])|(?<![\w~])~[A-Za-z][\w.-]*/")
+HOME = re.compile(
+    rf"{re.escape(str(Path.home()))}"
+    r"|(?i:(?:(?<![\w~+\\/])|(?<=-[a-z]))[\\/]++(?:[^\s\"']{0,300}[\\/])?(?:(?:home|users)[\\/]+[\w.$-]|root[\\/])|%userprofile%)"
+    r"|(?<![\w~])~[\w.-]*/"
+)
 
 DRAFT = """You are the lead engineer on a team. A run has merged. Its reviewers raised the findings below and left them unfixed. Write one follow-up ticket for each, and mark any that repeats an open ticket.
 
