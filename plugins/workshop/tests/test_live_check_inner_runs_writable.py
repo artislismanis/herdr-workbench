@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import fnmatch
 import os
 import sys
 import tempfile
@@ -35,6 +36,20 @@ class InnerRunFolders(unittest.TestCase):
         run_folder = livecheck.inner(where).root / "runs" / "s--1"
         self.assertFalse(denied(rules, run_folder / "implement.md"), "a deny on the outer live-checks folder takes in the runs inside")
         self.assertTrue(denied(rules, where / "check.json") or f"Edit(/{where}/check.json)" in rules, "check.json must stay denied")
+
+    def test_agents_in_one_check_are_denied_the_state_of_another_check(self):
+        base = Path(os.path.abspath(tempfile.mkdtemp()))
+        home = base / "home"
+        config, state = home / ".config" / "workshop" / "config.toml", home / ".local" / "state" / "workshop"
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(home / ".local" / "state"), "HOME": str(home)}):
+            first, second = livecheck.folder(Store(state), "r", "1"), livecheck.folder(Store(state), "r", "2")
+            outside = livecheck.env_of(first)
+        with mock.patch.dict(os.environ, {**outside, "HOME": str(home)}):
+            rules = own_folder_rules()
+        theirs = livecheck.state_home(second) / "workshop"
+        for name in ("events.jsonl", "lock", "runs/r--9.json", "other.json"):
+            self.assertTrue(any(fnmatch.fnmatchcase(f"Edit(/{theirs / name})", rule) and "**" not in rule for rule in rules if rule.startswith("Edit(/")), name)
+        self.assertTrue(any(rule.startswith("Edit(/") and fnmatch.fnmatchcase(str(theirs / "agent-settings" / "x"), rule[len("Edit(/"):-len("/**)")] + "/*") for rule in rules if rule.endswith("/**)")))
 
 
 if __name__ == "__main__":

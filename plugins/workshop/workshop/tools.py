@@ -371,6 +371,10 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
         else:  # the runs inside a check live under live-checks, so only its own files are denied
             here = Path(os.path.abspath(state_root())).parent.parent
             files += [here / name for name in livecheck.GUARDED] + [state / "live-checks" / "*" / name for name in livecheck.GUARDED]
+            other = state / "live-checks" / "*" / "state" / "workshop"  # the state of every check, which a check beside this one must not edit
+            folders += [other / "agent-settings", other / "lead", other / workstreams.FOLDER]
+            files += [other / "events.jsonl", other / "lock"]
+            states.append(other)
         states.append(state)
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
     return list(dict.fromkeys([
