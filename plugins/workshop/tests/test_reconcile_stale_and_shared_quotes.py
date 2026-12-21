@@ -83,9 +83,9 @@ class StaleAndSharedQuotes(Reconcile):
 
     def test_an_original_edited_after_sign_off_loses_the_design_above_its_blockers_heading(self):
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1")], "### Approach\n\nAs signed off.\n")
-        edited = f"### Approach\n\nAs edited.\n\n```markdown\n## What the tickets before it agreed\n```\n\n{OLD}\n"
+        edited = f"### Approach\n\nAs edited, first part.\n\n```markdown\n## What the tickets before it agreed\n```\n\n{OLD}\n"
         self.tracker.bodies["DE-1"] = prepared("Add a table. Keep it small.", "Design", edited)
-        self.assertEqual(self.quoted("DE-1", OLD, "DE-2"), [])
+        self.assertEqual(self.quoted("DE-1", "As edited, first part.", "DE-2"), [])
 
     def test_the_original_ticket_text_of_an_edited_original_still_makes_a_card(self):
         workstreams.split(self.store, "repo", [("DE-1", ""), ("DE-2", "DE-1")], "### Approach\n\nAs signed off.\n")
