@@ -15,7 +15,7 @@ setup() {
 }
 
 teardown() {
-  kill "$SERVER" 2>/dev/null || true
+  [ -z "${SERVER:-}" ] || kill "$SERVER" 2>/dev/null || true
 }
 
 # Whether that many ports, from this one up, can be bound.
@@ -240,7 +240,7 @@ focus_after() {
   theirs=$!
   for _ in $(seq 50); do WIN_BRIDGE_PORT=$port get /nope theirs 2>/dev/null | grep -q 404 && break; sleep 0.1; done
   run env WIN_BRIDGE_PORT=$port "$REPO_ROOT/bin/win-bridge" setup github.com
-  kill "$theirs" 2>/dev/null || true
+  [ -z "${theirs:-}" ] || kill "$theirs" 2>/dev/null || true
   [ "$status" -eq 1 ]
   [[ "$output" == *"Port $port is taken by another distro's win-bridge"* ]]
   [[ "$output" != *"Register-ScheduledTask"* ]]
@@ -262,7 +262,7 @@ PY
   echo_server=$!
   for _ in $(seq 50); do free "$port" 1 || break; sleep 0.1; done
   run env WIN_BRIDGE_PORT=$port "$REPO_ROOT/bin/win-bridge" setup github.com
-  kill "$echo_server" 2>/dev/null || true
+  [ -z "${echo_server:-}" ] || kill "$echo_server" 2>/dev/null || true
   [ "$status" -eq 0 ]
   [[ "$output" == *"On, port $port"* ]]
   [[ "$output" != *"Traceback"* ]]
@@ -295,7 +295,7 @@ unit_port() { sed -n 's/^Environment=WIN_BRIDGE_PORT=//p' "$HOME/.config/systemd
   for _ in $(seq 50); do WIN_BRIDGE_PORT=$port get /nope theirs 2>/dev/null | grep -q 404 && break; sleep 0.1; done
   echo "Environment=WIN_BRIDGE_PORT=$port" >"$HOME/.config/systemd/user/win-bridge.service"
   run env -u WIN_BRIDGE_PORT WSL_DISTRO_NAME=TestEnv "$REPO_ROOT/bin/win-bridge" setup github.com
-  kill "$theirs" 2>/dev/null || true
+  [ -z "${theirs:-}" ] || kill "$theirs" 2>/dev/null || true
   [ "$status" -eq 0 ]
   [ "$(unit_port)" != "$port" ]
 }

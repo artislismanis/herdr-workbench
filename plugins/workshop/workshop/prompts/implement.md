@@ -6,6 +6,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 <!-- workshop -->
 
+Stop only the processes you started, by their process id. Never kill by name or pattern, or a process group: one such kill ends every other run on this machine.
+
 The standards this change is judged by are in `{standards}`: read them before you build. Follow them over the surrounding code where the two differ.
 
 The task list is in `{run}/tasks.md`. {commits}
