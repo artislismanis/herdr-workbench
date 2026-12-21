@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -42,13 +43,31 @@ class GoJoinsAFixAtWork(Case):
         self.assertNotIn(URL, self.engine.store.read(MERGING))
         self.assertIn("started from a commit you didn't see", self.engine.store.read(DROPPED)[URL]["why"])
 
-    def test_m_on_a_fix_at_work_merges_nothing_it_checked_out_unseen(self):
-        run = self.at_work()
+    def join(self, seen):
         gap = {"behind": 1, "base": "b1", "branch": "main", "mergeable": "CONFLICTING"}
         cfg = {"lead": {"act": ["fix", "merge"]}, "repos": {"repo": {"merge": "admin", "path": str(self.root)}}}
         with cli_patch("repo_of", return_value=("repo", "9")), cli_patch("begin_fix_conflict", side_effect=AssertionError("the fix is at work")):
-            fix_first(self.engine, cfg, URL, SEEN, [], gap, None, "")
+            fix_first(self.engine, cfg, URL, seen, [], gap, None, "")
         self.assertEqual(self.engine.store.read(MERGING)[URL]["fixing"], "conflict-9")
+
+    def test_m_on_a_fix_at_work_that_began_where_you_saw_merges_at_the_head_of_the_fix(self):
+        self.at_work()
+        self.join(self.tools.head(self.root))
+        self.green(self.engine.store.load("repo", "conflict-9"))
+        head = self.tools.head(self.root)
+        self.assertEqual({k: self.engine.store.read(MERGING)[URL][k] for k in ("from", "fixed", "ready")}, {"from": head, "fixed": head, "ready": True})
+
+    def test_a_checkout_made_again_on_another_commit_keeps_no_go(self):
+        self.at_work()
+        self.join(self.tools.head(self.root))
+        shutil.rmtree(self.tools.work)
+        self.tools.heads[0] = "x9"  # someone pushed while the checkout was gone
+        self.green(self.engine.store.load("repo", "conflict-9"))
+        self.ended()
+
+    def test_m_on_a_fix_at_work_merges_nothing_it_checked_out_unseen(self):
+        self.at_work()
+        self.join(SEEN)
         self.green(self.engine.store.load("repo", "conflict-9"))
         self.ended()
 

@@ -183,8 +183,8 @@ class Keeping:
             return
         # A CI fix has checks to wait for. A conflict's may be in a repo with none.
         if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
-            self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self._fixed(run, head)  # first, so a failed read of GitHub leaves the step to run again
+            self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
             self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""

@@ -478,6 +478,7 @@ class Planning:
         if not run.worktree:
             if run.on_a_pr:
                 path, run.branch = self._pr_checkout(run)
+                run.start = ""  # a checkout made again holds whatever the PR has now
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
                 path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
@@ -491,7 +492,7 @@ class Planning:
                 run.reviewed = run.reviewed if self.tools.contains(path, run.reviewed) else ""
             self._write_brief(run)
             self.store.event(run, "worktree", path=run.worktree)
-        if run.resolving and not run.start:  # a fresh checkout, or one a restart kept
+        if run.resolving and not run.start:
             self._checked_out(run, Path(run.worktree))
         if not run.pane:
             # A fix in the delivery's checkout opens the delivery's workspace, and herdr would relabel it after the fix.
