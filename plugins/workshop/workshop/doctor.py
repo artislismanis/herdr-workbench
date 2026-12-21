@@ -474,7 +474,8 @@ def git_uses_token(name: str, path: Path, token: str, kind: str = "") -> Result:
         return Result(title, False, f"no push URL for origin: {_said(done)}")
     # No URL in what's said, as one can hold a password.
     if all(url.startswith("ssh://") or ("://" not in url and ":" in url) for url in urls):
-        return Result(title, True, note=f"warning: {SSH_ORIGIN}, so {'a read-only' if kind else 'an'} agent's push uses your key and not the token, and the push check says nothing about it. Set an https URL to change that")
+        who = {"": "an agent's", "read-only ": "a read-only agent's", "Lead ": "the Lead's"}[kind]
+        return Result(title, True, note=f"warning: {SSH_ORIGIN}, so {who} push uses your key and not the token, and the push check says nothing about it. Set an https URL to change that")
     if not all(url.startswith("https://") for url in urls):
         return Result(title, False, "origin's push URL isn't https, so the token isn't what pushes")
     for url in urls:
@@ -586,15 +587,19 @@ def read_token_checks(name: str, path: Path, token: str) -> list[Result]:
     return [token_reads(name, found, token, "read-only "), uses, push_refused(name, path, found, token, uses), token_writes(name, found, token, "read-only ")]
 
 
+LEAD_UNCHECKED = "merge, mark ready, branch update, rerun, filed ticket, reads of issues, check runs and alerts"
+
+
 def lead_token_checks(name: str, path: Path, token: str) -> list[Result]:
-    """What the Lead token does in a repo, by reads and a dry-run push. A merge, a mark ready and a branch update have no call that can't act, so none is tried."""
+    """What the Lead token does in a repo, by reads and a dry-run push. The actions with no call that can't act are named, not tried."""
     found = github_repo(path)
     if not found:
         return [Result(f"{name} Lead token reads", False, f"{path} has no origin to check the Lead token against")]
     reads = token_reads(name, found, token, "Lead ")
+    uses = git_uses_token(name, path, token, "Lead ")
     push = _call(["git", "push", "--dry-run", "--no-verify", "origin", f"HEAD:refs/heads/{PROBE_BRANCH}"], path, token)
     pushes = Result(f"{name} Lead token pushes", push.returncode == 0, "" if push.returncode == 0 else f"the Lead token can't push to {found}: {_said(push)}")
-    return [reads, pushes]
+    return [reads, uses, pushes, Result(f"{name} Lead token unchecked", True, note=f"not checked, as no call is safe: {LEAD_UNCHECKED}")]
 
 
 def lead_login(token: str) -> Result:

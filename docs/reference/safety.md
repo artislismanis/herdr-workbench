@@ -86,7 +86,7 @@ The Lead tab and each workstream lead can hold a token of their own, so a slip o
 lead_token_file = "~/.config/workshop/lead-token"
 ```
 
-The Lead then holds it as `GH_TOKEN` and `GITHUB_TOKEN` on a fresh open, on `--continue` and on a resume after a herdr restart. Workshop writes it to the flag settings and the local settings of the `lead/` folder, both mode `0600`. The `workshop` commands the Lead runs keep that variable, so each `gh` and `git` call they make acts with the Lead token. A merge the Lead starts can wait in `MERGING`, and the tick from the timer ends it with your login. Without `lead_token_file`, the Lead starts as before.
+The Lead then holds it as `GH_TOKEN` and `GITHUB_TOKEN` on a fresh open, on `--continue` and on a resume after a herdr restart. Workshop writes it to the flag settings and the local settings of the `lead/` folder, both mode `0600`. The `workshop` commands the Lead runs keep that variable, so each `gh` call they make acts with the Lead token. A `git` call does too only where `origin` is an https URL and git asks `gh` for the login. A merge the Lead starts can wait in `MERGING`, and the tick from the timer ends it with your login. Without `lead_token_file`, the Lead starts as before.
 
 The Lead merges, marks drafts ready, updates branches, pushes, replies, files tickets and reads alerts, so pick GitHub permissions for what it may do. None is tried yet, so none is proved here:
 
@@ -99,7 +99,7 @@ The Lead merges, marks drafts ready, updates branches, pushes, replies, files ti
 | File and label tickets on GitHub | Issues write | Not tried |
 | Push under `.github/workflows` | Workflows | Not tried |
 
-`workshop doctor` checks that the Lead token reads each repo and that a push dry run is allowed, and warns 14 days before it expires and where others can read its file. It writes nothing to a repo with it. A doctor run from the Lead uses the Lead token, and says so. The token is in the environment of the Lead, so a typed `env` there puts it in the transcript. A Lead that goes looking in `~/.config/workshop` finds your login, as this is not a sandbox.
+`workshop doctor` checks that the Lead token reads each repo, that git pushes with it and that a push dry run is allowed. It warns 14 days before the token expires, where `origin` is an SSH URL and where others can read its file. It names the actions it leaves unchecked: a merge, a mark ready, a branch update, a rerun, a filed ticket, and reads of issues, check runs and alerts. It writes nothing to a repo with the token. A doctor run from the Lead uses the Lead token, and says so. The token is in the environment of the Lead, so a typed `env` there puts it in the transcript. A Lead that goes looking in `~/.config/workshop` finds your login, as this is not a sandbox.
 
 An agent's push uses the token only where `origin` is an https URL and git asks `gh` for the login (`gh auth setup-git`). Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
 

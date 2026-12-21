@@ -1,4 +1,6 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import json
 import os
 import shlex
@@ -9,10 +11,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cli_patch import cli_patch  # noqa: E402
+
 from workshop import launch  # noqa: E402
-from workshop.doctor import Result, doctor, lead_login, lead_token_checks, token_file  # noqa: E402
+from workshop.__main__ import main  # noqa: E402
+from workshop.doctor import _repo, LEAD_UNCHECKED, Result, doctor, lead_login, lead_token_checks, token_file  # noqa: E402
 from workshop.tools import BOARD, Tools, token_env  # noqa: E402
 
 LEAD = "lead-token-for-tests"
@@ -103,13 +109,26 @@ class Doctor(unittest.TestCase):
             import subprocess
             return subprocess.CompletedProcess(argv, 0, "HTTP/2.0 200 OK\ngithub-authentication-token-expiration: 2999-01-01 00:00:00 UTC\n", "")
 
-        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call):
+        with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call), mock.patch("workshop.doctor.git_uses_token", return_value=Result("r git uses the Lead token", True)):
             found = lead_token_checks("r", Path("/r"), LEAD)
-        self.assertEqual([r.ok for r in found], [True, True])
+        self.assertEqual([r.ok for r in found], [True] * 4)
         self.assertIn("the token expires 2999-01-01", found[0].note)
+        self.assertEqual(len(sent), 2)
         self.assertEqual(sent[0], ["gh", "api", "-i", "repos/o/r"])
-        self.assertIn("--dry-run", sent[1])
+        self.assertEqual(sent[1][:3], ["git", "push", "--dry-run"])
+        self.assertIn(LEAD_UNCHECKED, found[-1].note)
         self.assertNotIn(LEAD, repr(found))
+
+    def test_a_repo_gets_the_lead_checks_only_with_the_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            passed = Result("p", True)
+            with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.lead_token_checks", return_value=[Result("r Lead", True)]) as checks:
+                _repo("r", {"path": tmp}, {}, False, [])
+                checks.assert_not_called()
+                found = _repo("r", {"path": tmp}, {}, False, [], lead=LEAD)
+            checks.assert_called_once_with("r", Path(tmp), LEAD)
+            self.assertIn("r Lead", [r.name for r in found])
 
     def test_the_whole_doctor_checks_the_file_and_hides_the_token(self):
         path = Path(tempfile.mkdtemp()) / "lead"
@@ -121,6 +140,34 @@ class Doctor(unittest.TestCase):
         self.assertIn("Lead token file", [r.name for r in found])
         self.assertEqual(repo.call_args.args[-1], LEAD)
         self.assertNotIn(LEAD, repr(found))
+
+
+class Wiring(unittest.TestCase):
+    """The command line reads the key, stops on a bad file, and hands the token to the tools and the doctor."""
+
+    def run_main(self, text, argv):
+        folder = Path(tempfile.mkdtemp())
+        config = folder / "config.toml"
+        config.write_text(text, encoding="utf-8")
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(folder)}), cli_patch("Engine"), cli_patch("Tools") as tools, cli_patch("doctor", return_value=[]) as checked, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = main(argv)
+        return code, err.getvalue(), tools, checked
+
+    def test_the_token_reaches_the_tools_and_the_doctor(self):
+        found = Path(tempfile.mkdtemp()) / "lead"
+        found.write_text(LEAD)
+        code, _, tools, checked = self.run_main(f'[github]\nlead_token_file = "{found}"\n', ["doctor", "--no-launch"])
+        self.assertEqual(code, 0)
+        self.assertEqual(tools.call_args.args, ("", "", LEAD))
+        self.assertEqual(checked.call_args.args[-1], LEAD)
+
+    def test_a_bad_file_stops_the_command_before_the_tools_are_made(self):
+        code, err, tools, checked = self.run_main('[github]\nlead_token_file = "/nonexistent/lead"\n', ["doctor"])
+        self.assertEqual(code, 1)
+        self.assertIn("github.lead_token_file", err)
+        tools.assert_not_called()
+        checked.assert_not_called()
 
 
 if __name__ == "__main__":
