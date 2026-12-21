@@ -16,7 +16,7 @@ from test_workstream_lead import Lead  # noqa: E402
 from workshop import transcripts, workstream_lead  # noqa: E402
 from workshop.pipeline import config_path, state_root  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.tools import Tools  # noqa: E402
+from workshop.tools import DENY, ISSUE_WRITES, WORKSHOP_WRAPS, Tools, acting_rules  # noqa: E402
 
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
@@ -40,6 +40,12 @@ class Settings(unittest.TestCase):
     def test_both_files_refuse_what_acts_though_allow_names_it(self):
         for deny in self.denies:
             self.assertEqual([c for c in ACTS if not refused(deny, "Bash", c)], [])
+
+    def test_both_files_hold_every_rule_that_acts_or_writes(self):
+        for deny in self.denies:
+            self.assertEqual({*acting_rules(), *DENY, *ISSUE_WRITES} - set(deny), set())
+            wrapped = [f"{wrap.replace('*', 'x')}workshop {name}" for wrap in WORKSHOP_WRAPS for name in ("follow-up DE-1 f.md", "prepare DE-1", "reset-auto repo ci")]
+            self.assertEqual([c for c in wrapped if not refused(deny, "Bash", c)], [])
 
     def test_both_files_refuse_writes_to_state_and_config(self):
         paths = [config_path(), *(state_root() / name for name in ("digest.json", "lock", "runs/r.json", "runs/r/answers.md"))]
