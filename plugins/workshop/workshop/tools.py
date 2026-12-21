@@ -379,7 +379,7 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
 
 def acting_rules(grant: Iterable[str] = ()) -> list[str]:
     """The deny rules on the commands that act for the person, less those of the commands in `grant`."""
-    return [f"Bash({wrap}workshop {name}{tail})" for name, tail in ACTING.items() if name not in grant for wrap in WORKSHOP_WRAPS]
+    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS]
 
 
 def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, acting: bool = True, grant: Iterable[str] = ()) -> dict[str, Any]:
@@ -509,10 +509,9 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
         kept = [rule for rule in kept if rule != "mcp__*"]
     # An earlier read-only step's, which would lock a builder out of the code, and another's on hidden tests, which would lock out their writer.
     kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
-    # A grant is this step's alone, so a rule it lifts is dropped from what an earlier file held. The next step, with none, puts it back.
-    lifted = launch.grant if launch else ()
-    kept = [rule for rule in kept if rule not in acting_rules() or rule in acting_rules(lifted)]
-    rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, grant=lifted)["permissions"]["deny"]]))
+    # The acting rules ride in the launch flags alone: deny rules from the flags and this file add up, so a talk session in the worktree would be refused them.
+    kept = [rule for rule in kept if rule not in acting_rules()]
+    rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook)
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents

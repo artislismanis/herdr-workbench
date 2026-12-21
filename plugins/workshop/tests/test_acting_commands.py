@@ -79,11 +79,11 @@ class Who(unittest.TestCase):
         argv = called.call_args.args[0]
         self.assertTrue(refused(json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"], "Bash", "workshop approve r/5"))
 
-    def test_a_resume_after_a_file_with_none_of_them_is_refused_them(self):
+    def test_a_resume_leaves_the_acting_commands_to_the_launch_flags(self):
         work = Path(tempfile.mkdtemp())
         subprocess.run(["git", "init", "-q", str(work)], check=True)
-        kept = json.loads(keep_on_resume(work, "", "", json.dumps({"permissions": {"deny": [*tools.DENY]}})))
-        self.assertTrue(refused(kept["permissions"]["deny"], "Bash", "uv run workshop retry r/5"))
+        kept = json.loads(keep_on_resume(work, "", "", json.dumps({"permissions": {"deny": [*tools.DENY, *tools.acting_rules()]}})))
+        self.assertEqual(refused(kept["permissions"]["deny"], "Bash", "uv run workshop retry r/5"), [])
 
 
 class Grant(unittest.TestCase):
@@ -94,12 +94,10 @@ class Grant(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(work)], check=True)
         launch = launch_profile(self.STEP, work, skills=False)
         flag = agent_settings(work, grant=launch.grant)["permissions"]["deny"]
-        kept = json.loads(keep_on_resume(work, "", "", launch=launch))["permissions"]["deny"]
-        for where in (flag, kept):
-            self.assertEqual(refused(where, "Bash", "uv run workshop start r 5"), [])
-            self.assertEqual(refused(where, "Bash", "workshop retry r/5"), [])
-            self.assertTrue(refused(where, "Bash", "workshop approve r/5"))
-        later = json.loads(keep_on_resume(work, "", "", json.dumps({"permissions": {"deny": kept}}), launch=launch_profile({"id": "qa", "kind": "agent"}, work, skills=False)))["permissions"]["deny"]
+        self.assertEqual(refused(flag, "Bash", "uv run workshop start r 5"), [])
+        self.assertEqual(refused(flag, "Bash", "workshop retry r/5"), [])
+        self.assertTrue(refused(flag, "Bash", "workshop approve r/5"))
+        later = agent_settings(work)["permissions"]["deny"]
         self.assertTrue(refused(later, "Bash", "workshop start r 5"))
         self.assertTrue(refused(later, "Bash", "workshop retry r/5"))
 

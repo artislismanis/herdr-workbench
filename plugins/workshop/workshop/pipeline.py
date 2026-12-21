@@ -24,7 +24,10 @@ ACTING = {
     **dict.fromkeys(("answer", "retry", "pass", "drop", "tidy", "approve", "reject", "keep", "merge", "merge-listed", "merge-cancel", "merge-after", "claim", "resume", "start", "prepare", "sweep", "pr", "reply", "rerequest", "fix-ci", "fix-conflict", "review"), " *"),
     **dict.fromkeys(("finish", "schedule", "update"), "*"),
     # The bare form reads. A trailing space keeps `pr` from taking in `pr-context`, and `answer` from taking in `answers`.
-    **dict.fromkeys(("decisions", "digest", "reconcile", "workstream"), " *"),
+    # Named by the words that act, as no glob tells a redirect from them.
+    **dict.fromkeys(("decisions", "digest"), (" go*", " no*")),
+    "reconcile": (" apply*", " skip*"),
+    "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
 }
 STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own"}
@@ -233,7 +236,7 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: effort must be one of {EFFORTS}")
             if "tools" in step and (not isinstance(step["tools"], list) or not step["tools"] or not all(isinstance(t, str) and t for t in step["tools"])):
                 raise PipelineError(f"{where}: tools is a non-empty list of tool names")
-            if "workshop_commands" in step and (not isinstance(step["workshop_commands"], list) or not step["workshop_commands"] or not all(c in ACTING for c in step["workshop_commands"])):
+            if "workshop_commands" in step and (not isinstance(step["workshop_commands"], list) or not step["workshop_commands"] or not all(isinstance(c, str) and c in ACTING for c in step["workshop_commands"])):
                 raise PipelineError(f"{where}: workshop_commands is a non-empty list of the commands that act for you, from {', '.join(ACTING)}")
             if "workshop_commands" in step and not step.get("fresh"):
                 raise PipelineError(f"{where}: workshop_commands needs fresh = true, as the run's own agent keeps its flags for the steps that follow")
