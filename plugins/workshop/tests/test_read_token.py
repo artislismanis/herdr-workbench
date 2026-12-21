@@ -16,7 +16,7 @@ from test_doctor import answer, done, flag_file  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.doctor import Result, doctor, push_refused, read_token_checks, token_file, token_gap  # noqa: E402
 from workshop.shell import Unanswered  # noqa: E402
-from workshop.tools import Tools, token_env, token_vars  # noqa: E402
+from workshop.tools import KIND_VAR, Tools, token_env, token_vars  # noqa: E402
 
 BUILD, READ = "build-token-for-tests", "read-token-for-tests"
 BUILDS, READS = token_env(BUILD), token_env(READ)
@@ -68,20 +68,20 @@ class Who(unittest.TestCase):
             self.assertEqual(Tools(agent, read).env_for(read_only), wanted)
 
     def test_each_kind_of_start_holds_its_own_token_in_both_files(self):
-        for read_only, wanted in ((True, READS), (False, BUILDS)):
+        for read_only, wanted, kind in ((True, READS, "read"), (False, BUILDS, "build")):
             _, flag, local = started(Tools(BUILD, READ), repo(), read_only)
-            self.assertEqual((flag, local), (wanted, wanted))
+            self.assertEqual((flag, local), (wanted | {KIND_VAR: kind}, READS))  # a resume has no flag, so the hook gives the builder its own
 
     def test_with_only_the_read_key_a_builder_never_holds_it_even_where_an_earlier_run_left_it(self):
         _, flag, local = started(Tools("", READ), repo(), True)
-        self.assertEqual((flag, local), (READS, READS))
+        self.assertEqual((flag, local), (READS | {KIND_VAR: "read"}, READS))
         left = json.dumps({"env": {**READS, "MINE": "1"}})
         _, flag, local = started(Tools("", READ), repo(), False, before=left)
-        self.assertEqual((flag, local), (None, {"MINE": "1"}))
+        self.assertEqual((flag, local), ({KIND_VAR: "build"}, {"MINE": "1"}))
 
     def test_a_token_you_put_in_the_settings_survives_for_an_agent_that_gets_none(self):
         _, flag, local = started(Tools("", READ), repo(), False, before=json.dumps({"env": {"GH_TOKEN": "yours"}}))
-        self.assertEqual((flag, local), (None, {"GH_TOKEN": "yours"}))
+        self.assertEqual((flag, local), ({KIND_VAR: "build"}, {"GH_TOKEN": "yours"}))
 
     def test_the_guards_hold_with_only_the_read_key(self):
         work = repo()
@@ -97,7 +97,7 @@ class Who(unittest.TestCase):
         with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
             Tools(BUILD, READ).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
-            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS)
+            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS | {KIND_VAR: "read"})
         self.assertNotIn(READ, typed)
         reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):

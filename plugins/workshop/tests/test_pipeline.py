@@ -175,6 +175,7 @@ class Validate(unittest.TestCase):
             "implement": ("sonnet", "medium", "opus", True),
             "ai-review": ("sonnet", "high", "", True),
             "security": ("opus", "high", "", True),
+            "independent-review": ("sonnet", "high", "", True),
             "pr-text": ("sonnet", "medium", "", True),
             "reply": ("opus", "medium", "", False),
             "requirements": ("opus", "medium", "", True),

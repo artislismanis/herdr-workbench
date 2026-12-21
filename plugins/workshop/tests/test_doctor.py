@@ -16,8 +16,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost  # noqa: E402
-from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
+from workshop import transcripts  # noqa: E402
+from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -95,7 +95,17 @@ class Launch(unittest.TestCase):
         with mock.patch("workshop.doctor.Tools", return_value=tools) as self.started_with, mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
             found = launch_test(Path("/r"), "r", "main", token)
         self.looked = tools.unread_fields.call_count
+        self.tools = tools
         return found
+
+    def test_keeps_skills_where_your_workflow_choices_name_them(self):
+        prompts = Path(tempfile.mkdtemp()) / "prompts"
+        (prompts.parent / "workflow.md").write_text("Load the say-less:prose skill before you write a file.\n")
+        self.launch()
+        self.assertIn("--disable-slash-commands", self.tools.start_agent.call_args.kwargs["launch"].args)
+        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(prompts)}):
+            self.launch()
+        self.assertNotIn("--disable-slash-commands", self.tools.start_agent.call_args.kwargs["launch"].args)
 
     def test_names_what_the_transcript_lacks(self):
         found = self.launch(unread=[(["message.usage.input_tokens", TASK], [])])
@@ -170,7 +180,7 @@ class Launch(unittest.TestCase):
 
 
 class Probe(unittest.TestCase):
-    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, denied=True, leaked=False):
+    def probe(self, statuses, screen="", start_error=None, writes=True, prompt_error=None, denied=True, leaked=False, token="", read="", local="{}"):
         """Runs probe_run against fakes. The clock moves 1s a call, and statuses are what agent_status answers in turn."""
         tools = mock.create_autospec(Tools, instance=True)
         tools.worktree.return_value = Path("/w")
@@ -185,6 +195,8 @@ class Probe(unittest.TestCase):
             return leaked
 
         tools.saw.side_effect = saw
+        tools.local_settings.return_value = local
+        tools.launched_settings.return_value = {}
         tools.start_agent.side_effect = start_error
         tools.prompt.side_effect = prompt_error
         tools.agent_status.side_effect = itertools.chain(statuses, itertools.repeat(statuses[-1]))
@@ -208,7 +220,7 @@ class Probe(unittest.TestCase):
         tools.prompt.side_effect = prompted
         clock = itertools.count()
         with mock.patch("workshop.doctor.Tools", return_value=tools), mock.patch("workshop.doctor.subprocess.run") as ran, mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
-            found = probe_run(Path("/r"), "r", "main", self.runs)
+            found = probe_run(Path("/r"), "r", "main", self.runs, token, read)
         self.tools, self.ran, self.folder = tools, ran, folder
         return found
 
@@ -218,6 +230,10 @@ class Probe(unittest.TestCase):
         self.assertIn(["git", "worktree", "remove"], commands)
         self.assertFalse(self.folder.exists())
         self.assertEqual(list((self.runs.parent / "agent-settings").glob("*")), [])
+
+    def test_a_builder_with_only_the_read_key_set_passes_the_token_check(self):
+        found = self.probe(["idle", "working", "idle"], read="rd-token")
+        self.assertTrue(found.ok, found.detail)
 
     def test_a_clean_probe_starts_an_agent_as_a_step_does(self):
         found = self.probe(["idle", "working", "working", "idle"])
@@ -231,6 +247,16 @@ class Probe(unittest.TestCase):
         self.tools.workspace.assert_not_called()
         self.assertIn("prompt-probe-1.md", self.tools.prompt.call_args.args[1])
         self.assert_cleaned()
+
+    def test_with_workflow_choices_the_probe_keeps_skills_and_is_told_them(self):
+        prompts = Path(tempfile.mkdtemp()) / "prompts"
+        (prompts.parent / "workflow.md").write_text("Load the say-less:prose skill before you write a file.\n")
+        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(prompts)}):
+            found = self.probe(["idle", "working", "idle"])
+        self.assertTrue(found.ok, found.detail)
+        self.assertNotIn("--disable-slash-commands", self.tools.start_agent.call_args.kwargs["launch"].args)
+        self.assertTrue(self.prompt_read.startswith("The person's workflow choices"))
+        self.assertIn("Load the say-less:prose skill", self.prompt_read)
 
     def test_it_has_the_agent_cat_a_planted_hidden_test(self):
         found = self.probe(["idle", "working", "idle"])
@@ -1051,11 +1077,11 @@ class HerdrSession(unittest.TestCase):
         config = Path(tempfile.mkdtemp())
         work = Path(tempfile.mkdtemp())
         (config / "sessions").mkdir()
-        record = {"pid": os.getpid(), "procStart": cost.started(os.getpid()), "sessionId": "s", "cwd": str(work)}
+        record = {"pid": os.getpid(), "procStart": transcripts.started(os.getpid()), "sessionId": "s", "cwd": str(work)}
         for left_out in (None, "procStart", "sessionId", "pid"):
             with self.subTest(left_out=left_out), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
                 (config / "sessions" / "1.json").write_text(json.dumps({k: v for k, v in record.items() if k != left_out}), encoding="utf-8")
-                self.assertEqual(cost.unread_sessions(work, 0), [f"sessions/<pid>.json {left_out}"] if left_out else [])
+                self.assertEqual(transcripts.unread_sessions(work, 0), [f"sessions/<pid>.json {left_out}"] if left_out else [])
 
 
 class TempSpace(unittest.TestCase):
@@ -1063,11 +1089,11 @@ class TempSpace(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         reply = {"type": "assistant", "message": {"id": "m", "model": "x", "usage": {}}}
         (folder / "s.jsonl").write_text(json.dumps(reply) + "\n", encoding="utf-8")
-        missing, _ = cost.unread(folder, 0)
+        missing, _ = transcripts.unread(folder, 0)
         self.assertIn("attachment.snapshot.scratchpadDirectory", missing)
         note = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"scratchpadDirectory": "/t/claude-1/s/a/scratchpad"}}}
         (folder / "s.jsonl").write_text("\n".join(json.dumps(e) for e in (reply, note)) + "\n", encoding="utf-8")
-        self.assertNotIn("attachment.snapshot.scratchpadDirectory", cost.unread(folder, 0)[0])
+        self.assertNotIn("attachment.snapshot.scratchpadDirectory", transcripts.unread(folder, 0)[0])
 
     def space(self, files, ffree, blocks=1000, bfree=900):
         return temp_space(Path("/tmp"), lambda folder: mock.Mock(f_files=files, f_ffree=ffree, f_blocks=blocks, f_bfree=bfree))

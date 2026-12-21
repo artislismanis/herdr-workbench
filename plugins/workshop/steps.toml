@@ -90,6 +90,19 @@ verdict = ["PASS", "CHANGES_NEEDED", "NEEDS_YOU"]
 then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
 then.NEEDS_YOU = { park = "The AI review needs your call." }
 
+# A fresh reviewer for a drafted PR. It reads the ticket and the diff, never a report of the run that built it. Workshop turns its verdict into a merge offer or a reply run.
+[step.independent-review]
+stage = "Review"
+kind = "agent"
+prompt = "independent-review.md"
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "sonnet"
+effort = "high"
+verdict = ["PASS", "CHANGES_NEEDED"]
+then.CHANGES_NEEDED = { last = "independent-review" }
+
 # A second reviewer, after security faults alone. The profile table puts it in every medium and high cell.
 [step.security]
 stage = "Test"
