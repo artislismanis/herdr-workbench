@@ -366,6 +366,8 @@ class Bugs(Proving):
         run = self.start()
         (self.kept() / "tasks.md").write_text("Bug: yes\n", encoding="utf-8")
         self.tools.statuses["ws-fd420d-de-1"] = "idle"
+        run = self.engine.advance(run)  # asks for the verdict line first
+        self.tools.statuses["ws-fd420d-de-1"] = "idle"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
         self.assertTrue(self.engine.accept(run).bug)

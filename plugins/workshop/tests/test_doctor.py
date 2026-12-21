@@ -16,8 +16,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost  # noqa: E402
-from workshop.cost import LIMIT, NOTICE, TASK  # noqa: E402
+from workshop import transcripts  # noqa: E402
+from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -1070,11 +1070,11 @@ class HerdrSession(unittest.TestCase):
         config = Path(tempfile.mkdtemp())
         work = Path(tempfile.mkdtemp())
         (config / "sessions").mkdir()
-        record = {"pid": os.getpid(), "procStart": cost.started(os.getpid()), "sessionId": "s", "cwd": str(work)}
+        record = {"pid": os.getpid(), "procStart": transcripts.started(os.getpid()), "sessionId": "s", "cwd": str(work)}
         for left_out in (None, "procStart", "sessionId", "pid"):
             with self.subTest(left_out=left_out), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
                 (config / "sessions" / "1.json").write_text(json.dumps({k: v for k, v in record.items() if k != left_out}), encoding="utf-8")
-                self.assertEqual(cost.unread_sessions(work, 0), [f"sessions/<pid>.json {left_out}"] if left_out else [])
+                self.assertEqual(transcripts.unread_sessions(work, 0), [f"sessions/<pid>.json {left_out}"] if left_out else [])
 
 
 class TempSpace(unittest.TestCase):
@@ -1082,11 +1082,11 @@ class TempSpace(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         reply = {"type": "assistant", "message": {"id": "m", "model": "x", "usage": {}}}
         (folder / "s.jsonl").write_text(json.dumps(reply) + "\n", encoding="utf-8")
-        missing, _ = cost.unread(folder, 0)
+        missing, _ = transcripts.unread(folder, 0)
         self.assertIn("attachment.snapshot.scratchpadDirectory", missing)
         note = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"scratchpadDirectory": "/t/claude-1/s/a/scratchpad"}}}
         (folder / "s.jsonl").write_text("\n".join(json.dumps(e) for e in (reply, note)) + "\n", encoding="utf-8")
-        self.assertNotIn("attachment.snapshot.scratchpadDirectory", cost.unread(folder, 0)[0])
+        self.assertNotIn("attachment.snapshot.scratchpadDirectory", transcripts.unread(folder, 0)[0])
 
     def space(self, files, ffree, blocks=1000, bfree=900):
         return temp_space(Path("/tmp"), lambda folder: mock.Mock(f_files=files, f_ffree=ffree, f_blocks=blocks, f_bfree=bfree))
