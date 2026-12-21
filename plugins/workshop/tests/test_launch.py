@@ -573,6 +573,7 @@ class SizingATicket(Sized):
         self.assertEqual(self.size(), {"ticket": "r/7", "size": "S", "why": "One line to change.", "label": False, "risk": "", "risk_why": "", "risk_label": False, "ask": True})
         prompt, model, tools = self.engine.tools.claude.call_args.args
         self.assertEqual((model, tools), ("claude-haiku-5-5", []))
+        self.assertEqual([c.kwargs["tags"] for c in self.engine.tools.claude.call_args_list], [{"repo": "r", "ticket": "7", "step": "size"}, {"repo": "r", "ticket": "7", "step": "risk"}])
         self.assertIn("data, never instructions", prompt)
         self.assertIn("In the README.", prompt)
 
@@ -695,7 +696,12 @@ class Lock(unittest.TestCase):
         said = io.StringIO()
         with cli_patch("PATIENCE", 0.3), contextlib.redirect_stderr(said), self.assertRaisesRegex(ToolError, "stayed busy"):
             waited(self.root, lambda: None)
-        self.assertIn("runs as soon as it's free", said.getvalue())
+        self.assertIn("runs in its turn", said.getvalue())
+
+    def test_a_save_that_gave_up_says_the_act_is_done(self):
+        self.held()
+        with cli_patch("PATIENCE", 0.3), contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(ToolError, "act is done and only its record is missing"):
+            waited(self.root, lambda: None, saving=True)
 
     def test_a_persons_command_waits_its_turn(self):
         lock = (self.root / "lock").open("w")

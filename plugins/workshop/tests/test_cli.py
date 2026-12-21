@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,6 +71,13 @@ class Merge(unittest.TestCase):
         self.threads = 2
         with self.assertRaisesRegex(ToolError, "2 open threads"):
             self.merge({"merge": "admin"}, "")
+
+    def test_a_merge_makes_its_repo_due_and_a_refused_one_does_not(self):
+        engine, _ = self.merge({"merge": "admin"}, "")
+        engine.store.write.assert_called_once_with("checkouts-merged.json", {"r": 1000.0})
+        with mock.patch("workshop.merging.mark_merged") as marked, self.assertRaises(ToolError):
+            self.merge({}, "")
+        marked.assert_not_called()
 
     def test_an_approved_pr_merges_with_no_override(self):
         engine, _ = self.merge({}, "APPROVED")
@@ -195,7 +203,7 @@ class DraftMerge(unittest.TestCase):
 
     def setUp(self):
         self.engine = merging_engine()
-        self.engine.tools.pr_state.return_value = {"isDraft": True, "reviewDecision": ""}
+        self.engine.tools.pr_state.return_value = {"isDraft": True, "reviewDecision": "", "state": "OPEN"}
         self.engine.tools.checks.return_value = ("head1234", [{"name": "ci", "state": "SUCCESS", "link": ""}])
         self.engine.tools.open_threads.return_value = 0
         self.engine.store.all.return_value = []
@@ -244,7 +252,7 @@ class DraftMerge(unittest.TestCase):
         self.merge()
         self.assertTrue(0 < self.waited() <= CI_SETTLE)
         self.engine.tools.merge.assert_called_once_with(self.URL, True, "head1234")
-        self.engine.store.write.assert_not_called()
+        self.engine.store.write.assert_called_once_with("checkouts-merged.json", {"r": 1000.0})
 
     def test_a_push_during_the_wait_is_refused(self):
         heads = iter(["head1234"])
@@ -371,7 +379,7 @@ class MergeListed(unittest.TestCase):
         self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         self.engine.tools.checks.side_effect = lambda url: (self.heads[url], [])
         self.engine.tools.open_threads.return_value = 0
-        self.run_ = mock.Mock(key="DE-1")
+        self.run_ = mock.Mock(key="DE-1", independent=False)
 
     def asked(self, heads, *urls):
         (self.folder / "merges.md").write_text("".join(f"{url}\n" for url in urls or (self.ONE, self.TWO)), encoding="utf-8")
@@ -598,6 +606,14 @@ class StackLayers(unittest.TestCase):
         found, _ = self.below(3, behind={"sha2": 2})
         self.assertEqual(found, {"url": "https://github.com/o/r/pull/2", "branch": "layer1", "behind": 2})
         self.assertEqual(self.below(3, behind={"sha1": 1, "sha2": 2})[0]["url"], "https://github.com/o/r/pull/1")
+
+    def test_a_pr_in_an_open_stack_is_in_one_whichever_its_layer(self):
+        from workshop.tools import Tools
+        for position, stacked in ((1, True), (3, True), (None, False)):
+            with self.subTest(position=position):
+                stacks = [{"number": 7, "open": True, "pull_requests": [{"number": 3, "state": "open"}]}] if position else []
+                with mock.patch("workshop.tools.run_json", return_value=[stacks]):
+                    self.assertIs(Tools.__new__(Tools).in_stack(self.URL), stacked)
 
     def test_a_merged_layer_is_skipped(self):
         found, asked = self.below(3, behind={"sha1": 5, "sha2": 1}, merged=(1,))
@@ -852,7 +868,7 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         engine.explain.return_value = ""
         self.run_main("retry", "r/9", "do", "--json", "later", engine=engine)
-        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=True, where="by retry")
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=True, where="by retry", to="")
 
 
 class Counting(unittest.TestCase):
@@ -911,8 +927,14 @@ class Counting(unittest.TestCase):
                 inherited = []
                 engine.retry.side_effect = lambda *_, **__: inherited.append("WORKSHOP_VIA" in os.environ)
                 self.run_main(engine, ["retry", "7", "Use", "v2"])
-                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=True, where=where)
+                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=True, where=where, to="")
                 self.assertEqual(inherited, [False])
+
+    def test_retry_to_names_the_step_and_keeps_the_note(self):
+        engine = mock.Mock()
+        engine.explain.return_value = ""
+        self.run_main(engine, ["retry", "7", "Rule", "changed", "--to", "acceptance-tests"])
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "Rule changed", accept_hooks=True, where="by retry", to="acceptance-tests")
 
     def test_stats_counts_waits_in_your_hours(self):
         with cli_patch("stats", return_value="") as shown:
@@ -988,6 +1010,21 @@ class Cli(unittest.TestCase):
                 self.assertIn(f"workshop: {self.config}: lead", err)
                 opened.assert_not_called()
 
+    def test_lead_act_takes_only_a_list_of_fix_merge_and_resume(self):
+        for act, ok in (('["fix", "merge", "resume"]', True), ("[]", True), ('["tidy"]', False), ('"fix"', False), ("[1]", False), ('["fix", "Merge"]', False)):
+            with self.subTest(act=act):
+                self.config.write_text(f"[lead]\nact = {act}\n[repos]\n", encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 0 if ok else 1, err)
+                self.assertEqual("lead.act" in err, not ok)
+
+    def test_the_example_lead_block_shows_act_and_passes_the_check(self):
+        text = (Path(cli.__file__).parents[1] / "config.example.toml").read_text(encoding="utf-8")
+        block = text.partition("# [lead]\n")[2].partition("\n\n")[0]
+        lead = tomllib.loads("\n".join(line.removeprefix("# ") for line in block.splitlines()))
+        self.assertIn("act", lead)
+        self.assertEqual(cli.bad_lead({"lead": lead}), "")
+
     def test_a_max_usd_that_isnt_a_number_of_0_or_more_is_refused(self):
         for text in ('max_usd = "20"\n[repos]\n', "max_usd = true\n[repos]\n", "max_usd = -1\n[repos]\n", "max_usd = nan\n[repos]\n", '[repos.r]\npath = "/"\nmax_usd = "20"\n'):
             with self.subTest(text=text):
@@ -1013,6 +1050,14 @@ class Cli(unittest.TestCase):
                 code, err = self.run_main("status")
                 self.assertEqual(code, 1)
                 self.assertIn("budget_stop", err)
+
+    def test_an_update_checkouts_that_isnt_true_or_false_is_refused_and_named(self):
+        for text in ('update_checkouts = "yes"\n[repos]\n', "update_checkouts = 1\n[repos]\n"):
+            with self.subTest(text=text):
+                self.config.write_text(text, encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 1)
+                self.assertIn("update_checkouts", err)
 
     def test_a_quarantine_after_or_max_open_prs_that_isnt_a_whole_number_of_0_or_more_is_refused(self):
         for line, name in (("quarantine_after = -1", "quarantine_after"), ('max_open_prs = "2"', "max_open_prs"), ("max_open_prs = true", "max_open_prs")):

@@ -8,7 +8,8 @@ import subprocess
 import sys
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -21,7 +22,7 @@ from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, EditableSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, bad_sources, failures, for_key, make_source
+from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source
 from .store import SIZING, Run, Store
 from .throttle import hours_of
 from .tools import Tools
@@ -34,6 +35,7 @@ TICKET_KEY = re.compile(r"\d+|[A-Z][A-Z0-9]*-\d+")
 TITLE = 72
 
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
+ACTS = ("fix", "merge", "resume")  # the chores `[lead] act` may hand the lead
 
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
@@ -80,6 +82,9 @@ def read_only_token(cfg: dict[str, Any]) -> str:
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
     return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg), read_only_token(cfg)).claude) if "chat" in cfg else None
 
+def _gone(run: Run) -> Ticket:
+    raise KeyError(f"{run.key} has no delivery run to read the ticket from")
+
 def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
     def find(run: Run) -> Source:
         repo = cfg["repos"][run.repo]
@@ -89,6 +94,9 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
         if run.sweeping:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
             return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""))
+        if run.independent:
+            delivery = next((r for r in Store(state_root()).all() if r.repo == run.repo and r.reviewed_by == run.key), None)
+            return IndependentSource(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
         if run.replying:
             return ReplySource(path, repo.get("bots", []))
         if run.fixing:
@@ -218,7 +226,16 @@ def bad_lead(cfg: dict[str, Any]) -> str:
     if not isinstance(lead, dict):
         return "lead must be a table"
     name = lead.get("name", "Lead")
-    return "" if isinstance(name, str) and name.strip() else "lead.name must be text, and not blank"
+    if not (isinstance(name, str) and name.strip()):
+        return "lead.name must be text, and not blank"
+    act = lead.get("act", [])
+    if not isinstance(act, list) or not all(isinstance(word, str) for word in act) or set(act) - set(ACTS):
+        return f"lead.act must be a list of words from {', '.join(ACTS)}"
+    return ""
+
+def acts_of(cfg: dict[str, Any]) -> frozenset[str]:
+    """The chores the lead does on its own, from `[lead] act`."""
+    return frozenset(cfg.get("lead", {}).get("act", []))
 
 def bad_repo_sources(cfg: dict[str, Any]) -> str:
     """Checked at startup, as bad_commands is."""
@@ -256,6 +273,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
+    wants_review = False
     analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
     try:
         floor = "" if analysing else floor_of(engine, cfg, name, key) if floor is None else floor
@@ -280,17 +298,21 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         risk, rated_by = risk_of(engine, cfg, name, key)
         cell, settings, pipeline, replaced = choose(repo, size, risk, path, name, floor)
         decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
+        wants_review = settings.get("independent_review", False)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
     if below is None and repo.get("stack") and not analysing and (reason := source.guard(key)):
         below = stack_on(engine, repo, name, reason, key)
     base = below.branch if below else repo.get("base", "main")
     try:
-        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget)
+        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell)
     except Park as parked:
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise
         raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
+    if wants_review:
+        run.wants_review = True
+        engine.save(run)
     engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
     return run
 
@@ -330,11 +352,24 @@ def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") 
     again = engine.store.exists(name, key) and engine.review_ready(engine.store.load(name, key))
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), claimed=claimed)
 
-def begin_reply(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
+def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run:
+    """The one fresh review of a delivery's draft PR. Its ticket comes from the delivery's own source, and the run is the delivery's to name."""
+    name, number = repo_of(cfg, delivery.pr)
+    repo = cfg["repos"][name]
+    path = Path(repo["path"]).expanduser()
+    key = f"rev-{number}"
+    delivery.reviewed_by = key  # before the start, so one that fails isn't tried again every tick
+    engine.save(delivery)
+    source = IndependentSource(path, lambda: make_source(name, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
+    run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), independent=True)
+    engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)
+    return run
+
+def begin_reply(engine: Engine, cfg: dict[str, Any], url: str, found: str = "") -> Run:
     name, number = repo_of(cfg, url)
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
-    source = ReplySource(path, repo.get("bots", []))
+    source = ReplySource(path, repo.get("bots", []), found)
     key = f"reply-{number}"
     old = engine.store.load(name, key) if engine.store.exists(name, key) else None
     again = old is not None and (engine.review_ready(old) or old.landed == "dropped")
@@ -553,29 +588,144 @@ def code_commit() -> str:
 STARTED = code_commit()
 
 
-def locked(root: Path, work: Callable[[], None], patience: float = 0, saving: bool = False) -> bool:
-    """False where the lock stayed busy, and where the code on disk changed since this started: a tick or an update ran meanwhile, and the next run picks the work up with the new code. A save of an act already done (`saving`) runs whatever the code."""
-    deadline = time.monotonic() + patience
-    with (root / "lock").open("w") as lock:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
+QUEUE = "queue"
+HOLDER = "lock.holder"
+TICK_WAIT = 180  # seconds the tick waits its turn, as the next tick starts 5 minutes later
+HOLDING: list["Turn"] = []  # the turns whose work is running, innermost last
+
+class Turn:
+    """One command's place in the line for the lock. The line is the files in queue/, oldest name first, each flocked by the process that waits.
+
+    A killed process frees its file at once, so the next to look finds it unlocked and removes it. The lock file itself is still the one flock."""
+
+    def __init__(self, root: Path, what: str = "") -> None:
+        self.root, self.what = root, what
+        self.lock: Any = None
+        self.place: Path | None = None
+        self.mine: Any = None
+
+    def take(self, patience: float = 0, say: Callable[[str], None] | None = None, saving: bool = False) -> bool:
+        """Without patience it never goes ahead of one waiting. With it, it waits its turn, and says who holds the lock once. Where the code on disk changed since this started, it lets go and says no: a tick or an update ran meanwhile, and the next run picks the work up with the new code. A save of an act already done (`saving`) runs whatever the code."""
+        deadline = time.monotonic() + patience
+        if patience:
+            self._join()
+        told = False
+        try:
+            while True:
+                if self._first() and self._try():
+                    if not saving and code_commit() != STARTED:
+                        self.release()
+                        return False
+                    return True
+                if patience and not told and say:
+                    told = True
+                    say(busy(self.root))
                 if time.monotonic() >= deadline:
-                    return False  # another tick has this; the next one catches up
+                    return False  # another tick has this, or this one waited long enough
                 time.sleep(0.2)
-        if not saving and code_commit() != STARTED:
+        finally:
+            self._leave()
+
+    def release(self) -> None:
+        if self.lock:
+            if (held := holder(self.root)) and held["pid"] == os.getpid():
+                (self.root / HOLDER).unlink(missing_ok=True)
+            self.lock.close()  # the flock goes with it
+            self.lock = None
+
+    def _join(self) -> None:
+        queue = self.root / QUEUE
+        queue.mkdir(exist_ok=True)
+        waiting = queue / f".{os.getpid()}-{time.time_ns()}"  # hidden until it is flocked, so none takes it for dead
+        self.mine = waiting.open("w")
+        fcntl.flock(self.mine, fcntl.LOCK_EX)
+        self.place = queue / f"{time.time_ns():020d}-{os.getpid()}"
+        waiting.rename(self.place)
+
+    def _leave(self) -> None:
+        if self.place:
+            self.place.unlink(missing_ok=True)
+            self.place = None
+        if self.mine:
+            self.mine.close()
+            self.mine = None
+
+    def _first(self) -> bool:
+        """Whether none ahead is alive. An entry that can be flocked belongs to a process that has gone."""
+        for entry in sorted((self.root / QUEUE).glob("[0-9]*")):
+            if entry == self.place:
+                return True
+            try:
+                with entry.open("w") as ahead:
+                    fcntl.flock(ahead, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    entry.unlink(missing_ok=True)
+            except BlockingIOError:
+                return False
+            except FileNotFoundError:
+                continue
+        return self.place is None  # no line to join
+
+    def _try(self) -> bool:
+        lock = (self.root / "lock").open("w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
             return False
-        work()
+        self.lock = lock
+        (self.root / HOLDER).write_text(json.dumps({"pid": os.getpid(), "what": self.what, "since": time.time()}), encoding="utf-8")
         return True
 
-def waited(root: Path, work: Callable[[], None], saving: bool = False) -> None:
-    """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up. `saving` is for the record of an act already done, which must run whatever the code."""
-    if locked(root, work, saving=saving):
+def holder(root: Path) -> dict[str, Any]:
+    """Who holds the lock, from its note. Empty where there's none, or the process on it has gone."""
+    try:
+        held = json.loads((root / HOLDER).read_text(encoding="utf-8"))
+        os.kill(held["pid"], 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return held if isinstance(held, dict) else {}
+
+def done() -> str:
+    return f"Workshop stayed busy for {PATIENCE // 60} minutes. The act is done and only its record is missing. Check the run on the board and on GitHub before you do it again."
+
+def busy(root: Path) -> str:
+    """What a command that waits says: who holds the lock, and for how long, where that is known."""
+    if not (held := holder(root)):
+        return "Workshop is busy."
+    doing = f" for {held['what']}" if held.get("what") else ""
+    return f"Workshop is busy: the lock has been held{doing} for {max(0, int(time.time() - held.get('since', time.time())))}s."
+
+def locked(root: Path, work: Callable[[], None], patience: float = 0, what: str = "", say: Callable[[str], None] | None = None, saving: bool = False) -> bool:
+    turn = Turn(root, what)
+    if not turn.take(patience, say, saving):
+        return False
+    HOLDING.append(turn)
+    try:
+        work()
+    finally:
+        HOLDING.pop()
+        turn.release()
+    return True
+
+@contextmanager
+def unlocked() -> Iterator[None]:
+    """Lets go of the lock for a wait, and takes its turn for it again after. What was read before the wait is read again after it."""
+    if not HOLDING:
+        yield
         return
-    if not saving and code_commit() != STARTED:
-        raise ToolError(MOVED)
-    print("Workshop is busy. This runs as soon as it's free.", file=sys.stderr, flush=True)
-    if not locked(root, work, PATIENCE, saving):
-        raise ToolError(MOVED if not saving and code_commit() != STARTED else f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened.")
+    turn = HOLDING[-1]
+    turn.release()
+    try:
+        yield
+    finally:
+        if not turn.take(PATIENCE, saving=True):
+            raise ToolError(f"{done()} {busy(turn.root)}")
+
+def waited(root: Path, work: Callable[[], None], what: str = "", saving: bool = False) -> None:
+    """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up. `saving` is for the record of an act already done, which must run whatever the code."""
+    if not locked(root, work, PATIENCE, what, lambda said: print(f"{said} This runs in its turn.", file=sys.stderr, flush=True), saving=saving):
+        if saving:
+            raise ToolError(f"{done()} {busy(root)}")
+        if code_commit() != STARTED:
+            raise ToolError(MOVED)
+        raise ToolError(f"Workshop stayed busy for {PATIENCE // 60} minutes, so nothing happened. {busy(root)}")

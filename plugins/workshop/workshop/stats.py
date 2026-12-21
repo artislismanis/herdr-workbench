@@ -447,6 +447,22 @@ def _senders(events: list[dict[str, Any]]) -> dict[str, int]:
     return dict((+senders).most_common())
 
 
+def _causes(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Why work came back, by who sent it, as counts of each fixed cause. A send-back with no cause chosen, or from before causes were logged, is `unset`."""
+    sent: Counter[str] = Counter({"self-review": sum(e["type"] == "rework" for e in events)})
+    sent.update(e["by"] for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED" and e["by"] in ("ai-review", "copilot"))
+    tagged: Counter[str] = Counter()
+    found: dict[str, Counter[str]] = {}
+    for e in events:
+        if e["type"] == "send_back_cause":
+            tagged[e["source"]] += 1
+            found.setdefault(e["source"], Counter()).update(e["causes"])
+    for source, n in sent.items():
+        if n > tagged[source]:
+            found.setdefault(source, Counter())["unset"] = n - tagged[source]
+    return {source: dict(counts.most_common()) for source, counts in sorted(found.items())}
+
+
 def _stops(events: list[dict[str, Any]]) -> dict[str, int]:
     """Why runs stopped, most first."""
     stops = Counter(_kind(e["reason"]) for e in events if e["type"] == "parked" or e["type"] == "waiting" and re.match(f"{ASKED}|{BUDGET}", e["reason"]))
@@ -530,6 +546,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "rounds_per_ticket": head["rounds_per_ticket"],
         "analysis": _analysis(events, spent),
         "sent_back": _senders(events),
+        "send_back_causes": _causes(events),
         "interventions": interventions,
         "retried_by_rule": _rules(events),
         "stops": _stops(events),
@@ -562,6 +579,8 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if senders := _senders(events):
         tickets = len(_tickets(spent))
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
+    if found := _causes(events):
+        lines += ["Sent back, by cause:", *(f"  {source}: " + ", ".join(f"{cause} {n}" for cause, n in counts.items()) for source, counts in found.items())]
     lines += _interventions(events, work) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):

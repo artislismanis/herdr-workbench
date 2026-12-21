@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "The lead agent"
-description: "The lead agent, what it keeps and proposes, reconcile on merge, and talking to it."
+description: "The lead agent, what it keeps and proposes, reconcile on merge, follow-up tickets, and talking to it."
 tags: ["lead", "decisions", "reconcile"]
 status: draft
 ---
@@ -49,10 +49,19 @@ Gates and talks with you are never taken, bar a frozen talk under the quiet rule
 
 Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
-- It never answers a gate, or anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
+- It never answers a gate, but for one line of the `release` gate: a live check that passes closes its own line, and you still answer each other gate and line. It never answers anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
 - One look per question, one for proposals when there are new answers, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
 - The Usage tab shows what it did this week: how many questions it answered and left for you, its five latest with the line it used or what it suggests, and its spend today.
 - `[lead] enabled = false` turns it off, proposals too. Answers are still kept.
+
+### Chores the lead does alone
+
+`act` under `[lead]` lists the chores the tick does for you. It makes no model call for them. The words are `fix`, `merge` and `resume`. The list is empty by default. Any other word stops each command at startup. Each chore logs a `lead_acted` event with its PR or step.
+
+- `fix`: a conflict fix on an open PR pushes once `qa` passes. It skips "Push it". A fix that changes check config still waits for you. A fix on a stacked PR waits too. That is a stack workshop built or one GitHub lists. Where workshop can't read GitHub, it waits. Someone else's push and three spent pushes stop it as before.
+- `merge`: your go on a PR lasts through workshop's own conflict fix. The tick merges the PR at the head of the fix once it is green. Every rule of `M` holds. The go ends where the fix starts from a commit you didn't see. It also ends where someone else pushes while it waits. Take `merge` out of the list, and a go held for a fix ends.
+- `fix` and `merge` together: `M` on a PR that conflicts starts the conflict fix. Your go waits for it, with or without `watch`.
+- `resume`: a step that parked on the usage limit runs again a minute after the reset. The reset comes from the refusal in its transcript. Where the transcript ends on the notice of the limit alone, it comes from the week in `claude-usage.json` at 100%. A step parked for any other reason stays yours. It waits while the throttle holds steps, and runs once for each reset. The lead agent leaves such a stop alone.
 
 ### Reconcile on merge
 
@@ -68,7 +77,26 @@ A build whose ticket is in a workstream (a split design, or a stack) is asked to
 - **Where the layer above starts.** Once the layer below merges and the layer above moves onto the base, its brief is written again without an `apply`, as only the branch it starts from changed, and its next prompt says the brief changed. A fresh agent, such as the one that resolves a conflict, leaves that line for the agent that read the old brief. If the ticket can't be read, the move stands and the failure is logged.
 - `[reconcile]` in `config.toml`: `enabled = false` turns it off, `model` (default `claude-sonnet-5-5`) and `daily_usd` (default 5, as `[lead]`'s) cap it.
 
+### Follow-up tickets
+
+When a run merges, the next `tick` makes one model call about its findings, and drafts a ticket for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. It reads the findings, the review reports and the open tickets of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test` and `size` (`S`, `M` or `L`), and the key of an open ticket it repeats.
+
+- A draft that repeats an open ticket is left out. A key that names no open ticket changes nothing, so the draft stays.
+- Nothing is drafted for a repo while any of its ticket sources can't be read. A finding gets one draft.
+- Only a merge after the feature first ran counts. The first `tick` marks the start.
+- `workshop follow-ups` lists the drafts that wait, and `--json` lists every draft with its `state`: `waiting`, `filed`, `skipped` or `refused`, with `ticket` or `why`. `workshop status` counts the waiting ones.
+- `file <number>...` files each pick like the ticket of its run, but never with the delivery label and never queued. A Markdown inbox gets the file in `held/`. Filing a number twice files one ticket.
+- On a public repo, a draft that holds a secret, a path under the home folder or an email address is never filed. Its state is `refused` and `why` says what it held.
+- The Lead tab asks about the drafts of each run in one multi-select question, then runs `file` for the picks.
+- Drafts are in `follow-ups.json` in the state folder. The spend is logged as `lead`, so `[lead] daily_usd` caps it and `[lead] enabled = false` turns it off.
+
 Escalation, which asks you to reopen the design after enough deviations, is a later layer.
+
+### The weekly digest
+
+Once a week the next `tick` reads `workshop stats` and the newest `shares/stats-share-<day>.json` in workshop's state folder. It makes no model call and takes no lock to read. A fixed rule makes at most five findings, one for each source that has something to report, worst first: the largest cause of send-backs, the step that holds the most spend, the commonest stop kind, the source where the shadow check agrees least, and the dearest ticket. Your self-review feedback is counted under `you` in `stats`, and the digest says so in words.
+
+A source reports only past a floor: two or more send-backs or stops, a step with 40% of the spend, a shadow source with 5 verdicts and under 80% agreement, and a ticket over twice the median cost, with at least three tickets. A week with nothing to report makes no digest and no notice. Otherwise you get one notice, and a second tick in the same seven days adds nothing. `workshop digest` shows each finding as a card with its action. `go <number>` records your pick and `no <number>` skips it. Neither files a ticket, edits config or posts: you run the action yourself. A card answers once. The state is `digest.json` in the state folder.
 
 ### The workstream lead
 

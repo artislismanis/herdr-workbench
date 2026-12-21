@@ -96,9 +96,9 @@ Reply with only a JSON object, with an empty list where nothing qualifies:
 
 
 def question(run: Run) -> str:
-    """Only an agent's own question. A gate, a stopped step or a spent budget is the person's."""
+    """Only an agent's own question. A gate, a stopped step, a spent budget or a merge offer is the person's."""
     step = run.current
-    if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or REFUSED in run.reason:
+    if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or REFUSED in run.reason:
         return ""  # a refused command needs the person's hands, and a look can only say so
     return run.reason
 
@@ -158,9 +158,10 @@ def seen_of(files: Path) -> dict[str, Any]:
 
 
 def write(files: Path, seen: dict[str, Any]) -> None:
-    """The steps it has retried outlast each look, so it retries each one once a run."""
-    retried = seen_of(files).get("retried", []) + seen.pop("also_retried", [])
-    write_json(files / LEAD, seen | {"retried": retried})
+    """The steps it has retried and the resets a resume ran for outlast each look, so each runs once."""
+    earlier = seen_of(files)
+    retried = earlier.get("retried", []) + seen.pop("also_retried", [])
+    write_json(files / LEAD, {key: earlier[key] for key in ("resumed",) if key in earlier} | seen | {"retried": retried})
 
 
 def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
@@ -172,7 +173,7 @@ def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
 def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, Any] | None:
     """The agent's part, which changes no run, so it can run outside the lock."""
     reason = stopped(run)
-    if not reason or settings.get("enabled") is False:
+    if not reason or settings.get("enabled") is False or resume_at(engine, run):
         return None
     files = engine.store.files(run)
     step = run.current["id"] if run.current else ""
@@ -185,7 +186,7 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     seen: dict[str, Any] = {"question": reason, "answer": "", "rule": "", "suggest": ""}
     retry, note = False, ""
     try:
-        reply = engine.tools.claude(STOPPED.format(step=step, reason=reason, folder=files, files=listing, report=report, tail=read(report)[-TAIL:] or "None."), settings.get("model", MODEL), ["Read", "Grep", "Glob"])
+        reply = engine.tools.claude(STOPPED.format(step=step, reason=reason, folder=files, files=listing, report=report, tail=read(report)[-TAIL:] or "None."), settings.get("model", MODEL), ["Read", "Grep", "Glob"], tags={"repo": run.repo, "ticket": run.key, "step": step})
         engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
         found = loads(reply["result"])
         retry, note, seen["suggest"] = found.get("retry") is True, str(found.get("note") or "").strip(), str(found.get("why") or "").strip()
@@ -194,6 +195,39 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     except (*STOPS, TypeError, AttributeError) as failed:
         engine.store.event(run, "check_failed", reason=f"lead agent: {failed}")
     return {"seen": seen, "retry": retry, "note": note, "step": step}
+
+
+def resume_at(engine: Engine, run: Run) -> float:
+    """When `resume` in `[lead] act` runs a stopped step again, by a fixed rule: after the reset its transcript gives, or the weekly one where the transcript ends on the limit and the week reads 100%. 0 where it leaves the stop alone, as it does once it has run for that reset."""
+    if "resume" not in engine.acts or not stopped(run) or run.current is None or run.current["kind"] != "agent" or not run.worktree:
+        return 0.0
+    seen = seen_of(engine.store.files(run))
+    held = seen.get("resume", {})
+    if held.get("since") == run.started_at:
+        at = held["at"]
+    else:
+        work, (used, left) = Path(run.worktree), engine.throttle.pace()["7d"]
+        week = engine.clock() + left if used >= 100 and engine.tools.limited(work, run.started_at) else 0.0
+        reset = max(engine.tools.cut_off(work, run.started_at), week)
+        at = reset + RETRY_AFTER if reset else 0.0
+    return 0.0 if at in seen.get("resumed", []) else at
+
+
+def resume(engine: Engine, run: Run) -> Run:
+    """Runs the step again once its reset has passed and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
+    if not (at := resume_at(engine, run)):
+        return run
+    files = engine.store.files(run)
+    write(files, seen_of(files) | {"resume": {"since": run.started_at, "at": at}})
+    if engine.clock() < at or engine.throttle.hold_steps():
+        return run
+    write(files, seen_of(files) | {"resumed": [*seen_of(files).get("resumed", []), at]})
+    engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
+    try:
+        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False)
+    except STOPS as failed:  # one run's resume never stops the tick for the rest
+        engine.store.event(run, "check_failed", reason=f"lead resume: {failed}")
+        return engine.store.load(run.repo, run.key)
 
 
 def put_off(engine: Engine, run: Run, files: Path, limited: UsageLimit) -> None:
@@ -241,7 +275,7 @@ def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str
     guidance = repo_guidance(repo)
     seen = {"question": asked, "answer": "", "rule": "", "suggest": ""}
     try:
-        reply = engine.tools.claude(ASK.format(question=asked, workflow=workflow or "none", decisions=rules or "None yet.", guidance=guidance or "None.", brief=read(files / "brief.md")), settings.get("model", MODEL), ["Read"])
+        reply = engine.tools.claude(ASK.format(question=asked, workflow=workflow or "none", decisions=rules or "None yet.", guidance=guidance or "None.", brief=read(files / "brief.md")), settings.get("model", MODEL), ["Read"], tags={"repo": run.repo, "ticket": run.key, "step": "lead"})
         engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
         seen |= parse(reply["result"])
     except UsageLimit as limited:
@@ -302,7 +336,7 @@ def consult_proposals(engine: Engine, settings: dict[str, Any]) -> dict[str, Any
     known = "\n".join(one["line"] for one in state.get("proposals", []))
     found: dict[str, Any] = {"looked": log[-1]["id"], "proposals": []}
     try:
-        reply = engine.tools.claude(PROPOSE.format(answers=json.dumps(shown, indent=1), known=known or "None."), settings.get("model", MODEL), ["Read"])
+        reply = engine.tools.claude(PROPOSE.format(answers=json.dumps(shown, indent=1), known=known or "None."), settings.get("model", MODEL), ["Read"], tags={"step": "lead"})
         engine.store.note("workshop", "lead", "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
         found["proposals"] = [one for one in loads(reply["result"])["proposals"] if isinstance(one, dict)]
     except UsageLimit as limited:

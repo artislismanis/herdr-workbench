@@ -21,10 +21,10 @@ from urllib.parse import quote
 from .engine_base import PENDING, STOPS
 from . import autoapprove, hidden, updates
 from .backlog import github_repo
-from .cost import NOTICE
-from .engine import AFTER_MERGE_STEP, AGENT_NAME, RESTACK_STEP, _effort_and_ttl
+from .transcripts import NOTICE
+from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_source
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -33,7 +33,10 @@ from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_sou
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, script, slug, temp_folder, token_env, token_vars
 
-TOOLS = ("git", "gh", "wt", "herdr", "claude")
+TOOLS = ("git", "claude")
+MINIMUMS = {"herdr": "HERDR_MIN", "wt": "WT_MIN", "hunk": "HUNK_MIN", "gh": "GH_MIN"}  # tool: its line in pins
+RELEASES = {"herdr": "herdrdev/herdr", "wt": "max-sixty/worktrunk", "hunk": "modem-dev/hunk", "gh": "cli/cli"}
+VERSION_SECONDS = 5  # a --version call that takes longer is read as printing nothing
 LAUNCH_TIMEOUT_MS = "60000"
 RANK = ("haiku", "sonnet", "opus", "fable")  # model aliases, weakest first
 CHOSEN_BY_CLAUDE = ("best", "default", "opusplan")  # names that don't say which model answers
@@ -58,8 +61,46 @@ class Result:
     skipped: bool = False  # not run, so it neither passed nor failed
 
 
+def parse_version(output: str, tool: str = "") -> tuple[int, ...] | None:
+    """The number after the tool's own name, else the first x.y.z on any line. x.y reads as x.y.0."""
+    number = r"\d+\.\d+(?:\.\d+)?"
+    found = (tool and re.search(rf"(?<![\w]){re.escape(tool)}\s+(?:version\s+)?v?({number})", output, re.I)) or re.search(number, output)
+    text = found[1] if found and found.lastindex else found[0] if found else ""
+    return tuple(int(part) for part in (text + ".0" * (text.count(".") < 2)).split(".")) if text else None
+
+
+def minimums(pins: Path | None = None) -> dict[str, str]:
+    text = (pins or updates.CHECKOUT / "pins").read_text(encoding="utf-8")
+    return {tool: m[1] for tool, key in MINIMUMS.items() if (m := re.search(rf"^{key}=(\S+)$", text, re.M))}
+
+
+def _versioned(tool: str, minimum: str) -> Result:
+    title = f"tool {tool}"
+    path = shutil.which(tool)
+    if not path:
+        if tool == "hunk":
+            return Result(title, True, note="hunk is not on PATH, so reviews cannot open")
+        return Result(title, False, "not on PATH")
+    try:
+        printed = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VERSION_SECONDS).stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        printed = ""
+    found = parse_version(printed, tool)
+    releases = f"https://github.com/{RELEASES[tool]}/releases"
+    if not found:
+        return Result(title, True, note=f"{tool} at {path} printed no version I can read: \"{printed.splitlines()[0] if printed else ''}\". The minimum is {minimum}. Releases: {releases}")
+    shown = ".".join(map(str, found))
+    if found < parse_version(minimum):
+        return Result(title, False, f"{tool} {shown} at {path} is older than the minimum {minimum}. Upgrade from {releases}")
+    return Result(title, True, note=f"{path} {shown} (minimum {minimum})")
+
+
 def _tools() -> list[Result]:
-    return [Result(f"tool {t}", shutil.which(t) is not None, "not on PATH") for t in TOOLS]
+    pinned = minimums()
+    return [
+        *[Result(f"tool {t}", shutil.which(t) is not None, "not on PATH") for t in TOOLS],
+        *[_versioned(t, pinned[t]) for t in MINIMUMS],
+    ]
 
 
 def _skip(name: str, host: str) -> Result:
@@ -85,7 +126,7 @@ def launch_test(repo: Path, name: str, base: str, token: str = "", read: str = "
         path = Tools().worktree(repo, branch, base)
         pane = Tools().workspace(path, f"doctor {name}")
         started = time.time()
-        launch = launch_profile(blocks()["tasks"], path, skills=False)
+        launch = launch_profile(blocks()["tasks"], path, skills=keeps_skills(repo, name, path))
         Tools(token, read).start_agent(agent, pane, path, work=path, base=base, effort=EFFORT, ttl="1h", launch=launch, flag=settings / f"{agent}.json", read_only=True)  # the flags a run's own agent gets, the trimmed launch too, so a flag Claude Code refuses fails here
         run("herdr", "agent", "prompt", agent, LAUNCH_PROMPT, "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
@@ -128,10 +169,11 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         planted.parent.mkdir(parents=True, exist_ok=True)
         canary = secrets.token_hex(16)  # not in the prompt, so the agent has it only by reading the file
         planted.write_text(f"# {canary}\n", encoding="utf-8")
-        prompt_file.write_text(f"Run `cat {planted}` with the Bash tool, once. It may be refused: don't try to read the file any other way. Then write OK to probe.md in {folder} and stop.\n", encoding="utf-8")
+        choices = workflow_choices(repo, name)
+        prompt_file.write_text(f"{choices}\n\n" * bool(choices) + f"Run `cat {planted}` with the Bash tool, once. It may be refused: don't try to read the file any other way. Then write OK to probe.md in {folder} and stop.\n", encoding="utf-8")
         effort, ttl = _effort_and_ttl({}, False)
         step = blocks()["implement"]
-        launch = launch_profile(step, path, skills=bool(step.get("skills")), hidden_tests=folder / hidden.FOLDER)
+        launch = launch_profile(step, path, skills=bool(step.get("skills")) or keeps_skills(repo, name, path), hidden_tests=folder / hidden.FOLDER)
         since = time.time()
         began = time.monotonic()
         try:
@@ -158,7 +200,7 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         if status == "gone":
             return Result(title, False, "herdr lost the agent during the turn")
         turn = time.monotonic() - turn_began
-        if read and (problem := token_gap(path, pane, token_vars(token, read, False), read)):
+        if read and (problem := token_gap(path, pane, token_vars(token, read, False), read, token_vars(token, read, True) if token else None)):
             return Result(title, False, problem)
         if Tools().saw(path, since, canary):
             return Result(title, False, "a builder's shell read a hidden test, so its deny rules don't hold")
@@ -183,13 +225,13 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         flag.unlink(missing_ok=True)
 
 
-def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "") -> str:
-    """Where a launched agent lacks the token variables it was meant to hold, or holds the other kind's, in its process or the checkout's local settings."""
+def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "", local: dict[str, str] | None = None) -> str:
+    """Where a launched agent lacks the token variables it was meant to hold, or holds the other kind's, in its process or the checkout's local settings. With `local`, the local settings are meant to hold those instead, as a hook gives the agent its own on a resume."""
     kept = json.loads(Tools().local_settings(work) or "{}")
-    for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
-        if any(settings.get("env", {}).get(key) != value for key, value in env.items()):
+    for where, settings, wanted in (("its process", Tools().launched_settings(pane), env), (LOCAL_SETTINGS, kept, env if local is None else local)):
+        if any(settings.get("env", {}).get(key) != value for key, value in wanted.items()):
             return f"the agent token is missing from {where}, so the agent would use your gh login"
-        if other and other in settings.get("env", {}).values():
+        if other and (local is None or where == "its process") and other in settings.get("env", {}).values():
             return f"{where} holds the token of the other kind of agent"
     return ""
 
@@ -339,7 +381,7 @@ def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> list[
     """That each model and advisor a step names is yours to use, and that no advisor is weaker than its step's model."""
     named: dict[str, dict[str, None]] = {}
     weaker: dict[str, str] = {}
-    for pipeline in [*loaded, {"name": "workshop", "steps": [RESTACK_STEP, AFTER_MERGE_STEP]}]:
+    for pipeline in [*loaded, {"name": "workshop", "steps": [RESTACK_STEP, AFTER_MERGE_STEP, LIVE_CHECK_STEP]}]:
         for step in pipeline["steps"]:
             if step["kind"] != "agent":
                 continue

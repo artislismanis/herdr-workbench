@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost  # noqa: E402
+from workshop import cost, transcripts  # noqa: E402
 
 START = datetime(2026, 10, 31, 9, 0, tzinfo=UTC).timestamp()
 
@@ -63,7 +63,7 @@ class Spent(unittest.TestCase):
         )
 
     def spent(self):
-        with unittest.mock.patch.object(cost, "transcripts", lambda work: self.folder):
+        with unittest.mock.patch.object(transcripts, "transcripts", lambda work: self.folder):
             return cost.spent(Path("/w"), START, START + 600)
 
     def test_a_message_counts_once_at_its_final_size_inside_the_window(self):
@@ -107,7 +107,7 @@ class Spent(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         lines = [{"type": "assistant", "timestamp": "2026-10-31T12:00:00+00:00", "message": {"id": str(n), "model": model, "usage": {}}} for n, model in enumerate(("claude-haiku-5-5", "claude-opus-5-5", "claude-opus-5-5"))]
         (folder / "s.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
-        with unittest.mock.patch.object(cost, "transcripts", return_value=folder):
+        with unittest.mock.patch.object(transcripts, "transcripts", return_value=folder):
             self.assertEqual(cost.spent(Path("/w"), 0, 2e10)["model"], "claude-opus-5-5")
 
     def test_prices_each_kind_of_token(self):
@@ -124,7 +124,7 @@ class Spent(unittest.TestCase):
         self.assertIn("unpriced", cost.summary([{"type": "spent", "step": "plan", "turns": 1, "tokens_in": 1, "tokens_out": 1, "minutes": 1.0, "usd": None}]))
 
     def test_transcript_folder_matches_claude_codes_naming(self):
-        self.assertEqual(cost.transcripts(Path("/home/data/.herdr/worktrees/a/b")).name, "-home-data--herdr-worktrees-a-b")
+        self.assertEqual(transcripts.transcripts(Path("/home/data/.herdr/worktrees/a/b")).name, "-home-data--herdr-worktrees-a-b")
 
     def test_summary_lists_rounds_and_a_total(self):
         rounds = [{"type": "spent", "step": s, "turns": 2, "tokens_in": 10, "tokens_out": 5, "minutes": 1.0, "usd": 0.5} for s in ("build", "build")]
@@ -147,7 +147,7 @@ class Synthetic(unittest.TestCase):
     def spent(self, *lines):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "a.jsonl").write_text("\n".join(lines), encoding="utf-8")
-            with unittest.mock.patch("workshop.cost.transcripts", lambda work: Path(tmp)):
+            with unittest.mock.patch("workshop.transcripts.transcripts", lambda work: Path(tmp)):
                 return cost.spent(Path("/w"), START, START + 3600)
 
     def test_a_step_with_the_notice_is_priced_and_counts_no_turn_for_it(self):
@@ -197,8 +197,8 @@ class CutOff(unittest.TestCase):
         path = self.folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(lines), encoding="utf-8")
-        with unittest.mock.patch("workshop.cost.transcripts", lambda work: self.folder):
-            return cost.cut_off(Path("/w"), since)
+        with unittest.mock.patch("workshop.transcripts.transcripts", lambda work: self.folder):
+            return transcripts.cut_off(Path("/w"), since)
 
     def test_the_notice_gives_the_reset(self):
         self.assertEqual(self.found(entry("m1", 1, {}), refused(2)), START + 7200)
@@ -268,6 +268,12 @@ class CutOffByNotice(CutOff):
         for text in ("Usage limit reached", "Usage limit reached · set to continue automatically at noon", "Usage limit reached · at 25:99am"):
             self.assertEqual(self.found(told(2, text)), 0, text)
 
+    def test_the_notice_says_the_limit_was_reached_whatever_its_time(self):
+        with unittest.mock.patch("workshop.transcripts.transcripts", lambda work: self.folder):
+            for lines, reached in (((told(2, "Usage limit reached"),), True), ((refused(2),), True), ((told(2), entry("m2", 3, {})), False), (quoting(1), False)):
+                (self.folder / "a.jsonl").write_text("\n".join(lines), encoding="utf-8")
+                self.assertEqual(transcripts.limited(Path("/w"), START), reached, lines)
+
     def test_a_time_more_than_the_window_off_gives_nothing(self):
         self.assertEqual(self.found(told(2, "Usage limit reached · set to continue automatically at 4:00pm")), 0)  # 6h58m on, as a weekly limit's would be
 
@@ -289,8 +295,8 @@ class ApiError(unittest.TestCase):
         path = self.folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(lines), encoding="utf-8")
-        with unittest.mock.patch("workshop.cost.transcripts", lambda work: self.folder):
-            return cost.api_error(Path("/w"), since)
+        with unittest.mock.patch("workshop.transcripts.transcripts", lambda work: self.folder):
+            return transcripts.api_error(Path("/w"), since)
 
     def test_a_passing_cause(self):
         for text, more in (
@@ -341,13 +347,13 @@ class Background(unittest.TestCase):
         patch = unittest.mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": tmp.name})
         patch.start()
         self.addCleanup(patch.stop)
-        self.folder = cost.transcripts(Path("/w"))
+        self.folder = transcripts.transcripts(Path("/w"))
         self.folder.mkdir(parents=True)
 
     def running(self, *lines, since=0):
         text = "\n".join(line if isinstance(line, str) else json.dumps(line) for line in lines)
         (self.folder / "s.jsonl").write_text(text, encoding="utf-8")
-        return cost.background(Path("/w"), since)
+        return transcripts.background(Path("/w"), since)
 
     def test_quoted_notices_start_nothing(self):
         self.assertEqual(self.running(*quoted(started_text("q1"))), set())
@@ -455,16 +461,16 @@ class Unread(unittest.TestCase):
     def unread(self, lines, since=0):
         env = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"scratchpadDirectory": "/tmp/claude-1/s/a/scratchpad"}}}  # the note cleanup reads, which every launch writes
         (self.folder / "s.jsonl").write_text("\n".join(map(json.dumps, [env, *lines])), encoding="utf-8")
-        return cost.unread(self.folder, since)
+        return transcripts.unread(self.folder, since)
 
     def renamed(self, old, new):
         return self.unread([json.loads(json.dumps(line).replace(old, new)) for line in self.lines()])
 
     def test_a_whole_transcript_lacks_nothing(self):
-        self.assertEqual(self.unread(self.lines()), ([], [*cost.LIMIT, cost.NOTICE_LIMIT]))
+        self.assertEqual(self.unread(self.lines()), ([], [*transcripts.LIMIT, transcripts.NOTICE_LIMIT]))
 
     def test_each_renamed_turn_field_is_named(self):
-        for name in ("timestamp", *cost.TURN):
+        for name in ("timestamp", *transcripts.TURN):
             last = name.split(".")[-1]
             self.assertEqual(self.renamed(f'"{last}":', f'"{last}2":')[0], [name], name)
 
@@ -472,42 +478,42 @@ class Unread(unittest.TestCase):
         self.assertEqual(self.renamed("2026-10-31T09:01:00Z", "soon")[0], ["timestamp"])
 
     def test_no_assistant_lines_at_all_names_the_type(self):
-        self.assertEqual(self.renamed('"assistant"', '"agent"'), (["type 'assistant'"], [cost.TASK, cost.NOTICE, *cost.LIMIT, cost.NOTICE_LIMIT]))
+        self.assertEqual(self.renamed('"assistant"', '"agent"'), (["type 'assistant'"], [transcripts.TASK, transcripts.NOTICE, *transcripts.LIMIT, transcripts.NOTICE_LIMIT]))
 
     def test_a_renamed_task_id_is_named(self):
         for old, new in (('"backgroundTaskId"', '"taskId"'), ('"toolUseResult"', '"result"'), ('"user"', '"tool"')):
-            self.assertEqual(self.renamed(old, new), ([cost.TASK], [*cost.LIMIT, cost.NOTICE_LIMIT]), old)
+            self.assertEqual(self.renamed(old, new), ([transcripts.TASK], [*transcripts.LIMIT, transcripts.NOTICE_LIMIT]), old)
 
     def test_a_notice_in_another_shape_is_named(self):
         for old, new in (("task-id>", "id>"), ('"enqueue"', '"queued"'), ('"queue-operation"', '"queue"')):
-            self.assertEqual(self.renamed(old, new), ([cost.NOTICE], [*cost.LIMIT, cost.NOTICE_LIMIT]), old)
+            self.assertEqual(self.renamed(old, new), ([transcripts.NOTICE], [*transcripts.LIMIT, transcripts.NOTICE_LIMIT]), old)
 
     def test_the_limits_notice_fields_are_checked_when_a_launch_meets_it(self):
         met = [*self.lines(), json.loads(refused(2)), json.loads(told(2))]
         self.assertEqual(self.unread(met), ([], []))
-        for name in cost.LIMIT:
+        for name in transcripts.LIMIT:
             last = name.split(".")[-1]
             self.assertEqual(self.unread([json.loads(json.dumps(line).replace(f'"{last}":', f'"{last}2":')) for line in met]), ([name], []), name)
 
     def test_a_refusal_without_the_limits_own_notice_names_it(self):
         met = [*self.lines(), json.loads(refused(2))]
-        self.assertEqual(self.unread(met), ([cost.NOTICE_LIMIT], []))
+        self.assertEqual(self.unread(met), ([transcripts.NOTICE_LIMIT], []))
         for old, new in (('"system"', '"note"'), ('"informational"', '"info"'), ('"content"', '"text"'), ("Usage limit reached", "Limit hit")):
             lines = [*met, json.loads(told(2).replace(old, new))]
-            self.assertEqual(self.unread(lines), ([cost.NOTICE_LIMIT], []), old)
+            self.assertEqual(self.unread(lines), ([transcripts.NOTICE_LIMIT], []), old)
 
     def test_a_notice_for_another_task_doesnt_count(self):
         lines = self.lines()
         lines[2]["content"] = notice("b2")
-        self.assertEqual(self.unread(lines), ([cost.NOTICE], [*cost.LIMIT, cost.NOTICE_LIMIT]))
+        self.assertEqual(self.unread(lines), ([transcripts.NOTICE], [*transcripts.LIMIT, transcripts.NOTICE_LIMIT]))
 
     def test_both_renamed_are_both_named(self):
         lines = self.lines()
         lines[1]["toolUseResult"] = {}
-        self.assertEqual(self.unread(lines[:2]), ([cost.TASK, cost.NOTICE], [*cost.LIMIT, cost.NOTICE_LIMIT]))
+        self.assertEqual(self.unread(lines[:2]), ([transcripts.TASK, transcripts.NOTICE], [*transcripts.LIMIT, transcripts.NOTICE_LIMIT]))
 
     def test_without_a_background_call_that_ran_nothing_is_said_to_be_missing(self):
-        unexercised = ([], [cost.TASK, cost.NOTICE, *cost.LIMIT, cost.NOTICE_LIMIT])
+        unexercised = ([], [transcripts.TASK, transcripts.NOTICE, *transcripts.LIMIT, transcripts.NOTICE_LIMIT])
         turn, ran, _ = self.lines()
         self.assertEqual(self.unread([turn]), unexercised)  # no result yet
         ran["message"]["content"][0]["is_error"] = True
@@ -517,7 +523,7 @@ class Unread(unittest.TestCase):
         self.assertEqual(self.unread([turn]), unexercised)
 
     def test_an_earlier_launchs_session_is_left_out(self):
-        self.assertEqual(self.unread(self.lines(), since=time.time() + 60), (["type 'assistant'"], [cost.TASK, cost.NOTICE, *cost.LIMIT, cost.NOTICE_LIMIT]))
+        self.assertEqual(self.unread(self.lines(), since=time.time() + 60), (["type 'assistant'"], [transcripts.TASK, transcripts.NOTICE, *transcripts.LIMIT, transcripts.NOTICE_LIMIT]))
 
 
 if __name__ == "__main__":
@@ -543,4 +549,26 @@ class Refused(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "s.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
             since = datetime(2026, 12, 2, 22, 0, tzinfo=UTC).timestamp()
-            self.assertEqual(cost.refused(Path(tmp), since), ["git restore a.png && git commit -m x"])
+            self.assertEqual(transcripts.refused(Path(tmp), since), ["git restore a.png && git commit -m x"])
+
+
+class Timestamp(unittest.TestCase):
+    def test_reads_each_form_of_stamp(self):
+        utc = datetime(2026, 12, 2, 22, 58, tzinfo=UTC).timestamp()
+        self.assertEqual(transcripts.when({"timestamp": "2026-12-02T22:58:00Z"}), utc)
+        self.assertEqual(transcripts.when({"timestamp": "2026-12-02T23:58:00+01:00"}), utc)
+        self.assertIsInstance(transcripts.when({"timestamp": "2026-12-02T22:58:00"}), float)
+
+    def test_gives_nothing_for_a_missing_or_bad_stamp(self):
+        for entry in ({}, {"timestamp": "soon"}, {"timestamp": None}, {"timestamp": 5}):
+            self.assertIsNone(transcripts.when(entry), entry)
+
+
+class Blocks(unittest.TestCase):
+    def test_yields_only_the_objects_in_a_list(self):
+        entry = {"message": {"content": [{"type": "text"}, "loose", 3, {"type": "tool_use"}]}}
+        self.assertEqual(list(transcripts.blocks(entry)), [{"type": "text"}, {"type": "tool_use"}])
+
+    def test_yields_nothing_without_a_list_of_blocks(self):
+        for entry in ({"message": {"content": "hello"}}, {"message": "hello"}, {"message": {}}, {}):
+            self.assertEqual(list(transcripts.blocks(entry)), [], entry)

@@ -14,11 +14,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import __main__ as cli  # noqa: E402
+from workshop import __main__ as cli, tools  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
-from workshop.merging import cancel, finish_merges, forget_updates, merge  # noqa: E402
+from workshop.merging import cancel, finish_merges, fix_first, forget_updates, merge  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
@@ -51,9 +51,9 @@ class FinishMerges(unittest.TestCase):
         self.tools.checks.side_effect = lambda url: (self.head, self.checks)
         self.engine.store.write(MERGING, {self.URL: {"approved": "approved1", "from": "approved1", "base": "base1", "branch": "main", "checks": ["ci"], "since": 1000.0, "rounds": 1, "run": ""}})
 
-    def finish(self, table=None):
+    def finish(self, table=None, act=("merge",)):
         with cli_patch("repo_of", return_value=("r", "9")):
-            finish_merges(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone"} if table is None else table}})
+            finish_merges(self.engine, {"lead": {"act": list(act)}, "repos": {"r": {"merge": "admin", "path": "/clone"} if table is None else table}})
         return self.engine.store.read(MERGING)
 
     def logged(self):
@@ -107,6 +107,96 @@ class FinishMerges(unittest.TestCase):
         self.tools.merge.assert_not_called()
         self.assertIn("Checks failed once it was up to date with main: evals.", self.tools.notify.call_args.args[1])
         self.assertEqual(self.logged(), ["merge_held"])
+
+    def carried(self, fixed="fix1"):
+        """Your go, carried through conflict-9, and moved to the head it pushed where fixed."""
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"from": fixed or "approved1", "fixed": fixed, "ready": bool(fixed), "fixing": "conflict-9"}})
+        self.head = "fix1"
+
+    def test_a_go_carried_through_a_conflict_fix_merges_at_the_head_of_the_fix(self):
+        for listed in (False, True):
+            with self.subTest(listed=listed):
+                self.setUp()
+                if listed:  # merged through merge-listed
+                    (self.listed() / "merge-heads.json").write_text(json.dumps({self.URL: "approved1"}), encoding="utf-8")
+                    self.engine.mark = "[ai] "
+                self.carried()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.finish(), {})
+                self.tools.merge.assert_called_once_with(self.URL, True, "fix1")
+                self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("merge", self.URL)])
+
+    def test_a_carried_go_ends_once_merge_leaves_act(self):
+        for fixed in ("fix1", ""):
+            with self.subTest(fixed=fixed):
+                self.setUp()
+                self.carried(fixed)
+                self.assertEqual(self.finish(act=("fix", "resume")), {})
+                self.tools.merge.assert_not_called()
+                self.assertIn("leaves out merge", self.notices()[self.URL]["why"])
+
+    def waits_on_the_fix(self, head, pushed=""):
+        """Your go waits on conflict-9, which pushed pushed, while the PR's head is head."""
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"fixing": "conflict-9", "fixed": ""}})
+        fixer = mock.Mock(key="conflict-9", landed="", status="running", pushed=pushed)
+        self.head = head
+        with mock.patch.object(self.engine.store, "load", return_value=fixer):
+            return self.finish()
+
+    def test_a_push_while_your_go_waits_on_the_fix_ends_it(self):
+        self.tools.parents.return_value = ["approved1"]
+        self.assertEqual(self.waits_on_the_fix("strangerX"), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("Someone pushed to it", self.tools.notify.call_args.args[1])
+        self.assertEqual(self.logged(), ["merge_refused"])
+
+    def test_the_fix_pushing_while_your_go_waits_on_it_keeps_it(self):
+        for head, pushed in (("approved1", ""), ("fixB", "fixB")):
+            with self.subTest(head=head):
+                self.setUp()
+                self.assertEqual(self.waits_on_the_fix(head, pushed)[self.URL]["fixing"], "conflict-9")
+                self.tools.notify.assert_not_called()
+
+    def conflicting_go(self, acts, how):
+        """`M` on a PR that conflicts, which GitHub reports, or which the update finds."""
+        self.engine.store.write(MERGING, {})
+        self.tools.against_base.side_effect = lambda url, head: {"behind": 1, "base": "base2", "branch": "main", "mergeable": "CONFLICTING" if how == "reported" else "MERGEABLE"}
+        if how == "found":
+            self.tools.update_branch.side_effect = tools.MergeConflict("conflict")
+        with cli_patch("repo_of", return_value=("r", "9")), cli_patch("begin_fix_conflict", return_value=mock.Mock(key="conflict-9")) as begun:
+            said = merge(self.engine, {"lead": {"act": sorted(acts)}, "repos": {"r": {"merge": "admin", "path": "/clone"}}}, self.URL)
+        return said, begun
+
+    def test_with_fix_and_merge_in_act_a_conflict_on_your_go_starts_the_fix_and_keeps_the_go(self):
+        for how in ("reported", "found"):
+            with self.subTest(how=how):
+                self.setUp()
+                said, begun = self.conflicting_go({"fix", "merge"}, how)
+                self.assertIn("conflict-9 fixes it first", said)
+                begun.assert_called_once()
+                self.assertEqual({k: self.engine.store.read(MERGING)[self.URL][k] for k in ("approved", "fixing", "fixed")}, {"approved": "update1", "fixing": "conflict-9", "fixed": ""})
+
+    def test_a_conflict_fix_that_fails_to_start_leaves_your_go_as_it_was(self):
+        for before in ("waiting", "none"):
+            with self.subTest(before=before):
+                self.setUp()
+                if before == "none":
+                    self.engine.store.write(MERGING, {})
+                was = self.engine.store.read(MERGING)
+                gap = {"behind": 1, "base": "base2", "branch": "main", "mergeable": "CONFLICTING"}
+                with cli_patch("repo_of", return_value=("r", "9")), cli_patch("begin_fix_conflict", side_effect=ToolError("gh: 502")), self.assertRaises(ToolError):
+                    fix_first(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.URL, "update1", self.GREEN, gap, was.get(self.URL), "")
+                self.assertEqual(self.engine.store.read(MERGING), was)
+
+    def test_without_both_acts_a_conflict_on_your_go_is_still_yours(self):
+        for acts in ({"fix"}, {"merge"}):
+            with self.subTest(acts=acts):
+                self.setUp()
+                with self.assertRaisesRegex(ToolError, "run workshop fix-conflict"):
+                    self.conflicting_go(acts, "reported")
+                self.assertEqual(self.engine.store.read(MERGING), {})
 
     def test_a_required_check_that_never_starts_is_waited_for_then_given_up(self):
         self.approved_with_evals()
@@ -1053,7 +1143,7 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual(self.reopened_between(14.5, 14.9), 0)
 
     def tick(self):
-        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
         with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
             cli.timed_tick(self.engine, self.cfg, self.root)
 
@@ -1068,6 +1158,19 @@ class CheckOutcomes(unittest.TestCase):
         self.tick()
         self.assertEqual(free, [True])  # once, so what was read isn't read again under the lock
         self.assertEqual([kind for kind, *_ in self.logged("reverted")], ["reverted"])
+
+    def test_the_sync_of_checkouts_runs_after_the_poll_and_with_the_lock_free(self):
+        calls, free = [], []
+
+        def synced(*args):
+            calls.append("sync")
+            free.append(cli.locked(self.root, lambda: None))
+
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("poll", side_effect=lambda *a: calls.append("poll")), cli_patch("sync_checkouts", side_effect=synced), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
+            cli.timed_tick(self.engine, self.cfg, self.root)
+        self.assertEqual(calls, ["poll", "sync"])
+        self.assertEqual(free, [True])
 
     def test_a_tick_logs_the_workstream_leads_turns(self):
         with mock.patch("workshop.workstream_lead.collect") as collected:
@@ -1238,7 +1341,7 @@ class FailedStarts(unittest.TestCase):
     def test_the_other_repos_the_sweeps_and_the_work_after_the_lock_still_happen(self):
         self.ready = {"r": ["1"], "s": ["2"]}
         self.errors = {"r/1": Park("first")}
-        quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score")
+        quiet = ("read_limits", "warm_tickets", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "restack_all", "watch_prs", "check_outcomes", "score", "sync_checkouts")
         with (
             self.patched(),
             mock.patch("workshop.tick.ticket_pipeline"),

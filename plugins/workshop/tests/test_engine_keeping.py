@@ -11,13 +11,13 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import answers, cost, lead, merging, rules, tick, workstreams  # noqa: E402
+from workshop import answers, lead, merging, rules, tick, transcripts, workstreams  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop.shell import ToolError  # noqa: E402
+from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
 
@@ -716,6 +716,39 @@ class FixingConflicts(OnAPr):
         self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
         self.assertIn("The conflict fix is ready", run.reason)
 
+    def fixed_alone(self, acts, config=False):
+        """A resolved conflict on an open PR, with `[lead] act` set to acts. With config, the fix changes `tox.ini`."""
+        self.engine.acts = frozenset(acts)
+        self.tools.pr = {"isDraft": False}
+        run = self.start()
+        if config:
+            self.tools.edited_checks = {"origin/their-branch": ["tox.ini"], run.base_tip: ["tox.ini"]}
+        return self.agent_says(run, "FIXED")
+
+    def test_with_fix_in_act_an_open_prs_resolved_conflict_pushes_without_your_go(self):
+        run = self.fixed_alone({"fix"})
+        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "pushed", 1))
+        self.assertEqual([(e["act"], e["pr"]) for e in self.engine.store.history() if e["type"] == "lead_acted"], [("fix", self.URL)])
+
+    def test_with_fix_in_act_these_conflict_fixes_still_wait_for_your_go(self):
+        for why, acts in (("config", {"fix"}), ("stacked", {"fix"}), ("stacked on GitHub", {"fix"}), ("stack unread", {"fix"}), ("no fix", {"merge", "resume"})):
+            with self.subTest(why=why):
+                self.setUp()
+                if why == "stacked":
+                    self.engine.start("r", "DE-8", self.root, "main", load("fix-ci"), self.source, pr=self.URL, below="DE-6")
+                self.tools.stacked = {"stacked on GitHub": True, "stack unread": ToolError("gh: HTTP 502")}.get(why, False)
+                run = self.fixed_alone(acts, config=why == "config")
+                self.assertEqual((run.status, self.tools.pushes), ("waiting", 0))
+                self.assertNotIn("lead_acted", [e["type"] for e in self.engine.store.history()])
+
+    def test_with_fix_in_act_a_stack_read_that_goes_offline_pushes_nothing_until_the_next_tick(self):
+        self.tools.stacked = Offline("gh: offline")
+        run = self.fixed_alone({"fix"})
+        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "", 0))
+        self.tools.stacked = False
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, self.tools.pushes), ("running", "pushed", 1))
+
     def answered(self, run, text):
         """`workshop answer`, run through the CLI's main against this engine."""
         with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(self.root / "config.toml"), "XDG_STATE_HOME": str(self.root / "xdg")}), cli_patch("Engine", return_value=self.engine), contextlib.redirect_stdout(io.StringIO()):
@@ -1366,9 +1399,9 @@ class RetryRules(Case):
         folder.mkdir()
         refused = {"type": "assistant", "timestamp": datetime.fromtimestamp(self.now + 5, UTC).isoformat(), "message": {"content": [{"type": "text", "text": "You've hit your limit."}]}, "error": "rate_limit", "isApiErrorMessage": True, "apiError": "usage_limit_reached", "apiErrorStatus": 429, "apiErrorParams": {"rate_limit_info": {"rateLimitType": "overage", "resetsAt": self.now + 3600}}}
         (folder / "s.jsonl").write_text(json.dumps(refused), encoding="utf-8")
-        self.tools.cut_off = cost.cut_off  # the real reads, over that transcript
-        self.tools.api_error = cost.api_error
-        with mock.patch("workshop.cost.transcripts", lambda work: folder):
+        self.tools.cut_off = transcripts.cut_off  # the real reads, over that transcript
+        self.tools.api_error = transcripts.api_error
+        with mock.patch("workshop.transcripts.transcripts", lambda work: folder):
             self.parks(self.ends_turn(self.start()), "ended on an API error: You've hit your limit.")
         self.assertEqual(self.ruled(), [])
 

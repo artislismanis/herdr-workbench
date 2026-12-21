@@ -6,3 +6,11 @@ HUNKDIFF_PLUGIN=jhochenbaum/herdr-hunk-diff
 HUNKDIFF_PLUGIN_COMMIT=2a3075c66b2739be286c9e2f03501c993b7b8b05
 ANNOTATE_PLUGIN=plannotator/herdr-annotate
 ANNOTATE_PLUGIN_COMMIT=fc658b97dba44a19057b00a9dd2d10a9147e6522
+
+# The oldest version of each tool that workshop works with. install.sh and
+# workshop doctor stop on an older one. Keep each at or below what
+# wsl-starter-script pins.
+HERDR_MIN=0.9.5
+WT_MIN=0.85.1
+HUNK_MIN=0.26.0
+GH_MIN=2.48.0

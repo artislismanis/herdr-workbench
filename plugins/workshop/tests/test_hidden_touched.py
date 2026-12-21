@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import cost  # noqa: E402
+from workshop import transcripts  # noqa: E402
 from workshop.boardview import drill  # noqa: E402
 from workshop.pipeline import expand, validate  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -42,7 +42,7 @@ class Scanned(unittest.TestCase):
             for path, entries in {"s.jsonl": lines, **({"s/subagents/a.jsonl": below} if below else {})}.items():
                 (Path(tmp) / path).parent.mkdir(parents=True, exist_ok=True)
                 (Path(tmp) / path).write_text("\n".join(map(json.dumps, entries)), encoding="utf-8")
-            return cost.touched(Path(tmp), START, START + until, SPOTS, {LINE}, lambda found: set(found) & set(known))
+            return transcripts.touched(Path(tmp), START, START + until, SPOTS, {LINE}, lambda found: set(found) & set(known))
 
     def test_a_python_one_liner_that_reads_a_hidden_test_is_flagged(self):
         command = f"python3 -c \"print(open('{HIDDEN}/tree/test_x.py').read())\""
@@ -136,10 +136,10 @@ class Wired(unittest.TestCase):
             subprocess.run(["git", "add", "."], cwd=work, check=True)
             config = Path(tmp) / "claude"
             with mock.patch.dict("os.environ", {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(config)}), mock.patch.object(Tools, "fork_point", return_value="HEAD"):
-                transcripts = cost.transcripts(work)
-                transcripts.mkdir(parents=True)
+                sessions = transcripts.transcripts(work)
+                sessions.mkdir(parents=True)
                 tilde = "~/.local/runs/r/hidden-tests/tree/test_x.py"
-                (transcripts / "s.jsonl").write_text("\n".join(map(json.dumps, [
+                (sessions / "s.jsonl").write_text("\n".join(map(json.dumps, [
                     call("a", "Bash", command=f"cat {tilde}"), output("a", ""),
                     call("b", "Bash", command="cat hid*/tree/*"), output("b", self.HIDDEN.strip()),
                     call("c", "Bash", command="cat plan base"), output("c", f"{self.PLAN.strip()}\n{self.BASE.strip()}"),
