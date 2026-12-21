@@ -66,8 +66,11 @@ To check a machine, run `claude -p --model haiku "Reply with ok"`. Within a minu
 - `role`: `run` for an agent of a run. The Lead tab and each workstream lead get `lead`.
 - `step`: the step the agent runs. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`.
 
+The `host` variable at the top of the dashboard is multi-select, and All is the default. Pick one or more machines and every panel shows only those. All counts requests with no `host` too, and a picked machine does not.
+
 Each panel answers one question. A session without the tags shows as `untagged`.
 
+- **Spend by host** (`host`): which machine costs most. One stacked bar a day. A request with no `host` shows as `untagged`.
 - **Spend by model** (`model`): which model costs most. One stacked bar a day.
 - **Spend by repo** (`repo`): where the money goes. The top five repos over the range, and the rest as `other`.
 - **Spend by step** (`step`): which step costs most. The top five steps, and the rest as `other`.

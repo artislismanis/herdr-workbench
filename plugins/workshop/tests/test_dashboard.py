@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[3]
 DASHBOARD = ROOT / "telemetry" / "claude-code-dashboard.json"
 DOC = ROOT / "docs" / "how-to" / "track-claude-code-spend.md"
 SELECTOR = '{service_name="claude-code"}'
-BARS = {5: "Spend by model", 6: "Spend by repo", 11: "Spend by round", 12: "Spend by step"}
+BARS = {5: "Spend by model", 6: "Spend by repo", 11: "Spend by round", 12: "Spend by step", 13: "Spend by host"}
 
 
 def panels():
@@ -93,7 +93,7 @@ class Dashboard(unittest.TestCase):
         self.assertEqual((matrix["rowField"], matrix["columnField"]), ("size", "risk"))
 
     def test_every_spend_query_reads_cost_of_api_requests_from_loki(self):
-        for pid in (5, 6, 10, 11, 12):
+        for pid in (5, 6, 10, 11, 12, 13):
             loki = queries(panels()[pid])[0]
             with self.subTest(panel=pid):
                 self.assertIn(SELECTOR, loki)
@@ -111,5 +111,47 @@ class Dashboard(unittest.TestCase):
         for panel in panels().values():
             with self.subTest(panel=panel["title"]):
                 self.assertTrue(panel["title"] in doc, panel["title"])
-        for group in ("model", "repo", "step", "size", "risk", "round"):
+        for group in ("model", "repo", "step", "size", "risk", "round", "host"):
             self.assertRegex(doc, rf"(?m)^- .*`{group}`", group)
+
+
+class HostPicker(unittest.TestCase):
+    def test_host_variable_is_multi_select_with_all_as_default(self):
+        variables = json.loads(DASHBOARD.read_text(encoding="utf-8"))["templating"]["list"]
+        self.assertEqual([v["name"] for v in variables], ["host"])
+        host = variables[0]
+        self.assertTrue(host["multi"] and host["includeAll"])
+        self.assertEqual(host["current"]["value"], ["$__all"])
+
+    def test_all_matches_a_request_with_no_host(self):
+        host = json.loads(DASHBOARD.read_text(encoding="utf-8"))["templating"]["list"][0]
+        self.assertTrue(re.fullmatch(host["allValue"], ""))
+
+    def test_every_query_filters_on_host_before_it_unwraps(self):
+        for pid, panel in panels().items():
+            for q in queries(panel):
+                if "api_request" not in q:
+                    continue
+                with self.subTest(panel=pid, query=q[:40]):
+                    self.assertEqual(q.count("api_request"), q.count('host=~"$host"'))
+                    self.assertTrue(balanced(q))
+                    for part in q.split("api_request")[1:]:
+                        if "unwrap" in part:
+                            self.assertLess(part.index('host=~"$host"'), part.index("unwrap"))
+
+    def test_spend_by_host_defaults_a_blank_host_to_untagged(self):
+        expr = queries(panels()[13])[0]
+        self.assertIn("sum by (host)", expr)
+        self.assertIn('default "untagged" .host', expr)
+        self.assertTrue(expr.startswith("topk("))
+
+    def test_stats_and_spend_by_host_read_the_same_events(self):
+        p = panels()
+        by_host = queries(p[13])[0].split("| label_format")[0].split("topk(20, sum by (host) (sum_over_time(")[1]
+        stat = queries(p[1])[0]
+        self.assertIn(by_host.strip(), stat)
+
+    def test_doc_names_the_variable_and_the_panel(self):
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("`host` variable", doc)
+        self.assertIn("Spend by host", doc)
