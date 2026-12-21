@@ -167,6 +167,13 @@ class Release(unittest.TestCase):
         self.assertEqual(self.engine.store.load("r", "8").repo, "r")
         self.assertEqual(len([e for e in self.events("check_failed") if "check.json" in e["reason"]]), 1)
 
+    def test_check_failed_is_logged_once_for_each_check_with_no_check_file(self):
+        self.land(LINE)
+        (livecheck.folder(self.engine.store, "r", "7") / "check.json").unlink()
+        for _ in range(3):
+            advance_all(self.engine)
+        self.assertEqual(len([e for e in self.events("check_failed") if "check.json" in e["reason"]]), 1)
+
     def test_the_check_waits_while_the_installed_workshop_lacks_the_merge(self):
         with mock.patch.object(livecheck, "behind_reason", return_value="The installed workshop does not hold the merge commit `abc` yet."):
             run = self.land(LINE)

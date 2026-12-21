@@ -57,9 +57,17 @@ class Resume(unittest.TestCase):
         own = {"WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml"}
         self.assertEqual(hook(self.root, "", "", "check-1", own), "")
         resumed = self.resume("", "", "check-1")
-        self.assertEqual(resumed, "export WORKSHOP_CONFIG=/s/c/config.toml XDG_STATE_HOME=/s/c/state\n")
-        self.assertNotIn("/real", resumed)
+        self.assertEqual(resumed, "export WORKSHOP_CONFIG=/s/c/config.toml XDG_STATE_HOME=/s/c/state WORKSHOP_OUTER_CONFIG=/real/config.toml\n")
         self.assertEqual(self.resume("", "", "builder-1"), "")
+
+    def test_a_resumed_check_agent_finds_the_record_under_the_outer_state(self):
+        outer = Path(tempfile.mkdtemp())
+        own = {"WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml", "WORKSHOP_OUTER_STATE_ROOT": str(outer)}
+        hook(self.root, "", "", "check-3", own)  # the first start runs with the check state as its root
+        self.assertEqual(list(self.root.iterdir()), [])
+        resumed = hook(outer, "", "", "check-3", {})  # a resume has only the outer state
+        for want in ("WORKSHOP_CONFIG=/s/c/config.toml", "WORKSHOP_OUTER_CONFIG=/real/config.toml", f"WORKSHOP_OUTER_STATE_ROOT={outer}"):
+            self.assertIn(want, resumed)
 
     def test_a_check_with_a_read_token_gets_both_back(self):
         own = {KIND_VAR: "build", "WORKSHOP_CONFIG": "/s/c/config.toml", "XDG_STATE_HOME": "/s/c/state", "WORKSHOP_OUTER_CONFIG": "/real/config.toml"}

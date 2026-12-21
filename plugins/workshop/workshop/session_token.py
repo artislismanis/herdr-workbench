@@ -7,7 +7,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from .livecheck import OUTER_CONFIG, OWN
+from .livecheck import OUTER_CONFIG, OUTER_STATE, OWN
 from .shell import write_private
 from .tools import KIND_VAR, TOKEN_KEYS
 
@@ -17,7 +17,7 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
     session = str(json.loads(stdin or "{}").get("session_id", ""))
     if not re.fullmatch(r"[\w-]+", session):
         return
-    record = root / "agent-settings" / "sessions" / session
+    record = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / session
     own = {key: environ[key] for key in OWN if key in environ} if OUTER_CONFIG in environ else {}
     if (kind := environ.get(KIND_VAR, "")) in ("read", "build") or own:
         record.parent.mkdir(parents=True, exist_ok=True)
