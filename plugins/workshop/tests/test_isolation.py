@@ -193,7 +193,7 @@ class Isolation(unittest.TestCase):
         for module in sorted(Path(__file__).parent.glob("test_*.py")):
             nodes = ast.walk(ast.parse(module.read_bytes()))
             used = {getattr(node, key, None) for node in nodes for key in ("attr", "id", "name")}
-            self.assertNotIn("addModuleCleanup", used, f"{module.name}: pytest never runs it, so use tearDownModule")
+            self.assertFalse(used & {"addModuleCleanup", "enterModuleContext"}, f"{module.name}: pytest never runs it, so use tearDownModule")
 
     def test_every_test_module_imports_isolation_first(self):
         for module in sorted(Path(__file__).parent.glob("test_*.py")):
