@@ -501,7 +501,7 @@ class Interventions:
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
             run.phase = ""
         except STOPS as stop:
-            self._park(run, f"{step['id']} failed: {stop}")
+            self._park(run, self._prompt_failed(run, step, stop))
         self.save(run)
         return self.advance(run)
 

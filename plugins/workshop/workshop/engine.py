@@ -199,7 +199,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 else:
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
             except STOPS as stop:
-                self._stopped(run, step, f"{step['id']} failed: {stop}")
+                self._stopped(run, step, self._prompt_failed(run, step, stop))
             if (run.step, run.phase) != before or run.status != "running":
                 run.open_checked = -1  # a step that starts again asks again
             self.save(run)
