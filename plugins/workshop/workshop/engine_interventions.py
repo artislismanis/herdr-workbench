@@ -192,6 +192,9 @@ class Interventions:
         step = run.current
         assert step is not None  # _check made sure of it
         self._intervened(run, "pass", said=note or "pass")
+        if run.files_due and run.wake_at:  # the pass ends the wait on shared files, not the step after it
+            run.files_due, run.reason, run.wake_at = False, "", 0.0
+            return self.advance(run)
         if run.over_budget:
             return self._carry_on(run, step, note)
         self._note_plan(run, step)  # a tasks step passed by hand says it too

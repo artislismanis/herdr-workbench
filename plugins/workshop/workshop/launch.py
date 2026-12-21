@@ -18,7 +18,7 @@ from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
-from .engine_base import shared
+from .engine_base import waits_for
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
@@ -184,6 +184,10 @@ def bad_liveness(cfg: dict[str, Any]) -> str:
         if not whole(minutes, 1):
             return f"{key} must be a whole number, 1 or more"
     return ""
+
+def overlap_waits_for(cfg: dict[str, Any]) -> Callable[[Run], str]:
+    """Whether a shared file holds a run until the other PR merges or until it opens."""
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("overlap_waits_for", "merge")
 
 def flaky_for(cfg: dict[str, Any]) -> Callable[[Run], list[str]]:
     """The names of the repo's checks that get one rerun when they fail."""
@@ -571,15 +575,10 @@ def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
 
 def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None) -> str:
     """Why a ticket waits, if a started delivery in its repo plans to change one of its files. The runs below it in its stack hold nothing, as it builds on them."""
-    until = cfg["repos"][name].get("overlap_waits_for", "merge")
-    holding = [r for r in engine.store.all() if r.repo == name and not (r.on_a_pr or r.preparing or r.sweeping or r.analysing or r.independent or r.landed or r.merged_by or (until == "pr" and r.pr))]
-    if not holding or not (ours := workstreams.talked(engine.store, name, key)):
+    if not (ours := workstreams.talked(engine.store, name, key)):
         return ""
     under = {below.key, *(layer.key for layer in engine.store.stacked_on(below))} if below else set()
-    for run in holding:
-        if run.key not in under and (both := shared(ours, workstreams.talked(engine.store, name, run.key) or run.files_planned)):
-            return f"Waits for {run.key}, which plans to change `{both}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
-    return ""
+    return waits_for(engine.store, name, ours, cfg["repos"][name].get("overlap_waits_for", "merge"), under)
 
 def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
     """Makes the move q makes, for a ticket labelled in Jira itself. One it can't move says why under status."""

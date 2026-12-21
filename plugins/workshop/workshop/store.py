@@ -136,6 +136,8 @@ class Run:
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
     files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which a design talk's list outranks
+    files_at: float = 0.0  # when its first tasks step ended, which orders two runs that share a file and had no talk
+    files_due: bool = False  # its tasks step ended with no talk list, so it checks its files against earlier runs before the next step
     no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them

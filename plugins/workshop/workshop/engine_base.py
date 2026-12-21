@@ -6,12 +6,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import learn
+from . import learn, workstreams
 from .pipeline import EFFORT
 from .proof import criteria
 from .review import section
 from .shell import ToolError
-from .store import Run
+from .store import Run, Store
 
 
 STEP_TIMEOUT = 45 * 60
@@ -291,6 +291,16 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
 def shared(ours: list[str], theirs: list[str]) -> str:
     """A path both lists hold: the file, or the folder inside the other one. Nothing where they share none."""
     return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
+
+
+def waits_for(store: Store, repo: str, ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
+    """Why a delivery with these files waits: a started delivery in its repo, not in `skip`, that got a list before `before` and shares a path. Nothing where none does."""
+    for run in store.all():
+        if run.repo != repo or run.key in skip or run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent or run.landed or run.merged_by or (until == "pr" and run.pr):
+            continue
+        if (run.files_at or run.begun) < before and (both := shared(ours, workstreams.talked(store, repo, run.key) or run.files_planned)):
+            return f"Waits for {run.key}, which plans to change `{both}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+    return ""
 
 
 def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]]) -> None:

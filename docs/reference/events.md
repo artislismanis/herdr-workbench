@@ -235,6 +235,14 @@ A stopped run was ended without finishing. Since 2026-10-31.
 |---|---|---|---|
 | `reason` | always |  | why, as text |
 
+## `files_held`
+
+A run with no talk ended tasks sharing a file with an earlier run, so it waits until that PR merges or opens. It goes on by itself. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
 ## `files_outside_plan`
 
 A split part's PR was opened, with how many of the files its branch changes are outside the files its design talk gave it, as `OWNS:` lines. Since 2026-12-17.
