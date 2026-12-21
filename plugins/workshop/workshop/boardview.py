@@ -856,7 +856,8 @@ class Item:
 
 
 def held_note(run: Run) -> str:
-    return f", {run.reason}: {(run.detail.splitlines() or [''])[0]}"
+    first = (run.detail.splitlines() or [""])[0].removesuffix(".")
+    return f", {run.reason}: {first[:1].lower() + first[1:] if first[1:2].islower() else first}"
 
 
 def pull_item(pr: dict[str, Any], run: Run | None) -> Item:

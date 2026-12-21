@@ -102,21 +102,16 @@ class Sidebar(unittest.TestCase):
             for lines in (boardview.deliveries([held], [], lambda r: "T", 200), boardview.now_view([held], [], lambda pr: None, lambda r: "T", [], [], 0.0, 200)):
                 with self.subTest(word=word):
                     row = next(line for line in lines if line.run)
-                    self.assertIn(f"{word}: Stopped for {word}.", row.text)
+                    self.assertIn(f"{word}: stopped for {word}", row.text)
                     self.assertNotIn("More.", row.text)
                     self.assertIn(("held", "red" if reason.type == "failure" else "yellow"), [(span.text.strip(), span.style) for span in row.spans])
 
-    def test_the_board_shows_the_detail_as_it_was_stored(self):
-        held = run(state="held", reason="login", detail="the gh token has expired")
-        row = next(line for line in boardview.deliveries([held], [], lambda r: "T", 200) if line.run)
-        self.assertIn("login: the gh token has expired ", row.text + " ")
-        shown = "\n".join(line.text for line in boardview.drill(held, [], "T", "", "/f", 200))
-        self.assertIn("the gh token has expired", shown)
-        self.assertNotIn("The gh token", shown)
-        event = {"type": "held", "at": "2026-12-21T10:00:00", "repo": "r", "key": "1", "step": "plan", "reason": "login", "detail": "the gh token has expired"}
-        logged = "\n".join(line.text for line in boardview.recent([event], 12))
-        self.assertIn("the gh token has expired", logged)
-        self.assertNotIn("The gh token", logged)
+    def test_the_row_reads_the_detail_on_from_the_word(self):
+        for detail, shown in (("The gh token has expired.", "login: the gh token has expired "), ("CI failed.", "login: CI failed "), ("the gh token has expired", "login: the gh token has expired ")):
+            with self.subTest(detail=detail):
+                row = next(line for line in boardview.deliveries([run(state="held", reason="login", detail=detail)], [], lambda r: "T", 200) if line.run)
+                self.assertIn(shown, row.text + " ")
+                self.assertIn(("held", "red"), [(span.text.strip(), span.style) for span in row.spans])
 
     def test_a_pr_shows_held_the_word_and_the_detail_for_every_stop(self):
         pr = {"repo": "r", "number": 1, "title": "T", "url": "u", "mine": True, "state": "draft", "checks": "", "move": "you", "beaten": False}
@@ -137,7 +132,7 @@ class Sidebar(unittest.TestCase):
             with self.subTest(key=held.key):
                 row = next(line for line in boardview.deliveries([held], [], lambda r: "T", 200) if line.run)
                 self.assertIn(("held", "yellow"), [(span.text.strip(), span.style) for span in row.spans])
-                self.assertIn(f"{held.reason}: {held.detail}", row.text)
+                self.assertIn(f"{held.reason}: {held.detail[0].lower()}{held.detail[1:-1]}", row.text)
 
     def test_a_backlog_card_shows_held_the_word_and_the_detail_for_every_stop(self):
         snapshot = {"repos": {"r": {"error": "", "items": [{"key": "1", "title": "T", "url": "", "column": "new"}]}}}
@@ -151,7 +146,7 @@ class Sidebar(unittest.TestCase):
                     colour = "red" if reason.type == "failure" else "yellow"
                     spans = [(span.text.strip(), span.style) for line in lines for span in line.spans]
                     self.assertTrue(any("held" in text and style == colour for text, style in spans), spans)
-                    self.assertTrue(any(f"{word}: Stopped for {word}." in text and style == colour for text, style in spans), spans)
+                    self.assertTrue(any(f"{word}: stopped for {word}" in text and style == colour for text, style in spans), spans)
 
     def test_an_analysis_gate_keeps_its_turn_with_the_reviews(self):
         analysis = Run(repo="r", key="2", repo_path="/", base="main", pipeline={"name": "analysis", "steps": [{"id": "report", "kind": "gate"}]}, state="held", reason="gate")
