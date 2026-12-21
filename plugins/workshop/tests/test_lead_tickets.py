@@ -16,6 +16,7 @@ from workshop.tools import Tools, agent_settings  # noqa: E402
 
 FOUR = ("gh issue close 5", "gh issue comment 5 -b x", "gh pr comment 5 -b x", "gh pr close 5")
 STILL = ("gh pr merge 5", "gh pr review 5 --approve", "gh issue delete 5", "gh api -X POST repos/o/r/issues", "gh api graphql -f query=x")
+FLAGS = ("gh pr close 5 -d", "gh pr close -d 5", "gh pr close 5 --delete-branch", "gh issue comment 5 --delete-last --yes", "gh pr comment --delete-last 5", "gh issue comment 5 --edit-last -b x", "gh pr comment --edit-last -b x")
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 
 
@@ -38,7 +39,7 @@ class LeadTab(unittest.TestCase):
             deny = settings["permissions"]["deny"]
             for command in FOUR:
                 self.assertEqual(refused(deny, "Bash", command), [], command)
-            for command in STILL:
+            for command in STILL + FLAGS:
                 self.assertTrue(refused(deny, "Bash", command), command)
 
     def test_without_tickets_all_four_are_refused(self):
