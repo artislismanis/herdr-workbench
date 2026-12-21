@@ -113,6 +113,20 @@ class Sidebar(unittest.TestCase):
                 self.assertIn(f"Stopped for {word}.", text)
                 self.assertIn("red" if reason.type == "failure" else "yellow", [span.style for line in lines for span in line.spans if word in span.text])
 
+    def test_an_analysis_gate_and_a_wait_on_data_say_held_too(self):
+        analysis = Run(repo="r", key="2", repo_path="/", base="main", pipeline={"name": "analysis", "steps": [{"id": "report", "kind": "gate"}]}, state="held", reason="gate", detail="Read the report.")
+        data = run(state="held", reason="release", detail="Release steps to do.", on_data=True, pr="u")
+        for held in (analysis, data):
+            with self.subTest(key=held.key):
+                row = next(line for line in boardview.deliveries([held], [], lambda r: "T", 200) if line.run)
+                self.assertIn(("held", "yellow"), [(span.text.strip(), span.style) for span in row.spans])
+                self.assertIn(f"{held.reason}: {held.detail}", row.text)
+
+    def test_an_analysis_gate_keeps_its_turn_with_the_reviews(self):
+        analysis = Run(repo="r", key="2", repo_path="/", base="main", pipeline={"name": "analysis", "steps": [{"id": "report", "kind": "gate"}]}, state="held", reason="gate")
+        self.assertEqual(boardview.rank("review"), boardview.place(analysis))
+        self.assertEqual(boardview.rank("held"), boardview.place(run(state="held", reason="asks")))
+
     def test_a_failure_comes_before_a_planned_hold(self):
         runs = [run(state="done"), run(), run(state="held", reason="asks"), run(state="held", reason="failed")]
         self.assertEqual(["failed", "asks", "", ""], [r.reason for r in sorted(runs, key=boardview.order)])

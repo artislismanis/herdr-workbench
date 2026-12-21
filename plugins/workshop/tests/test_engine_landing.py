@@ -431,7 +431,7 @@ class Deploy(unittest.TestCase):
         run = self.engine.wait_on_data(run)
         check_tickets(self.engine)  # what each tick does
         run = self.engine.store.load("r", "7")
-        self.assertEqual((run.state, run.landed, run.current["id"], heading(run), doing(run)), ("held", "", "release", "With people", "waiting"))
+        self.assertEqual((run.state, run.landed, run.current["id"], heading(run), doing(run)), ("held", "", "release", "With people", "held"))
         self.assertNotIn("merged", self.source.moves)
         self.assertEqual(full_pile([run], [], 1), "")
         self.assertTrue(self.engine.facts(run)["report"].endswith("release.md"))

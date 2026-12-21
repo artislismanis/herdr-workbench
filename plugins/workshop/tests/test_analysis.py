@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case, FakeSource, FakeTickets  # noqa: E402
 from workshop import launch as cli  # noqa: E402
-from workshop.boardview import doing  # noqa: E402
+from workshop.boardview import doing, place, rank  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.profiles import analysis  # noqa: E402
 from workshop.publishers import publishers, warnings  # noqa: E402
@@ -169,7 +169,7 @@ class Gate(Analysing):
         self.assertIn("- slite: Data/Caching, for the team", run.detail)
         self.assertIn("report.md", run.detail)
         self.assertNotIn("The cache is never read.", self.source.reports[-1])
-        self.assertEqual(doing(run), "review")
+        self.assertEqual((doing(run), place(run)), ("held", rank("review")))
         self.assertNotIn("One place is enough.", run.detail.partition("Where it goes:")[2])
         self.assertIn("`places:`", self.engine.choices(run)[1])
 

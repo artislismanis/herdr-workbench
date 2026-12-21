@@ -378,10 +378,10 @@ def doing(run: Run) -> str:
         return "done" if run.deployed == "prod" else run.landed
     if run.landed or (run.state == "done" and not run.with_you and run.on_a_pr):
         return "done"
-    if run.analysing and run.planned and run.current and run.current["kind"] == "gate":
-        return "review"  # a report to read, which waits its turn with the PRs to review
+    if run.state == "held":
+        return "held"
     if heading(run) == "Needs you":
-        return "held" if run.state == "held" else "check"
+        return "check"
     if run.deployed == "preprod" and not run.going:  # merged to the branch before prod, so it waits on a promotion, not on reviewers
         return "preprod"
     return "working" if run.going and not run.wake_at else "waiting"
@@ -389,6 +389,11 @@ def doing(run: Run) -> str:
 
 def rank(word: str) -> int:
     return NEXT_UP.index(word) if word in NEXT_UP else len(NEXT_UP)
+
+
+def place(run: Run) -> int:
+    """An analysis report to read waits its turn with the PRs to review."""
+    return rank("review") if run.analysing and run.planned and run.current and run.current["kind"] == "gate" else rank(doing(run))
 
 
 def heading(run: Run) -> str:
@@ -561,7 +566,7 @@ def change_of(run: Run) -> str:
 
 def claim(run: Run) -> tuple[int, int]:
     """Which run of a row gives it its word: one waiting on you first, then one at work, and the one closest to done."""
-    return (0 if heading(run) == "Needs you" else 1 if run.going else 2, rank(doing(run)))
+    return (0 if heading(run) == "Needs you" else 1 if run.going else 2, place(run))
 
 
 @dataclass
@@ -706,7 +711,7 @@ class Standing:
             if row.group != DONE or self.now - row.at <= self.window.get(row.tab, DONE_HOURS) * 3600:
                 found[row.group].append(row)
         for group in ("Needs you", "Snoozed"):
-            found[group].sort(key=lambda row: (rank(row.word), not (row.run and row.run.failing), row.order))
+            found[group].sort(key=lambda row: (place(row.run) if row.run and not row.pr else rank(row.word), not (row.run and row.run.failing), row.order))
         for group in ("With agents", "With people"):
             found[group].sort(key=lambda row: order(row.run) if row.run else 0)
         found[DONE].sort(key=lambda row: row.at, reverse=True)
@@ -867,7 +872,7 @@ def run_item(run: Run, title: str, stamp: str, checks: str = "", kind: str = "",
         title += held_note(run)
     if run.left_alone:
         title += f", left {len(run.left_alone)} alone"
-    return Item((rank(word or doing(run)), stamp), OWNER[True], (word or doing(run), tint), name(run), title, "you" if run.with_you or doing(run) == "waiting" and run.pr else "" if run.state == "done" else step_id(run), stamp, dot, kind or home(run), run=run, waiting=heading(run) == "Needs you" and not run.landed and not word, tone="yellow" if run.left_alone else "")
+    return Item((rank(word) if word else place(run), stamp), OWNER[True], (word or doing(run), tint), name(run), title, "you" if run.with_you or (doing(run) == "waiting" or run.on_data) and run.pr else "" if run.state == "done" else step_id(run), stamp, dot, kind or home(run), run=run, waiting=heading(run) == "Needs you" and not run.landed and not word, tone="yellow" if run.left_alone else "")
 
 
 def row_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) -> Item:
