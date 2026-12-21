@@ -586,6 +586,7 @@ class ReviewKinds(unittest.TestCase):
         cases = (
             ("the file changed", self.AGAIN, ["a.py"], "SAME | x"),
             ("no settled finding names the file", elsewhere, [], "SAME | x"),
+            ("it also names a changed file", self.AGAIN.replace("a.py:3", "a.py:3 and b.py:9"), ["b.py"], "SAME | x"),
             ("the judge says the claims differ", self.AGAIN, [], "DIFFERENT | another fault"),
             ("the judge brings new evidence", self.AGAIN, [], "DIFFERENT | it now fails on a null"),
             ("the judge gives no clear answer", self.AGAIN, [], "maybe"),

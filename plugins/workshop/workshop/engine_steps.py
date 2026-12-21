@@ -1043,7 +1043,9 @@ class Steps:
                 block = blocks_of[finding["id"]]
                 entry = known.get(ledger.key(step["id"], finding["id"]))
                 for old in [entry] if entry in settled else [] if entry else settled:
-                    names = sorted({*old["files"], *ledger.named(block)} if entry else {*old["files"]} & {*ledger.named(block)})
+                    if not entry and not {*old["files"]} & {*ledger.named(block)}:  # a shared file only picks the candidate
+                        continue
+                    names = sorted({*old["files"], *ledger.named(block)})
                     # From the tree that settled it, as from the one that raised it the fix would always count as a change.
                     if not (names and ledger.untouched(names, self.tools.touched(work, old["tree"], now), work)):
                         continue
