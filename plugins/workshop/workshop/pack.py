@@ -23,6 +23,8 @@ NEAR = 10
 READ = (60, 40)  # the files parsed for callers, outside the tests and in them
 DEFINITIONS = 5  # of one name, past which a callee is likely another's
 BIG_FILE = 1_000_000
+PROSE = (".md", ".mdx", ".rst", ".txt", ".adoc")  # never a caller
+DATA = (".yml", ".yaml", ".toml", ".json")  # can run a script, but a function's name there is a word
 # Each section's share of the room, in the order spare room goes round.
 SHARES = (("The diff", 0.3), ("Changed functions", 0.2), ("Callers", 0.2), ("Callees", 0.17), ("Tests that name a changed function", 0.13))
 TEST_PATH = re.compile(r"(^|/)(tests?|spec)/|(^|/)test_[^/]*$|_test\.\w+$|\.(test|spec)\.\w+$|\.bats$")
@@ -212,6 +214,7 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
     scripts: dict[str, None] = {}  # changed files that aren't Python
     calls: dict[str, set[str]] = {}  # what each changed Python function calls, and from which files
     shell_words: set[str] = set()
+    shell_names: set[str] = set()
     changed: set[tuple[str, int]] = set()
     python = [(s, was, now) for s, was, now in files if (now or was).endswith(".py")]
     before, after = old.python(was for _, was, _ in python if was), new.python(now for _, _, now in python if now)
@@ -225,6 +228,8 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
             ranges = ([], [(1, 10**9)])
         elif not now:
             ranges = ([(1, 10**9)], [])
+        elif (was not in before and was not in earlier) or (now not in after and now not in texts):
+            ranges = ([], [])  # a submodule, binary or big file has no lines to diff
         else:
             ranges = changed_lines(new.git("diff", "-U0", "--no-ext-diff", "--no-textconv", f"{old.tree}:{was}", f"{new.tree}:{now}"))
         if path.endswith(".py"):
@@ -235,7 +240,12 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
             here = after[now] if now else None
             if here:
                 lines, found, _ = here
-                every = found if not was else touched(found, ranges[1])
+                every = found
+                if was:
+                    # A removal at a function's edge shows only on the old side.
+                    lost = {f.qualname for f in touched(before[was][1], ranges[0])}
+                    hit = {id(f) for f in touched(found, ranges[1])}
+                    every = [f for f in found if id(f) in hit or f.qualname in lost]
                 for f in every:
                     changed.add((now, f.start))
                     sections["Changed functions"].append(Block("changed functions", now, shown(f, lines)))
@@ -267,13 +277,14 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
                     sections["Changed functions"].append(Block("changed functions", now, f"### {now}:{at + 1} {name}\n\n{body}\n"))
                     shell_words |= set(re.findall(r"[A-Za-z_][\w-]*", body)) - {name}
                 names[name] = None
-    callers(new, names, scripts, changed_paths, changed, sections)
+                shell_names.add(name)
+    callers(new, names, shell_names, scripts, changed_paths, changed, sections)
     wanted_modules = {path: imported(file[2]) for path, file in after.items() if file}
     callees(new, calls, wanted_modules, shell_words, changed_paths, changed, sections)
     return notes, sections
 
 
-def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: set[str], changed: set[tuple[str, int]], sections: dict[str, list[Block]]) -> None:
+def callers(new: Tree, names: dict[str, None], shell_names: set[str], scripts: dict[str, None], near: set[str], changed: set[tuple[str, int]], sections: dict[str, list[Block]]) -> None:
     """Fills the callers and the tests, both found by who names a changed function."""
     basenames = {PurePosixPath(path).name: path for path in scripts}
     if not names and not basenames:
@@ -312,16 +323,20 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
             seen.add(key)
             text = shown(f, lines, line) if f else f"### {path}:{line} (module level)\n\n{lines[line - 1]}\n"
             found.append(((order, path, line), "Callers", Block(f"callers of `{name}`", path, text)))
+    shell = re.compile(rf"\b({'|'.join(map(re.escape, sorted(shell_names)))})\b") if shell_names else None
     for path, number, line in hits:
+        suffix = PurePosixPath(path).suffix.lower()
+        if suffix in PROSE:
+            continue
         test = bool(TEST_PATH.search(path))
         word = next((w for w in basenames if basenames[w] != path and re.search(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", line)), "")
-        if not path.endswith(".py"):
-            match = wanted.search(line) if wanted else None
+        if suffix not in (".py", *DATA):
+            match = shell.search(line) if shell else None
             word = word or (match[1] if match else "")
         if not word or SHELL_NAME.match(line):
             continue
         title, what = ("Tests that name a changed function", "tests that name") if test else ("Callers", "callers of")
-        found.append(((0 if path in near else 2, path, int(number)), title, Block(f"{what} `{word}`", path, f"- {path}:{number}: {line.strip()[:200]}\n")))
+        found.append(((3 if path in near else 4, path, int(number)), title, Block(f"{what} `{word}`", path, f"- {path}:{number}: {line.strip()[:200]}\n")))
     for _, title, block in sorted(found, key=lambda item: item[0]):
         sections[title].append(block)
 
@@ -383,9 +398,14 @@ def cut_list(cut: list[Block]) -> str:
         where = ", ".join(f"`{path}`" for path in files[:3]) + (f" and {len(files) - 3} more files" if len(files) > 3 else "")
         lines.append(f"- {label}: {len(paths)} left out or cut short, in {where}")
     said = "## Cut by the cap\n\n"
+    if len(said) + sum(len(line) + 1 for line in lines) <= CUT_ROOM:
+        return said + "".join(f"{line}\n" for line in lines)
+    # Totals first, so no kind of cut goes unsaid where the names don't all fit.
+    totals = Counter(block.label.partition(" `")[0] for block in cut)
+    said += "".join(f"- {kind}: {count} left out or cut short in all\n" for kind, count in totals.items())
     for number, line in enumerate(lines):
         if len(said) + len(line) > CUT_ROOM - 60:
-            return f"{said}- and {len(lines) - number} more kinds\n"
+            return f"{said}- and {len(lines) - number} more lines like these\n"
         said += line + "\n"
     return said
 

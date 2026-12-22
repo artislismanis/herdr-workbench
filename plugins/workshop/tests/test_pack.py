@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -116,6 +117,58 @@ class Odd(Repo):
         text = self.built({"app/other.py": "def round_up(value):\n    return value\n", "app/money.py": CHANGE["app/money.py"]})
         self.assertIn("### app/money.py:1 round_up", text)
         self.assertIn("### app/other.py:1 round_up", text)
+
+
+class Matched(Repo):
+    def test_a_function_is_not_listed_for_a_removal_next_to_it(self):
+        self.base = self.commit({"app/two.py": "def first():\n    return 1\n\n\ndef second():\n    return 2\n"})
+        text = self.built({"app/two.py": "def first():\n    return 1\n"})
+        self.assertNotIn("first", section(text, "Changed functions"))
+
+    def test_a_function_name_in_a_workflow_is_no_caller(self):
+        self.base = self.commit({".github/workflows/ci.yml": "name: total\n"})
+        text = self.built({"app/money.py": CHANGE["app/money.py"]})
+        self.assertNotIn("ci.yml", section(text, "Callers"))
+
+    def test_a_workflow_that_runs_a_changed_script_is_a_caller(self):
+        self.base = self.commit({".github/workflows/ci.yml": "run: ./deploy.sh\n"})
+        self.assertIn("- .github/workflows/ci.yml:1: run: ./deploy.sh", section(self.built({"deploy.sh": CHANGE["deploy.sh"]}), "Callers"))
+
+    def test_lines_grep_found_come_after_parsed_callers(self):
+        text = self.built({"release.sh": "#!/bin/sh\n. ./deploy.sh\nship it\n", "deploy.sh": CHANGE["deploy.sh"], "app/money.py": CHANGE["app/money.py"]})
+        callers = section(text, "Callers")
+        self.assertLess(callers.index("### app/bill.py:4 bill"), callers.index("- release.sh:3"))
+
+
+class Limits(Repo):
+    def test_a_build_past_its_time_limit_stops(self):
+        self.write({"app/money.py": CHANGE["app/money.py"]})
+        after, start = Tools().snapshot(self.work), pack.time.monotonic()
+        clock = mock.Mock(side_effect=[start, *[start + 11] * 1000])
+        with mock.patch.object(pack.time, "monotonic", clock), self.assertRaisesRegex(pack.ToolError, "ran past"):
+            pack.build(self.work, self.base, after)
+
+    def test_five_callees_of_one_name_are_shown_and_the_rest_counted(self):
+        self.base = self.commit({f"use/h{n}.py": "def helper():\n    return 1\n" for n in range(6)})
+        text = self.built({"app/x.py": "def go():\n    return helper()\n"})
+        self.assertEqual(section(text, "Callees").count(" helper\n"), 5)
+        self.assertIn("callees named `helper`: 1 left out", text)
+
+    def test_a_long_caller_and_a_long_test_are_cut_round_the_line(self):
+        filler = "".join(f"    x{n} = {n}\n" for n in range(300))
+        self.base = self.commit({"use/long.py": f"def long_use(items):\n{filler}    total(items)\n{filler}", "tests/test_long.py": f"def test_long():\n{filler}    total([1])\n{filler}"})
+        text = self.built({"app/money.py": CHANGE["app/money.py"]})
+        for title, call in (("Callers", "total(items)"), ("Tests that name a changed function", "total([1])")):
+            said = section(text, title)
+            self.assertIn(f"[...]\n    x290 = 290\n", said)
+            self.assertIn(call, said)
+            self.assertNotIn("x150 = 150", said)
+
+    def test_a_big_or_binary_file_is_not_read(self):
+        for name, tail in (("big", "#" * pack.BIG_FILE), ("binary", "\0")):
+            with self.subTest(name):
+                text = self.built({f"{name}.sh": f"{name}_run() {{\n  date\n}}\n{tail}\n"})
+                self.assertNotIn(f"{name}_run", section(text, "Changed functions"))
 
 
 class Capped(Repo):
