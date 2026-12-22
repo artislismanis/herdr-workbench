@@ -577,6 +577,11 @@ class FakeTools:
     def api_error(self, work, since):
         return self.api_failed
 
+    refused_model = ""  # Claude Code's words where it can't use the model
+
+    def model_refused(self, work, since):
+        return self.refused_model
+
     def hidden_touched(self, work, since, until, folder, public, base):
         self.hidden_public = public
         return list(self.hidden_calls), list(self.hidden_refused)

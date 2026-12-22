@@ -1015,6 +1015,9 @@ class Tools:
     def api_error(self, work: Path, since: float) -> tuple[str, bool]:
         return transcripts.api_error(work, since)
 
+    def model_refused(self, work: Path, since: float) -> str:
+        return transcripts.model_refused(work, since)
+
     def spent(self, work: Path, since: float, until: float) -> dict[str, Any]:
         return cost.spent(work, since, until)
 

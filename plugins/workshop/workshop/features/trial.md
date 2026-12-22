@@ -20,8 +20,8 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 - `share` is a percentage above 0 and below 100.
 - `runs` is how many runs can pass unread before a warning. It defaults to 50.
 - Each run draws an arm as the step first starts, and keeps it. `start --restart` is a new run, so it draws again.
-- Where the trial model can't start, the step starts on its own model. The run then moves to the `main` arm for that step.
-- If both models fail to start, the run parks. A fault in the pane or the agent name parks it too.
+- A failed trial start gets one more try in a new agent. Any error earns that second try. If that fails too, the run takes the `main` arm for that step.
+- Claude Code can start and then refuse the model. Where that leaves no report, the run parks. The next retry takes the `main` arm.
 - You replace a profile cell whole, so copy the cell to set a trial there. A trial in your own `ticket` pipeline reaches every cell that starts from it.
 
 ### Read the result
@@ -29,7 +29,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 `workshop stats --by-arm` prints a row for each step, arm and model. It gives runs, pass rate, rounds and stops for you. Cost and time are averages for each run. Add `--json` for their totals.
 
 - A round passes on a verdict such as `PASS`, `READY` or `DONE`. `CHANGES_NEEDED` and `NEEDS_YOU` count against the rate. The pass rate leaves out `APPROVE`, `COMMENT` and `REQUEST_CHANGES`. Those judge the PR.
-- A trial row counts each failed start where the step's own model then took over.
+- A trial row counts a failed start each time a run moves to `main`.
 - A run with rounds in both arms counts in each.
 - Workshop logs each print as a read. `workshop doctor` warns once a step has more than `runs` runs since the last read.
 - The command leaves out runs from before the trial, which have no arm.

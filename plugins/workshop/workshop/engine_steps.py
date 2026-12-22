@@ -25,7 +25,6 @@ from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
 
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
-NOT_THE_MODEL = re.compile(r"\b(agent_pane_\w+|agent_name_taken)\b")  # an agent start refused for these says nothing about its model
 
 
 def _kept_verdict(step: dict[str, Any]) -> str:
@@ -83,24 +82,27 @@ class Steps:
         self._start_agent(run, run.step_agent, run.step_pane or run.pane, step)
 
     def _fresh_agent(self, run: Run, step: dict[str, Any]) -> None:
-        """A new agent for a fresh step. Where its trial model can't start, the run takes the main arm for this step. See features/trial.md."""
+        """A new agent for a fresh step. A trial start gets two tries, then the run takes the main arm for this step. See features/trial.md."""
         if "trial" in step and step["id"] not in run.arms:
             from .features import trial  # here, as `workshop update` loads no feature file
 
             run.arms[step["id"]] = trial.draw(step)
-        try:
-            self._new_agent(run, step)
-        except ToolError as failed:
-            drawn = run.arms.get(step["id"], {})
-            if drawn.get("arm") != "trial" or not str(failed).startswith("herdr agent failed") or NOT_THE_MODEL.search(str(failed)):
-                raise
-            run.arms[step["id"]] = drawn | {"arm": "main", "model": step.get("model", "")}
-            try:
-                self._new_agent(run, step)
-            except (Park, *STOPS):  # its own model can't start either, so the trial's isn't at fault
-                run.arms[step["id"]] = drawn
-                raise
-            self.store.event(run, "trial_start_failed", step=step["id"], model=drawn["model"], reason=str(failed))
+        if said := run.model_refused.pop(step["id"], ""):
+            self._leave_trial(run, step, said)
+        if run.arms.get(step["id"], {}).get("arm") == "trial":
+            for _ in range(2):
+                try:
+                    return self._new_agent(run, step)
+                except (Park, *STOPS) as failed:
+                    reason = str(failed)
+            self._leave_trial(run, step, reason)
+        self._new_agent(run, step)
+
+    def _leave_trial(self, run: Run, step: dict[str, Any], reason: str) -> None:
+        """The main arm for this step from here on, counted as one failed trial start."""
+        drawn = run.arms[step["id"]]
+        run.arms[step["id"]] = drawn | {"arm": "main", "model": step.get("model", "")}
+        self.store.event(run, "trial_start_failed", step=step["id"], model=drawn["model"], reason=reason)
 
     def _prompt_failed(self, run: Run, step: dict[str, Any], stop: Exception) -> str:
         """The reason for a step that failed, with what the pane shows where herdr couldn't hand over a prompt."""
@@ -890,6 +892,9 @@ class Steps:
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
         self._log_spent(run, step)
+        run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
+        if run.arms.get(step["id"], {}).get("arm") == "trial" and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
+            run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):

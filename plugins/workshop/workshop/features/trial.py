@@ -13,7 +13,7 @@ from ..stats import _totals
 
 RUNS = 50  # runs of a step since the last read before the doctor warns, for a trial that sets no `runs`
 EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed the result of the trials, which is logged under `workshop` and `trial`."),
-          "trial_start_failed": Event("2026-12-22", "A trial model couldn't start, so the run took the main arm for that step.", {"step": Field("the step on trial"), "model": Field("the model that couldn't start"), "reason": REASON})}
+          "trial_start_failed": Event("2026-12-22", "A trial start failed, so the run took the main arm for that step.", {"step": Field("the step on trial"), "model": Field("the trial model"), "reason": REASON})}
 PASSED = ("PASS", "READY", "DONE", "FIXED", "REPLIED", "REWORK", "TALK", "TALK_LARGE", "RERUN")  # the round did its job
 UNGRADED = ("APPROVE", "COMMENT", "REQUEST_CHANGES", "SKIPPED", "", None)  # no pass or fail of the round, as a review verdict judges the PR
 STOPPING = ("BLOCKED", "CHANGES_NEEDED", "FAILED", "NOT_SHOWN", "COULD_NOT_RUN", "NEEDS_YOU", "RERUN", "REJECTED")  # a `done` the run can stop after

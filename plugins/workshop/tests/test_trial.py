@@ -18,7 +18,7 @@ from workshop.doctor import models, trials  # noqa: E402
 from workshop.features import trial  # noqa: E402
 from workshop.pipeline import PipelineError, expand, validate  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import ToolError  # noqa: E402
+from workshop.tools import ToolError, Unanswered  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
 
@@ -117,7 +117,7 @@ class Running(Case):
         self.failing("sonnet")
         run = self.to_review("trial")
         self.assertEqual((run.status, self.tools.models[run.step_agent], self.kept_model(run)), ("running", "opus", "opus"))
-        self.assertTrue(run.step_agent.endswith("-ai-review-2"))
+        self.assertTrue(run.step_agent.endswith("-ai-review-3"))
         run = self.engine.retry(self.park_gone(run))
         self.assertEqual(self.tools.models[run.step_agent], "opus")
         self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
@@ -136,27 +136,49 @@ class Running(Case):
         rows = {row["arm"]: (row["verdicts"], row["passed"], row["failed_starts"]) for row in trial.rows(self.engine.store.history())}
         self.assertEqual(rows, {"trial": (1, 0, 1), "main": (1, 1, 0)})
 
-    def test_a_start_that_fails_for_another_reason_parks_on_the_trial_arm(self):
-        for broken, error in ((("sonnet", "opus"), "agent_not_ready"), (("sonnet",), "agent_name_taken"), (("sonnet",), "agent_pane_not_found")):
-            with self.subTest(error=error):
+    def test_a_one_off_timeout_stays_on_trial_with_no_failed_start(self):
+        real, left = self.tools.start_agent, [Unanswered("herdr agent start timed out")]
+
+        def start(name, pane, files, model="", *args, **kwargs):
+            if "ai-review" in name and left:
+                raise left.pop()
+            real(name, pane, files, model, *args, **kwargs)
+
+        self.tools.start_agent = start
+        run = self.to_review("trial")
+        self.assertEqual((run.status, run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("running", "trial", "sonnet"))
+        self.assertNotIn("trial_start_failed", [e["type"] for e in self.engine.store.history()])
+
+    def test_where_the_steps_own_model_cant_start_either_the_run_parks_on_main(self):
+        self.failing("sonnet", "opus", error="agent_name_taken")
+        run = self.to_review("trial")
+        self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "main"))
+        self.assertEqual(self.figures()["trial"], ("sonnet", 0, 1))
+
+    def test_a_model_refused_in_the_first_turn_goes_to_main_on_the_next_retry(self):
+        for note in ("", "Carry on."):
+            with self.subTest(note=note):
                 self.setUp()
-                self.failing(*broken, error=error)
                 run = self.to_review("trial")
+                self.tools.refused_model = "There's an issue with the selected model (sonnet)."
+                self.tools.statuses[run.step_agent] = "idle"
+                run = self.engine.advance(run)
                 self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "trial"))
-                self.assertNotIn("trial_start_failed", [e["type"] for e in self.engine.store.history()])
+                self.tools.refused_model = ""
+                run = self.engine.retry(run, note)
+                self.assertEqual((run.status, run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("running", "main", "opus"))
+                self.assertEqual(self.figures()["trial"], ("sonnet", 1, 1))
 
-    def test_a_pane_that_cant_be_made_is_not_the_models_fault(self):
-        real = self.tools.split
-
-        def split(pane, path):
-            self.tools.split = real
-            raise ToolError("herdr pane failed: no room")
-
-        run = self.engine.start("repo", "DE-1", self.root, "main", reviewed(), self.source)
-        self.tools.split = split
-        with drawing("trial"):
-            run = self.finish_agent(run, run.step_agent, "implement")
-        self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "trial"))
+    def test_a_retry_to_an_earlier_step_after_a_refused_model_reviews_on_main(self):
+        run = self.to_review("trial")
+        self.tools.refused_model = "There's an issue with the selected model (sonnet)."
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.tools.refused_model = ""
+        run = self.engine.retry(run, to="implement")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual((run.current["id"], run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("ai-review", "main", "opus"))
+        self.assertEqual(self.figures()["trial"], ("sonnet", 1, 1))
 
     def test_a_question_at_the_step_is_logged_against_it(self):
         run = self.to_review("trial")
