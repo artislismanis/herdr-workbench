@@ -44,7 +44,7 @@ Opens something on the person's screen. Run only when they ask: `talk`, `board`,
 See `docs/reference/commands.md` in the `herdr-workshop` repo.
 
 - A wait on shared files ends by itself once the other PR opens or merges, as set for the repo. To end it sooner, use `pass`. To end the run, use `drop`.
-- A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`. `answer` needs an agent step or a stopped `ci` watch. At a round cap, `rethink` works too.
+- A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`. `answer` needs an agent step or a stopped `ci` watch. `pass` needs an agent, command or proof step, or a stopped `ci` watch. At a round cap, `rethink` works too.
 - A usage hold shows as `held` on a run. It ends by itself with no command.
 - A `merge-after` order ends when you run `workshop merge-after <repo>/<key>` with no order.
 - A queued ticket skipped for shared files or `max_open_prs` starts by itself once clear.
