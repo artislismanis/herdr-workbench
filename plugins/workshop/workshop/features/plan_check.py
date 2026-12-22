@@ -90,7 +90,7 @@ def python_comments(text: str) -> set[int]:
 
 
 def plain_shell(tree: pack.Tree, path: str) -> bool:
-    """Whether a shell file holds only what can be read line by line, as plan_check.md lists."""
+    """Whether a shell file can be read line by line, as plan_check.md says."""
     if (text := tree.read([path]).get(path)) is None:
         return False
     lines = re.split(r"\r?\n", text)
@@ -143,7 +143,7 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]
 def changed(work: Path, base: str) -> list[str]:
     """What the branch changes since it left `base`, both sides of each file.
 
-    A new, deleted or renamed file is its bare path. So is a submodule, a shell file that is not plain on either side, and any file but Python, Markdown or shell.
+    A new, deleted or renamed file is its bare path. So is a submodule, and any file but Python, Markdown or shell. So is a shell file where the old or new text is not plain.
     """
     deadline = time.monotonic() + pack.SECONDS
     tip = pack.Tree(work, "HEAD", (), deadline)
