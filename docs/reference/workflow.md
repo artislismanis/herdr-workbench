@@ -33,7 +33,7 @@ Delivery owns a ticket until your self-review lets it go with `prefix+shift+u`. 
 
 ## Reviewing a PR
 
-The Review tab works like Delivery: Needs you, With agents, With people and Snoozed, then a `Done lately N` count. A draft you opened yourself, with no run behind it, shows under Needs you as `draft`. What reaches you comes from one list, so a tab's count, Now, the reminders and the sidebar agree. A run on a PR that merged without workshop handling it settles and leaves Needs you, and a done run with no open PR settles after `done_hours`. `z` puts an ask aside until later. See `docs/reference/board.md`.
+The Review tab works like Delivery: Needs you, With agents, With people and Snoozed, then a `Done lately N` count. A draft you opened yourself, with no run behind it, shows under Needs you as `draft`. What reaches you comes from one list, so a tab's count, Now, the reminders and the sidebar agree. A run on a PR that merged without workshop handling it settles and leaves Needs you, and a done run with no open PR settles after `done_hours`. If a settled run stops again, it returns to Needs you. `z` puts an ask aside until later. See `docs/reference/board.md`.
 
 1. `a` on someone else's PR runs the repo's checks and a fresh AI review. The row shows `working`, under With agents, and its detail shows the stages.
 2. When it's done, the row moves to Needs you as `check`. Its detail gives the AI's recommendation and what to do next, then a four line briefing to read before the diff: the intent, what the code delivers against it, the challenges, and the recommendation.
