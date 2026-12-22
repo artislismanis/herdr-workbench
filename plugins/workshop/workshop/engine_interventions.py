@@ -227,6 +227,7 @@ class Interventions:
         if step["kind"] == "proof" or step["id"] == "qa" and run.on_a_pr and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         if step["kind"] == "proof":
+            run.passed_lines, run.hidden_red = run.passed_lines + [line | {"note": note} for line in run.hidden_red], []
             try:
                 self._take_out_hidden(run)
             except STOPS as failed:
@@ -685,6 +686,7 @@ class Interventions:
             "report": str(self._report(run, steps[run.index_of(run.current["report"])])) if at_gate else "",
             "choices": self.choices_data(run),
             "left_alone": list(run.left_alone),
+            "passed_lines": [{"line": line["line"], "note": line["note"]} for line in run.passed_lines],
             "pane": run.pane,
             "agent": run.agent,
             "step_pane": run.step_pane,
@@ -715,6 +717,7 @@ class Interventions:
         elif run.phase == "prompted":
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
+        lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
         if run.pr:
             lines.append(f"PR: {run.pr}")
         lines += [f"  {e['at']} {e['type']} {e['step']}".rstrip() for e in facts["events"]]
