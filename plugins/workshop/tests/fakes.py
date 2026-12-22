@@ -246,7 +246,9 @@ class FakeTools:
     def answer_thread(self, work, pr, comment, thread, body):
         self.answered_threads[thread] = (comment, body)
 
-    def start_command(self, command, work, output, finished, then="", limit=0, stack_dump=0, env=None):
+    def start_command(self, command, work, output, finished, then="", limit=0, stack_dump=0, env=None, line=None):
+        if line:
+            line.write_text("0", encoding="utf-8")  # the line was free
         self.envs.append(env)
         self.commands.append(command)
         self.then = then

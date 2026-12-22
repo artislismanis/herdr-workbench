@@ -58,6 +58,18 @@ class Commands(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertEqual(self.tools.commands, ["make test"])
 
+    def test_waiting_in_line_is_not_time_against_the_limit(self):
+        run = self.at_qa({"qa": "x"})
+        (self.engine.store.files(run) / "qa.line").unlink()  # another suite has the line
+        self.now += 3600
+        self.assertEqual(self.engine.advance(run).status, "running")
+        (self.engine.store.files(run) / "qa.line").write_text(str(self.now), encoding="utf-8")
+        self.now += 299
+        self.assertEqual(self.engine.advance(run).status, "running")
+        self.now += 2
+        self.engine.advance(run)
+        self.assertEqual(self.tools.stopped, [4242])
+
     def test_a_pass_moves_on(self):
         self.assertEqual(self.end(self.at_qa({"qa": "x"}), 0).current["id"], "after")
 

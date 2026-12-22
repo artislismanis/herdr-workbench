@@ -8,7 +8,7 @@ Send it back only for what's blocking: a bug, a security problem, data loss, a r
 
 Do not edit any file except your report. Files in your scratchpad are fine.
 
-Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result. Run a full test suite or a full lint as `workshop suite -- <command>`, so one runs at a time on this machine. Put `cd` and variables before `workshop`. It can wait in line past the time limit of one Bash call, so run it in the background and wait for it to end. A run of named test files needs no wrapper.
 
 Look only at what changed since that review: `git diff {since} {now}`, which includes new files. The last review is the highest numbered `{run}/ai-review-*.md`. The diff can be empty, as a person's answer runs this step again on unchanged code. Say so in your report, and go by the answer.
 
