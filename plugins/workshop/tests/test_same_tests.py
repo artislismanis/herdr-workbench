@@ -24,7 +24,7 @@ class SameTests(unittest.TestCase):
         env = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")} | {"PYTHONPATH": f".{os.pathsep}tests"}
         done = subprocess.run([sys.executable, *argv], cwd=TESTS.parent, env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-2000:])
-        return Counter(".".join(line.replace("::", ".").split(".")[-2:]) for line in done.stdout.splitlines() if "test_" in line)
+        return Counter(".".join(line.replace("::", ".").split(".")[-2:]) for line in done.stdout.splitlines() if "test_" in line and " " not in line and ("::" in line or "pytest" not in argv))
 
     def test_pytest_and_unittest_pick_the_same_tests(self):
         by_pytest = self.names("-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "tests")
