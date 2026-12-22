@@ -337,7 +337,7 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
             raise ToolError(f"Decision {number} has no run to open a talk for.")
         return engine.dispatch("talk", one.ref)
     if one.kind == "merge" and not one.head:
-        raise ToolError(f"The list has no commit to merge for {one.url}. Check the PR, then run `workshop merge {one.url}`.")
+        raise ToolError(f"The list has no commit to merge for {one.url}. Check the PR, then run `workshop merge {one.url} <commit>` with the commit you checked.")
     if len(one.cards) > 1:
         return send_series(engine, cfg, one, choice)
     found = option(one, choice)

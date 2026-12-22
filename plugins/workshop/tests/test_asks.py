@@ -283,6 +283,17 @@ class Listed(unittest.TestCase):
         self.assertEqual(self.only()["number"], one["number"])
         self.assertEqual(self.decided(), [])
 
+    def test_a_dropped_merge_with_no_known_commit_asks_for_one(self):
+        self.store.write("dropped-merges.json", {PR: {"why": "checks failed", "run": "", "told": True}})
+        one = self.only()
+        self.assertEqual((one["options"], one["recommendation"]), ([], {"option": None, "why": ""}))
+        with cli_patch("merge") as merged:
+            code, _, err = self.run_main("decide", str(one["number"]), "yes")
+        self.assertEqual(code, 1)
+        self.assertIn(f"workshop merge {PR} <commit>", err)
+        merged.assert_not_called()
+        self.assertEqual((self.only()["number"], self.decided()), (one["number"], []))
+
     def test_listed_prs_the_lead_may_not_merge_keep_the_question(self):
         run = self.stop("1", status="waiting", step=2, reason="Merge these?")
         listed = self.store.files(run) / "merges.md"
