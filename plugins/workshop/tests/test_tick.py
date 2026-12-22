@@ -20,7 +20,7 @@ from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
 from workshop.merging import cancel, finish_merges, fix_first, forget_updates, merge  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
-from workshop.shell import ToolError  # noqa: E402
+from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
@@ -99,6 +99,17 @@ class FinishMerges(unittest.TestCase):
         self.checks = self.evals("SUCCESS")
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_an_unrequired_check_still_going_does_not_hold_a_waiting_merge(self):
+        self.approved_with_evals()
+        self.tools.required_checks.return_value = ["ci"]
+        self.checks = [*self.RUNNING, *self.evals("IN_PROGRESS")[1:]]
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.checks = self.evals("IN_PROGRESS")
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+        self.assertEqual([e["checks"] for e in self.engine.store.history() if e["type"] == "merged_early"], [["evals"]])
 
     def test_a_check_that_starts_late_and_fails_is_not_merged(self):
         self.approved_with_evals()
@@ -235,6 +246,26 @@ class FinishMerges(unittest.TestCase):
         self.tools.merge.assert_not_called()
         self.assertEqual(self.logged(), ["check_failed"])
         self.checks = self.evals("SUCCESS")
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_with_no_rules_readable_a_waiting_merge_waits_for_a_first_check(self):
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"checks": []}})
+        self.tools.required_checks.side_effect = ToolError("403")
+        self.checks = []
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+
+    def test_an_offline_or_5xx_read_of_the_rules_keeps_a_waiting_merge_for_the_next_tick(self):
+        self.checks = self.evals("IN_PROGRESS")
+        passing = Offline("no network"), ToolError("gh api failed: gh: Bad Gateway (HTTP 502)")
+        for reads in [[*before, failed] for failed in passing for before in ([], [["ci"], ["ci"]])]:  # as it settles, then past both looks at that, as it merges
+            self.tools.required_checks.side_effect = reads
+            self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.tools.notify.assert_not_called()
+        self.tools.required_checks.side_effect = lambda url, branch: ["ci"]
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
 
@@ -520,6 +551,29 @@ class FinishMerges(unittest.TestCase):
         self.engine.store.write(MERGING, {})
         with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "has no merge waiting"):
             cancel(self.engine, {"repos": {"r": {}}}, self.URL)
+
+
+class Order(unittest.TestCase):
+    def test_a_tick_consults_then_settles_each_part_in_one_order(self):
+        called = []
+
+        def step(name, found):
+            return lambda *_: called.append(name) or found
+
+        engine = mock.Mock()
+        engine.store.all.return_value = []
+        with (
+            mock.patch("workshop.lead.consult_proposals", step("consult lead", {"a": 1})),
+            mock.patch("workshop.lead.settle_proposals", step("settle lead", None)),
+            mock.patch("workshop.features.digest.consult", step("consult digest", {"b": 1})),
+            mock.patch("workshop.features.digest.settle", step("settle digest", None)),
+            mock.patch("workshop.reconcile.consult", step("consult reconcile", [{"c": 1}])),
+            mock.patch("workshop.reconcile.settle", step("settle reconcile", None)),
+            mock.patch("workshop.followups.consult", step("consult follow-ups", [{"d": 1}])),
+            mock.patch("workshop.followups.settle", step("settle follow-ups", None)),
+        ):
+            cli.ask_lead(engine, {})
+        self.assertEqual(called, [f"{kind} {part}" for kind in ("consult", "settle") for part in ("lead", "digest", "reconcile", "follow-ups")])
 
 
 class Filling(unittest.TestCase):
@@ -1367,7 +1421,8 @@ class SharedFiles(unittest.TestCase):
         self.engine = mock.Mock(store=self.store)
         self.engine.in_order.side_effect = lambda repo, keys: keys
         self.engine.throttle.hold_new.return_value = ""
-        self.ready, self.guards = ["1", "2"], {}
+        self.ready, self.guards, self.labelled = ["1", "2"], {}, set()
+        self.engine.clock.return_value = 1000.0
 
     def queued(self, key, *files):
         workstreams.keep_one(self.store, "r", key, list(files))
@@ -1388,7 +1443,8 @@ class SharedFiles(unittest.TestCase):
             self.store.save(Run(name, key, "/x", "main", {"name": "ticket", "steps": []}, below=below.key if below else ""))
 
         source = mock.Mock()
-        source.ready.return_value, source.held.return_value, source.body.return_value, source.labels.return_value = self.ready, [], "", []
+        source.ready.return_value, source.held.return_value, source.body.return_value = self.ready, [], ""
+        source.labels.side_effect = lambda key: ["priority"] if key in self.labelled else []
         source.guard.side_effect = lambda key: self.guards.get(key, "")
         with cli_patch_multiple(make_source=mock.Mock(return_value=source), begin=mock.Mock(side_effect=begin), save_skipped=mock.Mock(side_effect=skipped.update), running=mock.Mock(return_value=[])), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
             cli.start_ready(self.engine, {"repos": {"r": {"path": "/x", **table}}, "max_active": 9})
@@ -1401,6 +1457,22 @@ class SharedFiles(unittest.TestCase):
         self.assertEqual(begun, ["1"])
         self.assertEqual(skipped, {"r/2": "Waits for 1, which plans to change `src/a.py` too, until its PR merges."})
         self.assertEqual(self.tick(overlap_waits_for="merge"), ([], skipped))
+
+    def test_a_queued_priority_ticket_starts_past_a_run_that_shares_a_file(self):
+        self.started("9", tasks=["src/a.py"])
+        self.queued("1", "src/a.py")
+        self.queued("2", "src/a.py")
+        self.labelled = {"2"}
+        begun, skipped = self.tick()
+        self.assertEqual(begun, ["2"])
+        self.assertIn("r/1", skipped)
+
+    def test_a_ticket_held_by_two_runs_names_the_priority_one(self):
+        self.ready, self.labelled = ["1"], {"8"}
+        self.started("7", tasks=["src/a.py"])
+        self.started("8", tasks=["src/a.py"])
+        self.queued("1", "src/a.py")
+        self.assertIn("Waits for 8,", self.tick()[1]["r/1"])
 
     def test_tickets_that_share_no_path_start_together(self):
         self.ready = ["1", "2", "3"]

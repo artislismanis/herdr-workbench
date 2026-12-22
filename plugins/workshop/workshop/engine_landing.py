@@ -192,6 +192,7 @@ class Landing:
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"prod: {failed}")
         run.wake_at = self.clock() + later["wait"]
+        run.end_hold()
         return True
 
     def _check_after_merge(self, run: Run, pr: dict[str, Any]) -> bool:

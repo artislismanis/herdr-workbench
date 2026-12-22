@@ -18,7 +18,7 @@ from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
-from .engine_base import holding, waits_for
+from .engine_base import has_priority, holding, sharing, waits_reason
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
@@ -591,7 +591,16 @@ def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below
     if not (runs := holding(engine.store, name, until)) or not (ours := workstreams.talked(engine.store, name, key)):
         return ""
     under = {below.key, *(layer.key for layer in engine.store.stacked_on(below))} if below else set()
-    return waits_for(engine.store, runs, ours, until, under)
+    if not (found := list(sharing(engine.store, runs, ours, under))):
+        return ""
+
+    def first(ticket: str) -> bool:
+        return has_priority(engine.store, lambda: make_source(name, cfg["repos"][name], cfg.get("jira", {})), name, ticket, engine.clock())
+
+    if first(key):
+        return ""
+    other, path = next((pair for pair in found if first(pair[0].key)), found[0])
+    return waits_reason(other.key, path, until)
 
 def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
     """Makes the move q makes, for a ticket labelled in Jira itself. One it can't move says why under status."""

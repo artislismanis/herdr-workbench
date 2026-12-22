@@ -6,6 +6,10 @@ Config and glue for a terminal workbench, installed into `$HOME` by `install.sh`
 
 Run from the repo root. CI (`.github/workflows/ci.yml`) runs all of these, and none needs a model or credentials.
 
+CI runs them side by side. `.github/ci-part.sh` splits the test files between its jobs. A new test file joins a part by itself.
+
+Run a full suite as `plugins/workshop/bin/workshop suite -- <command>`, so one runs at a time on the machine. A full `./lint.sh` does that itself.
+
 ```bash
 ./lint.sh
 uv run --script lib/docs_tool.py lint --root docs
@@ -37,7 +41,7 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 ## Conventions
 
 - A change in behaviour has a test that fails without it. That and the other standards, S1 to S4, are in `.workshop/standards.md`.
-- `docs/reference/workflow.md` is updated when what a ticket goes through changes (S4). `workshop help` prints command usage and `docs/reference/commands.md` holds notes. A new feature is one file in `plugins/workshop/workshop/features/`, with its page beside it. `plugins/workshop/README.md` links the pages for settings.
+- `docs/reference/workflow.md` is updated when what a ticket goes through changes (S4). `workshop help` prints command usage and `docs/reference/commands.md` holds notes. A new feature is one file in `plugins/workshop/workshop/features/`, with its page beside it. `docs/reference/commands.md` lists what the file can hold. `plugins/workshop/README.md` links the pages for settings.
 - Write Markdown with no em-dashes, and each paragraph or bullet on one line, not hard-wrapped.
 
 ## Gotchas

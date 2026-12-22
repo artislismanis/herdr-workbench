@@ -146,7 +146,7 @@ EVENTS = {
     "kept_notice": Event("2026-12-22", "You got the notice that a worktree stays.", {"reason": REASON}),
     "kept_worktree": Event("2026-11-01", "A finished run's worktree couldn't be removed, or holds work, so it stays.", {"reason": REASON}),
     "landed": Event("2026-10-31", "A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod.", {"state": Field("`merged` or `closed`")}),
-    "files_held": Event("2026-12-21", "A run with no talk ended tasks sharing a file with a run that is building it or listed it first, so it waits until that PR merges or opens. It goes on by itself.", {"reason": REASON}),
+    "files_held": Event("2026-12-21", "A run shares a file with a run labelled priority, or ended tasks with no talk sharing one with a run that is building it or listed it first. It waits until that PR merges or opens, and goes on by itself.", {"reason": REASON}),
     "independent_review": Event("2026-12-20", "A fresh review of a delivery's draft PR started, which reads its ticket and diff alone.", {"delivery": Field("the key of the run that built the PR"), "pr": Field("the PR's URL")}),
     "independent_verdict": Event("2026-12-20", "An independent review ended. A clean one was offered for merge at the commit it read.", {"verdict": Field("`PASS` or `CHANGES_NEEDED`"), "blocking": Field("the ids of its blocking findings"), "head": Field("the commit it read")}),
     "independent_reply": Event("2026-12-20", "A reply run started on a PR, with a blocking finding of its independent review as its brief.", {"pr": Field("the PR's URL"), "findings": Field("the ids of the findings it was given")}),
@@ -164,6 +164,7 @@ EVENTS = {
     ),
     "merge_order": Event("2026-12-03", "You set or cleared the order a run's PR waits for before workshop merges it.", {"order": Field("what must be true first, or empty once cleared")}),
     "merge_updated": Event("2026-12-14", "A PR was behind its base, so its branch was brought up to date and its merge waits for the checks.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "base": Field("the base's commit merged in")}),
+    "merged_early": Event("2026-12-22", "A PR merged while checks its base doesn't require were still going.", {"pr": Field("the PR's URL"), "checks": Field("the names of those checks")}),
     "merge_held": Event("2026-12-14", "A go on a merge ended without a merge: it was given up, so you were told, or its run went back to work, or you cancelled it.", {"pr": Field("the PR's URL"), "why": Field("why it wasn't merged")}),
     "merge_refused": Event("2026-12-13", "A PR's head had moved past the commit you were shown, so it wasn't merged.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "head": Field("its head when refused")}),
     "merged": Event(

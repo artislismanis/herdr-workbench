@@ -1,5 +1,5 @@
 # Keep the assignment, as `python -OO` strips a docstring. See `test_usage_without_docstrings.py`.
-__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
+__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
 
 import fcntl
 import json
@@ -19,7 +19,7 @@ from typing import Any
 from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, where, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
-from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
+from .boardview import DONE_HOURS, Standing, Work, ago, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine_base import BASES, DATA_WAIT, DROPPED
@@ -168,6 +168,9 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
+        if run.on_hold:
+            print(f"{'held':9} {run.repo}/{run.key} {step} {run.reason} Held for {ago(engine.clock() - run.held_since)}.")
+            continue
         queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
         print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
     for ref, why in kept.items():
@@ -273,9 +276,11 @@ def main(argv: list[str]) -> int:
         except (OSError, ValueError, AttributeError):
             token = read = ""  # the record of a run agent is written even where the config is broken, as the guard needs it
         return session_token.main(state_root(), token, read)
+    scans = command != "update"  # docs/reference/commands.md
     try:
-        added = features.gather("COMMANDS", COMMANDS, "__main__.py")
-        features.gather("EVENTS", events.EVENTS, "events.py")
+        added = features.gather("COMMANDS", COMMANDS, "__main__.py") if scans else {}
+        if scans:
+            features.gather("EVENTS", events.EVENTS, "events.py")
     except ToolError as broken:
         print(f"workshop: {broken}", file=sys.stderr)
         return 1
@@ -340,6 +345,9 @@ def main(argv: list[str]) -> int:
         hours_of(cfg.get("throttle", {}))
         token, read, lead_held = agent_token(cfg), read_only_token(cfg), lead_token(cfg)
     except ValueError as bad:
+        print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
+        return 1
+    if scans and (bad := features.bad_settings(cfg)):
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     root = state_root()

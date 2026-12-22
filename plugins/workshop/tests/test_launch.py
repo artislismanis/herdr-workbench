@@ -806,6 +806,7 @@ class FollowUp(unittest.TestCase):
         origin, repo, title, body, drop = jira.hand_on_new.call_args.args
         self.assertEqual((origin, repo, title, body), ("DE-1", "", "Fix the postcode descriptions", "They name the wrong sources."))
         self.assertIn("designed", drop)
+        self.assertIn("priority", drop)
         engine.store.event.assert_called_once_with(run, "follow_up_filed", ticket="DE-9")
 
     def test_the_lines_under_the_title_set_parent_size_and_labels(self):

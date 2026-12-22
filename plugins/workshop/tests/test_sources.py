@@ -451,6 +451,13 @@ class TicketWrites(unittest.TestCase):
         self.assertNotIn("parent", fields)
         self.assertEqual((fields["customfield_9"], fields["labels"]), ({"value": "Small"}, ["r", "epic-x", "dbt"]))
 
+    def test_jira_holds_the_labels_a_follow_up_asks_for_to_the_same_drop_list(self):
+        source, calls = self.jira(), []
+        original = {"fields": {"labels": ["r"], "issuetype": {"id": "7"}}}
+        source._call = lambda method, path, body=None: calls.append((method, path, body)) or (original if method == "GET" else {"key": "AB-12"})
+        source.hand_on_new("AB-10", "", "Grant it", "Grant SELECT.", ["priority"], labels=["priority", "ai", "ai-claimed", "ai-quarantined", "dbt"])
+        self.assertEqual(calls[1][2]["fields"]["labels"], ["r", "dbt"])
+
     def test_jira_refuses_a_follow_up_size_it_does_not_offer(self):
         source = self.jira()
         source.estimate = "T-Shirt Size"

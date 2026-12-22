@@ -4,6 +4,8 @@ The person reviewed the draft PR {pr} and agreed changes with a senior engineer.
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
+Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper.
+
 The plan is in `{run}/rework-plan.md`. The task list it changes is in `{run}/tasks.md`. {commits}
 
 When you're done, write `{out}` again as the full PR description, updated for what you changed.

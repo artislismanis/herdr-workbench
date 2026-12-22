@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -43,10 +44,10 @@ class Skill(unittest.TestCase):
 
     def test_each_command_is_acting_or_not_and_a_new_one_must_be_put_in_a_list(self):
         added = features.gather("COMMANDS", COMMANDS, "__main__.py")
-        names, reads = {*COMMANDS, *added}, NOT_ACTING | {name for name, one in added.items() if one.reads}
-        self.assertEqual(names - set(ACTING) - reads, set())
+        reads = NOT_ACTING | {name for name, one in added.items() if one.reads}
+        self.assertEqual(set(COMMANDS) - set(ACTING) - reads, set())
         self.assertEqual(set(ACTING) & reads, set())
-        self.assertEqual(set(ACTING) - names, set())
+        self.assertEqual(set(ACTING) - {*COMMANDS, *added}, set())
 
 
 class Wordings(unittest.TestCase):
@@ -66,6 +67,17 @@ class Wordings(unittest.TestCase):
             self.assertTrue(refused(deny(), "Bash", command), command)
         for command in ("herdr pane get 1-2", "herdr pane read 1-2", "herdr agent list", "grep -rn 'herdr pane run' docs"):
             self.assertEqual(refused(deny(), "Bash", command), [], command)
+
+    def test_a_feature_command_with_no_mark_is_refused_and_a_reading_one_runs(self):
+        module = SimpleNamespace(__name__="workshop.features.odd", COMMANDS={"sta": features.Command("sta", 0, print), "status-of": features.Command("status-of", 0, print, reads=True)})
+        with mock.patch.object(features, "modules", return_value=[module]):
+            for name, denied in (("sta", True), ("status-of", False)):
+                for before, after in WORDINGS:
+                    for words in (name, f"{name} x"):
+                        command = f"{before}workshop {words}{after}"
+                        self.assertEqual(bool(refused(deny(), "Bash", command)), denied, command)
+                        self.assertEqual(tools.refuses_acting(command), denied, command)
+            self.assertTrue(refused(tools.read_only_rules(), "Bash", "workshop sta"))
 
     def test_allow_lifts_a_rule_it_holds(self):
         with mock.patch.object(tools, "AGENT_ALLOW", ["workshop approve"]):

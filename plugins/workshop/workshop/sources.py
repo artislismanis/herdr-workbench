@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 from .chat import Chat
-from .engine_base import STOPS
+from .engine_base import PRIORITY, STOPS
 from .prs import FAILING
 from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
@@ -271,7 +271,8 @@ class GitHubSource:
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
         """An issue for work no ticket held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
-        kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
+        dropped = {name.lower() for name in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)}
+        kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name.lower() not in dropped]
         for name in dict.fromkeys(kept):
             run("gh", "label", "create", name, "--force", cwd=self.repo)
         body = f"Taken over from #{origin}.\n\n{what}"
@@ -590,10 +591,11 @@ class JiraSource:
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = ()) -> str:
         """A ticket for work no ticket held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
         f = self._call("GET", f"issue/{origin}?fields=labels,parent,assignee,priority,issuetype")["fields"]
-        kept = [name for name in f["labels"] if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
+        dropped = (self.label, f"{self.label}-claimed", label_for(self.label), *drop)
+        kept = [name for name in f["labels"] if name not in dropped]
         if repo:
             kept = [name for name in kept if name != self.repo_name] + [repo]
-        kept += [name for name in labels if name not in kept]
+        kept += [name for name in labels if name not in (*kept, *dropped)]
         fields: dict[str, Any] = {"project": {"key": origin.rsplit("-", 1)[0]}, "summary": title, "description": wiki(f"Taken over from {origin}.\n\n{what}"), "issuetype": {"id": f["issuetype"]["id"]}, "labels": kept}
         if f.get("priority"):
             fields["priority"] = {"id": f["priority"]["id"]}
@@ -1276,7 +1278,7 @@ class PrepareSource:
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
-        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS)]
+        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS), PRIORITY]  # or it spreads to work nobody put first
         return hand_on_new(self._key(key), repo, title, what, drop, **fields)
 
     def upstream(self, key: str) -> list[tuple[str, str]]:

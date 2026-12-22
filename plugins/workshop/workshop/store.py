@@ -149,6 +149,10 @@ class Run:
     files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which a design talk's list outranks
     files_at: float = 0.0  # when its first tasks step ended, which orders two runs that wait on a file they share
     files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
+    waits_on: str = ""  # the run a file hold waits for, read through `on_hold`
+    held_since: float = 0.0  # when this file hold began, kept while the run it waits on changes
+    waived: list[str] = field(default_factory=list)  # the runs a `pass` let this one go ahead of
+    underway: int = -1  # the step that has started, which a priority run never stops
     no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them
@@ -204,6 +208,14 @@ class Run:
         """Past the merge, or looking after what's live. What comes of it starts as new tickets."""
         return bool(self.sweeping or self.deployed or self.merged_by or self.landed == "merged")
 
+    @property
+    def on_hold(self) -> bool:
+        """Whether a file hold has this run waiting at this moment."""
+        return bool(self.status == "running" and self.waits_on and self.wake_at)
+
+    def end_hold(self) -> None:
+        self.waits_on, self.held_since = "", 0.0
+
     def index_of(self, step_id: str) -> int:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)
 
@@ -229,7 +241,7 @@ RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed"
 
 def run_fields(run: Run) -> dict[str, Any]:
     """The one shape of a run that status, needs-you and explain print as JSON, so a session reads each the same way. New fields may be added; none are renamed or removed."""
-    return {f: getattr(run, f) for f in RUN_FIELDS[:-1]} | {"step": run.current["id"] if run.current else "", "your_turn": run.your_turn}
+    return {f: getattr(run, f) for f in RUN_FIELDS[:-1]} | {"step": run.current["id"] if run.current else "", "your_turn": run.your_turn, "waits_on": run.waits_on if run.on_hold else "", "held_since": run.held_since if run.on_hold else 0.0}
 
 
 def run_from(text: str) -> Run:

@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .engine_base import PENDING, STOPS
-from . import autoapprove, hidden, scanners, updates
+from . import autoapprove, features, hidden, scanners, updates
 from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
@@ -970,6 +970,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(Result(f"publisher {name}", not said or warned, "" if warned else said, said if warned else ""))
     if probe:
         results.append(_probe(cfg, runs or Path("runs"), broken, token, read))
+    results += features.doctor_results(cfg)
     # A command's output or an agent's screen can show the token, and a report mustn't.
     hide = [t for t in (token, read, lead) if t]
     return [replace(r, detail=_hidden(r.detail, hide), note=_hidden(r.note, hide)) for r in results] if hide else results

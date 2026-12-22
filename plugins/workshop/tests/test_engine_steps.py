@@ -19,7 +19,7 @@ from workshop.engine_base import waits_for  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, MarkdownSource  # noqa: E402
-from workshop.store import FOCUS, Run, Store  # noqa: E402
+from workshop.store import FOCUS, Run, Store, run_fields  # noqa: E402
 from workshop.throttle import Throttle  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import CommitRefused, Tools  # noqa: E402
@@ -57,6 +57,18 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.tools.then, "workshop advance")
         run = self.engine.advance(run)
         self.assertEqual(self.tools.commands, ["make test"])
+
+    def test_waiting_in_line_is_not_time_against_the_limit(self):
+        run = self.at_qa({"qa": "x"})
+        (self.engine.store.files(run) / "qa.line").write_text("", encoding="utf-8")  # another suite has the line
+        self.now += 3600
+        self.assertEqual(self.engine.advance(run).status, "running")
+        (self.engine.store.files(run) / "qa.line").write_text(str(self.now), encoding="utf-8")
+        self.now += 299
+        self.assertEqual(self.engine.advance(run).status, "running")
+        self.now += 2
+        self.engine.advance(run)
+        self.assertEqual(self.tools.stopped, [4242])
 
     def test_a_pass_moves_on(self):
         self.assertEqual(self.end(self.at_qa({"qa": "x"}), 0).current["id"], "after")
@@ -1094,6 +1106,232 @@ class SharedFilesAfterTasks(Case):
         self.now += 61
         run = self.engine.accept(run)
         self.assertEqual((run.current["id"], run.phase, run.reason, run.wake_at), ("implement", "prompted", "", 0.0))
+
+
+class PriorityHolds(Case):
+    """A run labelled `priority` waits for no files, and the runs that share one with it wait at their next step."""
+
+    WHY = "Waits for DE-0, which plans to change `src/a.py` too, until its PR merges."
+
+    def setUp(self):
+        super().setUp()
+        self.labelled, self.read = set(), []
+        self.source.labels = lambda key: self.read.append(key) or (["priority"] if key in self.labelled else [])
+        self.engine.overlap_waits_for = lambda run: "merge"
+
+    def other(self, key="DE-0", files=("src/a.py",), at=2000.0, **fields):
+        run = Run("repo", key, "/x", "main", {"name": "ticket", "steps": []}, files_planned=list(files), files_at=at, begun=at, **fields)
+        self.engine.store.save(run)
+        return run
+
+    def building(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual((run.current["id"], run.phase), ("implement", "prompted"))
+        return run
+
+    def built(self, run):
+        self.now += 61
+        return self.finish_agent(run, run.step_agent, "implement")
+
+    def look(self, run):
+        self.now += 61
+        return self.engine.advance(run)
+
+    def held(self):
+        """A run that built beside a priority run, and now waits before `qa`."""
+        run = self.building()
+        self.other()
+        self.labelled.add("DE-0")
+        return self.built(run)
+
+    def test_a_priority_run_builds_past_an_earlier_one(self):
+        self.other(at=500.0)
+        self.labelled.add("DE-1")
+        self.assertEqual(self.building().reason, "")
+
+    def test_another_run_finishes_its_step_then_waits_at_the_next(self):
+        run = self.building()
+        self.other()
+        self.labelled.add("DE-0")
+        self.assertEqual(self.look(run).reason, "")  # the step under way is left alone
+        run = self.built(run)
+        self.assertEqual((run.current["id"], run.phase, run.reason, run.waits_on), ("qa", "", self.WHY, "DE-0"))
+
+    def test_a_step_that_starts_again_is_still_under_way(self):
+        run = self.building()
+        self.other()
+        self.labelled.add("DE-0")
+        self.tools.statuses[run.step_agent] = "gone"
+        run = self.look(run)
+        self.assertEqual((run.current["id"], run.waits_on), ("implement", ""))
+
+    def test_a_build_sent_back_from_a_step_that_never_started_waits(self):
+        pipeline = expand({"steps": ["tasks", "implement", "ai-review"]}, "short")  # no `qa` to move past in between
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+
+        def failed(*args, **kwargs):
+            raise ToolError("no pane")
+
+        real, self.engine._prompt_agent = self.engine._prompt_agent, failed
+        run = self.built(run)
+        self.assertEqual((run.current["id"], run.status, run.phase), ("ai-review", "parked", ""))
+        self.engine._prompt_agent = real
+        self.other()
+        self.labelled.add("DE-0")
+        self.now += 61
+        run = self.engine.retry(run, to="implement")
+        self.assertEqual((run.current["id"], run.waits_on), ("implement", "DE-0"))
+
+    def test_it_goes_on_once_the_priority_pr_merges_or_with_pr_opens(self):
+        for until, done in (("merge", {"landed": "merged", "merged_by": "me"}), ("pr", {"pr": "https://x/pull/9"})):
+            with self.subTest(until=until):
+                self.setUp()
+                self.engine.overlap_waits_for = lambda run: until
+                run = self.held()
+                self.other(**done)
+                run = self.look(run)
+                self.assertEqual((run.current["id"], run.phase, run.reason, run.held_since), ("ai-review", "prompted", "", 0.0))
+
+    def test_runs_that_share_nothing_are_not_held_and_no_label_is_read(self):
+        run = self.building()
+        self.other(files=("src/b.py",))
+        self.labelled.add("DE-0")
+        self.assertEqual((self.built(run).waits_on, self.read), ("", []))
+
+    def test_each_ticket_is_read_once_a_look(self):
+        self.held()
+        self.assertEqual(sorted(self.read), ["DE-0", "DE-1"])
+
+    def test_two_priority_runs_both_go_on(self):
+        self.labelled |= {"DE-1"}
+        self.assertEqual(self.held().phase, "prompted")
+
+    def test_a_stack_never_holds_itself(self):
+        for above, below in (({"below": "DE-1"}, ""), ({}, "DE-0")):
+            with self.subTest(below=below):
+                self.setUp()
+                run = self.building()
+                self.other(**above)
+                run.below = below
+                self.labelled.add("DE-0")
+                self.assertEqual(self.built(run).waits_on, "")
+
+    def test_a_run_ending_tasks_held_by_two_runs_names_the_priority_one(self):
+        self.other(at=500.0)  # read first, so only the order of the two rules can pass it over
+        self.other("DE-2")
+        self.labelled.add("DE-2")
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual(run.waits_on, "DE-2")
+
+    def test_a_failed_read_of_the_pr_keeps_the_hold(self):
+        def fail(url):
+            raise ToolError("no answer")
+
+        run = self.held()
+        run.pr, self.tools.pr_state = "https://x/pull/1", fail
+        self.assertEqual(self.look(run).waits_on, "DE-0")
+        self.assertIn("file holds: no answer", [e.get("reason") for e in self.engine.store.history()])
+
+    def test_a_merged_run_is_not_held(self):
+        run = self.building()
+        self.other()
+        self.labelled.add("DE-0")
+        run.merged_by = "me"
+        self.assertEqual(self.built(run).waits_on, "")
+
+    def test_a_run_with_a_talk_list_is_held_mid_build(self):
+        workstreams.keep_one(self.engine.store, "repo", "DE-1", ["src/a.py"])
+        self.assertEqual(self.held().waits_on, "DE-0")
+
+    def test_the_label_put_on_a_held_run_or_taken_off_its_holder_frees_it(self):
+        for change in (lambda: self.labelled.add("DE-1"), lambda: self.labelled.discard("DE-0")):
+            self.setUp()
+            run = self.held()
+            change()
+            self.assertEqual(self.look(run).phase, "prompted")
+
+    def test_a_run_let_go_does_not_join_the_ordinary_wait_again(self):
+        run = self.held()
+        self.other("DE-2", at=500.0)
+        self.labelled.discard("DE-0")
+        self.assertEqual(self.look(run).phase, "prompted")
+
+    def test_a_failed_read_keeps_the_last_answer_and_never_stops_a_run(self):
+        def fail(key):
+            raise ToolError("no answer")
+
+        run = self.held()
+        self.source.labels = fail
+        self.assertEqual(self.look(run).waits_on, "DE-0")
+        self.assertIn("priority label: no answer", [e.get("reason") for e in self.engine.store.history()])
+        self.engine.store.write("priority.json", {})
+        run = self.look(run)
+        self.assertEqual((run.status, run.phase), ("running", "prompted"))
+
+    def ordinary(self):
+        """A run passed by hand on an ordinary hold after `tasks`."""
+        self.other(at=500.0)
+        pipeline = expand({"steps": ["tasks", "approve", "implement", "qa"]}, "gated")
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual((run.current["id"], run.waits_on, run.held_since), ("approve", "DE-0", self.now))
+        return self.engine.accept(run)
+
+    def test_a_pass_of_an_ordinary_hold_does_not_outlast_a_new_plan(self):
+        run = self.engine.reject(self.ordinary(), "Smaller.")
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual((run.current["id"], run.waits_on), ("approve", "DE-0"))
+
+    def test_a_pass_of_an_ordinary_hold_does_not_waive_a_later_label(self):
+        run = self.ordinary()
+        self.labelled.add("DE-0")
+        self.now += 61
+        run = self.engine.approve(run)
+        self.assertEqual((run.current["id"], run.waits_on), ("implement", "DE-0"))
+
+    def test_pass_ends_the_wait_and_the_same_priority_runs_do_not_hold_it_again(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands={"qa": "make test"})
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.other()
+        self.other("DE-2")
+        self.labelled |= {"DE-0", "DE-2"}
+        run = self.engine.accept(self.built(run))
+        self.assertEqual((run.current["id"], self.tools.commands, run.waits_on), ("qa", ["make test"], ""))
+        self.assertNotIn("passed", [e["type"] for e in self.engine.store.history()])
+        (self.engine.store.files(run) / "qa.exit").write_text("0", encoding="utf-8")
+        run = self.look(run)
+        self.assertEqual((run.current["id"], run.phase, run.waits_on), ("ai-review", "prompted", ""))
+
+    def test_a_record_that_cant_be_read_does_not_stop_a_later_step(self):
+        run = self.building()
+        self.other()
+        bad = self.engine.store.root / workstreams.FOLDER / "other"
+        bad.mkdir(parents=True)
+        (bad / "record.json").write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.built(run).waits_on, "")
+
+    def test_pass_before_a_gate_leaves_the_gate_to_you(self):
+        pipeline = expand({"steps": ["tasks", "implement", "approve", "qa"]}, "gated")
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.other()
+        self.labelled.add("DE-0")
+        run = self.built(run)
+        self.assertEqual((run.current["id"], run.waits_on), ("approve", "DE-0"))
+        run = self.engine.accept(run)
+        self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
+
+    def test_the_wait_is_timed_from_its_start_when_the_holder_changes(self):
+        run = self.held()
+        since = run.held_since
+        self.other("DE-2")
+        self.labelled = {"DE-2"}
+        run = self.look(run)
+        self.assertEqual((run.waits_on, run.held_since), ("DE-2", since))
+        self.assertEqual((run_fields(run)["waits_on"], run_fields(run)["held_since"]), ("DE-2", since))
+        run.status = "done"
+        self.assertEqual((run_fields(run)["waits_on"], run_fields(run)["held_since"]), ("", 0.0))
 
 
 class AgentNames(Case):

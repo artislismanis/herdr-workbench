@@ -7,6 +7,7 @@ Your go covers the code you saw. A PR turned back into a draft, or with a run at
 """
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -74,8 +75,8 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             raise ToolError(f"{url} isn't approved: bringing it up to date may have dismissed the approval. Approve it again on GitHub, then merge.")
         raise ToolError(f'{url} isn\'t approved. merge = "admin" in its repo\'s table merges it without.')
     # Admin override skips GitHub's own rules, so these stand in for them.
-    if (state := ci_state(checks)) in ("failed", "pending"):
-        raise ToolError(f"{url} has checks {state}. Merge once they pass.")
+    if ci_state(checks) == "failed":
+        raise ToolError(f"{url} has checks failed. Merge once they pass.")
     if below := next((r.below for r in engine.store.all() if r.pr == url and r.below), ""):
         raise ToolError(f"{url} sits on the PR for {below}. Merge that one first.")
     if order := next((r for r in engine.store.all() if r.pr == url and r.merge_after), None):
@@ -87,6 +88,9 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         way = f"M on it, or workshop merge {lower}, brings it up to date, then merges it and any below it once its checks pass. Then M here merges the rest."
         raise ToolError(f"{url} isn't merged: {lower}, below it in the stack, is {count} commit{'s' * (count > 1)} behind {stale['branch']}. {way}")
     gap = engine.tools.against_base(url, head)
+    required = required_by(engine, repo, url, gap["branch"])
+    if unfinished(waited_for(checks, required)):
+        raise ToolError(f"{url} has checks pending. Merge once they pass.")
     needs = basewatch.catch_up(engine, repo, url, head, checks, gap)
     if pr["isDraft"] and not needs:  # the checks above were read before it left draft
         with unlocked():  # the wait is long, so others take their turn
@@ -102,6 +106,11 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             return Updating(f"Marked #{url.rsplit('/', 1)[-1]} ready, which started checks. It merges once they pass.")
     if needs:
         return update(engine, repo, url, head, checks, needs, pending, run or (held or {}).get("run", ""), cfg)
+    if required is None and not checks:
+        raise ToolError(f"{url} isn't merged: workshop can't read which checks {gap['branch']} requires, and none has reported. Merge once they pass.")
+    if missing := sorted((required or set()) - {c["name"] for c in checks}):  # after the draft wait and the update, as either can start one
+        raise ToolError(f"{url} has checks pending: {gap['branch']} requires {', '.join(missing)}, not started yet. Merge once they pass.")
+    going = sorted({c["name"] for c in checks if unfinished([c])})
     target = basewatch.base_of(engine, url, gap["branch"], usual)  # before the merge, which can close its stack
     try:
         engine.tools.merge(url, admin, head)
@@ -115,11 +124,13 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         return merge(engine, cfg, url, head, run, tries - 1)
     basewatch.record(engine, repo, url, target, gap.get("files") if target == gap["branch"] else None)  # a stack lands files this never read
     mark_merged(engine.store, repo, engine.clock())
+    if going:
+        engine.store.note(repo, key_of(engine, url), "merged_early", pr=url, checks=going)
     if held and not held["run"]:  # a listed PR's stays, so the tick still tells its run
         drop(engine, url)
     if done := next((r for r in engine.store.all() if r.pr == url and r.status == "done" and not r.landed), None):
         engine.land(done)  # at once, rather than at the next tick
-    return f"Merged {url}" + (" with admin override." if admin else ".")
+    return f"Merged {url}" + (" with admin override." if admin else ".") + (f" Still going, and not required: {', '.join(going)}." if going else "")
 
 
 def moved_on(engine: Engine, repo: str, url: str, head: str) -> str:
@@ -143,7 +154,7 @@ def names(sha: str, head: str) -> bool:
 def ready_checks(engine: Engine, repo: str, url: str, head: str, before: list[dict[str, str]]) -> list[dict[str, str]]:
     """The PR's checks once leaving draft starts one, or none where nothing shows within CI_SETTLE.
 
-    One has started where a name is new, or a check is running or failed again. before had neither, as the merge would have been refused.
+    One has started where a name is new, or a check is running or failed again. An unrequired one that was already running counts too, which only makes the merge wait.
     """
     known = {c["name"] for c in before}
     for _ in range(CI_SETTLE // READY_POLL):  # counted, not timed, so it ends whatever the clock says
@@ -154,6 +165,22 @@ def ready_checks(engine: Engine, repo: str, url: str, head: str, before: list[di
         if ci_state(checks) in ("failed", "pending") or {c["name"] for c in checks} - known:
             return checks
     return []
+
+
+def required_by(engine: Engine, repo: str, url: str, branch: str) -> set[str] | None:
+    """The checks the branch requires, or None where they can't be read. A fault that passes, offline or a 5xx, raises Offline, so a saved merge is tried again."""
+    try:
+        return set(engine.tools.required_checks(url, branch))
+    except STOPS as failed:
+        if isinstance(failed, Offline) or isinstance(failed, ToolError) and re.search(r"HTTP 5\d\d", str(failed)):
+            raise Offline(str(failed)) from failed
+        engine.store.note(repo, key_of(engine, url), "check_failed", reason=f"reading the checks {branch} requires for {url}: {failed}")
+        return None
+
+
+def waited_for(checks: list[dict[str, str]], required: set[str] | None) -> list[dict[str, str]]:
+    """The checks whose end a merge waits for: the required ones, or all of them where none is required or known. A failed check is the caller's to refuse."""
+    return [c for c in checks if c["name"] in required] if required else checks
 
 
 def carries(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], head: str) -> bool:
@@ -176,7 +203,7 @@ def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks
     """Whether the update's checks are all in. Right after a push the list is empty or partial, so each check the approved commit had is waited for.
 
     One that hasn't started once CI_SETTLE has passed isn't, as long as at least one other of them is back, unless the base requires it.
-    Some only run when a PR is marked ready or labelled, so never come back. One that has started holds the merge until it finishes.
+    Some only run when a PR is marked ready or labelled, so never come back. One that has started holds the merge until it finishes, unless the base requires others and not it.
     The base's required checks count whether or not they've started.
     An update also waits on a merge made before it whose commit isn't read, as another update would bring nothing.
     """
@@ -184,12 +211,14 @@ def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks
         return False
     waited = engine.clock() - pending["since"]
     before, present = set(pending["checks"]), {c["name"] for c in checks}
-    if waited < CI_SETTLE or unfinished(checks) or before and not before & present:
+    if waited < CI_SETTLE or before and not before & present:
         return False
-    try:
-        required = set(engine.tools.required_checks(url, pending["branch"]))
-    except STOPS as failed:  # not knowing what's required, every earlier check is, so it never merges on less
-        engine.store.note(repo, key_of(engine, url), "check_failed", reason=f"reading the checks {pending['branch']} requires for {url}: {failed}")
+    required = required_by(engine, repo, url, pending["branch"])
+    if unfinished(waited_for(checks, required)):
+        return False
+    if required is None:  # every earlier check is, so it never merges on less
+        if not checks:
+            return False
         required = before
     return required <= present
 
@@ -412,6 +441,8 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         still = pending.get("ready") or pending.get("level") and waited >= CI_SETTLE
         weigh = updated or still  # an update on its way may bring the red commit
         done = weigh and settled(engine, repo_of(cfg, url)[0], url, pending, checks)
+        if done and unfinished(checks) and basewatch.refusal(engine, url, pr, head, usual, checks):
+            done = False  # over a red base, a check still going may be the one that lifts it
         red = basewatch.refusal(engine, url, pr, head, usual, checks if done else None) if weigh else ""
     except STOPS as failed:
         if waited >= CI_MINUTES * 60:
