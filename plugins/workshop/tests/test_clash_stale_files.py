@@ -1,3 +1,4 @@
+import isolation  # noqa: F401
 import unittest
 
 import test_engine_keeping as keeping
