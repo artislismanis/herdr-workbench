@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import events, tick, tools, transcripts  # noqa: E402
+from workshop import events, launch, tick, tools, transcripts  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
 from workshop.engine import RETRY_AFTER, Engine  # noqa: E402
 from workshop.engine_base import MERGING  # noqa: E402
@@ -338,7 +338,8 @@ class Limited(Case):
         (self.folder / f"s{int(self.now)}.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
 
     def tick(self, act):
-        tick.tick(self.engine, {"max_active": 0, "lead": {"act": list(act)} if act is not None else {}, "repos": {}})
+        launch.state_root().mkdir(parents=True, exist_ok=True)  # max_active 1 lets an answer resume, and a tick then writes skipped.json
+        tick.tick(self.engine, {"max_active": 1, "lead": {"act": list(act)} if act is not None else {}, "repos": {}})
         return self.engine.store.find("DE-1")
 
     def idle(self, run):
@@ -521,7 +522,7 @@ class ExampleConfig(unittest.TestCase):
         block = text.partition("# [lead]\n")[2].partition("\n\n")[0]
         lead = tomllib.loads("\n".join(line.removeprefix("# ") for line in block.splitlines()))
         self.assertIn("act", lead)
-        self.assertEqual(set(lead["act"]), {"fix", "merge", "resume"})
+        self.assertEqual(set(lead["act"]), {"fix", "merge", "resume", "tickets"})
         tmp = tempfile_dir(self)
         config = tmp / "config.toml"
         config.write_text("[lead]\n" + "\n".join(f"{k} = {json.dumps(v)}" for k, v in lead.items()) + "\n[repos]\n", encoding="utf-8")

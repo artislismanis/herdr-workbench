@@ -35,7 +35,7 @@ GOOD_EVENTS = ("finished", "approved", "landed")
 MOVES = {"you": "Needs you", "others": "With people", "done": "Done lately"}
 RESPOND = ("changes requested", "comments to address")
 ASK_AGAIN = "re-review"  # on your own PR, where it's yours to ask for
-WORDS = ("fix", "decide", "check", "merge", "respond", "review", "working", "waiting", "preprod", "merged", "closed", "dropped", "done")  # every word a row can say. Waiting on you, what you do; otherwise working, waiting or how it ended
+WORDS = ("fix", "decide", "check", "merge", "respond", "review", "working", "stalled", "waiting", "preprod", "merged", "closed", "dropped", "done")  # every word a row can say. Waiting on you, what you do; otherwise working, waiting or how it ended
 REASONS = {"needs review": "asked of you", "open": "not asked of you", "checks failing": ""}  # the facts beside it say CI failing
 OWNER = {True: "", False: "theirs"}  # the colour of a row's tab symbol: yours plain like the titles, others' grey, and darker than the selection when selected
 SIGNS = {"Now": "✱", "Backlog": "☰", "Delivery": "▸", "Review": "⌕", "Operate": "⟳", "Usage": "⧖"}  # on each tab, and on Now rows to say which tab they belong to. One column wide, so rows line up
@@ -375,7 +375,9 @@ def doing(run: Run) -> str:
         return "fix" if run.status == "parked" else "decide" if run.status == "waiting" or run.your_turn else "check"
     if run.deployed == "preprod" and run.status != "running":  # merged to the branch before prod, so it waits on a promotion, not on reviewers
         return "preprod"
-    return "working" if run.status == "running" and not run.wake_at else "waiting"
+    if run.status == "running" and run.stalled:
+        return "stalled"
+    return "working" if run.status == "running" and not run.wake_at and not run.queued_at else "waiting"
 
 
 def rank(word: str) -> int:

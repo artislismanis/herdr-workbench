@@ -4,4 +4,4 @@
 export PYTHONDONTWRITEBYTECODE=1
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
 root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-PYTHONPATH="$root" exec /usr/bin/python3 -m workshop "$@"
+PYTHONPATH="$root" exec /usr/bin/python3 -P -m workshop "$@"

@@ -7,12 +7,19 @@ from typing import Any
 from . import cost, reconcile, workstreams
 from .cost import WORKSTREAM_LEAD
 from .engine import Engine
+from .launch import running
 from .shell import ToolError
 
 DEFAULT_USD = 5.0  # as the lead agent's daily cap
 PROMPT = """You are the lead engineer for one workstream: a design split into tickets that build in an order. The briefing below is its record as it is now: the design, where each ticket stands, the order and the log of what changed since the design.
 
 Answer questions about the whole design. Draft realignments of the design and edits to sibling tickets where the log or a question shows they're needed. Show each draft as text for the person to read and paste. Change nothing, on any ticket, in the record or in the repos, without the person's go, and don't edit a ticket yourself: the person applies a draft.
+
+You run delivery and never build from this chat. That covers any code or doc change in a repo, a quick fix too. Say what each change is, then wait for the person's go before you start or open anything. Where it fits a ticket, run `workshop start <repo> <key>`.
+
+Where no ticket fits, go to the main checkout of the repo, which is its `path` in `~/.config/workshop/config.toml`. Run `~/.config/herdr/bin/wt-open <branch>` there, or ask the person to open the worktree where that script is missing. Find the workspace with `herdr worktree list --cwd <checkout> --json` and its pane with `herdr pane list --workspace <id>`. Run `herdr agent start <name> --kind claude --pane <pane>`, then `herdr agent prompt <name> "<task>"`. The agent gets no deny list from workshop, so say in the task to open a draft PR and never merge or post. On `agent_not_ready` or `agent_blocked`, read it with `herdr agent read <name>` and ask the person to answer in its pane. Then send the task.
+
+Watch that agent, unblock it and keep related changes in step, all within that go. Reading, checks and surveys are yours. Look for what slows delivery and propose each fix as a ticket.
 
 Where the briefing says there is no design, or that it was left out, say so and don't guess one. Read the tickets or PRs themselves for more. The briefing is a snapshot: tell the person where it may be behind.
 
@@ -95,8 +102,7 @@ def open_session(engine: Engine, cfg: dict[str, Any], asked: str) -> str:
     collect(engine)  # what it spent since the last logging counts in the cap
     if (spent := logged(engine, record)) >= lead.get("max_usd", DEFAULT_USD):
         raise ToolError(f"The workstream lead for {name} has spent ${spent:.2f} of its ${lead.get('max_usd', DEFAULT_USD):.2f}. `workshop workstream on {ref} <usd>` raises the cap.")
-    active = sum(run.status == "running" for run in engine.store.all())
-    if held := engine.throttle.hold_new(active) or engine.throttle.hold_steps():
+    if held := engine.throttle.hold_new(len(running(engine))) or engine.throttle.hold_steps():
         raise ToolError(held)
     settings = cfg.get("lead", {})
     pane = engine.tools.open_workstream_lead(_home(engine, name), briefing(engine, cfg, name, record), settings.get("mcp", []), settings.get("allow", []), f"Lead {name}")

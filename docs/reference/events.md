@@ -235,6 +235,14 @@ A stopped run was ended without finishing. Since 2026-10-31.
 |---|---|---|---|
 | `reason` | always |  | why, as text |
 
+## `files_held`
+
+A run with no talk ended tasks sharing a file with a run that is building it or listed it first, so it waits until that PR merges or opens. It goes on by itself. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `reason` | always |  | why, as text |
+
 ## `files_outside_plan`
 
 A split part's PR was opened, with how many of the files its branch changes are outside the files its design talk gave it, as `OWNS:` lines. Since 2026-12-17.
@@ -937,6 +945,15 @@ A design that needs more than one PR filed a ticket for each of the rest. Since 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `parts` | always |  | their keys, in build order |
+
+## `stalled`
+
+A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `step` | always |  | the step's id |
+| `minutes` | always |  | the `stall_minutes` setting |
 
 ## `step`
 

@@ -23,10 +23,11 @@ import render  # noqa: E402
 import score  # noqa: E402
 from workshop import engine_base  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
-from workshop import profiles  # noqa: E402
-from workshop.pipeline import load  # noqa: E402
+from workshop import adr, profiles, workstreams  # noqa: E402
+from workshop.engine_finding_tests import COPIES, RECORD  # noqa: E402
+from workshop.pipeline import contract_text, load  # noqa: E402
 from workshop.review import section  # noqa: E402
-from workshop.store import Store  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
 
 from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
 
@@ -95,6 +96,90 @@ class Rendered(unittest.TestCase):
             self.assertEqual({name: os.environ[name] for name in env}, env)
         self.assertIn("Be sceptical", text)
         self.assertNotIn("My own", text)
+
+    def engine(self):
+        root = Path(tempfile.mkdtemp())
+        return root, Engine(FakeTools(root), Store(root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
+
+    def start(self, engine, root, pipeline, name):
+        at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == name)
+        return engine.start("r", "7", root, "main", pipeline, FakeSource(), at=at)
+
+    def same(self, engine, run, name, ours):
+        """The newest prompt the engine wrote is `ours`."""
+        files = engine.store.files(run)
+        written = max(files.glob(f"prompt-{name}-*.md"), key=lambda path: int(path.stem.rsplit("-", 1)[1])).read_text(encoding="utf-8")
+        self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
+
+    def test_the_assembly_needs_no_engine_store_or_tools(self):
+        run = Run(repo="", key="", repo_path="", base="main", pipeline={"steps": []})
+        text = engine_base.step_prompt(run, {"id": "x", "interactive": True}, "Write {out}.", {"{out}": "/o"}, notes=" Note.", told=" Told.", after=" {out}")
+        self.assertEqual(text, "Write /o. Note. Told. {out}")
+
+    def test_a_high_risk_review_carries_the_rubric_in_both(self):
+        for name in ("ai-review", "security"):
+            with self.subTest(step=name):
+                root, engine = self.engine()
+                pipeline = profiles.build("L-high", profiles.shipped()["L-high"])
+                run = self.start(engine, root, pipeline, name)
+                ours = render.render(name, Path("/case/run"), "base123", run.branch, pipeline)
+                self.same(engine, run, name, ours)
+                self.assertIn("/case/run/rubric.md", ours)
+
+    def test_a_pipeline_with_evidence_tells_tasks_what_is_visible_in_both(self):
+        root, engine = self.engine()
+        pipeline = load("ticket")
+        pipeline["steps"].insert(1, {"id": "evidence", "kind": "gate"})
+        run = self.start(engine, root, pipeline, "tasks")
+        ours = render.render("tasks", Path("/case/run"), "base123", run.branch, pipeline)
+        self.same(engine, run, "tasks", ours)
+        self.assertIn(contract_text("visible.md").strip(), ours)
+
+    def test_what_the_engine_gathers_for_a_build_renders_the_same(self):
+        for part in ("workstream", "told tests", "decision records"):
+            with self.subTest(part=part):
+                root, engine = self.engine()
+                pipeline, gathered = load("ticket"), {}
+                if part == "decision records":
+                    engine.keeps_adrs = lambda run: True
+                    gathered = {"records": adr.builder_note([], [])}
+                run = self.start(engine, root, pipeline, "implement")
+                if part == "workstream":
+                    with mock.patch.object(workstreams, "find", return_value=({"key": "w"}, None)):
+                        engine._prompt_agent(run, run.current)
+                    gathered = {"notes": workstreams.OTHERS_RELY}
+                if part == "told tests":
+                    files = engine.store.files(run)
+                    (files / RECORD).write_text(json.dumps({"F1": {"test": "test_it", "files": {"tests/test_it.py": ""}}}), encoding="utf-8")
+                    run.sent_back = "ai-review"
+                    engine._prompt_agent(run, run.current)
+                    told = "\n\n" + contract_text("fix-finding-tests.md").strip().replace("{list}", f"- F1: put `/case/run/{COPIES}/F1/tests/test_it.py` at `tests/test_it.py`, and make `TEST=test_it` pass.")
+                    gathered = {"told": told, "values": {"{sender}": "ai-review"}}
+                ours = render.render("implement", Path("/case/run"), "base123", run.branch, pipeline, **gathered)
+                self.same(engine, run, "implement", ours)
+                self.assertIn(next(iter(gathered.values())).strip().replace("{run}", "/case/run"), ours)
+
+    def test_a_ci_fix_has_no_mark_left(self):
+        link = "https://github.com/acme/widgets/pull/12"
+        values = {"{pr}": link, "{base}": "main", "{sender}": "ci", "{report}": "/case/run/ci.md"}
+        ours = render.render("fix-ci", Path("/case/run"), "base123", "main", "fix-ci", True, values=values)
+        self.assertIn(link, ours)
+        self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
+        ours = render.render("fix-ci", Path("/case/run"), "base123", "main", "fix-ci", True, values=values, told=" From {base}, {sender}, {report}.")
+        self.assertIn(" From main, ci, /case/run/ci.md.", ours)
+
+    def test_the_parked_fix_walk_case_gets_the_link_of_its_pull_request(self):
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(EVALS / "walk" / "fixture" / "build.sh"), "parked-fix"], cwd=work, check=True, capture_output=True)
+        self.assertIn("https://github.com/acme/widgets/pull/12", (work / "run" / "prompt-fix-ci-1.md").read_text(encoding="utf-8"))
+
+    def test_both_renders_take_their_text_from_the_shared_assembly(self):
+        with mock.patch.object(render, "step_prompt", return_value="Another prompt."), mock.patch("workshop.engine_steps.step_prompt", return_value="Another prompt."):
+            root, engine = self.engine()
+            run = self.start(engine, root, load("ticket"), "ai-review")
+            self.assertEqual((engine.store.files(run) / "prompt-ai-review-1.md").read_text(encoding="utf-8"), "Another prompt.\n")
+            self.assertEqual(render.render("ai-review", Path("/case/run"), "base123"), "Another prompt.\n")
+            self.assertEqual(render.render_again("ai-review", Path("/case/run"), "base123", "since123", "now123"), "Another prompt.\n")
 
 
 class Fixtures(unittest.TestCase):
@@ -991,6 +1076,8 @@ class Key(unittest.TestCase):
             with self.subTest(input=name):
                 self.assertNotEqual(self.key(**{name: value}), before)
         with self.subTest(input="rendered prompt"), mock.patch.object(cache.render, "render", return_value="Another prompt."):
+            self.assertNotEqual(self.key(), before)
+        with self.subTest(input="shared assembly"), mock.patch.object(cache.render, "step_prompt", lambda *a, **k: engine_base.step_prompt(*a, **k) + "More."):
             self.assertNotEqual(self.key(), before)
         # ai-review's base is two folders from the implement case, which builds on it through the tasks fixture.
         for name in ("implement/dated-id/graders/report.md", "ai-review/fixture/base/workshop/cost.py", *cache.HARNESS):

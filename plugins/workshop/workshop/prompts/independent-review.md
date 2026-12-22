@@ -8,7 +8,7 @@ Flag only what is blocking: a bug, a requirement of the ticket not met, a test t
 
 Do not edit any file except your report.
 
-The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. Run the repo's own checks yourself.
+The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. {suite}
 
 Write your report to `{run}/independent-review.md`:
 
