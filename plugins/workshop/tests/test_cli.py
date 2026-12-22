@@ -804,6 +804,7 @@ class Status(unittest.TestCase):
         engine.store.all.return_value = [a_run("7", reason="Waits for 8.", waits_on="8", held_since=100.0, wake_at=8000.0)]
         engine.clock.return_value = 7300.0
         engine.throttle.hold_new.return_value = ""
+        engine.kept_why.return_value = ""
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": tempfile.mkdtemp()}), mock.patch.multiple(cli, your_pile=mock.Mock(return_value=""), running=mock.Mock(return_value=[])), mock.patch.object(cli.lead, "pending", return_value=[]), mock.patch.object(cli.reconcile, "pending", return_value=[]), mock.patch.object(cli.followups, "waiting", return_value=[]), contextlib.redirect_stdout(io.StringIO()) as out:
             cli.show_status(engine, {})
         self.assertEqual(out.getvalue(), "held      r/7 qa Waits for 8. Held for 2h.\n")
