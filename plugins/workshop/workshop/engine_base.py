@@ -317,7 +317,7 @@ def listed(words: list[str]) -> list[str]:
         word = word.removeprefix("./")
         if paths and not _stands_alone(word) and (found := NAMED_PART.fullmatch(paths[-1])):
             paths[-1] = found[1]
-        if word and ("/" in word or not (word.startswith("#") or "[" in word)):
+        if word and ("/" in word or not re.match(r"""#|[^#]*\[["']""", word)):
             paths.append(_whole(word))
     if not paths:
         raise ValueError("names no path")

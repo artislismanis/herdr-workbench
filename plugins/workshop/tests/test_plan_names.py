@@ -58,6 +58,11 @@ class AfterAPart(unittest.TestCase):
     def test_a_doubtful_word_stays_on_the_list(self):
         self.assertEqual(listed(["src/a.py#two Makefile"]), ["src/a.py", "Makefile"])
 
+    def test_a_quoted_key_with_no_folder_keeps_its_file(self):
+        for name in ("a.py", "a.go"):
+            with self.subTest(name=name):
+                self.assertEqual(listed([f'{name}#EVENTS["x"] b.py']), [name, "b.py"])
+
 
 FILES = {"src/a.py": "def one():\n    pass\n\n\ndef two():\n    pass\n\n\nclass Board:\n    def draw(self):\n        pass\n\n\nEVENTS = {\"x\": 1}\n", "docs/x.md": "## Answering\n", "long.py": "if a:\n    pass\n" + "elif a:\n    pass\n" * 6000}
 
