@@ -1005,6 +1005,8 @@ class PlannedFiles(Case):
     def test_the_tasks_step_keeps_its_files_line_and_a_later_round_replaces_it(self):
         run = self.start()
         self.assertIn("a line of its own that starts `FILES:`", self.tools.prompts[-1][1])
+        self.assertIn("as `path#name`", self.tools.prompts[-1][1])
+        self.assertIn("Name a folder only where the whole folder changes", self.tools.prompts[-1][1])
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py, `tests/`\nVERDICT: READY\n")
         self.assertEqual((run.status, run.files_planned), ("running", ["src/a.py", "tests/"]))
         self.assertEqual((self.tasks(run, "FILES: b.py"), run.files_planned), ([], ["b.py"]))
