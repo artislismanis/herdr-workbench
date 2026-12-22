@@ -20,6 +20,7 @@ SECONDS = 10
 CUT_ROOM = 2_500
 LONG = 3_000  # a longer caller or test is shown around the line that matters
 NEAR = 10
+NAMED = 12  # source files one line of the cut list names
 READ = (60, 40)  # the files parsed for callers, outside the tests and in them
 DEFINITIONS = 5  # of one name, past which a callee is likely another's
 BIG_FILE = 1_000_000
@@ -28,8 +29,14 @@ DATA = (".yml", ".yaml", ".toml", ".json")  # can run a script, but a function's
 # Each section's share of the room, in the order spare room goes round.
 SHARES = (("The diff", 0.3), ("Changed functions", 0.2), ("Callers", 0.2), ("Callees", 0.17), ("Tests that name a changed function", 0.13))
 TEST_PATH = re.compile(r"(^|/)(tests?|spec)/|(^|/)test_[^/]*$|_test\.\w+$|\.(test|spec)\.\w+$|\.bats$")
-SHELL_DEF = r"^[[:space:]]*(function[[:space:]]+[A-Za-z_][A-Za-z0-9_-]*|[A-Za-z_][A-Za-z0-9_-]*[[:space:]]*\(\))"
-SHELL_NAME = re.compile(r"^\s*(?:function\s+([A-Za-z_][\w-]*)|([A-Za-z_][\w-]*)\s*\(\))")
+SIDE_PATH = re.compile(r"(^|/)(docs?|evals?)/")
+# Loose, for `git grep`. `defined` then decides.
+GREP_DEF = r"^[[:space:]]*(export[[:space:]]|default[[:space:]]|async[[:space:]]|function[[:space:]*]|(const|let|var)[[:space:]].*=|[A-Za-z_][A-Za-z0-9_-]*[[:space:]]*\(\))"
+NAME_DEF = re.compile(
+    r"^\s*(?:(?:export\s+)?(?:default\s+)?(?:async\s+)?function(?:\s*\*\s*|\s+)([A-Za-z_$][\w$-]*)"
+    r"|(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::.*?)?=\s*(?:async\b\s*)?(?:function\b|(?:<.*?>\s*)?\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:$|\)\s*(?::.*)?=>)|[A-Za-z_$][\w$]*\s*=>)"
+    r"|([A-Za-z_][\w-]*)\s*\(\))"
+)
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
@@ -158,13 +165,26 @@ def shown(f: Function, lines: list[str], at: int = 0, qualname: str = "") -> str
     return f"### {f.path}:{f.start} {qualname or f.qualname}\n\n{body}\n"
 
 
-def shell_body(lines: list[str], start: int) -> int:
-    """The last line of the shell function that starts at this index."""
-    first = lines[start]
-    if first.rstrip().endswith("}"):
+def rank(path: str) -> int:
+    """Source first, then tests, evals and docs, as whatever comes last is cut first."""
+    return int(bool(TEST_PATH.search(path) or SIDE_PATH.search(path)) or PurePosixPath(path).suffix.lower() in PROSE)
+
+
+def defined(line: str) -> str:
+    """The function a line outside Python defines, or an empty string."""
+    match = NAME_DEF.match(line)
+    return next(filter(None, match.groups()), "") if match else ""
+
+
+def body_end(lines: list[str], start: int) -> int:
+    """The last line of the function outside Python that starts at this index."""
+    first = lines[start].rstrip()
+    arrow = re.match(r"\s*(export\s+)?(const|let|var)\s", first)
+    if first.endswith(("}", "};")) or (arrow and not first.endswith(("{", "(", "[", ",", "=>"))):
         return start
     indent = first[: len(first) - len(first.lstrip())]
-    return next((i for i in range(start + 1, len(lines)) if lines[i].rstrip() == f"{indent}}}"), start)
+    ends = {f"{indent}{close}" for close in (("}", "};", ")", ");", "]", "];") if arrow else ("}",))}
+    return next((i for i in range(start + 1, len(lines)) if lines[i].rstrip() in ends), start)
 
 
 def changed_lines(diff: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
@@ -267,12 +287,11 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
         for text, spans, live in ((texts.get(now, ""), ranges[1], True), (earlier.get(was, ""), ranges[0], False)):
             lines = text.split("\n")
             for at, line in enumerate(lines):
-                if not (match := SHELL_NAME.match(line)):
+                if not (name := defined(line)):
                     continue
-                end = shell_body(lines, at)
+                end = body_end(lines, at)
                 if not any(first <= end + 1 and first + max(count, 1) - 1 >= at + 1 for first, count in spans):
                     continue
-                name = match[1] or match[2]
                 if live:
                     body = "\n".join(lines[at : end + 1])
                     changed.add((now, at + 1))
@@ -292,14 +311,14 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
         return
     words = [arg for word in (*names, *basenames) for arg in ("-e", word)]
     hits = new.grep("-n", "-w", "-F", *words)
-    named = sorted(dict.fromkeys(path for path, *_ in hits if path.endswith(".py")), key=lambda path: (path not in near, path))
+    named = sorted(dict.fromkeys(path for path, *_ in hits if path.endswith(".py")), key=lambda path: (rank(path), path not in near, path))
     tests = [path for path in named if TEST_PATH.search(path)]
     others = [path for path in named if not TEST_PATH.search(path)]
     sections["Callers"] += [Block("files that name one and weren't read for callers", path, "") for path in others[READ[0] :]]
     sections["Tests that name a changed function"] += [Block("test files that name one and weren't read", path, "") for path in tests[READ[1] :]]
     parsed = new.python([*others[: READ[0]], *tests[: READ[1]]])
     stems = {PurePosixPath(path).stem for path in near}
-    found: list[tuple[tuple[int, str, int], str, Block]] = []
+    found: list[tuple[tuple[int, int, str, int], str, Block]] = []
     wanted = re.compile(rf"\b({'|'.join(map(re.escape, names))})\b") if names else None
     for path, file in parsed.items():
         if not file:
@@ -311,7 +330,7 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
             for f in defs:
                 if (path, f.start) not in changed and (match := wanted.search("\n".join(lines[f.start - 1 : f.end]))):
                     at = f.start + "\n".join(lines[f.start - 1 : f.end])[: match.start()].count("\n")
-                    found.append(((order, path, f.start), "Tests that name a changed function", Block(f"tests that name `{match[1]}`", path, shown(f, lines, at))))
+                    found.append(((rank(path), order, path, f.start), "Tests that name a changed function", Block(f"tests that name `{match[1]}`", path, shown(f, lines, at))))
             continue
         seen = set()
         for name, line in called(module):
@@ -323,7 +342,7 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
                 continue
             seen.add(key)
             text = shown(f, lines, line) if f else f"### {path}:{line} (module level)\n\n{lines[line - 1]}\n"
-            found.append(((order, path, line), "Callers", Block(f"callers of `{name}`", path, text)))
+            found.append(((rank(path), order, path, line), "Callers", Block(f"callers of `{name}`", path, text)))
     for path, number, line in hits:
         suffix = PurePosixPath(path).suffix.lower()
         if suffix in PROSE and PurePosixPath(path).name != "CMakeLists.txt":
@@ -331,18 +350,18 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
         test = bool(TEST_PATH.search(path))
         word = next((w for w in basenames if basenames[w] != path and re.search(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", line)), "")
         if suffix not in (".py", *DATA):
-            match = wanted.search(line) if wanted else None
-            word = word or (match[1] if match else "")
-        if not word or SHELL_NAME.match(line):
+            own = defined(line)
+            word = word or next((m[1] for m in wanted.finditer(line) if m[1] != own), "") if wanted else word
+        if not word:
             continue
         title, what = ("Tests that name a changed function", "tests that name") if test else ("Callers", "callers of")
-        found.append(((3 if path in near else 4, path, int(number)), title, Block(f"{what} `{word}`", path, f"- {path}:{number}: {line.strip()[:200]}\n")))
+        found.append(((rank(path), 3 if path in near else 4, path, int(number)), title, Block(f"{what} `{word}`", path, f"- {path}:{number}: {line.strip()[:200]}\n")))
     for _, title, block in sorted(found, key=lambda item: item[0]):
         sections[title].append(block)
 
 
 def callees(new: Tree, calls: dict[str, set[str]], modules: dict[str, set[str]], shell_words: set[str], near: set[str], changed: set[tuple[str, int]], sections: dict[str, list[Block]]) -> None:
-    found: list[tuple[tuple[int, str, int], Block]] = []
+    found: list[tuple[tuple[int, int, str, int], Block]] = []
     wanted = {name for name in calls if searched(name) and name.isidentifier()}
     if wanted:
         pattern = rf"(def|class)[[:space:]]+({'|'.join(sorted(wanted))})([^A-Za-z0-9_]|$)"
@@ -355,16 +374,16 @@ def callees(new: Tree, calls: dict[str, set[str]], modules: dict[str, set[str]],
                 if f.name in wanted and (path, f.start) not in changed:
                     stem = PurePosixPath(path).stem
                     order = 0 if path in calls[f.name] else 1 if any(stem in modules.get(p, ()) for p in calls[f.name]) else 2
-                    found.append(((order, path, f.start), Block(f"callees named `{f.name}`", path, shown(f, lines))))
+                    found.append(((rank(path), order, path, f.start), Block(f"callees named `{f.name}`", path, shown(f, lines))))
     if shell_words:
-        hits = [(path, int(number), line) for path, number, line in new.grep("-n", "-E", "-e", SHELL_DEF) if not path.endswith(".py")]
-        hits = [(path, number, match[1] or match[2]) for path, number, line in hits if (match := SHELL_NAME.match(line)) and (match[1] or match[2]) in shell_words]
+        hits = [(path, int(number), line) for path, number, line in new.grep("-n", "-E", "-e", GREP_DEF) if not path.endswith(".py")]
+        hits = [(path, number, name) for path, number, line in hits if (name := defined(line)) in shell_words]
         texts = new.read(path for path, *_ in hits)
         for path, number, name in hits:
             if (path, number) not in changed and path in texts:
                 lines = texts[path].split("\n")
-                body = "\n".join(lines[number - 1 : shell_body(lines, number - 1) + 1])
-                found.append(((0 if path in near else 2, path, number), Block(f"callees named `{name}`", path, f"### {path}:{number} {name}\n\n{body}\n")))
+                body = "\n".join(lines[number - 1 : body_end(lines, number - 1) + 1])
+                found.append(((rank(path), 0 if path in near else 2, path, number), Block(f"callees named `{name}`", path, f"### {path}:{number} {name}\n\n{body}\n")))
     seen: Counter[str] = Counter()
     for _, block in sorted(found, key=lambda item: item[0]):
         seen[block.label] += 1
@@ -395,7 +414,9 @@ def cut_list(cut: list[Block]) -> str:
     lines = []
     for label, paths in counts.items():
         files = list(dict.fromkeys(paths))
-        where = ", ".join(f"`{path}`" for path in files[:3]) + (f" and {len(files) - 3} more files" if len(files) > 3 else "")
+        source = sum(not rank(path) for path in files) if label in ("diff of", "changed functions") else 0
+        most = min(max(source, 3), NAMED)
+        where = ", ".join(f"`{path}`" for path in files[:most]) + (f" and {len(files) - most} more files" if len(files) > most else "")
         lines.append(f"- {label}: {len(paths)} left out or cut short, in {where}")
     said = "## Cut by the cap\n\n"
     if len(said) + sum(len(line) + 1 for line in lines) <= CUT_ROOM:
@@ -424,8 +445,10 @@ def build(work: Path, before: str, after: str, skip: Sequence[str] = (), cap: in
         else:
             was, now, at = "" if status == "A" else said[at + 1], "" if status == "D" else said[at + 1], at + 2
         files.append((status, was, now))
+    files.sort(key=lambda file: rank(file[2] or file[1]))
     diff = new.git("diff", *options, before, after, "--", ".", *new.skip)
     chunks = [chunk for chunk in re.split(r"(?m)^(?=diff --git )", diff) if chunk]
+    chunks.sort(key=lambda chunk: rank(chunk.partition("\n")[0].rpartition(" b/")[2]))
     notes, sections = gather(old, new, files)
     sections = {"The diff": [Block("diff of", chunk.partition("\n")[0].rpartition(" b/")[2], chunk) for chunk in chunks], **sections}
 
